@@ -598,7 +598,6 @@ async fn stalled_compaction_stream_times_out_as_transient() {
             CompactFailure::Deterministic(_)
             | CompactFailure::Overflow(_)
             | CompactFailure::StreamInterrupted(_)
-            | CompactFailure::ToolSchemaRejected(_)
             | CompactFailure::Cancelled,
         ) => {
             panic!("a stalled stream must be retryable (Transient), not Deterministic/Cancelled")
@@ -686,7 +685,6 @@ async fn completed_then_stalled_stream_errors_no_salvage() {
             CompactFailure::Deterministic(_)
             | CompactFailure::Overflow(_)
             | CompactFailure::StreamInterrupted(_)
-            | CompactFailure::ToolSchemaRejected(_)
             | CompactFailure::Cancelled,
         ) => {
             panic!("a stalled stream must be retryable (Transient), not Deterministic")
@@ -776,7 +774,6 @@ async fn substantial_partial_errors_no_salvage() {
             CompactFailure::Deterministic(_)
             | CompactFailure::Overflow(_)
             | CompactFailure::StreamInterrupted(_)
-            | CompactFailure::ToolSchemaRejected(_)
             | CompactFailure::Cancelled,
         ) => {
             panic!("a stalled stream must be retryable (Transient), not Deterministic")

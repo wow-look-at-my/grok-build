@@ -635,30 +635,6 @@ async fn apply_retry_decision(
             emit_retrying(event_tx, request_id, *retry_count, max_retries, err, None);
             true
         }
-        RetryDecision::RetryWithToolSchemaFallback => {
-            let affected = request
-                .tools_with_top_level_combinators()
-                .into_iter()
-                .map(str::to_owned)
-                .collect::<Vec<_>>();
-            if !request.degrade_tool_schemas() {
-                // Already in the fallback form, or no schema it would change.
-                let terminal_event_queued = emit_failed(event_tx, request_id, err);
-                send_completion(completion, Err(clone_error(err)), terminal_event_queued);
-                return false;
-            }
-            rejections.tool_schemas.mark(&config.model);
-            tracing::warn!(
-                model = %config.model,
-                tools = ?affected,
-                reason = %err,
-                "provider rejected a top-level oneOf/anyOf/allOf tool schema; \
-                 sending the merged object form for this and later requests"
-            );
-            *retry_count += 1;
-            emit_retrying(event_tx, request_id, *retry_count, max_retries, err, None);
-            true
-        }
         RetryDecision::RetryWithBackendSwitch => {
             let current = client.api_backend();
             let Some(next) = backend_probe.next(&current, err) else {

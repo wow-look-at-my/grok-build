@@ -249,9 +249,9 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 ## Tool-schema fallback notes
 
 - Every tool schema goes out as the tool published it (`ToolSchemaForm::Native`). A top-level `oneOf`/`anyOf`/`allOf` is valid JSON Schema. Anthropic's Messages API still rejects it with a 400, and MCP servers publish that shape.
-- The sampler answers that 400 with `RetryDecision::RetryWithToolSchemaFallback`: `ConversationRequest::degrade_tool_schemas` moves the request to `NoTopLevelCombinators` and sends it again. Every builder reads the form (`tool_parameters`), so the fallback covers every backend. A schema with no top-level combinator is same in both forms.
+- `SamplingClient` answers that 400 in `tool_schema_fallback::send`, which every `conversation*` method runs through. So the actor, `conversation_collect` and the compaction summarizer share it. `ConversationRequest::degrade_tool_schemas` moves the request to `NoTopLevelCombinators` and sends it again. Every builder reads the form (`tool_parameters`), so the fallback covers every backend. A schema with no top-level combinator is same in both forms. The resend stays inside the client: the session sees no retry row. The unified log gets a warning that names the tools.
 - The fallback merges the branches into one `type: object` (`conversation/tool_schema.rs`). `allOf` keeps every required field. `anyOf`/`oneOf` keep only the fields that every branch requires, and the description lists each branch's required set. The tool still validates its input against its own schema.
-- `ModelRejections::tool_schemas` remembers the model. Later requests start in the fallback form instead of paying the same 400 first. The fallback runs one time per request: a second rejection is the real error.
+- A process-wide set in `tool_schema_fallback` remembers the model. Later requests start in the fallback form instead of paying the same 400 first. The fallback runs one time per request: a second rejection is the real error, and the actor treats it as fatal.
 - A provider names a bad tool by index (`tools.16.custom.input_schema`). `name_tool_indices` adds the tool's name to that path in the error text for the Messages, Chat Completions and Ollama clients. Responses is not covered, because its wire `tools` array also holds hosted tools.
 
 ## API-backend autodetection

@@ -1,16 +1,14 @@
 use std::path::{Component, Path};
 
 use crate::sampling::{
-    ApiBackend, ChatCompletionRequest, ChatRequestMessage, Client as OaiCompatClient,
-    ConversationRequest, ConversationToolChoice, HostedTool, SamplingError, ToolChoice,
-    ToolDefinition, ToolSpec, conversation_to_chat_messages_with_profile,
+    ApiBackend, Client as OaiCompatClient, ConversationRequest, ConversationToolChoice, HostedTool,
+    SamplingError, ToolSpec,
 };
 use agent_client_protocol as acp;
 use async_openai::types::responses::ResponseStreamEvent;
 use futures_util::StreamExt;
 use xai_grok_net::StatusCode;
 use xai_grok_sampler::SamplerConfig as SamplingConfig;
-use xai_grok_sampling_types::{ToolSchemaForm, has_top_level_combinator};
 
 // Re-export compaction utilities from xai-chat-state so existing callers that import from this module continue to work
 pub use xai_chat_state::compaction_utils::{
@@ -49,8 +47,6 @@ pub(crate) enum CompactFailure {
     Transient(acp::Error),
     /// The response stream died part-way through. Transient, with its own retry budget in the shared engine.
     StreamInterrupted(acp::Error),
-    /// The provider refused a top-level `oneOf`/`anyOf`/`allOf` in a tool schema.
-    ToolSchemaRejected(acp::Error),
     /// User/stop cancelled the in-flight compact. Do not retry or suppress AUTO.
     Cancelled,
 }
@@ -177,9 +173,6 @@ fn classify_sampling_error(err: SamplingError) -> CompactFailure {
     }
     if err.is_stream_interrupted() {
         return CompactFailure::StreamInterrupted(acp_err);
-    }
-    if err.is_tool_schema_combinator_error() {
-        return CompactFailure::ToolSchemaRejected(acp_err);
     }
     let deterministic = match &err {
         SamplingError::Auth { .. }
@@ -472,97 +465,12 @@ pub(crate) async fn generate_session_compact(
     tool_choice: crate::util::config::CompactionToolChoice,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<CompactOutput, CompactFailure> {
-    let prepared_history = chat_history
-        .into()
-        .prepare(sampling_config.max_request_bytes, compaction_tool_tokens);
-    let model = sampling_config.model.as_str();
-    let form = if tool_schema_rejected_by(model) {
-        ToolSchemaForm::NoTopLevelCombinators
-    } else {
-        ToolSchemaForm::Native
-    };
-    let first = generate_session_compact_in_form(
-        prepared_history.clone(),
-        tools.clone(),
-        hosted_tools.clone(),
-        client.clone(),
-        session_id.clone(),
-        sampling_config,
-        idle_timeout,
-        wall_clock_budget_secs,
-        tool_choice,
-        cancel,
-        form,
-    )
-    .await;
-    let Err(CompactFailure::ToolSchemaRejected(err)) = first else {
-        return first;
-    };
-    if form == ToolSchemaForm::NoTopLevelCombinators
-        || !tools
-            .iter()
-            .any(|t| has_top_level_combinator(&t.parameters))
-    {
-        return Err(CompactFailure::Deterministic(err));
-    }
-    // The sampler actor keeps its own copy of this memory, out of reach here.
-    tracing::warn!(
-        model,
-        reason = %crate::sampling::error::acp_error_message(&err),
-        "compact: provider rejected a top-level oneOf/anyOf/allOf tool schema; \
-         sending the merged object form"
-    );
-    mark_tool_schema_rejected(model);
-    match generate_session_compact_in_form(
-        prepared_history,
-        tools,
-        hosted_tools,
-        client,
-        session_id,
-        sampling_config,
-        idle_timeout,
-        wall_clock_budget_secs,
-        tool_choice,
-        cancel,
-        ToolSchemaForm::NoTopLevelCombinators,
-    )
-    .await
-    {
-        Err(CompactFailure::ToolSchemaRejected(err)) => Err(CompactFailure::Deterministic(err)),
-        other => other,
-    }
-}
-
-/// Models that rejected a top-level combinator in a compaction tool schema.
-static TOOL_SCHEMA_REJECTIONS: std::sync::LazyLock<
-    parking_lot::Mutex<std::collections::HashSet<String>>,
-> = std::sync::LazyLock::new(Default::default);
-
-fn tool_schema_rejected_by(model: &str) -> bool {
-    TOOL_SCHEMA_REJECTIONS.lock().contains(model)
-}
-
-fn mark_tool_schema_rejected(model: &str) {
-    TOOL_SCHEMA_REJECTIONS.lock().insert(model.to_owned());
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn generate_session_compact_in_form(
-    prepared_history: crate::session::helpers::prepared_compaction_history::PreparedCompactionHistory,
-    tools: Vec<ToolSpec>,
-    hosted_tools: Vec<HostedTool>,
-    client: OaiCompatClient,
-    session_id: acp::SessionId,
-    sampling_config: &SamplingConfig,
-    idle_timeout: std::time::Duration,
-    wall_clock_budget_secs: u64,
-    tool_choice: crate::util::config::CompactionToolChoice,
-    cancel: &tokio_util::sync::CancellationToken,
-    tool_schema_form: ToolSchemaForm,
-) -> Result<CompactOutput, CompactFailure> {
     if cancel.is_cancelled() {
         return Err(CompactFailure::Cancelled);
     }
+    let prepared_history = chat_history
+        .into()
+        .prepare(sampling_config.max_request_bytes, compaction_tool_tokens);
     let budget = prepared_history.image_budget;
     if budget.inline_images > 0 {
         tracing::info!(
@@ -576,10 +484,6 @@ async fn generate_session_compact_in_form(
     }
     let chat_history = prepared_history.items;
     let num_messages = chat_history.len();
-    let wire_tool_choice = match tool_choice {
-        crate::util::config::CompactionToolChoice::Auto => ToolChoice::auto(),
-        crate::util::config::CompactionToolChoice::None => ToolChoice::none(),
-    };
     let conversation_tool_choice = match tool_choice {
         crate::util::config::CompactionToolChoice::Auto => ConversationToolChoice::Auto,
         crate::util::config::CompactionToolChoice::None => ConversationToolChoice::None,
@@ -587,36 +491,21 @@ async fn generate_session_compact_in_form(
 
     let output = match sampling_config.api_backend {
         ApiBackend::ChatCompletions => {
-            // Honor the model's message-schema profile: compaction replays
-            // the same assistant items.
-            let chat_messages: Vec<ChatRequestMessage> = conversation_to_chat_messages_with_profile(
-                chat_history,
-                sampling_config.chat_message_profile,
-            );
-            let mut message =
-                ChatCompletionRequest::new(sampling_config.model.to_owned(), chat_messages)
-                    .with_temperature(1.0);
-            // Prefix-cache alignment (see doc comment)
-            // `tool_choice` is set only when tools are present; Chat Completions rejects it otherwise
-            if !tools.is_empty() {
-                message = message
-                    .with_tools(
-                        tools
-                            .into_iter()
-                            .map(|t| {
-                                let parameters = tool_schema_form.apply(&t.parameters).into_owned();
-                                ToolDefinition::function(t.name, t.description, parameters)
-                            })
-                            .collect(),
-                    )
-                    .with_tool_choice(wire_tool_choice);
-            }
-
-            let sid = session_id.to_string();
-            message.x_grok_conv_id = Some(sid.clone());
-            message.x_grok_req_id = Some(format!("xai-compact-{}", uuid::Uuid::new_v4()));
-            message.x_grok_session_id = Some(sid);
-            message.x_grok_agent_id = Some(xai_grok_telemetry::id::agent_id());
+            // The same conversion as a main turn: the model's message-schema
+            // profile, and `tool_choice` only when tools are present.
+            let request = ConversationRequest {
+                items: chat_history,
+                tool_choice: (!tools.is_empty()).then_some(conversation_tool_choice),
+                // Prefix-cache alignment (see doc comment)
+                tools,
+                model: Some(sampling_config.model.to_owned()),
+                temperature: Some(1.0),
+                x_grok_conv_id: Some(session_id.to_string()),
+                x_grok_req_id: Some(format!("xai-compact-{}", uuid::Uuid::new_v4())),
+                x_grok_session_id: Some(session_id.to_string()),
+                x_grok_agent_id: Some(xai_grok_telemetry::id::agent_id()),
+                ..Default::default()
+            };
 
             tracing::info!(
                 compact_model = %sampling_config.model,
@@ -624,7 +513,7 @@ async fn generate_session_compact_in_form(
                 "Sending compact request (streaming)"
             );
             let stream_result =
-                await_unless_cancelled(cancel, client.chat_completion_stream(message)).await?;
+                await_unless_cancelled(cancel, client.conversation_stream(request)).await?;
 
             let mut stream = match stream_result {
                 Ok((s, _metadata)) => s,
@@ -707,7 +596,6 @@ async fn generate_session_compact_in_form(
                 items: chat_history,
                 tool_choice: (!tools.is_empty()).then_some(conversation_tool_choice),
                 tools,
-                tool_schema_form,
                 hosted_tools,
                 model: Some(sampling_config.model.to_owned()),
                 temperature: Some(1.0),
@@ -835,7 +723,6 @@ async fn generate_session_compact_in_form(
                 thinking_replay: xai_grok_sampling_types::ThinkingReplay::TextOnly,
                 // Prefix-cache alignment (see doc comment).
                 tools,
-                tool_schema_form,
                 hosted_tools,
                 model: Some(sampling_config.model.to_owned()),
                 temperature: Some(1.0),
@@ -930,7 +817,6 @@ async fn generate_session_compact_in_form(
             let request = ConversationRequest {
                 items: chat_history,
                 tools,
-                tool_schema_form,
                 hosted_tools,
                 model: Some(sampling_config.model.to_owned()),
                 temperature: Some(1.0),

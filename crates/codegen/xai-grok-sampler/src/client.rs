@@ -2812,8 +2812,36 @@ impl SamplingClient {
         Ok(())
     }
 
+    /// Run `send` with the tool-schema fallback ([`crate::tool_schema_fallback`]).
+    /// Every `conversation*` method goes through it.
+    async fn with_tool_schema_fallback<T, Fut>(
+        &self,
+        request: ConversationRequest,
+        send: impl Fn(ConversationRequest) -> Fut,
+    ) -> Result<T>
+    where
+        Fut: std::future::Future<Output = Result<T>>,
+    {
+        let model = request
+            .model
+            .clone()
+            .unwrap_or_else(|| self.defaults.model.clone());
+        crate::tool_schema_fallback::send(&model, request, send).await
+    }
+
     /// Send a conversation request using the Chat Completions API (streaming).
     pub async fn conversation_stream(
+        &self,
+        request: ConversationRequest,
+    ) -> Result<(
+        BoxStream<'static, Result<ChatCompletionChunk>>,
+        Option<ResponseModelMetadata>,
+    )> {
+        self.with_tool_schema_fallback(request, |r| self.conversation_stream_once(r))
+            .await
+    }
+
+    async fn conversation_stream_once(
         &self,
         mut request: ConversationRequest,
     ) -> Result<(
@@ -2834,6 +2862,14 @@ impl SamplingClient {
     /// Send a conversation request using the Chat Completions API (non-streaming).
     pub async fn conversation(
         &self,
+        request: ConversationRequest,
+    ) -> Result<ChatCompletionResponse> {
+        self.with_tool_schema_fallback(request, |r| self.conversation_once(r))
+            .await
+    }
+
+    async fn conversation_once(
+        &self,
         mut request: ConversationRequest,
     ) -> Result<ChatCompletionResponse> {
         self.apply_conversation_defaults(&mut request)?;
@@ -2852,6 +2888,19 @@ impl SamplingClient {
     /// Callers that don't consume the signals can ignore it.
     #[allow(clippy::type_complexity)]
     pub async fn conversation_stream_responses(
+        &self,
+        request: ConversationRequest,
+    ) -> Result<(
+        BoxStream<'static, Result<rs::ResponseStreamEvent>>,
+        Option<ResponseModelMetadata>,
+        Option<crate::doom_loop::DoomLoopSignalCollector>,
+    )> {
+        self.with_tool_schema_fallback(request, |r| self.conversation_stream_responses_once(r))
+            .await
+    }
+
+    #[allow(clippy::type_complexity)]
+    async fn conversation_stream_responses_once(
         &self,
         mut request: ConversationRequest,
     ) -> Result<(
@@ -2894,6 +2943,14 @@ impl SamplingClient {
     /// Send a conversation request using the Responses API (non-streaming).
     pub async fn conversation_responses(
         &self,
+        request: ConversationRequest,
+    ) -> Result<rs::Response> {
+        self.with_tool_schema_fallback(request, |r| self.conversation_responses_once(r))
+            .await
+    }
+
+    async fn conversation_responses_once(
+        &self,
         mut request: ConversationRequest,
     ) -> Result<rs::Response> {
         self.apply_conversation_defaults(&mut request)?;
@@ -2929,6 +2986,17 @@ impl SamplingClient {
 
     /// Send a conversation request using the Anthropic Messages API (streaming).
     pub async fn conversation_stream_messages(
+        &self,
+        request: ConversationRequest,
+    ) -> Result<(
+        BoxStream<'static, Result<messages::MessageStreamEvent>>,
+        Option<ResponseModelMetadata>,
+    )> {
+        self.with_tool_schema_fallback(request, |r| self.conversation_stream_messages_once(r))
+            .await
+    }
+
+    async fn conversation_stream_messages_once(
         &self,
         mut request: ConversationRequest,
     ) -> Result<(
@@ -2969,6 +3037,17 @@ impl SamplingClient {
     /// boundary lands at an arbitrary byte, so a line can straddle some of
     /// them.
     pub async fn conversation_stream_ollama(
+        &self,
+        request: ConversationRequest,
+    ) -> Result<(
+        BoxStream<'static, Result<xai_grok_sampling_types::ollama::OllamaChatChunk>>,
+        Option<ResponseModelMetadata>,
+    )> {
+        self.with_tool_schema_fallback(request, |r| self.conversation_stream_ollama_once(r))
+            .await
+    }
+
+    async fn conversation_stream_ollama_once(
         &self,
         mut request: ConversationRequest,
     ) -> Result<(
@@ -3055,6 +3134,14 @@ impl SamplingClient {
 
     /// Send a conversation request using the Anthropic Messages API (non-streaming).
     pub async fn conversation_messages(
+        &self,
+        request: ConversationRequest,
+    ) -> Result<messages::MessagesResponse> {
+        self.with_tool_schema_fallback(request, |r| self.conversation_messages_once(r))
+            .await
+    }
+
+    async fn conversation_messages_once(
         &self,
         mut request: ConversationRequest,
     ) -> Result<messages::MessagesResponse> {
