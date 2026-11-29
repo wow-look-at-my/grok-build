@@ -1736,6 +1736,62 @@ fn a_plan_that_mislabels_a_whole_topic_write_still_commits() {
 }
 
 #[test]
+fn a_bounded_claim_leaves_the_rest_for_the_next_pass() {
+    let fixture = Fixture::new();
+    for turn in 1..=5 {
+        fixture.add_observation("one", turn, &format!("Durable fact {turn}"), 10);
+    }
+    let request = |owner: &str, now| DreamClaimRequest {
+        owner: owner.to_owned(),
+        now,
+        duration: Duration::from_secs(60),
+    };
+    let mut claimed = Vec::new();
+    for (pass, expected, more) in [(0, 2, true), (1, 2, true), (2, 1, false)] {
+        let now = 20 + pass * 10;
+        let lease = fixture
+            .dream
+            .claim_at_most(&request("dream", now), 2)
+            .unwrap()
+            .expect("observations are pending");
+        assert_eq!(lease.observations.len(), expected, "pass {pass}");
+        let evidence: Vec<_> = lease
+            .observations
+            .iter()
+            .map(|observation| observation.relative_path.clone())
+            .collect();
+        fixture
+            .dream
+            .commit(
+                &lease,
+                &[TopicOperation::Update {
+                    path: PathBuf::from("topics/facts.md"),
+                    content: format!("# Facts\nPass {pass}."),
+                    evidence: evidence.clone(),
+                }],
+                now + 1,
+            )
+            .unwrap();
+        assert_eq!(
+            fixture.dream.has_coalesced_trigger().unwrap(),
+            more,
+            "pass {pass} must ask for another pass exactly while notes are pending"
+        );
+        claimed.extend(evidence);
+    }
+    claimed.sort();
+    claimed.dedup();
+    assert_eq!(claimed.len(), 5, "each note is claimed one time");
+    assert!(
+        fixture
+            .dream
+            .claim_at_most(&request("dream", 60), 2)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn check_plan_names_the_defect_and_keeps_the_lease() {
     let fixture = Fixture::new();
     let first = fixture.add_observation("one", 1, "First durable fact", 10);

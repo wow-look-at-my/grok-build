@@ -242,19 +242,32 @@ impl V2ConsolidationStore {
 
     /// Atomically claim the exact set of observations pending at this instant.
     pub fn claim(&self, request: &DreamClaimRequest) -> Result<Option<ConsolidationLease>> {
-        self.claim_with_visibility(request, false)
+        self.claim_with_visibility(request, false, MAX_CLAIMED_OBSERVATIONS)
+    }
+
+    /// `claim` for at most `limit` observations. When more are pending, the
+    /// trigger stays set, so `has_coalesced_trigger` asks for another pass
+    /// after this commits.
+    pub fn claim_at_most(
+        &self,
+        request: &DreamClaimRequest,
+        limit: usize,
+    ) -> Result<Option<ConsolidationLease>> {
+        self.claim_with_visibility(request, false, limit)
     }
 
     /// Claim non-exposed observations for a shadow evaluation.
     pub fn claim_shadow(&self, request: &DreamClaimRequest) -> Result<Option<ConsolidationLease>> {
-        self.claim_with_visibility(request, true)
+        self.claim_with_visibility(request, true, MAX_CLAIMED_OBSERVATIONS)
     }
 
     fn claim_with_visibility(
         &self,
         request: &DreamClaimRequest,
         include_hidden: bool,
+        limit: usize,
     ) -> Result<Option<ConsolidationLease>> {
+        let limit = limit.clamp(1, MAX_CLAIMED_OBSERVATIONS);
         self.reconcile()?;
         validate_text("lease owner", &request.owner, MAX_OWNER_BYTES)?;
         validate_timestamp(request.now)?;
@@ -367,7 +380,7 @@ impl V2ConsolidationStore {
                  ORDER BY f.path LIMIT ?1",
             )?;
             statement
-                .query_map(params![MAX_CLAIMED_OBSERVATIONS, include_hidden], |row| {
+                .query_map(params![limit + 1, include_hidden], |row| {
                     Ok(ClaimedObservation {
                         relative_path: PathBuf::from(row.get::<_, String>(0)?),
                         content_hash: row.get(1)?,
@@ -398,8 +411,9 @@ impl V2ConsolidationStore {
                 }
             }
             observations.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
-            observations.truncate(MAX_CLAIMED_OBSERVATIONS);
         }
+        let more_pending = observations.len() > limit;
+        observations.truncate(limit);
         if observations.is_empty() {
             transaction.execute(
                 "INSERT INTO consolidation_lock(singleton, owner, expires_at, generation)
@@ -420,9 +434,9 @@ impl V2ConsolidationStore {
             params![request.owner, expires_at, generation],
         )?;
         transaction.execute(
-            "INSERT INTO meta(key, value) VALUES ('v2_dream_trigger_pending', '0')
-             ON CONFLICT(key) DO UPDATE SET value = '0'",
-            [],
+            "INSERT INTO meta(key, value) VALUES ('v2_dream_trigger_pending', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![if more_pending { "1" } else { "0" }],
         )?;
         transaction.execute(
             "INSERT INTO consolidation_operations(

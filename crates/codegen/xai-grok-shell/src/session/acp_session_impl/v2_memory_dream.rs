@@ -7,6 +7,8 @@ const V2_DREAM_MODEL_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::fr
 const V2_DREAM_MIN_PENDING_COUNT: usize = 12;
 /// Short enough that the notes of one working session are topics before the next one starts.
 const V2_DREAM_MAX_PENDING_AGE: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
+/// Observations one pass takes.
+const V2_DREAM_MAX_CLAIM: usize = xai_grok_memory::v2_consolidation::MAX_EVIDENCE_PER_OPERATION;
 /// How many times one pass sends a rejected plan back to the model with the reason.
 const V2_DREAM_PLAN_REPAIR_ROUNDS: usize = 2;
 /// The lease outlives every model call of one pass, and the commit after them.
@@ -1020,7 +1022,7 @@ impl SessionActor {
                 let lease = if is_shadow {
                     store.claim_shadow(&request)?
                 } else {
-                    store.claim(&request)?
+                    store.claim_at_most(&request, V2_DREAM_MAX_CLAIM)?
                 };
                 let Some(lease) = lease else {
                     return Ok::<_, xai_grok_memory::V2ConsolidationError>(
