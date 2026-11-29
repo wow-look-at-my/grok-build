@@ -1090,11 +1090,11 @@ pub(crate) fn recall_status_line(
             let endpoint = settings
                 .embedding_base_url
                 .as_deref()
-                .unwrap_or("the chat endpoint");
+                .unwrap_or("its provider");
             recall_embedding_line(model, endpoint)
         }
         None => {
-            "Recall: words only. /settings \u{2192} Memory sets an embedding model for meaning."
+            "Recall: words only. /settings \u{2192} Memory picks an embedding model for meaning."
                 .to_owned()
         }
     }
@@ -2883,7 +2883,7 @@ mod tests {
         use xai_grok_shell::util::config::MemorySettingsMirror;
         assert_eq!(
             recall_status_line(&MemorySettingsMirror::default()),
-            "Recall: words only. /settings \u{2192} Memory sets an embedding model for meaning."
+            "Recall: words only. /settings \u{2192} Memory picks an embedding model for meaning."
         );
         let local = MemorySettingsMirror {
             embedding_model: Some("nomic-embed-text".into()),
@@ -2894,13 +2894,13 @@ mod tests {
             recall_status_line(&local),
             "Recall: words and meaning \u{00B7} nomic-embed-text \u{00B7} http://localhost:11434/v1"
         );
-        let shared = MemorySettingsMirror {
-            embedding_model: Some("embed-large".into()),
+        let picked = MemorySettingsMirror {
+            embedding_model: Some("gateway/embed-large".into()),
             ..MemorySettingsMirror::default()
         };
         assert_eq!(
-            recall_status_line(&shared),
-            "Recall: words and meaning \u{00B7} embed-large \u{00B7} the chat endpoint"
+            recall_status_line(&picked),
+            "Recall: words and meaning \u{00B7} gateway/embed-large \u{00B7} its provider"
         );
         let off = MemorySettingsMirror {
             recall_enabled: Some(false),

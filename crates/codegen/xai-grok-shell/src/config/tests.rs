@@ -245,16 +245,23 @@ fn memory_config_toml_sentinels_beat_remote_values() {
     });
 }
 #[test]
-fn an_embedding_endpoint_of_its_own_asks_for_no_size_unless_one_is_set() {
+fn an_embedding_request_asks_for_no_size_unless_one_is_set() {
     without_grok_memory(|| {
         let embedding = |toml: &str| {
             let config: toml::Value = toml::from_str(toml).unwrap();
             MemoryConfig::resolve(false, false, &config, None).embedding
         };
 
+        // No size in the config: the model returns its own size.
         let chat_endpoint = embedding("[memory.embedding]\nmodel = \"embed\"");
         assert_eq!(chat_endpoint.base_url, None);
-        assert!(chat_endpoint.request_dimensions);
+        assert!(!chat_endpoint.request_dimensions);
+        let chat_sized = embedding("[memory.embedding]\nmodel = \"embed\"\ndimensions = 512");
+        assert!(chat_sized.request_dimensions);
+        // The index has one fixed size, so it asks for it.
+        let legacy =
+            embedding("[memory_v2]\nenabled = false\n[memory.embedding]\nmodel = \"embed\"");
+        assert!(legacy.request_dimensions);
 
         let own = embedding(
             "[memory.embedding]\nmodel = \"nomic-embed-text\"\nbase_url = \"http://127.0.0.1:11434/v1/\"\napi_key_env = \" EMBED_KEY \"",

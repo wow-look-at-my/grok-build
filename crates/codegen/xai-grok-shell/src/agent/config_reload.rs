@@ -108,6 +108,15 @@ fn reload_request(update: &ConfigUpdate) -> Option<(InternalMethod, serde_json::
 
 /// Run `update`'s reload on `agent`. Returns whether `update` was a reload.
 pub(crate) async fn apply_reload(agent: &MvpAgent, update: &ConfigUpdate) -> bool {
+    // Each session reads the embedding choice at its next recall. Every other memory option
+    // is read when a session starts.
+    if let ConfigUpdate::Memory(memory) = update {
+        info!("memory config change detected, embedding choice applied");
+        agent
+            .models_manager
+            .set_configured_embedding(&memory.embedding);
+        return true;
+    }
     let Some((method, params)) = reload_request(update) else {
         return false;
     };

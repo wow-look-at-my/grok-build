@@ -273,13 +273,93 @@ impl ConfigModelOverride {
     }
 }
 
+/// The chat models of [`discover_provider_listings`].
+#[cfg(test)]
+pub(crate) async fn discover_provider_models(
+    cfg: &config::Config,
+) -> IndexMap<String, DiscoveredModel> {
+    discover_provider_listings(cfg).await.models
+}
+
+/// An embedding model that a configured provider's listing names. It is no
+/// chat model, so the catalog leaves it out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ListedEmbeddingModel {
+    pub(crate) provider_id: String,
+    /// The slug the embeddings endpoint takes.
+    pub(crate) model: String,
+    /// The OpenAI-compatible base URL that serves `/embeddings`.
+    pub(crate) base_url: String,
+    /// A local runtime charges nothing. The automatic choice takes one first.
+    pub(crate) local: bool,
+}
+
+impl ListedEmbeddingModel {
+    /// `<provider id>/<slug>`, the form `[memory.embedding].model` stores.
+    pub(crate) fn key(&self) -> String {
+        discovered_model_key(&self.provider_id, &self.model)
+    }
+}
+
+/// The embedding choice of `[memory.embedding]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConfiguredEmbedding {
+    /// `None` takes the automatic model.
+    pub(crate) model: Option<String>,
+    /// The config names an endpoint of its own, so its model goes there as written.
+    pub(crate) own_endpoint: bool,
+}
+
+/// The OpenAI-compatible base of a provider, which serves `/embeddings`. A local runtime
+/// serves it under `/v1` at its host root. `None` for a provider with no endpoint.
+pub(crate) fn embedding_base_url(provider: &ModelProviderConfig) -> Option<String> {
+    let base = provider
+        .base_url
+        .as_deref()
+        .or(provider.api_base_url.as_deref())?;
+    Some(if provider.dialect().is_local_runtime() {
+        format!("{}/v1", crate::remote::local_runtime::host_root(base))
+    } else {
+        base.trim().trim_end_matches('/').to_owned()
+    })
+}
+
+/// What the provider listings named: chat models, and embedding models apart from them.
+#[derive(Default)]
+pub(crate) struct ProviderDiscovery {
+    pub(crate) models: IndexMap<String, DiscoveredModel>,
+    /// Local runtimes first, then each provider in config order.
+    pub(crate) embedding_models: Vec<ListedEmbeddingModel>,
+}
+
+/// Remove the embedding rows from a provider's listing and return them.
+fn take_embedding_models(
+    provider_id: &str,
+    provider: &ModelProviderConfig,
+    listing: &mut Vec<config::ModelEntryConfig>,
+) -> Vec<ListedEmbeddingModel> {
+    let local = provider.dialect().is_local_runtime();
+    let (embedding, chat): (Vec<_>, Vec<_>) = std::mem::take(listing)
+        .into_iter()
+        .partition(|row| row.listed_embedding);
+    *listing = chat;
+    embedding
+        .into_iter()
+        .map(|row| ListedEmbeddingModel {
+            provider_id: provider_id.to_owned(),
+            model: row.model,
+            base_url: row.base_url.trim_end_matches('/').to_owned(),
+            local,
+        })
+        .collect()
+}
+
 /// Ask every autodetecting provider for its models. Returns what every
 /// listing named, keyed `<provider>/<slug>`. A provider that declares no
 /// endpoint, that cannot be reached, or that answers with an empty listing
 /// contributes nothing and never fails the others.
-pub(crate) async fn discover_provider_models(
-    cfg: &config::Config,
-) -> IndexMap<String, DiscoveredModel> {
+pub(crate) async fn discover_provider_listings(cfg: &config::Config) -> ProviderDiscovery {
+    let mut embedding_models = Vec::new();
     let mut listings = Vec::new();
     for (id, provider) in &cfg.model_providers {
         if !provider.autodetect_enabled() {
@@ -293,7 +373,8 @@ pub(crate) async fn discover_provider_models(
             );
             continue;
         };
-        if let Some(models) = fetch_provider_listing(cfg, id, provider, &url).await {
+        if let Some(mut models) = fetch_provider_listing(cfg, id, provider, &url).await {
+            embedding_models.extend(take_embedding_models(id, provider, &mut models));
             listings.push(ProviderListing {
                 id,
                 provider,
@@ -307,7 +388,16 @@ pub(crate) async fn discover_provider_models(
     for listing in listings {
         discovered.extend(build_provider_entries(listing));
     }
-    discovered
+    // Several providers on one gateway get the same listing. One row for each endpoint is enough.
+    let mut seen = std::collections::HashSet::new();
+    embedding_models
+        .retain(|found| seen.insert((normalize_url(&found.base_url), found.model.clone())));
+    // A stable sort keeps the config order inside each group.
+    embedding_models.sort_by_key(|found| !found.local);
+    ProviderDiscovery {
+        models: discovered,
+        embedding_models,
+    }
 }
 
 /// One provider's parsed listing.
@@ -830,7 +920,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await);
+        let found = discover_provider_listings(&cfg).await;
+        let discovered = resolve_discovered_models(&cfg, &found.models);
         server.abort();
 
         assert!(discovered.contains_key("ollama/llama3.2:latest"));
@@ -838,13 +929,104 @@ mod tests {
             !discovered.contains_key("ollama/nomic-embed-text:latest"),
             "an embedding model cannot chat, so the picker must not offer it"
         );
-        let found = crate::remote::local_embedding_models();
-        assert!(
-            found.contains(&crate::remote::LocalEmbeddingModel {
-                base_url: format!("{base}/v1"),
+        assert_eq!(
+            found.embedding_models,
+            vec![ListedEmbeddingModel {
+                provider_id: "ollama".to_owned(),
                 model: "nomic-embed-text:latest".to_owned(),
+                base_url: format!("{base}/v1"),
+                local: true,
+            }],
+            "recall must find the embedding model of the runtime"
+        );
+    }
+
+    /// A plain OpenAI listing carries ids only. The embedding ids leave the chat catalog.
+    /// A local runtime's model comes first, because it charges nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_openai_listing_gives_its_embedding_models_to_recall() {
+        use axum::routing::{get, post};
+        let hosted = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let hosted_base = format!("http://127.0.0.1:{}", hosted.local_addr().unwrap().port());
+        let hosted_app = axum::Router::new().route(
+            "/v1/models",
+            get(|| async {
+                axum::Json(serde_json::json!({
+                    "object": "list",
+                    "data": [
+                        {"id": "gpt-5", "object": "model"},
+                        {"id": "text-embedding-3-small", "object": "model"},
+                        {"id": "vendor/marked", "object": "model", "type": "embedding"},
+                    ]
+                }))
             }),
-            "recall must find the embedding model of the runtime: {found:?}"
+        );
+        let hosted_server =
+            xai_spawn::spawn(async move { axum::serve(hosted, hosted_app).await.unwrap() });
+        let local = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let local_base = format!("http://127.0.0.1:{}", local.local_addr().unwrap().port());
+        let local_app = axum::Router::new()
+            .route(
+                "/api/tags",
+                get(|| async {
+                    axum::Json(serde_json::json!({
+                        "models": [{"name": "nomic-embed-text", "model": "nomic-embed-text"}]
+                    }))
+                }),
+            )
+            .route(
+                "/api/ps",
+                get(|| async { axum::Json(serde_json::json!({ "models": [] })) }),
+            )
+            .route(
+                "/api/show",
+                post(|| async { axum::Json(serde_json::json!({ "capabilities": ["embedding"] })) }),
+            );
+        let local_server =
+            xai_spawn::spawn(async move { axum::serve(local, local_app).await.unwrap() });
+        let cfg = config_from(&format!(
+            r#"
+            [model_providers.gateway]
+            base_url = "{hosted_base}/v1"
+            api_key = "k"
+
+            [model_providers.ollama]
+            base_url = "{local_base}/v1"
+            "#
+        ));
+
+        let found = discover_provider_listings(&cfg).await;
+        hosted_server.abort();
+        local_server.abort();
+
+        let chat: Vec<&str> = found.models.keys().map(String::as_str).collect();
+        assert_eq!(chat, vec!["gateway/gpt-5"]);
+        let embedding: Vec<(String, &str, bool)> = found
+            .embedding_models
+            .iter()
+            .map(|model| (model.key(), model.base_url.as_str(), model.local))
+            .collect();
+        let local_url = format!("{local_base}/v1");
+        let hosted_url = format!("{hosted_base}/v1");
+        assert_eq!(
+            embedding,
+            vec![
+                (
+                    "ollama/nomic-embed-text".to_owned(),
+                    local_url.as_str(),
+                    true
+                ),
+                (
+                    "gateway/text-embedding-3-small".to_owned(),
+                    hosted_url.as_str(),
+                    false
+                ),
+                (
+                    "gateway/vendor/marked".to_owned(),
+                    hosted_url.as_str(),
+                    false
+                ),
+            ]
         );
     }
 

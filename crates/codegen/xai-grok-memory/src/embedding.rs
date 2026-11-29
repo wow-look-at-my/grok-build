@@ -37,9 +37,32 @@ pub struct ApiEmbeddingProvider {
     max_attempts: usize,
     /// Ask the server for `dimensions`. Without it the server returns the model's own size.
     request_dimensions: bool,
+    /// A provider's own route: its endpoint, credential and headers. It replaces `auth`.
+    sampler: Option<Box<xai_grok_sampler::SamplerConfig>>,
 }
 
 impl ApiEmbeddingProvider {
+    /// An embedding model that a configured provider serves. `sampler` is the config a chat
+    /// model of that provider gets, so the call carries the provider's credential and headers.
+    /// No size is requested: the model returns its own.
+    pub fn from_provider_route(
+        mut sampler: xai_grok_sampler::SamplerConfig,
+        usage_sink: xai_grok_sampler::SharedUsageSink,
+    ) -> Self {
+        sampler.usage_sink = Some(usage_sink.clone());
+        sampler.base_url = sampler.base_url.trim_end_matches('/').to_owned();
+        let mut provider = Self::new(
+            sampler.base_url.clone(),
+            sampler.model.clone(),
+            0,
+            xai_grok_net::Auth::None,
+            usage_sink,
+        );
+        provider.request_dimensions = false;
+        provider.sampler = Some(Box::new(sampler));
+        provider
+    }
+
     /// One attempt for each batch. A caller that a turn waits on tries again at its next call
     /// and never sleeps between attempts.
     pub fn without_retries(mut self) -> Self {
@@ -63,6 +86,7 @@ impl ApiEmbeddingProvider {
             max_batch_size: 32,
             max_attempts: MAX_RETRIES,
             request_dimensions: true,
+            sampler: None,
         }
     }
 
@@ -95,6 +119,10 @@ impl ApiEmbeddingProvider {
     fn sampling_client(
         &self,
     ) -> Result<xai_grok_sampler::SamplingClient, Box<dyn std::error::Error>> {
+        if let Some(sampler) = &self.sampler {
+            return xai_grok_sampler::SamplingClient::new((**sampler).clone())
+                .map_err(|e| format!("embedding client: {e}").into());
+        }
         let mut extra_headers = indexmap::IndexMap::new();
         extra_headers.insert("X-XAI-Token-Auth".to_owned(), "xai-grok-cli".to_owned());
         let config = xai_grok_sampler::SamplerConfig {
@@ -405,6 +433,56 @@ mod tests {
         assert!(without.get("dimensions").is_none(), "{without}");
         assert_eq!(without["model"], "nomic-embed-text");
         assert_eq!(with["dimensions"], 1024);
+    }
+
+    /// A provider's own embedding model: the call carries the key and the headers of the
+    /// provider's sampler config, and it asks for no vector size.
+    #[tokio::test]
+    async fn a_provider_route_sends_the_providers_key_and_no_dimensions() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/v1/embeddings"))
+            .and(wiremock::matchers::header(
+                "authorization",
+                "Bearer provider-key",
+            ))
+            .and(wiremock::matchers::header("x-route", "embeddings-team"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "model": "text-embedding-3-small",
+                    "data": [{ "embedding": [0.5, 0.25, 0.125, 0.0625, 0.03125] }],
+                    "usage": { "prompt_tokens": 3, "total_tokens": 3 }
+                })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let mut extra_headers = indexmap::IndexMap::new();
+        extra_headers.insert("x-route".to_owned(), "embeddings-team".to_owned());
+        let sampler = xai_grok_sampler::SamplerConfig {
+            base_url: format!("{}/v1/", server.uri()),
+            model: "text-embedding-3-small".to_owned(),
+            api_key: Some("provider-key".to_owned()),
+            extra_headers,
+            ..Default::default()
+        };
+        let recorder = std::sync::Arc::new(Recorder::default());
+        let provider = ApiEmbeddingProvider::from_provider_route(sampler, recorder.clone());
+
+        let vectors = provider.embed_batch(&["hello"]).await.expect("embeddings");
+
+        // The vector keeps the size the model returned.
+        assert_eq!(vectors, vec![vec![0.5, 0.25, 0.125, 0.0625, 0.03125]]);
+        assert_eq!(provider.model_name(), "text-embedding-3-small");
+        let requests = server.received_requests().await.expect("recorded requests");
+        let body: serde_json::Value = requests
+            .first()
+            .expect("one request")
+            .body_json()
+            .expect("JSON body");
+        assert!(body.get("dimensions").is_none(), "{body}");
+        assert_eq!(body["model"], "text-embedding-3-small");
+        assert_eq!(recorder.calls.lock().len(), 1, "the call is billed");
     }
 
     /// A provider without retries sends one request to a failing server and returns at once.

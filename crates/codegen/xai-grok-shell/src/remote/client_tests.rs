@@ -287,6 +287,70 @@ fn a_listed_model_goes_to_the_api_it_is_native_to() {
     );
 }
 
+/// An embedding model cannot chat. A mark in the row decides, and a row with no mark is
+/// judged by its model name.
+#[test]
+fn a_listed_row_says_whether_it_is_an_embedding_model() {
+    let embedding = |row: serde_json::Value| {
+        parse_remote_model_value(&row, "https://gw.example/v1")
+            .unwrap()
+            .listed_embedding
+    };
+    // The plain OpenAI listing: an id and nothing else.
+    assert!(embedding(
+        serde_json::json!({ "id": "text-embedding-3-small", "object": "model" })
+    ));
+    assert!(embedding(serde_json::json!({ "id": "nomic-embed-text" })));
+    assert!(embedding(serde_json::json!({ "id": "BAAI/bge-m3" })));
+    assert!(embedding(serde_json::json!({ "id": "voyage-3-large" })));
+    assert!(!embedding(
+        serde_json::json!({ "id": "gpt-5", "object": "model" })
+    ));
+    assert!(!embedding(
+        serde_json::json!({ "id": "claude-opus-5-5", "type": "model" })
+    ));
+    // A vendor prefix decides nothing.
+    assert!(!embedding(
+        serde_json::json!({ "id": "embedder-labs/chat-large" })
+    ));
+
+    // A mark in the row wins over the name.
+    assert!(embedding(
+        serde_json::json!({ "id": "plain-name", "type": "embedding" })
+    ));
+    assert!(embedding(
+        serde_json::json!({ "id": "plain-name", "mode": "embedding" })
+    ));
+    assert!(embedding(serde_json::json!({
+        "id": "plain-name",
+        "capabilities": { "type": "embeddings" }
+    })));
+    assert!(!embedding(serde_json::json!({
+        "id": "embed-in-the-name",
+        "capabilities": { "type": "chat" }
+    })));
+    assert!(embedding(serde_json::json!({
+        "id": "plain-name",
+        "supported_endpoints": ["/v1/embeddings"]
+    })));
+    assert!(!embedding(serde_json::json!({
+        "id": "embed-in-the-name",
+        "supported_endpoints": ["/v1/chat/completions", "/v1/embeddings"]
+    })));
+    assert!(embedding(serde_json::json!({
+        "id": "plain-name",
+        "architecture": { "output_modalities": ["embeddings"] }
+    })));
+    assert!(!embedding(serde_json::json!({
+        "id": "embed-in-the-name",
+        "architecture": { "output_modalities": ["text"] }
+    })));
+    assert!(embedding(serde_json::json!({
+        "id": "plain-name",
+        "supportedGenerationMethods": ["embedContent"]
+    })));
+}
+
 #[test]
 fn a_listed_row_keeps_its_evidence_of_the_apis_that_serve_it() {
     use crate::agent::config::ListedApis::{Exactly, Native, Unknown};

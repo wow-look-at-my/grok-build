@@ -2159,30 +2159,15 @@ fn apply_memory_setting_writes_each_key_at_its_internal_path() {
         (MemorySetting::RecallEnabled, V::Bool(false)),
         (
             MemorySetting::EmbeddingModel,
-            V::Text("nomic-embed-text".into()),
+            V::Text("ollama/nomic-embed-text".into()),
         ),
-        (
-            MemorySetting::EmbeddingBaseUrl,
-            V::Text("http://localhost:11434/v1".into()),
-        ),
-        (
-            MemorySetting::EmbeddingApiKeyEnv,
-            V::Text("EMBED_KEY".into()),
-        ),
-        (MemorySetting::EmbeddingDimensions, V::Int(768)),
     ];
     for (setting, value) in &writes {
         apply_memory_setting(&mut root, *setting, value).unwrap();
     }
     assert_eq!(root["memory_v2"]["recall_enabled"].as_bool(), Some(false));
     let embedding = &root["memory"]["embedding"];
-    assert_eq!(embedding["model"].as_str(), Some("nomic-embed-text"));
-    assert_eq!(
-        embedding["base_url"].as_str(),
-        Some("http://localhost:11434/v1")
-    );
-    assert_eq!(embedding["api_key_env"].as_str(), Some("EMBED_KEY"));
-    assert_eq!(embedding["dimensions"].as_integer(), Some(768));
+    assert_eq!(embedding["model"].as_str(), Some("ollama/nomic-embed-text"));
 
     for setting in MemorySetting::ALL {
         assert_eq!(MemorySetting::from_key(setting.key()), Some(setting));
@@ -2205,35 +2190,67 @@ fn apply_memory_setting_empty_values_remove_the_key_and_prune_empty_tables() {
         &V::Text(String::new()),
     )
     .unwrap();
-    apply_memory_setting(&mut root, MemorySetting::EmbeddingDimensions, &V::Int(0)).unwrap();
     assert!(
         !root["memory"].as_table().unwrap().contains_key("embedding"),
-        "an emptied embedding table must go"
+        "an emptied embedding table must go, with the size of the old model"
     );
     assert_eq!(root["memory"]["enabled"].as_bool(), Some(true));
-
-    let mut only_embedding: TomlMap<String, TomlValue> =
-        toml::from_str("[memory.embedding]\nbase_url = \"http://x\"\n").unwrap();
-    apply_memory_setting(
-        &mut only_embedding,
-        MemorySetting::EmbeddingBaseUrl,
-        &V::Text(String::new()),
-    )
-    .unwrap();
-    assert!(only_embedding.is_empty(), "{only_embedding:?}");
 
     apply_memory_setting(&mut root, MemorySetting::RecallEnabled, &V::Bool(true)).unwrap();
     assert_eq!(root["memory_v2"]["recall_enabled"].as_bool(), Some(true));
 
-    let err =
-        apply_memory_setting(&mut root, MemorySetting::RecallEnabled, &V::Int(1)).unwrap_err();
+    let err = apply_memory_setting(
+        &mut root,
+        MemorySetting::RecallEnabled,
+        &V::Text("yes".into()),
+    )
+    .unwrap_err();
     assert!(
         err.to_string().contains("memory.v2.recall_enabled"),
         "{err}"
     );
-    assert!(
-        apply_memory_setting(&mut root, MemorySetting::EmbeddingDimensions, &V::Int(-1)).is_err()
+}
+
+/// A picked model names its provider. The hand-written endpoint keys of the
+/// model would send it somewhere else, so the same write removes them.
+#[test]
+fn a_picked_embedding_model_replaces_the_hand_written_endpoint_keys() {
+    use super::super::settings_writes::{
+        MemorySetting, MemorySettingValue as V, apply_memory_setting,
+    };
+    let mut root: TomlMap<String, TomlValue> = toml::from_str(
+        "[memory.embedding]\nmodel = \"old\"\nbase_url = \"http://x/v1\"\napi_key_env = \"K\"\ndimensions = 256\nprovider = \"api\"\n",
+    )
+    .unwrap();
+    apply_memory_setting(
+        &mut root,
+        MemorySetting::EmbeddingModel,
+        &V::Text("gateway/text-embedding-3-small".into()),
+    )
+    .unwrap();
+    let embedding = root["memory"]["embedding"].as_table().unwrap();
+    assert_eq!(
+        embedding["model"].as_str(),
+        Some("gateway/text-embedding-3-small")
     );
+    for key in ["base_url", "api_key_env", "dimensions"] {
+        assert!(
+            !embedding.contains_key(key),
+            "`{key}` must go: {embedding:?}"
+        );
+    }
+    assert_eq!(embedding["provider"].as_str(), Some("api"));
+
+    // The automatic choice clears the model and the same keys.
+    let mut only_endpoint: TomlMap<String, TomlValue> =
+        toml::from_str("[memory.embedding]\nbase_url = \"http://x\"\n").unwrap();
+    apply_memory_setting(
+        &mut only_endpoint,
+        MemorySetting::EmbeddingModel,
+        &V::Text(String::new()),
+    )
+    .unwrap();
+    assert!(only_endpoint.is_empty(), "{only_endpoint:?}");
 }
 
 /// The modal's writes land at the JSON paths that the session's memory config reads.
@@ -2253,17 +2270,8 @@ fn memory_settings_saved_to_config_json_are_what_the_memory_config_reads() {
         (MemorySetting::RecallEnabled, V::Bool(false)),
         (
             MemorySetting::EmbeddingModel,
-            V::Text("nomic-embed-text".into()),
+            V::Text("ollama/nomic-embed-text".into()),
         ),
-        (
-            MemorySetting::EmbeddingBaseUrl,
-            V::Text("http://localhost:11434/v1".into()),
-        ),
-        (
-            MemorySetting::EmbeddingApiKeyEnv,
-            V::Text("EMBED_KEY".into()),
-        ),
-        (MemorySetting::EmbeddingDimensions, V::Int(768)),
     ] {
         write_memory_setting(&path, setting, &value, atomic_write_follow_bound).unwrap();
     }
@@ -2273,40 +2281,41 @@ fn memory_settings_saved_to_config_json_are_what_the_memory_config_reads() {
     assert_eq!(saved["memory"]["v2"]["recall_enabled"], false);
     assert_eq!(saved["memory"]["v2"]["enabled"], true);
     assert_eq!(saved["memory"]["enabled"], true);
-    assert_eq!(saved["memory"]["embedding"]["model"], "nomic-embed-text");
     assert_eq!(
-        saved["memory"]["embedding"]["base_url"],
-        "http://localhost:11434/v1"
+        saved["memory"]["embedding"]["model"],
+        "ollama/nomic-embed-text"
     );
-    assert_eq!(saved["memory"]["embedding"]["api_key_env"], "EMBED_KEY");
-    assert_eq!(saved["memory"]["embedding"]["dimensions"], 768);
     assert_eq!(saved["ui"]["theme"], "dark");
 
     let tree = parse_existing_config(&path, &text).unwrap();
     let mirror = read_memory_settings(&tree);
     assert_eq!(mirror.recall_enabled, Some(false));
-    assert_eq!(mirror.embedding_dimensions, Some(768));
+    assert_eq!(
+        mirror.embedding_model.as_deref(),
+        Some("ollama/nomic-embed-text")
+    );
     let config = crate::config::MemoryConfig::resolve_with_override(None, &tree, None);
     assert!(!config.v2.recall_enabled);
-    assert_eq!(config.embedding.model.as_deref(), Some("nomic-embed-text"));
     assert_eq!(
-        config.embedding.base_url.as_deref(),
-        Some("http://localhost:11434/v1")
+        config.embedding.model.as_deref(),
+        Some("ollama/nomic-embed-text")
     );
-    assert_eq!(config.embedding.api_key_env.as_deref(), Some("EMBED_KEY"));
-    assert_eq!(config.embedding.dimensions, 768);
+    assert_eq!(config.embedding.base_url, None);
+    assert!(
+        !config.embedding.request_dimensions,
+        "no size is asked for: the model returns its own"
+    );
 
     write_memory_setting(
         &path,
-        MemorySetting::EmbeddingBaseUrl,
+        MemorySetting::EmbeddingModel,
         &V::Text(String::new()),
         atomic_write_follow_bound,
     )
     .unwrap();
     let saved: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert!(saved["memory"]["embedding"].get("base_url").is_none());
-    assert_eq!(saved["memory"]["embedding"]["model"], "nomic-embed-text");
+    assert!(saved["memory"].get("embedding").is_none(), "{saved}");
 }
 
 #[test]
@@ -2327,27 +2336,19 @@ fn read_memory_settings_reads_back_what_apply_memory_setting_wrote() {
         &V::Text("e".into()),
     )
     .unwrap();
-    apply_memory_setting(
-        &mut root,
-        MemorySetting::EmbeddingBaseUrl,
-        &V::Text("http://h/v1".into()),
-    )
-    .unwrap();
-    apply_memory_setting(
-        &mut root,
-        MemorySetting::EmbeddingApiKeyEnv,
-        &V::Text("K".into()),
-    )
-    .unwrap();
-    apply_memory_setting(&mut root, MemorySetting::EmbeddingDimensions, &V::Int(64)).unwrap();
     assert_eq!(
         read_memory_settings(&TomlValue::Table(root)),
         MemorySettingsMirror {
             recall_enabled: Some(false),
             embedding_model: Some("e".into()),
-            embedding_base_url: Some("http://h/v1".into()),
-            embedding_api_key_env: Some("K".into()),
-            embedding_dimensions: Some(64),
+            embedding_base_url: None,
         }
+    );
+    // An endpoint written by hand in the file is read, so the modal can show it.
+    let by_hand: TomlValue =
+        toml::from_str("[memory.embedding]\nmodel = \"m\"\nbase_url = \"http://h/v1\"\n").unwrap();
+    assert_eq!(
+        read_memory_settings(&by_hand).embedding_base_url.as_deref(),
+        Some("http://h/v1")
     );
 }

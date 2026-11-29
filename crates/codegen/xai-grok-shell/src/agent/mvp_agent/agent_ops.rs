@@ -3402,7 +3402,8 @@ impl MvpAgent {
             .cloned()
             .collect();
         self.overlay_session_model_meta(session_id, &model_id, &mut available_models);
-        acp::SessionModelState::new(model_id, available_models)
+        self.models_manager
+            .with_embedding_models(acp::SessionModelState::new(model_id, available_models))
     }
     /// Writes the session's effort and context window selection into the current model's meta.
     fn overlay_session_model_meta(

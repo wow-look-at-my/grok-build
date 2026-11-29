@@ -324,11 +324,6 @@ pub(super) fn memory_setting_value(
     Some(match MemorySetting::from_key(key)? {
         MemorySetting::RecallEnabled => SettingValue::Bool(mirror.recall_enabled.unwrap_or(true)),
         MemorySetting::EmbeddingModel => text(&mirror.embedding_model),
-        MemorySetting::EmbeddingBaseUrl => text(&mirror.embedding_base_url),
-        MemorySetting::EmbeddingApiKeyEnv => text(&mirror.embedding_api_key_env),
-        MemorySetting::EmbeddingDimensions => {
-            SettingValue::Int(mirror.embedding_dimensions.unwrap_or(0))
-        }
     })
 }
 
@@ -351,16 +346,12 @@ pub(super) fn set_memory_setting_inner(
             mirror.recall_enabled = Some(*b);
         }
         (Some(MemorySetting::EmbeddingModel), SettingValue::String(s)) => {
-            mirror.embedding_model = text(s);
-        }
-        (Some(MemorySetting::EmbeddingBaseUrl), SettingValue::String(s)) => {
-            mirror.embedding_base_url = text(s);
-        }
-        (Some(MemorySetting::EmbeddingApiKeyEnv), SettingValue::String(s)) => {
-            mirror.embedding_api_key_env = text(s);
-        }
-        (Some(MemorySetting::EmbeddingDimensions), SettingValue::Int(n)) => {
-            mirror.embedding_dimensions = (*n != 0).then_some(*n);
+            let model = text(s);
+            // The write of a new model removes the endpoint that the file named by hand.
+            if model != mirror.embedding_model {
+                mirror.embedding_base_url = None;
+            }
+            mirror.embedding_model = model;
         }
         _ => return false,
     }
@@ -396,13 +387,18 @@ pub(in crate::app::dispatch) fn set_memory_setting(
         .map_or(key, |meta| meta.label);
     let shown = match &new {
         SettingValue::Bool(b) => save_success_toast(label, *b),
-        SettingValue::String(s) if s.is_empty() => format!("\u{2713} {label}: cleared"),
+        SettingValue::String(s) if s.is_empty() => format!("\u{2713} {label}: automatic"),
         SettingValue::String(s) => format!("\u{2713} {label}: {s}"),
-        SettingValue::Int(0) => format!("\u{2713} {label}: model default"),
         SettingValue::Int(n) => format!("\u{2713} {label}: {n}"),
         SettingValue::Enum(s) => format!("\u{2713} {label}: {s}"),
     };
-    app.show_toast(&format!("{shown} (restart to apply)"));
+    // A running session reads the embedding model at its next recall. It reads every other
+    // memory option when it starts.
+    if key == "memory.embedding.model" {
+        app.show_toast(&shown);
+    } else {
+        app.show_toast(&format!("{shown} (restart to apply)"));
+    }
     vec![Effect::PersistSetting {
         key,
         value: new,

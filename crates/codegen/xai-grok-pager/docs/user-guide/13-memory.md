@@ -383,27 +383,44 @@ To edit memory from the shell, open the files in your editor directly -- for exa
 | Key | Default | Description |
 |-----|---------|-------------|
 | `provider` | `"api"` | Embedding provider (currently `"api"`) |
-| `model` | unset | Embedding model name. Unset or `""` uses an embedding model that a configured Ollama or LM Studio provider lists. With none, recall matches words alone. |
-| `dimensions` | `1024` | Embedding vector dimensions. With `base_url` set, leave it unset to take the model's own size. |
-| `base_url` | unset | OpenAI-style base URL for embedding calls, for example a local runtime. Unset sends them to the chat model's endpoint. |
-| `api_key_env` | unset | Name of the environment variable that holds the key for `base_url`. Leave it unset for an endpoint that takes no key. |
+| `model` | unset | Embedding model, as `<provider id>/<model>`. Its provider gives the endpoint and the key. Unset or `""` is automatic: the first embedding model a configured provider lists, a local runtime first. With none, recall matches words alone. |
+| `dimensions` | unset | Vector size to ask the model for. Leave it unset: the model returns its own size, and recall stores each vector at that size. |
+| `base_url` | unset | For an endpoint that is no configured provider: an OpenAI-style base URL. `model` then goes there as written. |
+| `api_key_env` | unset | Name of the environment variable that holds the key for `base_url`. |
 
-These options, and `memory.v2.recall_enabled`, are also in `/settings` → **Memory**. A change there applies after a restart. `/memory` shows what recall matches with in the running session: word matching alone, or the embedding model and its endpoint.
+`/settings` → **Memory** has `memory.v2.recall_enabled` and the embedding model. The model row opens a picker. It lists every embedding model that your configured providers serve, with the provider and the endpoint of each. There is no endpoint, key or size to type: the provider you already use for chat gives the first two. The model gives the third. A picked model applies at the next prompt, in every running session. The recall switch applies after a restart.
 
-The embedding endpoint is separate from the chat endpoint. A chat provider that speaks the Anthropic Messages API serves no embedding route, so point `base_url` at an endpoint that does. For a local Ollama:
+A provider can serve a model that its listing leaves out. Type the model name in the picker: it then offers that name on each configured provider.
+
+`/memory` shows what recall matches with in the running session: word matching alone, or the embedding model and its endpoint.
+
+A provider's listing is where the choices come from. Add the endpoint under `models.providers` and its embedding models appear in the picker. For a local Ollama:
 
 ```json
 {
-  "memory": {
-    "embedding": {
-      "model": "nomic-embed-text",
-      "base_url": "http://localhost:11434/v1"
+  "models": {
+    "providers": {
+      "ollama": {}
     }
   }
 }
 ```
 
-Pull the model first (`ollama pull nomic-embed-text`). Ollama takes no key, so `api_key_env` stays unset. The chat model's key is never sent to `base_url`.
+Pull the model first (`ollama pull nomic-embed-text`). With no model picked, recall then uses it automatically. To pin it, pick it in the picker, which writes:
+
+```json
+{
+  "memory": {
+    "embedding": {
+      "model": "ollama/nomic-embed-text"
+    }
+  }
+}
+```
+
+An embedding call carries the key of the provider that serves the model, and no other key. A chat provider that speaks the Anthropic Messages API serves no embedding route and lists no embedding model. Recall needs a second provider that does.
+
+`base_url` and `api_key_env` have no settings row. They stay for an embedding server that you do not want as a provider. Picking a model in the picker removes them.
 
 A local model can be slow on its first call while it loads. Recall stores the vectors it gets, so a slow start costs a few turns of word-only matching and no repeated work. When the embedding lookup fails on multiple recalls in a row, the session says so one time on screen and recall keeps matching on words.
 

@@ -846,6 +846,7 @@ pub(crate) fn parse_remote_model_value(
         .map(crate::agent::config::ListedApis::Native)
         .unwrap_or_else(|| listed_apis(obj, &model, model_family.as_deref()));
     let api_backend = listed_apis.native().unwrap_or_default();
+    let listed_embedding = is_embedding_row(obj, &model);
 
     // A non-empty explicit menu wins; the public `/v1/models` advertises one under `capabilities` instead.
     let (reasoning_efforts, reasoning_effort_server_default) = obj
@@ -913,6 +914,7 @@ pub(crate) fn parse_remote_model_value(
         agent_type,
         loaded_in_vram: None,
         listed_apis,
+        listed_embedding,
         inference_idle_timeout_secs: get_u64(obj, "inferenceIdleTimeoutSecs")
             .or_else(|| get_u64(obj, "inference_idle_timeout_secs")),
         max_retries: get_u64(obj, "maxRetries")
@@ -1170,6 +1172,96 @@ fn listed_apis(
     } else {
         ListedApis::Unknown
     }
+}
+
+/// Whether a listing row names an embedding model. Such a model cannot chat.
+/// A mark in the row decides first. A row with no mark is judged by its model name,
+/// because the plain OpenAI listing carries an id and nothing else.
+pub(crate) fn is_embedding_row(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    model: &str,
+) -> bool {
+    let text = |value: Option<&serde_json::Value>| {
+        value.and_then(|v| v.as_str()).map(str::to_ascii_lowercase)
+    };
+    let strings = |value: Option<&serde_json::Value>| -> Vec<String> {
+        value
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str())
+            .map(str::to_ascii_lowercase)
+            .collect()
+    };
+    let is_embedding_word = |word: &str| matches!(word, "embedding" | "embeddings");
+    let capabilities = obj.get("capabilities");
+    // LM Studio and LiteLLM name the kind. Copilot puts it under `capabilities`.
+    let kinds = [
+        text(obj.get("type")),
+        text(obj.get("mode")),
+        text(capabilities.and_then(|c| c.get("type"))),
+    ];
+    if let Some(kind) = kinds.iter().flatten().find(|kind| *kind != "model") {
+        return is_embedding_word(kind);
+    }
+    // Ollama-style capability lists.
+    let listed = strings(capabilities);
+    if !listed.is_empty() {
+        return listed.iter().any(|c| is_embedding_word(c))
+            && !listed.iter().any(|c| c == "completion" || c == "chat");
+    }
+    // The paths that serve the model.
+    let endpoints = [
+        strings(obj.get("supported_endpoints")),
+        strings(obj.get("supportedEndpoints")),
+    ]
+    .concat();
+    if !endpoints.is_empty() {
+        let serves_embeddings = endpoints
+            .iter()
+            .any(|e| e.trim_end_matches('/').ends_with("/embeddings"));
+        // `listed_apis` reads the same list for the chat APIs.
+        let serves_chat = matches!(
+            listed_apis(obj, model, None),
+            crate::agent::config::ListedApis::Exactly(apis) if !apis.is_empty()
+        );
+        return serves_embeddings && !serves_chat;
+    }
+    // OpenRouter lists what the model returns. Gemini lists its methods.
+    let outputs = strings(
+        obj.get("architecture")
+            .and_then(|a| a.get("output_modalities")),
+    );
+    if !outputs.is_empty() {
+        return outputs.iter().all(|o| is_embedding_word(o));
+    }
+    let methods = strings(obj.get("supportedGenerationMethods"));
+    if !methods.is_empty() {
+        return methods.iter().any(|m| m.starts_with("embed"))
+            && !methods.iter().any(|m| m.starts_with("generate"));
+    }
+    is_embedding_model_name(model)
+}
+
+/// Whether a model id names an embedding model. Only the last path segment counts,
+/// so a vendor prefix decides nothing.
+pub(crate) fn is_embedding_model_name(model: &str) -> bool {
+    /// Embedding families whose names do not say "embed".
+    const FAMILIES: &[&str] = &[
+        "bge-",
+        "e5-",
+        "gte-",
+        "multilingual-e5",
+        "all-minilm",
+        "all-mpnet",
+        "voyage-",
+    ];
+    let slug = model
+        .rsplit('/')
+        .next()
+        .unwrap_or(model)
+        .to_ascii_lowercase();
+    slug.contains("embed") || FAMILIES.iter().any(|family| slug.starts_with(family))
 }
 
 fn get_string(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<String> {

@@ -8,18 +8,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const REPLY_MARK: &str = "LOCALEMBEDMARK";
-const EMBEDDING_MODEL: &str = "nomic-embed-text:latest";
+pub(crate) const EMBEDDING_MODEL: &str = "nomic-embed-text:latest";
 const TOPIC_LINE: &str = "The keeper trims the lamp wick nightly.";
 
 /// A loopback Ollama: one chat model, one embedding model, and
 /// `/v1/embeddings`.
-struct LocalRuntime {
-    base_url: String,
+pub(crate) struct LocalRuntime {
+    pub(crate) base_url: String,
     embedding_calls: Arc<AtomicUsize>,
 }
 
 impl LocalRuntime {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("address").port();
         let embedding_calls = Arc::new(AtomicUsize::new(0));
