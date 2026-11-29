@@ -809,6 +809,7 @@ fn compaction_sample_error_to_intra(err: CompactionSampleError) -> IntraCompacti
         CompactionSampleError::Start(msg) => IntraCompactionError::SamplerStart(msg),
         CompactionSampleError::ContextOverflow(msg) => IntraCompactionError::ContextOverflow(msg),
         CompactionSampleError::EmptyResponse => IntraCompactionError::EmptyResponse,
+        CompactionSampleError::StreamInterrupted(msg) => IntraCompactionError::SamplerStream(msg),
         CompactionSampleError::Other(e) => {
             let msg = e.to_string();
             if msg.contains("Failed to build") {

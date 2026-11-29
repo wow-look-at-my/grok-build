@@ -10,6 +10,7 @@ use async_openai::types::responses::ResponseStreamEvent;
 use futures_util::StreamExt;
 use xai_grok_net::StatusCode;
 use xai_grok_sampler::SamplerConfig as SamplingConfig;
+use xai_grok_sampling_types::{ToolSchemaForm, has_top_level_combinator};
 
 // Re-export compaction utilities from xai-chat-state so existing callers that import from this module continue to work
 pub use xai_chat_state::compaction_utils::{
@@ -46,6 +47,10 @@ pub(crate) enum CompactFailure {
     /// Failure may resolve on retry. The caller follows its existing
     /// N-attempt + backoff loop.
     Transient(acp::Error),
+    /// The response stream died part-way through. Transient, with its own retry budget in the shared engine.
+    StreamInterrupted(acp::Error),
+    /// The provider refused a top-level `oneOf`/`anyOf`/`allOf` in a tool schema.
+    ToolSchemaRejected(acp::Error),
     /// User/stop cancelled the in-flight compact. Do not retry or suppress AUTO.
     Cancelled,
 }
@@ -170,6 +175,12 @@ fn classify_sampling_error(err: SamplingError) -> CompactFailure {
     if err.is_payload_too_large() || err.is_context_length_error() {
         return CompactFailure::Overflow(acp_err);
     }
+    if err.is_stream_interrupted() {
+        return CompactFailure::StreamInterrupted(acp_err);
+    }
+    if err.is_tool_schema_combinator_error() {
+        return CompactFailure::ToolSchemaRejected(acp_err);
+    }
     let deterministic = match &err {
         SamplingError::Auth { .. }
         | SamplingError::InvalidConfiguration(_)
@@ -197,6 +208,26 @@ fn classify_sampling_error(err: SamplingError) -> CompactFailure {
         CompactFailure::Deterministic(acp_err)
     } else {
         CompactFailure::Transient(acp_err)
+    }
+}
+
+/// Classify an error that arrived after the stream opened.
+/// A dropped stream also reports how long it ran and how much text came in.
+/// A drop at the same elapsed time on every try points at a proxy or provider time limit.
+fn classify_stream_error(
+    err: SamplingError,
+    timing: &StreamTiming,
+    chars: usize,
+) -> CompactFailure {
+    match classify_sampling_error(err) {
+        CompactFailure::StreamInterrupted(acp_err) => {
+            let elapsed = timing.start.elapsed().as_secs_f64();
+            let detail = crate::sampling::error::acp_error_message(&acp_err);
+            CompactFailure::StreamInterrupted(acp::Error::internal_error().data(format!(
+                "{detail} (stream dropped after {elapsed:.1}s, {chars} chars received)"
+            )))
+        }
+        other => other,
     }
 }
 
@@ -451,12 +482,97 @@ pub(crate) async fn generate_session_compact(
     tool_choice: crate::util::config::CompactionToolChoice,
     cancel: &tokio_util::sync::CancellationToken,
 ) -> Result<CompactOutput, CompactFailure> {
-    if cancel.is_cancelled() {
-        return Err(CompactFailure::Cancelled);
-    }
     let prepared_history = chat_history
         .into()
         .prepare(sampling_config.max_request_bytes, compaction_tool_tokens);
+    let model = sampling_config.model.as_str();
+    let form = if tool_schema_rejected_by(model) {
+        ToolSchemaForm::NoTopLevelCombinators
+    } else {
+        ToolSchemaForm::Native
+    };
+    let first = generate_session_compact_in_form(
+        prepared_history.clone(),
+        tools.clone(),
+        hosted_tools.clone(),
+        client.clone(),
+        session_id.clone(),
+        sampling_config,
+        idle_timeout,
+        wall_clock_budget_secs,
+        tool_choice,
+        cancel,
+        form,
+    )
+    .await;
+    let Err(CompactFailure::ToolSchemaRejected(err)) = first else {
+        return first;
+    };
+    if form == ToolSchemaForm::NoTopLevelCombinators
+        || !tools
+            .iter()
+            .any(|t| has_top_level_combinator(&t.parameters))
+    {
+        return Err(CompactFailure::Deterministic(err));
+    }
+    // The sampler actor keeps its own copy of this memory, out of reach here.
+    tracing::warn!(
+        model,
+        reason = %crate::sampling::error::acp_error_message(&err),
+        "compact: provider rejected a top-level oneOf/anyOf/allOf tool schema; \
+         sending the merged object form"
+    );
+    mark_tool_schema_rejected(model);
+    match generate_session_compact_in_form(
+        prepared_history,
+        tools,
+        hosted_tools,
+        client,
+        session_id,
+        sampling_config,
+        idle_timeout,
+        wall_clock_budget_secs,
+        tool_choice,
+        cancel,
+        ToolSchemaForm::NoTopLevelCombinators,
+    )
+    .await
+    {
+        Err(CompactFailure::ToolSchemaRejected(err)) => Err(CompactFailure::Deterministic(err)),
+        other => other,
+    }
+}
+
+/// Models that rejected a top-level combinator in a compaction tool schema.
+static TOOL_SCHEMA_REJECTIONS: std::sync::LazyLock<
+    parking_lot::Mutex<std::collections::HashSet<String>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn tool_schema_rejected_by(model: &str) -> bool {
+    TOOL_SCHEMA_REJECTIONS.lock().contains(model)
+}
+
+fn mark_tool_schema_rejected(model: &str) {
+    TOOL_SCHEMA_REJECTIONS.lock().insert(model.to_owned());
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn generate_session_compact_in_form(
+    prepared_history: crate::session::helpers::prepared_compaction_history::PreparedCompactionHistory,
+    tools: Vec<ToolSpec>,
+    hosted_tools: Vec<HostedTool>,
+    client: OaiCompatClient,
+    session_id: acp::SessionId,
+    sampling_config: &SamplingConfig,
+    idle_timeout: std::time::Duration,
+    wall_clock_budget_secs: u64,
+    tool_choice: crate::util::config::CompactionToolChoice,
+    cancel: &tokio_util::sync::CancellationToken,
+    tool_schema_form: ToolSchemaForm,
+) -> Result<CompactOutput, CompactFailure> {
+    if cancel.is_cancelled() {
+        return Err(CompactFailure::Cancelled);
+    }
     let budget = prepared_history.image_budget;
     if budget.inline_images > 0 {
         tracing::info!(
@@ -498,7 +614,10 @@ pub(crate) async fn generate_session_compact(
                     .with_tools(
                         tools
                             .into_iter()
-                            .map(|t| ToolDefinition::function(t.name, t.description, t.parameters))
+                            .map(|t| {
+                                let parameters = tool_schema_form.apply(&t.parameters).into_owned();
+                                ToolDefinition::function(t.name, t.description, parameters)
+                            })
                             .collect(),
                     )
                     .with_tool_choice(wire_tool_choice);
@@ -578,7 +697,9 @@ pub(crate) async fn generate_session_compact(
                             }
                         }
                     }
-                    Err(e) => return Err(classify_sampling_error(e)),
+                    Err(e) => {
+                        return Err(classify_stream_error(e, &timing, content.chars().count()));
+                    }
                 }
             }
             CompactOutput {
@@ -597,6 +718,7 @@ pub(crate) async fn generate_session_compact(
                 items: chat_history,
                 tool_choice: (!tools.is_empty()).then_some(conversation_tool_choice),
                 tools,
+                tool_schema_form,
                 hosted_tools,
                 model: Some(sampling_config.model.to_owned()),
                 temperature: Some(1.0),
@@ -701,7 +823,9 @@ pub(crate) async fn generate_session_compact(
                             _ => {}
                         }
                     }
-                    Err(e) => return Err(classify_sampling_error(e)),
+                    Err(e) => {
+                        return Err(classify_stream_error(e, &timing, content.chars().count()));
+                    }
                 }
             }
             CompactOutput {
@@ -723,6 +847,7 @@ pub(crate) async fn generate_session_compact(
                 thinking_replay: xai_grok_sampling_types::ThinkingReplay::TextOnly,
                 // Prefix-cache alignment (see doc comment).
                 tools,
+                tool_schema_form,
                 hosted_tools,
                 model: Some(sampling_config.model.to_owned()),
                 temperature: Some(1.0),
@@ -799,7 +924,9 @@ pub(crate) async fn generate_session_compact(
                         _ => {}
                         }
                     }
-                    Err(e) => return Err(classify_sampling_error(e)),
+                    Err(e) => {
+                        return Err(classify_stream_error(e, &timing, content.chars().count()));
+                    }
                 }
             }
             CompactOutput {
@@ -816,6 +943,7 @@ pub(crate) async fn generate_session_compact(
             let request = ConversationRequest {
                 items: chat_history,
                 tools,
+                tool_schema_form,
                 hosted_tools,
                 model: Some(sampling_config.model.to_owned()),
                 temperature: Some(1.0),
@@ -884,7 +1012,9 @@ pub(crate) async fn generate_session_compact(
                             break;
                         }
                     }
-                    Err(e) => return Err(classify_sampling_error(e)),
+                    Err(e) => {
+                        return Err(classify_stream_error(e, &timing, content.chars().count()));
+                    }
                 }
             }
             CompactOutput {
