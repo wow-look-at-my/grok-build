@@ -831,8 +831,7 @@ pub(crate) fn parse_remote_model_value(
         .or_else(|| meta.and_then(|m| get_string(m, "agentType")))
         .or_else(|| meta.and_then(|m| get_string(m, "agent_type")))
         .unwrap_or_else(crate::agent::config::default_agent_type);
-
-    let api_backend = get_string(obj, "apiBackend")
+    let listed_apis = get_string(obj, "apiBackend")
         .or_else(|| get_string(obj, "api_backend"))
         .and_then(|s| match s.as_str() {
             "responses" => Some(crate::sampling::ApiBackend::Responses),
@@ -841,8 +840,9 @@ pub(crate) fn parse_remote_model_value(
             "ollama" => Some(crate::sampling::ApiBackend::Ollama),
             _ => None,
         })
-        .or_else(|| listed_native_backend(obj, &model, model_family.as_deref()))
-        .unwrap_or_default();
+        .map(crate::agent::config::ListedApis::Native)
+        .unwrap_or_else(|| listed_apis(obj, &model, model_family.as_deref()));
+    let api_backend = listed_apis.native().unwrap_or_default();
 
     // A non-empty explicit menu wins; the public `/v1/models` advertises one under `capabilities` instead.
     let (reasoning_efforts, reasoning_effort_server_default) = obj
@@ -909,6 +909,7 @@ pub(crate) fn parse_remote_model_value(
             .unwrap_or(false),
         agent_type,
         loaded_in_vram: None,
+        listed_apis,
         inference_idle_timeout_secs: get_u64(obj, "inferenceIdleTimeoutSecs")
             .or_else(|| get_u64(obj, "inference_idle_timeout_secs")),
         max_retries: get_u64(obj, "maxRetries")
@@ -1108,15 +1109,17 @@ pub(crate) fn parse_listing_pricing(
     xai_grok_sampling_types::ModelPricing::default()
 }
 
-/// The API a listed model is native to, for a listing row that names no
-/// `apiBackend`. A gateway can serve a Claude model through Chat Completions
-/// too, but that path drops the thinking. A guess the server has no route for
-/// falls back to the other backends (`xai_grok_sampler::backend_detect`).
-fn listed_native_backend(
+/// What a listing row that names no `apiBackend` says about the APIs that
+/// serve its model. A gateway can serve a Claude model through Chat
+/// Completions too, but that path drops the thinking. A guess the server has
+/// no route for falls back to the other backends
+/// (`xai_grok_sampler::backend_detect`).
+fn listed_apis(
     obj: &serde_json::Map<String, serde_json::Value>,
     model: &str,
     model_family: Option<&str>,
-) -> Option<crate::sampling::ApiBackend> {
+) -> crate::agent::config::ListedApis {
+    use crate::agent::config::ListedApis;
     use crate::sampling::ApiBackend;
     // GitHub Copilot and the gateways that copy it list the paths per model.
     let endpoints: Vec<&str> = ["supported_endpoints", "supportedEndpoints"]
@@ -1131,15 +1134,17 @@ fn listed_native_backend(
                 .iter()
                 .any(|e| e.trim_end_matches('/').ends_with(path))
         };
-        return if serves("/messages") {
-            Some(ApiBackend::Messages)
-        } else if serves("/responses") {
-            Some(ApiBackend::Responses)
-        } else if serves("/chat/completions") {
-            Some(ApiBackend::ChatCompletions)
-        } else {
-            None
-        };
+        // The order is the preference: the first one is the native API.
+        let apis = [
+            ("/messages", ApiBackend::Messages),
+            ("/responses", ApiBackend::Responses),
+            ("/chat/completions", ApiBackend::ChatCompletions),
+        ]
+        .into_iter()
+        .filter(|(path, _)| serves(path))
+        .map(|(_, api)| api)
+        .collect();
+        return ListedApis::Exactly(apis);
     }
     let is_anthropic = |s: &str| {
         let s = s.to_ascii_lowercase();
@@ -1157,7 +1162,11 @@ fn listed_native_backend(
         || get_string(obj, "owned_by").is_some_and(|o| is_anthropic(&o))
         || model_family.is_some_and(is_anthropic)
         || slug.starts_with("claude");
-    anthropic.then_some(ApiBackend::Messages)
+    if anthropic {
+        ListedApis::Native(ApiBackend::Messages)
+    } else {
+        ListedApis::Unknown
+    }
 }
 
 fn get_string(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<String> {

@@ -3621,6 +3621,7 @@ fn default_models(endpoints: &EndpointsConfig) -> IndexMap<String, ModelEntryCon
                 min_output_tokens_per_sec: None,
                 ttft_timeout_secs: None,
                 loaded_in_vram: None,
+                listed_apis: ListedApis::Unknown,
             };
             (key, config)
         })
@@ -3787,6 +3788,32 @@ pub struct ModelEntryConfig {
     /// Whether this model is resident in VRAM, for a listing dialect that reports residency.
     #[serde(skip, default)]
     pub loaded_in_vram: Option<bool>,
+    /// Which APIs the listing row says serve this model.
+    #[serde(skip, default)]
+    pub listed_apis: ListedApis,
+}
+
+/// What a listing row says about the APIs that serve its model.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ListedApis {
+    /// The row says nothing.
+    #[default]
+    Unknown,
+    /// The row names the API the model is native to. Other APIs can serve it too.
+    Native(ApiBackend),
+    /// The row lists every API that serves the model (`supported_endpoints`).
+    Exactly(Vec<ApiBackend>),
+}
+
+impl ListedApis {
+    /// The API to send the model to when nothing else decides.
+    pub fn native(&self) -> Option<ApiBackend> {
+        match self {
+            Self::Unknown => None,
+            Self::Native(api) => Some(api.clone()),
+            Self::Exactly(apis) => apis.first().cloned(),
+        }
+    }
 }
 
 /// Convert a `[.*.extra_body]` TOML table into the JSON body fields it names.
@@ -3889,6 +3916,7 @@ impl Default for ModelEntryConfig {
             min_output_tokens_per_sec: None,
             ttft_timeout_secs: None,
             loaded_in_vram: None,
+            listed_apis: ListedApis::Unknown,
             strict_message_schema: false,
         }
     }

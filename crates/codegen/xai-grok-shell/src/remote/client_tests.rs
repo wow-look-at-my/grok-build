@@ -274,6 +274,41 @@ fn a_listed_model_goes_to_the_api_it_is_native_to() {
 }
 
 #[test]
+fn a_listed_row_keeps_its_evidence_of_the_apis_that_serve_it() {
+    use crate::agent::config::ListedApis::{Exactly, Native, Unknown};
+    use crate::sampling::ApiBackend::{ChatCompletions, Messages, Responses};
+    let apis = |row: serde_json::Value| {
+        parse_remote_model_value(&row, "https://gw.example/v1")
+            .unwrap()
+            .listed_apis
+    };
+    assert_eq!(
+        apis(serde_json::json!({
+            "id": "gpt-5.5",
+            "supported_endpoints": ["/chat/completions", "/responses"],
+        })),
+        Exactly(vec![Responses, ChatCompletions])
+    );
+    assert_eq!(
+        apis(serde_json::json!({ "id": "text-embed", "supported_endpoints": ["/embeddings"] })),
+        Exactly(vec![]),
+        "a list that names no chat API serves none"
+    );
+    assert_eq!(
+        apis(serde_json::json!({ "id": "opus-latest", "owned_by": "anthropic" })),
+        Native(Messages)
+    );
+    assert_eq!(
+        apis(serde_json::json!({ "id": "m", "apiBackend": "chat_completions" })),
+        Native(ChatCompletions)
+    );
+    assert_eq!(
+        apis(serde_json::json!({ "id": "gpt-4.1", "owned_by": "openai" })),
+        Unknown
+    );
+}
+
+#[test]
 fn parse_model_field_takes_priority_over_id() {
     let value = serde_json::json!({
         "id": "display-key",
