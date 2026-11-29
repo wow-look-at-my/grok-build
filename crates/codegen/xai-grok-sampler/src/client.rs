@@ -1783,7 +1783,8 @@ impl SamplingClient {
         Option<ResponseModelMetadata>,
     )> {
         let slot = crate::request_slots::acquire_unless_held().await;
-        let meter = self.meter(request.model.as_deref());
+        let mut meter = self.meter(request.model.as_deref());
+        meter.estimate_request(&request);
         let region = crate::span_timing::stream_span!(
             "http.chat_completion_stream",
             endpoint = %self.endpoint("chat/completions"),
@@ -2171,7 +2172,8 @@ impl SamplingClient {
         Option<crate::doom_loop::DoomLoopSignalCollector>,
     )> {
         let slot = crate::request_slots::acquire_unless_held().await;
-        let meter = self.meter(request.inner.model.as_deref());
+        let mut meter = self.meter(request.inner.model.as_deref());
+        meter.estimate_request(&request.inner);
         let region = crate::span_timing::stream_span!(
             "http.create_response_stream",
             endpoint = %self.endpoint("responses"),
@@ -2552,7 +2554,8 @@ impl SamplingClient {
         Option<ResponseModelMetadata>,
     )> {
         let slot = crate::request_slots::acquire_unless_held().await;
-        let meter = self.meter(Some(&request.inner.model));
+        let mut meter = self.meter(Some(&request.inner.model));
+        meter.estimate_request(&request.inner);
         let region = crate::span_timing::stream_span!(
             "http.create_message_stream",
             endpoint = %self.endpoint("messages"),
@@ -3062,7 +3065,8 @@ impl SamplingClient {
         let model_id = request.model.clone().unwrap_or_default();
         let chat_request = build_ollama_chat_request(&request);
         let slot = crate::request_slots::acquire_unless_held().await;
-        let meter = self.meter(Some(&model_id));
+        let mut meter = self.meter(Some(&model_id));
+        meter.estimate_request(&chat_request);
 
         let mut body = serde_json::to_value(&chat_request).map_err(SamplingError::Serialization)?;
         xai_grok_sampling_types::merge_extra_body(&mut body, &self.extra_body);

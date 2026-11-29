@@ -1,3 +1,5 @@
+// usage_sink_tests.rs holds test.
+
 use super::*;
 use futures_util::stream;
 use parking_lot::Mutex;
@@ -72,6 +74,58 @@ fn a_meter_falls_back_to_the_request_model() {
     assert_eq!(
         recorder.calls.lock().first().map(|c| c.model.clone()),
         Some("asked-model".into())
+    );
+}
+
+fn chat_text_chunk(text: &str) -> ChatCompletionChunk {
+    serde_json::from_value(serde_json::json!({
+        "id": "c",
+        "object": "chat.completion.chunk",
+        "created": 0,
+        "model": "m",
+        "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": null}],
+    }))
+    .expect("chunk parses")
+}
+
+/// The provider bills the input it received. A stream cut before its usage
+/// chunk must still reach the ledger.
+#[tokio::test]
+async fn a_stream_that_ends_without_usage_is_billed_at_an_estimate() {
+    let (recorder, sink) = recorder();
+    let mut meter = CallMeter::new(Some(sink), "m".into());
+    let body = serde_json::json!({ "prompt": "x".repeat(4_000) });
+    meter.estimate_request(&body);
+    let items: Vec<Result<ChatCompletionChunk>> = vec![
+        Ok(chat_text_chunk(&"y".repeat(400))),
+        Err(SamplingError::EventStreamError(
+            "end of file before message length reached".into(),
+        )),
+    ];
+    let mut metered = meter_stream(stream::iter(items).boxed(), meter, observe_chat_chunk);
+    while metered.next().await.is_some() {}
+    drop(metered);
+
+    let calls = recorder.calls.lock();
+    let usage = calls
+        .first()
+        .and_then(|c| c.usage.clone())
+        .expect("an estimate is billed");
+    let body_bytes = serde_json::to_vec(&body).unwrap().len() as u32;
+    assert_eq!(usage.prompt_tokens, body_bytes / 4);
+    assert_eq!(usage.completion_tokens, 100);
+    assert_eq!(calls.first().and_then(|c| c.cost_usd_ticks), None);
+}
+
+#[test]
+fn a_call_that_never_streamed_is_not_estimated() {
+    let (recorder, sink) = recorder();
+    let mut meter = CallMeter::new(Some(sink), "m".into());
+    meter.estimate_request(&serde_json::json!({ "prompt": "rejected before a body" }));
+    drop(meter);
+    assert!(
+        recorder.calls.lock().is_empty(),
+        "a refused request has no body, and providers do not bill one"
     );
 }
 

@@ -15,7 +15,7 @@ pub(crate) fn aux_retry_policy() -> backon::ExponentialBuilder {
 /// Retry transient failures per the canonical [`SamplingError::is_retryable`]
 /// rule (5xx incl.
 pub(crate) fn should_retry_aux_call(e: &xai_grok_sampling_types::SamplingError) -> bool {
-    e.is_retryable() && !e.is_rate_limited() && !e.is_retry_vetoed()
+    e.is_retryable() && !e.is_rate_limited() && !e.is_retry_vetoed() && !e.is_stream_interrupted()
 }
 
 /// Run a one-shot auxiliary call under [`aux_retry_policy`]. The first retry
@@ -453,6 +453,12 @@ mod aux_retry_tests {
 
     #[test]
     fn aux_calls_retry_transient_failures_only() {
+        assert!(
+            !should_retry_aux_call(&SamplingError::EventStreamError(
+                "error decoding response body".into()
+            )),
+            "the collect already retried a dropped stream with its own budget"
+        );
         assert!(should_retry_aux_call(&SamplingError::StreamError {
             error_type: "overloaded_error".into(),
             message: "Overloaded".into(),
