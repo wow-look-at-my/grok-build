@@ -927,7 +927,10 @@ async fn body_cut_mid_stream_is_a_stream_interruption() {
     .await;
 
     let Err(CompactFailure::StreamInterrupted(err)) = result else {
-        panic!("a body cut mid-stream must be a stream interruption, got {result:?}");
+        panic!(
+            "a body cut mid-stream must be a stream interruption, got {:?}",
+            result.err()
+        );
     };
     let data = err
         .data
@@ -997,6 +1000,7 @@ async fn tool_schema_combinator_rejection_resends_in_fallback_form() {
             ]
         }),
     }];
+    let cancel = tokio_util::sync::CancellationToken::new();
     let compact = || {
         generate_session_compact(
             vec![
@@ -1012,7 +1016,7 @@ async fn tool_schema_combinator_rejection_resends_in_fallback_form() {
             std::time::Duration::from_secs(30),
             0,
             crate::util::config::CompactionToolChoice::Auto,
-            &tokio_util::sync::CancellationToken::new(),
+            &cancel,
         )
     };
 
