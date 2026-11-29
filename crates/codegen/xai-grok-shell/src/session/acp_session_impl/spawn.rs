@@ -970,14 +970,15 @@ pub(crate) async fn spawn_session_actor(
         .as_ref()
         .is_some_and(|mc| mc.root_dir_override.is_none() && mc.v2.can_run_maintenance());
     let mut memory_v2_access = None;
-    // With no embedding model in the config, recall takes one from a configured local runtime.
-    let recall_auto_embedding = memory_config
+    // Recall sends its embedding model through a configured provider where one serves it.
+    let recall_provider_embedding = memory_config
         .as_ref()
         .filter(|config| config.mode.is_v2() && config.v2.can_recall())
-        .filter(|config| config.embedding.model.as_ref().is_none_or(String::is_empty))
-        .map(|_| crate::session::memory_state::AutoEmbedding {
-            auth_manager: auth_manager.clone(),
-            api_key_provider: api_key_provider.clone(),
+        .map(|config| crate::session::memory_state::ProviderEmbedding {
+            configured: crate::agent::model_provider_discovery::ConfiguredEmbedding {
+                model: config.embedding.model.clone().filter(|m| !m.is_empty()),
+                own_endpoint: config.embedding.base_url.is_some(),
+            },
             usage_sink: crate::session::billed_client::session_usage_sink(&chat_state_handle),
         });
     let recall_embedding = memory_config
@@ -996,6 +997,7 @@ pub(crate) async fn spawn_session_actor(
                     api_key_provider.clone(),
                 ),
                 usage_sink: crate::session::billed_client::session_usage_sink(&chat_state_handle),
+                provider_route: None,
             },
         );
     if let Some(storage) = memory_storage_for_session.clone() {
@@ -2013,7 +2015,7 @@ pub(crate) async fn spawn_session_actor(
             token_totals: Default::default(),
             recall: crate::session::memory_state::SessionRecall {
                 embedding: recall_embedding,
-                auto_embedding: recall_auto_embedding,
+                provider_embedding: recall_provider_embedding,
                 ..Default::default()
             },
         },

@@ -246,12 +246,19 @@ fn a_note_captured_from_this_conversation_is_not_recalled_into_it() {
 struct EmbeddingServer {
     base_url: String,
     authorization: Arc<Mutex<Vec<String>>>,
+    /// The body of each `/v1/embeddings` request.
+    requests: Arc<Mutex<Vec<serde_json::Value>>>,
 }
+
+/// The model the server lists at `/v1/models`. The row carries an id and nothing else.
+const LISTED_EMBEDDING_MODEL: &str = "text-embedding-test";
 
 impl EmbeddingServer {
     fn start() -> Self {
         let authorization = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&authorization);
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let bodies = Arc::clone(&requests);
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         listener.set_nonblocking(true).expect("nonblocking");
         let port = listener.local_addr().expect("address").port();
@@ -265,6 +272,7 @@ impl EmbeddingServer {
                     move |headers: axum::http::HeaderMap,
                           axum::Json(body): axum::Json<serde_json::Value>| {
                         let seen = Arc::clone(&seen);
+                        let bodies = Arc::clone(&bodies);
                         async move {
                             if let Some(value) = headers
                                 .get("authorization")
@@ -272,6 +280,7 @@ impl EmbeddingServer {
                             {
                                 seen.lock().expect("lock").push(value.to_owned());
                             }
+                            bodies.lock().expect("lock").push(body.clone());
                             let data: Vec<serde_json::Value> = body["input"]
                                 .as_array()
                                 .into_iter()
@@ -294,7 +303,15 @@ impl EmbeddingServer {
                             }))
                         }
                     };
-                let app = axum::Router::new().route("/v1/embeddings", axum::routing::post(embed));
+                let models = || async {
+                    axum::Json(serde_json::json!({
+                        "object": "list",
+                        "data": [{ "id": LISTED_EMBEDDING_MODEL, "object": "model" }]
+                    }))
+                };
+                let app = axum::Router::new()
+                    .route("/v1/embeddings", axum::routing::post(embed))
+                    .route("/v1/models", axum::routing::get(models));
                 let listener = tokio::net::TcpListener::from_std(listener).expect("listener");
                 axum::serve(listener, app).await.expect("serve embeddings");
             });
@@ -302,6 +319,7 @@ impl EmbeddingServer {
         Self {
             base_url: format!("http://127.0.0.1:{port}/v1"),
             authorization,
+            requests,
         }
     }
 }
@@ -396,6 +414,79 @@ fn a_paraphrase_is_recalled_through_the_configured_embedding_endpoint() {
         assert!(
             sent.iter().all(|value| !value.contains("test-key-for-ci")),
             "the chat key must not reach the embedding endpoint: {sent:?}"
+        );
+    });
+}
+
+/// The config names a provider and no embedding option at all. Recall takes the embedding
+/// model that the provider lists. The call carries that provider's key, and it asks for no
+/// vector size: the model returns its own.
+#[test]
+fn recall_uses_the_embedding_model_a_provider_lists_with_that_providers_key() {
+    run_agent_test(|_cwd, server| async move {
+        let embeddings = EmbeddingServer::start();
+        let workspace = Workspace::new("provider-embedding");
+        let config = format!(
+            "[model_providers.embedder]\nbase_url = \"{}\"\napi_key = \"provider-key\"\n",
+            embeddings.base_url
+        );
+        let (conn, _init) = connect_and_auth_with_memory_config(
+            AutoApproveClient,
+            "memory-provider-embedding-test",
+            &config,
+        )
+        .await;
+        let session_id = new_session(&conn, &workspace.0).await;
+        write_global_topic(
+            "coast.md",
+            "# Lighthouse\nThe keeper trims the lamp wick nightly.\n",
+        );
+
+        // The prompt shares no word with the topic, so only a vector can match it.
+        server.set_response("Noted.");
+        let prompt = "Tell me about a beacon that guides ships.";
+        prompt_turn(&conn, &session_id, prompt).await;
+        let bodies = turn_bodies(&server, prompt);
+        let body = bodies.first().expect("the turn must reach the model");
+        assert!(
+            body.contains(RECALL_OPEN_TAG)
+                && body.contains("The keeper trims the lamp wick nightly."),
+            "the reminder must carry the topic the vector matched: {body}"
+        );
+
+        let sent = embeddings.authorization.lock().expect("lock").clone();
+        assert!(
+            !sent.is_empty(),
+            "the provider must serve the embedding calls"
+        );
+        assert!(
+            sent.iter().all(|value| value == "Bearer provider-key"),
+            "each call must carry the provider's own key: {sent:?}"
+        );
+        let requests = embeddings.requests.lock().expect("lock").clone();
+        for request in &requests {
+            assert_eq!(request["model"], LISTED_EMBEDDING_MODEL, "{request}");
+            assert!(
+                request.get("dimensions").is_none(),
+                "no vector size is asked for: {request}"
+            );
+        }
+
+        // The memory listing names the model and the endpoint in use.
+        let listing = ext_method(
+            &conn,
+            "example.invalid/memory/list",
+            serde_json::json!({ "sessionId": session_id.0.to_string() }),
+        )
+        .await;
+        assert_eq!(
+            listing["recall_embedding"]["model"], LISTED_EMBEDDING_MODEL,
+            "{listing}"
+        );
+        assert_eq!(
+            listing["recall_embedding"]["endpoint"],
+            embeddings.base_url.as_str(),
+            "{listing}"
         );
     });
 }

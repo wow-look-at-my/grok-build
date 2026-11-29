@@ -866,36 +866,26 @@ pub async fn set_show_tips(value: bool) -> Result<()> {
     update_config(|cfg| cfg.cli.show_tips = Some(value)).await
 }
 
-/// The largest embedding size the settings modal accepts.
-pub const MAX_MEMORY_EMBEDDING_DIMENSIONS: i64 = 65_536;
-
 /// A memory option that the settings modal edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemorySetting {
     RecallEnabled,
+    /// The embedding model, as `<provider id>/<slug>`. Its provider gives the endpoint and the key.
     EmbeddingModel,
-    EmbeddingBaseUrl,
-    EmbeddingApiKeyEnv,
-    EmbeddingDimensions,
 }
 
+/// The `memory.embedding` keys that route a model by hand.
+const EMBEDDING_ROUTE_KEYS: [&str; 3] = ["base_url", "api_key_env", "dimensions"];
+
 impl MemorySetting {
-    pub const ALL: [MemorySetting; 5] = [
-        MemorySetting::RecallEnabled,
-        MemorySetting::EmbeddingModel,
-        MemorySetting::EmbeddingBaseUrl,
-        MemorySetting::EmbeddingApiKeyEnv,
-        MemorySetting::EmbeddingDimensions,
-    ];
+    pub const ALL: [MemorySetting; 2] =
+        [MemorySetting::RecallEnabled, MemorySetting::EmbeddingModel];
 
     /// The settings key, which is the JSON config path.
     pub fn key(self) -> &'static str {
         match self {
             MemorySetting::RecallEnabled => "memory.v2.recall_enabled",
             MemorySetting::EmbeddingModel => "memory.embedding.model",
-            MemorySetting::EmbeddingBaseUrl => "memory.embedding.base_url",
-            MemorySetting::EmbeddingApiKeyEnv => "memory.embedding.api_key_env",
-            MemorySetting::EmbeddingDimensions => "memory.embedding.dimensions",
         }
     }
 
@@ -908,9 +898,6 @@ impl MemorySetting {
         match self {
             MemorySetting::RecallEnabled => (&["memory_v2"], "recall_enabled"),
             MemorySetting::EmbeddingModel => (&["memory", "embedding"], "model"),
-            MemorySetting::EmbeddingBaseUrl => (&["memory", "embedding"], "base_url"),
-            MemorySetting::EmbeddingApiKeyEnv => (&["memory", "embedding"], "api_key_env"),
-            MemorySetting::EmbeddingDimensions => (&["memory", "embedding"], "dimensions"),
         }
     }
 }
@@ -920,7 +907,6 @@ impl MemorySetting {
 pub enum MemorySettingValue {
     Bool(bool),
     Text(String),
-    Int(i64),
 }
 
 /// The memory options as the config holds them. `None` means the key is absent.
@@ -928,9 +914,8 @@ pub enum MemorySettingValue {
 pub struct MemorySettingsMirror {
     pub recall_enabled: Option<bool>,
     pub embedding_model: Option<String>,
+    /// An endpoint that the config file names by hand. The settings modal shows it and never edits it.
     pub embedding_base_url: Option<String>,
-    pub embedding_api_key_env: Option<String>,
-    pub embedding_dimensions: Option<i64>,
 }
 
 /// Read the memory options from a config root in the internal layout.
@@ -951,10 +936,6 @@ pub fn read_memory_settings(root: &toml::Value) -> MemorySettingsMirror {
             .and_then(toml::Value::as_bool),
         embedding_model: text("model"),
         embedding_base_url: text("base_url"),
-        embedding_api_key_env: text("api_key_env"),
-        embedding_dimensions: embedding
-            .and_then(|table| table.get("dimensions"))
-            .and_then(toml::Value::as_integer),
     }
 }
 
@@ -993,28 +974,20 @@ pub(crate) fn apply_memory_setting(
         (MemorySetting::RecallEnabled, MemorySettingValue::Bool(enabled)) => {
             Some(toml::Value::Boolean(*enabled))
         }
-        (
-            MemorySetting::EmbeddingModel
-            | MemorySetting::EmbeddingBaseUrl
-            | MemorySetting::EmbeddingApiKeyEnv,
-            MemorySettingValue::Text(text),
-        ) => {
+        (MemorySetting::EmbeddingModel, MemorySettingValue::Text(text)) => {
             let text = text.trim();
             (!text.is_empty()).then(|| toml::Value::String(text.to_owned()))
-        }
-        (MemorySetting::EmbeddingDimensions, MemorySettingValue::Int(size)) => {
-            if !(0..=MAX_MEMORY_EMBEDDING_DIMENSIONS).contains(size) {
-                anyhow::bail!(
-                    "embedding size {size} is outside 0..={MAX_MEMORY_EMBEDDING_DIMENSIONS}"
-                );
-            }
-            (*size != 0).then_some(toml::Value::Integer(*size))
         }
         (setting, value) => {
             anyhow::bail!("`{}` does not take the value {value:?}", setting.key())
         }
     };
     let (tables, key) = setting.location();
+    if setting == MemorySetting::EmbeddingModel {
+        for route_key in EMBEDDING_ROUTE_KEYS {
+            remove_and_prune(root, tables, route_key);
+        }
+    }
     match new_value {
         Some(new_value) => {
             let mut table = root;

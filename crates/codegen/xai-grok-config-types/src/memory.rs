@@ -767,13 +767,19 @@ impl MemoryConfig {
                     .map(str::trim)
                     .filter(|name| !name.is_empty())
                     .map(str::to_owned),
-                request_dimensions: embedding.is_none_or(|settings| {
-                    let has_own_endpoint = settings
-                        .base_url
-                        .as_deref()
-                        .is_some_and(|url| !url.trim().is_empty());
-                    !has_own_endpoint || settings.dimensions.is_some()
-                }),
+                // The index has one fixed vector size, so it asks for that
+                // size. Memory-v2 stores each vector at the size the model
+                // returns.
+                request_dimensions: embedding.is_some_and(|settings| settings.dimensions.is_some())
+                    || remote
+                        .is_some_and(|settings| settings.memory_embedding_dimensions.is_some())
+                    || (mode == MemoryMode::Legacy
+                        && !embedding.is_some_and(|settings| {
+                            settings
+                                .base_url
+                                .as_deref()
+                                .is_some_and(|url| !url.trim().is_empty())
+                        })),
             },
             search: MemorySearchConfig {
                 max_results: search

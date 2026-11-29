@@ -54,51 +54,6 @@ pub(crate) fn host_root(base_url: &str) -> String {
     trimmed.to_owned()
 }
 
-/// An embedding model that a configured local runtime serves.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LocalEmbeddingModel {
-    /// The OpenAI-compatible base URL of the runtime.
-    pub base_url: String,
-    pub model: String,
-}
-
-/// The embedding models of each listed local runtime, by its OpenAI-compatible base URL.
-static EMBEDDING_MODELS: std::sync::Mutex<std::collections::BTreeMap<String, Vec<String>>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-/// Replace what `base_url` is known to serve. An empty list forgets the runtime.
-pub(crate) fn record_embedding_models(base_url: String, models: Vec<String>) {
-    let mut known = EMBEDDING_MODELS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if models.is_empty() {
-        known.remove(&base_url);
-    } else {
-        known.insert(base_url, models);
-    }
-}
-
-/// The model memory recall uses when the config names none.
-pub(crate) fn local_embedding_model() -> Option<LocalEmbeddingModel> {
-    local_embedding_models().into_iter().next()
-}
-
-/// Every known embedding model, by runtime URL and then in listing order.
-pub(crate) fn local_embedding_models() -> Vec<LocalEmbeddingModel> {
-    let known = EMBEDDING_MODELS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    known
-        .iter()
-        .flat_map(|(base_url, models)| {
-            models.iter().map(|model| LocalEmbeddingModel {
-                base_url: base_url.clone(),
-                model: model.clone(),
-            })
-        })
-        .collect()
-}
-
 /// Whether Ollama serves this model for embeddings only. The chat picker leaves such a model out.
 fn is_embedding_only(show: &OllamaShowResponse) -> bool {
     show.has_capability("embedding") && !show.has_capability("completion")
@@ -122,7 +77,8 @@ pub(crate) fn lmstudio_embedding_models(body: &serde_json::Value) -> Vec<String>
 
 /// Fetch one local runtime's listing and turn it into catalog entries.
 /// `inference_base_url` is what the discovered models are reached at; the
-/// listing itself comes from the host root.
+/// listing itself comes from the host root. An embedding model comes back as a
+/// `listed_embedding` entry on the runtime's OpenAI-compatible base, which serves `/embeddings`.
 pub(crate) fn fetch_local_listing_blocking(
     dialect: ModelsListDialect,
     base_url: &str,
@@ -138,11 +94,18 @@ pub(crate) fn fetch_local_listing_blocking(
             return super::client::fetch_models_for_api_base_blocking(base_url, api_key, &[]);
         }
     };
-    record_embedding_models(format!("{host}/v1"), embedding);
-    Ok(models
+    let embedding_base = format!("{host}/v1");
+    let mut entries: Vec<ModelEntryConfig> = models
         .into_iter()
         .map(|model| to_entry(model, inference_base_url, window_source))
-        .collect())
+        .collect();
+    entries.extend(embedding.into_iter().map(|slug| ModelEntryConfig {
+        name: Some(slug.clone()),
+        model: slug,
+        listed_embedding: true,
+        ..ModelEntryConfig::minimal(&embedding_base)
+    }));
+    Ok(entries)
 }
 
 /// Which of a local runtime's models are resident RIGHT NOW, by routing slug.
@@ -650,25 +613,6 @@ mod tests {
         assert!(!is_embedding_only(&show(&["completion", "tools"])));
         assert!(!is_embedding_only(&show(&["completion", "embedding"])));
         assert!(!is_embedding_only(&show(&[])));
-    }
-
-    #[test]
-    fn a_runtime_listing_replaces_the_embedding_models_it_recorded() {
-        // Other tests of this process record nothing under this URL.
-        let url = "http://embedding-registry.test/v1".to_owned();
-        record_embedding_models(url.clone(), vec!["first".into(), "second".into()]);
-        let known = || -> Vec<String> {
-            local_embedding_models()
-                .into_iter()
-                .filter(|found| found.base_url == "http://embedding-registry.test/v1")
-                .map(|found| found.model)
-                .collect()
-        };
-        assert_eq!(known(), vec!["first", "second"]);
-        record_embedding_models(url.clone(), vec!["second".into()]);
-        assert_eq!(known(), vec!["second"]);
-        record_embedding_models(url, Vec::new());
-        assert!(known().is_empty());
     }
 
     #[test]

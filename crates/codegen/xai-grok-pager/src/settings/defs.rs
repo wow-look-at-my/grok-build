@@ -55,14 +55,8 @@ pub(crate) const OUTPUT_RATE_FLOOR_CHILDREN: &[&str] = &[
     "ttft_timeout_secs",
 ];
 
-/// The rows of the "Memory" sub-screen: recall and the embedding endpoint.
-pub(crate) const MEMORY_CHILDREN: &[&str] = &[
-    "memory.v2.recall_enabled",
-    "memory.embedding.model",
-    "memory.embedding.base_url",
-    "memory.embedding.api_key_env",
-    "memory.embedding.dimensions",
-];
+/// The rows of the "Memory" sub-screen: recall and its embedding model.
+pub(crate) const MEMORY_CHILDREN: &[&str] = &["memory.v2.recall_enabled", "memory.embedding.model"];
 
 // ---------------------------------------------------------------------------
 // Theme choice catalogs.
@@ -1661,69 +1655,26 @@ pub(crate) fn default_settings_with_subagent_rows(
             category: SettingCategory::Agent,
             owner: SettingOwner::Shell,
             label: "Embedding model",
-            description: "Embedding model for meaning-based recall. Empty uses an embedding model of a configured local runtime, or word matching alone.",
-            keywords: &["memory", "recall", "embedding", "model", "vector", "ollama"],
-            kind: SettingKind::String {
-                default: "",
-                validator: StringValidator::Any,
-            },
-            restart_required: true,
-        },
-        SettingMeta {
-            key: "memory.embedding.base_url",
-            category: SettingCategory::Agent,
-            owner: SettingOwner::Shell,
-            label: "Embedding endpoint",
-            description: "OpenAI-style base URL for embedding calls, for example http://localhost:11434/v1 for a local Ollama. Empty uses the chat model's endpoint.",
+            description: "Embedding model for meaning-based recall, picked from the models your providers list. Its provider gives the endpoint and the key, and the vector size is the model's own. Automatic takes a local runtime's model first.",
             keywords: &[
                 "memory",
                 "recall",
                 "embedding",
-                "endpoint",
-                "url",
+                "model",
+                "vector",
                 "ollama",
-                "local",
-            ],
-            kind: SettingKind::String {
-                default: "",
-                validator: StringValidator::HttpUrlOrEmpty,
-            },
-            restart_required: true,
-        },
-        SettingMeta {
-            key: "memory.embedding.api_key_env",
-            category: SettingCategory::Agent,
-            owner: SettingOwner::Shell,
-            label: "Embedding key variable",
-            description: "Name of the environment variable that holds the key for the embedding endpoint. Empty sends no key.",
-            keywords: &[
-                "memory",
-                "embedding",
-                "key",
-                "api",
-                "environment",
-                "variable",
                 "endpoint",
+                "provider",
+                "dimensions",
+                "size",
             ],
-            kind: SettingKind::String {
+            kind: SettingKind::DynamicEnum {
                 default: "",
-                validator: StringValidator::Any,
+                source: DynamicEnumSource::EmbeddingModels,
+                supports_preview: false,
             },
-            restart_required: true,
-        },
-        SettingMeta {
-            key: "memory.embedding.dimensions",
-            category: SettingCategory::Agent,
-            owner: SettingOwner::Shell,
-            label: "Embedding size",
-            description: "Vector size to ask the embedding model for. 0 uses the model's own size.",
-            keywords: &["memory", "embedding", "vector", "dimensions", "size"],
-            kind: SettingKind::Int {
-                default: 0,
-                min: 0,
-                max: xai_grok_shell::util::config::MAX_MEMORY_EMBEDDING_DIMENSIONS,
-            },
-            restart_required: true,
+            // A running session reads the choice at its next recall.
+            restart_required: false,
         },
         // The sub-screen that holds every memory row above.
         SettingMeta {
@@ -1731,7 +1682,7 @@ pub(crate) fn default_settings_with_subagent_rows(
             category: SettingCategory::Agent,
             owner: SettingOwner::Shell,
             label: "Memory",
-            description: "Memory recall and the embedding endpoint it uses.",
+            description: "Memory recall and the embedding model it uses.",
             keywords: &[
                 "memory",
                 "recall",

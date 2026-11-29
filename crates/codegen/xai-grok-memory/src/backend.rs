@@ -166,11 +166,19 @@ pub struct EmbeddingProviderParams {
     pub api_key: Option<String>,
     pub credentials: EndpointScopedCredentials,
     pub usage_sink: xai_grok_sampler::SharedUsageSink,
+    /// The route of a configured provider's own embedding model.
+    pub provider_route: Option<Box<xai_grok_sampler::SamplerConfig>>,
 }
 
 impl EmbeddingProviderParams {
     /// `None` when no embedding model is configured or no credential reaches the endpoint.
     pub async fn make(&self) -> Option<super::embedding::ApiEmbeddingProvider> {
+        if let Some(route) = &self.provider_route {
+            return Some(super::embedding::ApiEmbeddingProvider::from_provider_route(
+                (**route).clone(),
+                self.usage_sink.clone(),
+            ));
+        }
         build_embedding_provider(
             Some(&self.config),
             &self.credentials,

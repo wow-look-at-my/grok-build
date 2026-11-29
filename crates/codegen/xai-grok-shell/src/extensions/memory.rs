@@ -256,6 +256,63 @@ pub struct MemoryListing {
     pub recall_embedding: Option<MemoryRecallEmbedding>,
 }
 
+/// Key of the [`EmbeddingCatalog`] in the `_meta` of a model state.
+pub const EMBEDDING_CATALOG_META_KEY: &str = "embeddingCatalog";
+
+/// An embedding model that a configured provider serves. The memory settings
+/// picker lists these.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddingModelChoice {
+    /// `<provider id>/<slug>`, the value `memory.embedding.model` stores.
+    pub id: String,
+    pub model: String,
+    pub provider: String,
+    /// Host of the endpoint that serves the model.
+    pub endpoint: String,
+    /// A local runtime serves it, so it costs nothing.
+    #[serde(default)]
+    pub local: bool,
+}
+
+/// A configured provider that can take an embedding model by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddingProviderChoice {
+    pub id: String,
+    /// Host of the provider's endpoint.
+    pub endpoint: String,
+    #[serde(default)]
+    pub local: bool,
+}
+
+/// What the memory settings picker offers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddingCatalog {
+    /// The models the provider listings name, the automatic choice first.
+    #[serde(default)]
+    pub models: Vec<EmbeddingModelChoice>,
+    /// Every provider with an endpoint. A model that no listing names can go to one of them.
+    #[serde(default)]
+    pub providers: Vec<EmbeddingProviderChoice>,
+}
+
+impl EmbeddingCatalog {
+    pub fn is_empty(&self) -> bool {
+        self.models.is_empty() && self.providers.is_empty()
+    }
+}
+
+/// The embedding catalog a model state carries in its `_meta`. Absent or malformed reads as empty.
+pub fn embedding_catalog_from_meta(
+    meta: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> EmbeddingCatalog {
+    meta.and_then(|meta| meta.get(EMBEDDING_CATALOG_META_KEY))
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default()
+}
+
 /// An embedding model and the endpoint that serves it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryRecallEmbedding {

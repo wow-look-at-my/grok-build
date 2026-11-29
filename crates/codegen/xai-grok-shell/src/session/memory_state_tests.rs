@@ -6,6 +6,151 @@ use super::{
     run_v2_initialization_blocking,
 };
 
+fn listed(provider: &str, model: &str, local: bool) -> super::ListedEmbeddingModel {
+    super::ListedEmbeddingModel {
+        provider_id: provider.to_owned(),
+        model: model.to_owned(),
+        base_url: format!("http://{provider}.test/v1"),
+        local,
+    }
+}
+
+fn providers_config() -> crate::agent::config::Config {
+    let raw: toml::Value = toml::from_str(
+        r#"
+        [model_providers.gateway]
+        base_url = "http://gateway.test/v1/"
+        api_key = "k"
+
+        [model_providers."gateway/eu"]
+        base_url = "http://eu.gateway.test/v1"
+        api_key = "k"
+
+        [model_providers.ollama]
+        base_url = "http://ollama.test:11434/v1"
+        "#,
+    )
+    .expect("test config should parse");
+    crate::agent::config::Config::new_from_toml_cfg(&raw).expect("test config should build")
+}
+
+/// With no model in the config, recall takes the first listed one. Discovery puts a local
+/// runtime's model first.
+#[test]
+fn the_automatic_embedding_model_is_the_first_one_a_provider_lists() {
+    let cfg = providers_config();
+    let models = [
+        listed("ollama", "nomic-embed-text", true),
+        listed("gateway", "text-embedding-3-small", false),
+    ];
+    for unset in [None, Some(""), Some("  ")] {
+        assert_eq!(
+            super::pick_embedding_route(unset, false, &cfg, &models),
+            Some(listed("ollama", "nomic-embed-text", true)),
+            "{unset:?}"
+        );
+    }
+    assert_eq!(super::pick_embedding_route(None, false, &cfg, &[]), None);
+}
+
+/// The picker stores `<provider id>/<slug>`. That value names its provider, so the model
+/// goes there with the provider's credential.
+#[test]
+fn a_configured_embedding_model_goes_to_the_provider_its_id_names() {
+    let cfg = providers_config();
+    let models = [
+        listed("ollama", "nomic-embed-text", true),
+        listed("gateway", "text-embedding-3-small", false),
+    ];
+    let pick = |configured: &str, own_endpoint: bool| {
+        super::pick_embedding_route(Some(configured), own_endpoint, &cfg, &models)
+    };
+    assert_eq!(
+        pick("gateway/text-embedding-3-small", false),
+        Some(listed("gateway", "text-embedding-3-small", false))
+    );
+    // A bare name that one provider lists goes to that provider.
+    assert_eq!(
+        pick("nomic-embed-text", false),
+        Some(listed("ollama", "nomic-embed-text", true))
+    );
+    // A model that no listing names still goes to the provider its id names.
+    // The route needs no listing, so it works before discovery ends.
+    assert_eq!(
+        pick("gateway/vendor/new-embed", false),
+        Some(super::ListedEmbeddingModel {
+            provider_id: "gateway".to_owned(),
+            model: "vendor/new-embed".to_owned(),
+            base_url: "http://gateway.test/v1".to_owned(),
+            local: false,
+        })
+    );
+    // The longest provider id wins.
+    assert_eq!(
+        pick("gateway/eu/embed-large", false).map(|found| (found.provider_id, found.model)),
+        Some(("gateway/eu".to_owned(), "embed-large".to_owned()))
+    );
+    // A local runtime serves embeddings on its OpenAI-compatible base.
+    assert_eq!(
+        pick("ollama/mxbai-embed-large", false).map(|found| (found.base_url, found.local)),
+        Some(("http://ollama.test:11434/v1".to_owned(), true))
+    );
+    // A name that no provider knows keeps the endpoint the memory config names.
+    assert_eq!(pick("embed-large", false), None);
+    // So does every model beside an endpoint that the config file names by hand.
+    assert_eq!(pick("gateway/text-embedding-3-small", true), None);
+}
+
+/// A model picked in the settings while the session runs applies at the next recall.
+#[test]
+fn a_reloaded_embedding_choice_wins_over_the_one_the_session_started_with() {
+    use crate::agent::model_provider_discovery::ConfiguredEmbedding;
+    let cfg = providers_config();
+    let models = [
+        listed("ollama", "nomic-embed-text", true),
+        listed("gateway", "text-embedding-3-small", false),
+    ];
+    let recall = super::SessionRecall {
+        provider_embedding: Some(super::ProviderEmbedding {
+            configured: ConfiguredEmbedding {
+                model: None,
+                own_endpoint: false,
+            },
+            usage_sink: xai_grok_sampler::no_session_sink("a test session"),
+        }),
+        ..Default::default()
+    };
+    let model_of = |reloaded: Option<&ConfiguredEmbedding>| {
+        recall
+            .embedding_route(&cfg, &models, reloaded)
+            .map(|route| (route.model().to_owned(), route.base_url().to_owned()))
+    };
+    assert_eq!(
+        model_of(None),
+        Some((
+            "nomic-embed-text".to_owned(),
+            "http://ollama.test/v1".to_owned()
+        ))
+    );
+    let picked = ConfiguredEmbedding {
+        model: Some("gateway/text-embedding-3-small".to_owned()),
+        own_endpoint: false,
+    };
+    assert_eq!(
+        model_of(Some(&picked)),
+        Some((
+            "text-embedding-3-small".to_owned(),
+            "http://gateway.test/v1".to_owned()
+        ))
+    );
+    // A session whose recall cannot run has no route, whatever the config says.
+    assert!(
+        super::SessionRecall::default()
+            .embedding_route(&cfg, &models, Some(&picked))
+            .is_none()
+    );
+}
+
 /// A compaction calls this. Every note can then be shown again, and the conversation gets a new start time.
 #[test]
 fn a_reset_forgets_what_the_conversation_was_shown() {

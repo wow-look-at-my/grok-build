@@ -1730,12 +1730,8 @@ fn move_setting_away_from_default(app: &mut AppView, key: crate::settings::Setti
             let value = crate::settings::SettingValue::Bool(false);
             let _ = dispatch(Action::SetMemorySetting { key, value }, app);
         }
-        "memory.embedding.model" | "memory.embedding.base_url" | "memory.embedding.api_key_env" => {
-            let value = crate::settings::SettingValue::String("http://localhost:11434/v1".into());
-            let _ = dispatch(Action::SetMemorySetting { key, value }, app);
-        }
-        "memory.embedding.dimensions" => {
-            let value = crate::settings::SettingValue::Int(768);
+        "memory.embedding.model" => {
+            let value = crate::settings::SettingValue::String("ollama/nomic-embed-text".into());
             let _ = dispatch(Action::SetMemorySetting { key, value }, app);
         }
         "subagent_model_inheritance" => {
@@ -3831,43 +3827,76 @@ fn clear_model_context_windows_removes_every_limit() {
 fn set_memory_setting_updates_the_mirror_and_persists() {
     use crate::settings::SettingValue;
     let mut app = test_app_with_agent();
-    let url = "http://localhost:11434/v1";
-    let effects = dispatch(
-        Action::SetMemorySetting {
-            key: "memory.embedding.base_url",
-            value: SettingValue::String(url.into()),
-        },
-        &mut app,
-    );
-    assert_eq!(app.memory_settings.embedding_base_url.as_deref(), Some(url));
-    assert!(
-        matches!(
-            effects.as_slice(),
-            [Effect::PersistSetting {
-                key: "memory.embedding.base_url",
-                value: SettingValue::String(value),
-                rollback_value: SettingValue::String(previous),
-            }] if value == url && previous.is_empty()
-        ),
-        "expected one PersistSetting(memory.embedding.base_url), got {effects:?}",
-    );
+    // The config file named an endpoint by hand for its old model.
+    app.memory_settings.embedding_model = Some("bge-m3".into());
+    app.memory_settings.embedding_base_url = Some("http://embed.test/v1".into());
+    let picked = "ollama/nomic-embed-text";
 
     let effects = dispatch(
         Action::SetMemorySetting {
-            key: "memory.embedding.base_url",
-            value: SettingValue::String(url.into()),
+            key: "memory.embedding.model",
+            value: SettingValue::String("bge-m3".into()),
         },
         &mut app,
     );
     assert!(effects.is_empty(), "an unchanged value writes nothing");
+    assert_eq!(
+        app.memory_settings.embedding_base_url.as_deref(),
+        Some("http://embed.test/v1"),
+        "and it keeps the endpoint the file names"
+    );
 
     let effects = dispatch(
         Action::SetMemorySetting {
-            key: "memory.embedding.base_url",
+            key: "memory.embedding.model",
+            value: SettingValue::String(picked.into()),
+        },
+        &mut app,
+    );
+    assert_eq!(app.memory_settings.embedding_model.as_deref(), Some(picked));
+    assert_eq!(
+        app.memory_settings.embedding_base_url, None,
+        "a picked model goes to its provider, not to the old endpoint"
+    );
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::PersistSetting {
+                key: "memory.embedding.model",
+                value: SettingValue::String(value),
+                rollback_value: SettingValue::String(previous),
+            }] if value == picked && previous == "bge-m3"
+        ),
+        "expected one PersistSetting(memory.embedding.model), got {effects:?}",
+    );
+
+    let effects = dispatch(
+        Action::SetMemorySetting {
+            key: "memory.embedding.model",
             value: SettingValue::String(String::new()),
         },
         &mut app,
     );
-    assert_eq!(app.memory_settings.embedding_base_url, None);
-    assert_eq!(effects.len(), 1, "a clear persists the empty value");
+    assert_eq!(app.memory_settings.embedding_model, None);
+    assert_eq!(
+        effects.len(),
+        1,
+        "the automatic choice persists the empty value"
+    );
+
+    // The endpoint, the key variable and the size are no settings rows.
+    for key in [
+        "memory.embedding.base_url",
+        "memory.embedding.api_key_env",
+        "memory.embedding.dimensions",
+    ] {
+        let effects = dispatch(
+            Action::SetMemorySetting {
+                key,
+                value: SettingValue::String("x".into()),
+            },
+            &mut app,
+        );
+        assert!(effects.is_empty(), "`{key}` must write nothing");
+    }
 }

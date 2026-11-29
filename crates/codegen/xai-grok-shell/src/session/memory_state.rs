@@ -2,6 +2,8 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
+use crate::agent::model_provider_discovery::{ConfiguredEmbedding, ListedEmbeddingModel};
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum MemoryInitializationError {
     #[error("memory storage initialization failed: {0}")]
@@ -180,60 +182,119 @@ pub(crate) struct SessionRecall {
     /// Built on first use.
     pub engine: RefCell<Option<xai_grok_memory::V2Recall>>,
     pub state: RefCell<RecallState>,
-    /// Builds the provider that adds vectors to recall, for the model the config names.
+    /// The endpoint the memory config names for its model: its own `base_url`, else the chat endpoint.
     pub embedding: Option<xai_grok_memory::backend::EmbeddingProviderParams>,
-    /// Set when the config names no model.
-    pub auto_embedding: Option<AutoEmbedding>,
+    /// Set when recall can run. It sends the model through a configured provider.
+    pub provider_embedding: Option<ProviderEmbedding>,
     /// Notes shown to the model.
     pub shown: AtomicU64,
 }
 
-impl SessionRecall {
-    /// What builds the embedding provider right now. `None` leaves recall on word matching.
-    pub(crate) fn active_embedding(
-        &self,
-    ) -> Option<xai_grok_memory::backend::EmbeddingProviderParams> {
-        if let Some(configured) = &self.embedding {
-            return Some(configured.clone());
+/// Where recall sends its embedding calls.
+#[derive(Clone)]
+pub(crate) enum EmbeddingRoute {
+    /// A configured provider serves the model. The call carries that provider's credential.
+    Provider(ListedEmbeddingModel),
+    /// The endpoint the memory config names.
+    Endpoint(Box<xai_grok_memory::backend::EmbeddingProviderParams>),
+}
+
+impl EmbeddingRoute {
+    pub(crate) fn model(&self) -> &str {
+        match self {
+            EmbeddingRoute::Provider(found) => &found.model,
+            EmbeddingRoute::Endpoint(params) => params.config.model.as_deref().unwrap_or_default(),
         }
-        let auto = self.auto_embedding.as_ref()?;
-        crate::remote::local_embedding_model().map(|found| auto.params(&found))
     }
+
+    pub(crate) fn base_url(&self) -> &str {
+        match self {
+            EmbeddingRoute::Provider(found) => &found.base_url,
+            EmbeddingRoute::Endpoint(params) => &params.base_url,
+        }
+    }
+}
+
+impl SessionRecall {
+    /// Where the embedding calls go right now. `None` leaves recall on word matching.
+    /// It runs at each recall, so a listing that arrives after the session started still applies.
+    /// `reloaded` is the embedding choice of a config reload since the agent started. It wins
+    /// over the choice the session started with, so a picked model needs no restart.
+    pub(crate) fn embedding_route(
+        &self,
+        cfg: &crate::agent::config::Config,
+        listed: &[ListedEmbeddingModel],
+        reloaded: Option<&ConfiguredEmbedding>,
+    ) -> Option<EmbeddingRoute> {
+        let endpoint = || {
+            self.embedding
+                .clone()
+                .map(Box::new)
+                .map(EmbeddingRoute::Endpoint)
+        };
+        let Some(provider) = self.provider_embedding.as_ref() else {
+            return endpoint();
+        };
+        let choice = reloaded.unwrap_or(&provider.configured);
+        pick_embedding_route(choice.model.as_deref(), choice.own_endpoint, cfg, listed)
+            .map(EmbeddingRoute::Provider)
+            .or_else(endpoint)
+    }
+}
+
+/// The provider model that serves `configured`, or the automatic one when the config names none.
+/// `None` sends a configured model to the endpoint the memory config names.
+pub(crate) fn pick_embedding_route(
+    configured: Option<&str>,
+    own_endpoint: bool,
+    cfg: &crate::agent::config::Config,
+    listed: &[ListedEmbeddingModel],
+) -> Option<ListedEmbeddingModel> {
+    let Some(configured) = configured.map(str::trim).filter(|model| !model.is_empty()) else {
+        // Automatic: a local runtime's model first, then the first one any provider lists.
+        return listed.first().cloned();
+    };
+    // An endpoint of its own takes the model name as written.
+    if own_endpoint {
+        return None;
+    }
+    if let Some(found) = listed.iter().find(|found| found.key() == configured) {
+        return Some(found.clone());
+    }
+    // `<provider id>/<slug>` names its provider, listed or not. The longest id wins.
+    let named = cfg
+        .model_providers
+        .iter()
+        .filter_map(|(id, provider)| {
+            let slug = configured.strip_prefix(id.as_str())?.strip_prefix('/')?;
+            (!slug.is_empty()).then_some((id, provider, slug))
+        })
+        .max_by_key(|(id, _, _)| id.len());
+    if let Some((id, provider, slug)) = named
+        && let Some(base_url) = crate::agent::model_provider_discovery::embedding_base_url(provider)
+    {
+        return Some(ListedEmbeddingModel {
+            provider_id: id.clone(),
+            model: slug.to_owned(),
+            base_url,
+            local: provider.dialect().is_local_runtime(),
+        });
+    }
+    // A bare name that a provider lists goes to that provider.
+    listed
+        .iter()
+        .find(|found| found.model == configured)
+        .cloned()
 }
 
 /// The key sent to an embedding endpoint that names no key variable. A local runtime reads none.
 pub(crate) const KEYLESS_EMBEDDING_KEY: &str = "none";
 
-/// What an embedding provider for a local runtime's model is built from.
-pub(crate) struct AutoEmbedding {
-    pub auth_manager: Option<Arc<xai_grok_login::AuthManager>>,
-    pub api_key_provider: Option<xai_grok_tools::types::SharedApiKeyProvider>,
+/// What recall needs to send an embedding model through a configured provider.
+pub(crate) struct ProviderEmbedding {
+    /// `[memory.embedding]` as the session read it when it started.
+    pub configured: ConfiguredEmbedding,
     pub usage_sink: xai_grok_sampler::SharedUsageSink,
-}
-
-impl AutoEmbedding {
-    pub(crate) fn params(
-        &self,
-        found: &crate::remote::LocalEmbeddingModel,
-    ) -> xai_grok_memory::backend::EmbeddingProviderParams {
-        xai_grok_memory::backend::EmbeddingProviderParams {
-            config: crate::config::MemoryEmbeddingConfig {
-                model: Some(found.model.clone()),
-                base_url: Some(found.base_url.clone()),
-                // The runtime refuses a size above the model's own.
-                request_dimensions: false,
-                ..Default::default()
-            },
-            base_url: found.base_url.clone(),
-            api_key: Some(KEYLESS_EMBEDDING_KEY.to_owned()),
-            credentials: xai_grok_login::credential_provider::embedding_session_credentials(
-                &found.base_url,
-                self.auth_manager.as_ref(),
-                self.api_key_provider.clone(),
-            ),
-            usage_sink: self.usage_sink.clone(),
-        }
-    }
 }
 
 pub(crate) struct SessionMemory {

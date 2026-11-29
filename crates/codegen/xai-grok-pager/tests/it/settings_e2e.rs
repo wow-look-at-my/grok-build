@@ -88,9 +88,6 @@ const ALL_SETTINGS_EXERCISED: &[&str] = &[
     "memory",
     "memory.v2.recall_enabled",
     "memory.embedding.model",
-    "memory.embedding.base_url",
-    "memory.embedding.api_key_env",
-    "memory.embedding.dimensions",
 ];
 
 #[test]
@@ -842,8 +839,73 @@ fn mouse_click_on_slow_output_group_opens_a_child_stepper() {
     ));
 }
 
+/// What the shell lists for the embedding picker: providers, one model on each.
+fn embedding_catalog() -> xai_grok_shell::extensions::memory::EmbeddingCatalog {
+    use xai_grok_shell::extensions::memory::{
+        EmbeddingCatalog, EmbeddingModelChoice, EmbeddingProviderChoice,
+    };
+    let provider = |id: &str, endpoint: &str, local| EmbeddingProviderChoice {
+        id: id.into(),
+        endpoint: endpoint.into(),
+        local,
+    };
+    let model = |provider: &str, model: &str, endpoint: &str, local| EmbeddingModelChoice {
+        id: format!("{provider}/{model}"),
+        model: model.into(),
+        provider: provider.into(),
+        endpoint: endpoint.into(),
+        local,
+    };
+    EmbeddingCatalog {
+        models: vec![
+            model("ollama", "nomic-embed-text", "localhost:11434", true),
+            model("gateway", "text-embedding-3-small", "gateway.test", false),
+        ],
+        providers: vec![
+            provider("ollama", "localhost:11434", true),
+            provider("gateway", "gateway.test", false),
+        ],
+    }
+}
+
+/// A model that no listing names is typed in the picker. It gets one row for each
+/// configured provider, so it still goes to an endpoint that is already in use.
+#[test]
+fn a_typed_embedding_model_is_saved_on_the_provider_that_is_picked() {
+    let mut s = make_state();
+    s.pager_snapshot.embedding = embedding_catalog();
+    navigate_to(&mut s, "memory");
+    let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
+    let _ = handle_settings_key(&mut s, &press(KeyCode::Char('j')));
+    let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
+    assert!(
+        matches!(
+            s.mode(),
+            SettingsModalMode::PickingEnum {
+                key: "memory.embedding.model",
+                ..
+            }
+        ),
+        "got {:?}",
+        s.mode()
+    );
+    for c in "voyage-3".chars() {
+        let _ = handle_settings_key(&mut s, &press(KeyCode::Char(c)));
+    }
+    // No listed model matches, so the rows are the typed name on each provider.
+    let _ = handle_settings_key(&mut s, &press(KeyCode::Down));
+    match handle_settings_key(&mut s, &press(KeyCode::Enter)) {
+        SettingsKeyOutcome::Action(Action::SetMemorySetting { key, value }) => {
+            assert_eq!(key, "memory.embedding.model");
+            assert_eq!(value, SettingValue::String("gateway/voyage-3".into()));
+        }
+        other => panic!("Enter must save the typed model on the gateway, got {other:?}"),
+    }
+}
+
 /// The Memory group: Enter opens the sub-sheet on the recall toggle. Space flips
-/// it through the generic memory setter, and a String child opens its editor.
+/// it through the generic memory setter. The model child opens a picker of the
+/// embedding models the providers list, and no row asks for an endpoint, a key or a size.
 #[test]
 fn enter_on_memory_group_opens_sub_sheet_and_edits_children() {
     let mut s = make_state();
@@ -870,20 +932,59 @@ fn enter_on_memory_group_opens_sub_sheet_and_edits_children() {
         SettingsModalMode::PickingGroup { child_idx: 0, .. }
     ));
 
-    // The next child is the embedding model, a String: Enter opens its editor.
+    // The next child is the embedding model: Enter opens a picker, never a text editor.
+    s.pager_snapshot.embedding = embedding_catalog();
     let _ = handle_settings_key(&mut s, &press(KeyCode::Char('j')));
     let out = handle_settings_key(&mut s, &press(KeyCode::Enter));
     assert!(matches!(out, SettingsKeyOutcome::Changed));
     assert!(
         matches!(
             s.mode(),
-            SettingsModalMode::EditingValue {
-                key: "memory.embedding.model"
+            SettingsModalMode::PickingEnum {
+                key: "memory.embedding.model",
+                choices_idx: 0,
+                ..
             }
         ),
-        "Enter on the model child must open its editor, got {:?}",
+        "Enter on the model child must open the model picker on Automatic, got {:?}",
         s.mode(),
     );
+
+    // A couple of rows down is the gateway's model. Enter saves its `<provider>/<slug>` id.
+    let _ = handle_settings_key(&mut s, &press(KeyCode::Down));
+    let _ = handle_settings_key(&mut s, &press(KeyCode::Down));
+    match handle_settings_key(&mut s, &press(KeyCode::Enter)) {
+        SettingsKeyOutcome::Action(Action::SetMemorySetting { key, value }) => {
+            assert_eq!(key, "memory.embedding.model");
+            assert_eq!(
+                value,
+                SettingValue::String("gateway/text-embedding-3-small".into())
+            );
+        }
+        other => panic!("Enter on a picker row must save that model, got {other:?}"),
+    }
+
+    // The sub-sheet has those rows and no other.
+    let registry = xai_grok_pager::settings::SettingsRegistry::defaults();
+    let Some(xai_grok_pager::settings::SettingKind::Group { children }) =
+        registry.find("memory").map(|meta| &meta.kind)
+    else {
+        panic!("memory must be a group");
+    };
+    assert_eq!(
+        *children,
+        ["memory.v2.recall_enabled", "memory.embedding.model"]
+    );
+    for label in [
+        "Embedding key variable",
+        "Embedding endpoint",
+        "Embedding size",
+    ] {
+        assert!(
+            registry.all().iter().all(|meta| meta.label != label),
+            "`{label}` must not be a settings row"
+        );
+    }
 }
 
 /// Mouse parity for Memory: clicking the group row's value column opens the
@@ -2219,17 +2320,13 @@ fn registry_kind_membership_through_pr_14() {
     let string_keys = by_kind.remove("String").unwrap_or_default();
     assert_eq!(
         string_keys,
-        vec![
-            "memory.embedding.api_key_env",
-            "memory.embedding.base_url",
-            "memory.embedding.model",
-        ],
+        Vec::<&str>::new(),
         "String kind membership drift",
     );
 
-    // Every harness model slot is a DynamicEnum too.
+    // Every harness model slot is a DynamicEnum too, and so is the embedding model.
     let dynamic_enum_keys = by_kind.remove("DynamicEnum").unwrap_or_default();
-    let mut expected_dynamic: Vec<&str> = vec!["default_model"];
+    let mut expected_dynamic: Vec<&str> = vec!["default_model", "memory.embedding.model"];
     expected_dynamic.extend(model_picker_rows().into_iter().map(PickerRow::key));
     expected_dynamic.extend(
         xai_grok_pager::settings::subagent_models::rows()
@@ -2251,7 +2348,6 @@ fn registry_kind_membership_through_pr_14() {
         sorted_int,
         vec![
             "max_thoughts_width",
-            "memory.embedding.dimensions",
             "min_output_tokens_per_sec",
             "output_rate_max_retries",
             "output_rate_sustained_secs",
@@ -2370,9 +2466,6 @@ fn defaults_round_trip_through_registry() {
             // A session reads the memory rows when it starts.
             "memory.v2.recall_enabled" => SettingValue::Bool(true),
             "memory.embedding.model" => SettingValue::String(String::new()),
-            "memory.embedding.base_url" => SettingValue::String(String::new()),
-            "memory.embedding.api_key_env" => SettingValue::String(String::new()),
-            "memory.embedding.dimensions" => SettingValue::Int(0),
             "keep_text_selection" => SettingValue::Enum("flash"),
             "theme" => SettingValue::Enum("groknight"),
             "auto_dark_theme" => SettingValue::Enum("groknight"),

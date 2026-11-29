@@ -1179,12 +1179,11 @@ pub(super) fn action_for_string(
     snapshot: &PagerLocalSnapshot,
 ) -> Option<Action> {
     match key {
-        "memory.embedding.model" | "memory.embedding.base_url" | "memory.embedding.api_key_env" => {
-            Some(Action::SetMemorySetting {
-                key,
-                value: crate::settings::SettingValue::String(value),
-            })
-        }
+        // The picker's canonical is `<provider id>/<slug>`. Empty is the automatic choice.
+        "memory.embedding.model" => Some(Action::SetMemorySetting {
+            key,
+            value: crate::settings::SettingValue::String(value),
+        }),
         "default_model" => {
             if value.is_empty() {
                 Some(Action::ClearDefaultModel)
@@ -1247,10 +1246,6 @@ pub(super) fn action_for_int(key: SettingKey, value: i64) -> Option<Action> {
         "output_rate_window_secs" => Some(Action::SetOutputRateWindowSecs(value)),
         "output_rate_max_retries" => Some(Action::SetOutputRateMaxRetries(value)),
         "ttft_timeout_secs" => Some(Action::SetTtftTimeoutSecs(value)),
-        "memory.embedding.dimensions" => Some(Action::SetMemorySetting {
-            key,
-            value: crate::settings::SettingValue::Int(value),
-        }),
         "thinking_summary_history_window_secs" => {
             Some(Action::SetThinkingSummaryHistoryWindowSecs(value))
         }
@@ -1410,13 +1405,27 @@ pub(super) fn picker_choices_for_query(
     state: &SettingsModalState,
     key: SettingKey,
 ) -> Vec<OwnedEnumChoice> {
-    picker_choices(state, key)
+    let mut choices: Vec<OwnedEnumChoice> = picker_choices(state, key)
         .into_iter()
         .filter(|choice| {
             query_keeps_choice(&choice.display, &choice.canonical, &state.picker_query)
                 || query_keeps_choice(&choice.search_extra, "", &state.picker_query)
         })
-        .collect()
+        .collect();
+    // A typed name that no listing carries can still go to a provider.
+    if matches!(
+        state.registry.find(key).map(|meta| &meta.kind),
+        Some(SettingKind::DynamicEnum {
+            source: crate::settings::DynamicEnumSource::EmbeddingModels,
+            ..
+        })
+    ) {
+        choices.extend(crate::settings::registry::typed_embedding_model_choices(
+            &state.picker_query,
+            &state.pager_snapshot,
+        ));
+    }
+    choices
 }
 
 /// The effective static Enum choices for a picker, hiding gated-off options so the modal never offers a choice the setter would silently no-op.

@@ -97,6 +97,113 @@ pub enum DynamicEnumSource {
     /// Models from the active session's catalog.
     /// Prepends a `"(no override)"` sentinel so the user can clear the setting.
     ActiveModelCatalog,
+    /// The embedding models that the configured providers list.
+    EmbeddingModels,
+}
+
+/// The label of the automatic embedding choice.
+pub const AUTOMATIC_EMBEDDING_LABEL: &str = "Automatic";
+
+/// What the automatic embedding choice resolves to right now.
+fn automatic_embedding_description(snapshot: &PagerLocalSnapshot) -> String {
+    match snapshot.embedding.models.first() {
+        Some(model) => format!(
+            "Uses {} from {} ({}).",
+            model.model, model.provider, model.endpoint
+        ),
+        None => "No configured provider lists an embedding model. Recall matches on words alone."
+            .to_string(),
+    }
+}
+
+/// The text the Embedding model row shows for the stored `value`.
+pub fn embedding_model_value_text(value: &str, snapshot: &PagerLocalSnapshot) -> String {
+    if !value.is_empty() {
+        return value.to_string();
+    }
+    match snapshot.embedding.models.first() {
+        Some(model) => format!("automatic \u{00B7} {}", model.model),
+        None => "automatic \u{00B7} words only".to_string(),
+    }
+}
+
+fn embedding_model_choices(snapshot: &PagerLocalSnapshot) -> Vec<OwnedEnumChoice> {
+    let mut out = Vec::with_capacity(snapshot.embedding.models.len() + 2);
+    out.push(OwnedEnumChoice {
+        canonical: String::new(),
+        display: AUTOMATIC_EMBEDDING_LABEL.to_string(),
+        description: automatic_embedding_description(snapshot),
+        search_extra: String::new(),
+    });
+    out.extend(snapshot.embedding.models.iter().map(|model| {
+        let kind = if model.local { " \u{00B7} local" } else { "" };
+        OwnedEnumChoice {
+            canonical: model.id.clone(),
+            display: model.model.clone(),
+            description: format!("{} \u{00B7} {}{kind}", model.provider, model.endpoint),
+            search_extra: format!("{} {}", model.provider, model.endpoint),
+        }
+    }));
+    // A model the config file names stays in the list, so the picker opens on it.
+    let memory = &snapshot.memory_settings;
+    if let Some(current) = memory.embedding_model.as_deref().map(str::trim)
+        && !current.is_empty()
+        && !out.iter().any(|choice| choice.canonical == current)
+    {
+        let description = match memory.embedding_base_url.as_deref() {
+            Some(url) => format!("from config.json \u{00B7} {url}"),
+            None => "from config.json \u{00B7} no provider lists it".to_string(),
+        };
+        out.push(OwnedEnumChoice {
+            canonical: current.to_string(),
+            display: current.to_string(),
+            description,
+            search_extra: String::new(),
+        });
+    }
+    out
+}
+
+/// The rows a typed model name adds to the embedding picker: that name on each provider.
+/// A provider can serve a model that its listing leaves out. A name with a space is a
+/// search, not a model.
+pub fn typed_embedding_model_choices(
+    query: &str,
+    snapshot: &PagerLocalSnapshot,
+) -> Vec<OwnedEnumChoice> {
+    let typed = query.trim();
+    if typed.is_empty() || typed.chars().any(char::is_whitespace) {
+        return Vec::new();
+    }
+    snapshot
+        .embedding
+        .providers
+        .iter()
+        .map(|provider| (provider, format!("{}/{typed}", provider.id)))
+        .filter(|(_, id)| {
+            !snapshot
+                .embedding
+                .models
+                .iter()
+                .any(|model| model.id == *id)
+        })
+        .map(|(provider, id)| {
+            let kind = if provider.local {
+                " \u{00B7} local"
+            } else {
+                ""
+            };
+            OwnedEnumChoice {
+                canonical: id,
+                display: typed.to_string(),
+                description: format!(
+                    "{} \u{00B7} {}{kind} \u{00B7} not in its listing",
+                    provider.id, provider.endpoint
+                ),
+                search_extra: String::new(),
+            }
+        })
+        .collect()
 }
 
 /// Build the owned choice list for a `DynamicEnum` at picker-open time.
@@ -106,6 +213,7 @@ pub fn dynamic_enum_choices(
     snapshot: &PagerLocalSnapshot,
 ) -> Vec<OwnedEnumChoice> {
     match source {
+        DynamicEnumSource::EmbeddingModels => embedding_model_choices(snapshot),
         DynamicEnumSource::ActiveModelCatalog => {
             let mut out = Vec::with_capacity(snapshot.available_models.len() + 1);
             out.push(OwnedEnumChoice {
@@ -452,6 +560,8 @@ pub struct PagerLocalSnapshot {
     pub keep_awake: crate::notifications::KeepAwake,
     /// The memory options of the effective config.
     pub memory_settings: xai_grok_shell::util::config::MemorySettingsMirror,
+    /// The embedding models of the configured providers, and those providers.
+    pub embedding: xai_grok_shell::extensions::memory::EmbeddingCatalog,
 }
 
 impl Default for PagerLocalSnapshot {
@@ -485,6 +595,7 @@ impl Default for PagerLocalSnapshot {
             context_limits: std::collections::BTreeMap::new(),
             keep_awake: crate::notifications::KeepAwake::default(),
             memory_settings: Default::default(),
+            embedding: Default::default(),
         }
     }
 }
@@ -829,23 +940,6 @@ pub fn current_value_for(
                 .embedding_model
                 .clone()
                 .unwrap_or_default(),
-        )),
-        "memory.embedding.base_url" => Some(SettingValue::String(
-            pager
-                .memory_settings
-                .embedding_base_url
-                .clone()
-                .unwrap_or_default(),
-        )),
-        "memory.embedding.api_key_env" => Some(SettingValue::String(
-            pager
-                .memory_settings
-                .embedding_api_key_env
-                .clone()
-                .unwrap_or_default(),
-        )),
-        "memory.embedding.dimensions" => Some(SettingValue::Int(
-            pager.memory_settings.embedding_dimensions.unwrap_or(0),
         )),
         // The value the shell latches at the next start, every tier included; the detail text separates the saved key from it
         "subagent_model_inheritance" => Some(SettingValue::Bool(
@@ -1663,25 +1757,23 @@ mod tests {
             read("memory.v2.recall_enabled", &empty),
             Some(SettingValue::Bool(true))
         );
+        assert_eq!(
+            read("memory.embedding.model", &empty),
+            Some(SettingValue::String(String::new()))
+        );
         for key in [
-            "memory.embedding.model",
             "memory.embedding.base_url",
             "memory.embedding.api_key_env",
+            "memory.embedding.dimensions",
         ] {
-            assert_eq!(read(key, &empty), Some(SettingValue::String(String::new())));
+            assert_eq!(read(key, &empty), None, "`{key}` must have no row");
         }
-        assert_eq!(
-            read("memory.embedding.dimensions", &empty),
-            Some(SettingValue::Int(0))
-        );
 
         let pager = PagerLocalSnapshot {
             memory_settings: xai_grok_shell::util::config::MemorySettingsMirror {
                 recall_enabled: Some(false),
-                embedding_model: Some("nomic-embed-text".into()),
-                embedding_base_url: Some("http://localhost:11434/v1".into()),
-                embedding_api_key_env: Some("EMBED_KEY".into()),
-                embedding_dimensions: Some(768),
+                embedding_model: Some("ollama/nomic-embed-text".into()),
+                embedding_base_url: None,
             },
             ..PagerLocalSnapshot::default()
         };
@@ -1691,19 +1783,7 @@ mod tests {
         );
         assert_eq!(
             read("memory.embedding.model", &pager),
-            Some(SettingValue::String("nomic-embed-text".into()))
-        );
-        assert_eq!(
-            read("memory.embedding.base_url", &pager),
-            Some(SettingValue::String("http://localhost:11434/v1".into()))
-        );
-        assert_eq!(
-            read("memory.embedding.api_key_env", &pager),
-            Some(SettingValue::String("EMBED_KEY".into()))
-        );
-        assert_eq!(
-            read("memory.embedding.dimensions", &pager),
-            Some(SettingValue::Int(768))
+            Some(SettingValue::String("ollama/nomic-embed-text".into()))
         );
 
         let reg = SettingsRegistry::defaults();
@@ -1712,11 +1792,195 @@ mod tests {
             panic!("memory must be a Group");
         };
         assert_eq!(*children, crate::settings::defs::MEMORY_CHILDREN);
+        assert_eq!(
+            *children,
+            ["memory.v2.recall_enabled", "memory.embedding.model"]
+        );
         for &key in *children {
             let meta = reg.find(key).expect("every Memory child is registered");
-            assert!(meta.restart_required, "`{key}` applies at session start");
+            // A session reads the recall switch when it starts, and the model at each recall.
+            assert_eq!(
+                meta.restart_required,
+                key == "memory.v2.recall_enabled",
+                "`{key}`"
+            );
             assert_eq!(meta.owner, SettingOwner::Shell);
         }
+        assert!(matches!(
+            reg.find("memory.embedding.model").map(|meta| &meta.kind),
+            Some(SettingKind::DynamicEnum {
+                source: DynamicEnumSource::EmbeddingModels,
+                ..
+            })
+        ));
+    }
+
+    fn embedding_choice(
+        provider: &str,
+        model: &str,
+        local: bool,
+    ) -> xai_grok_shell::extensions::memory::EmbeddingModelChoice {
+        xai_grok_shell::extensions::memory::EmbeddingModelChoice {
+            id: format!("{provider}/{model}"),
+            model: model.into(),
+            provider: provider.into(),
+            endpoint: format!("{provider}.test"),
+            local,
+        }
+    }
+
+    fn embedding_provider(
+        id: &str,
+        local: bool,
+    ) -> xai_grok_shell::extensions::memory::EmbeddingProviderChoice {
+        xai_grok_shell::extensions::memory::EmbeddingProviderChoice {
+            id: id.into(),
+            endpoint: format!("{id}.test"),
+            local,
+        }
+    }
+
+    fn embedding_catalog(
+        models: Vec<xai_grok_shell::extensions::memory::EmbeddingModelChoice>,
+    ) -> xai_grok_shell::extensions::memory::EmbeddingCatalog {
+        xai_grok_shell::extensions::memory::EmbeddingCatalog {
+            models,
+            providers: vec![
+                embedding_provider("ollama", true),
+                embedding_provider("gateway", false),
+            ],
+        }
+    }
+
+    /// A typed name that no listing carries gets one row for each provider. A model the
+    /// listing leaves out can still be used on an endpoint that is already configured.
+    #[test]
+    fn a_typed_embedding_model_can_go_to_each_configured_provider() {
+        let snapshot = PagerLocalSnapshot {
+            embedding: embedding_catalog(vec![embedding_choice("ollama", "bge-m3", true)]),
+            ..PagerLocalSnapshot::default()
+        };
+        let rows = |query: &str| -> Vec<(String, String)> {
+            typed_embedding_model_choices(query, &snapshot)
+                .into_iter()
+                .map(|choice| (choice.canonical, choice.description))
+                .collect()
+        };
+        assert_eq!(
+            rows(" voyage-3 "),
+            vec![
+                (
+                    "ollama/voyage-3".to_owned(),
+                    "ollama \u{00B7} ollama.test \u{00B7} local \u{00B7} not in its listing"
+                        .to_owned()
+                ),
+                (
+                    "gateway/voyage-3".to_owned(),
+                    "gateway \u{00B7} gateway.test \u{00B7} not in its listing".to_owned()
+                ),
+            ]
+        );
+        // The listed model keeps its own row. The other provider still gets one.
+        assert_eq!(
+            rows("bge-m3")
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>(),
+            vec!["gateway/bge-m3"]
+        );
+        assert!(rows("").is_empty());
+        assert!(rows("two words").is_empty(), "a space is a search");
+    }
+
+    /// The picker lists every embedding model the providers serve, after the automatic choice.
+    #[test]
+    fn the_embedding_picker_lists_the_models_of_the_configured_providers() {
+        let snapshot = PagerLocalSnapshot {
+            embedding: embedding_catalog(vec![
+                embedding_choice("ollama", "nomic-embed-text", true),
+                embedding_choice("gateway", "text-embedding-3-small", false),
+            ]),
+            ..PagerLocalSnapshot::default()
+        };
+        let choices = dynamic_enum_choices(DynamicEnumSource::EmbeddingModels, &snapshot);
+        let rows: Vec<(&str, &str, &str)> = choices
+            .iter()
+            .map(|c| {
+                (
+                    c.canonical.as_str(),
+                    c.display.as_str(),
+                    c.description.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "",
+                    "Automatic",
+                    "Uses nomic-embed-text from ollama (ollama.test)."
+                ),
+                (
+                    "ollama/nomic-embed-text",
+                    "nomic-embed-text",
+                    "ollama \u{00B7} ollama.test \u{00B7} local"
+                ),
+                (
+                    "gateway/text-embedding-3-small",
+                    "text-embedding-3-small",
+                    "gateway \u{00B7} gateway.test"
+                ),
+            ]
+        );
+        assert_eq!(
+            embedding_model_value_text("", &snapshot),
+            "automatic \u{00B7} nomic-embed-text"
+        );
+        assert_eq!(
+            embedding_model_value_text("gateway/text-embedding-3-small", &snapshot),
+            "gateway/text-embedding-3-small"
+        );
+    }
+
+    /// With no listed model the automatic choice says that recall matches on words.
+    /// A model that only the config file names keeps a row, so the picker opens on it.
+    #[test]
+    fn the_embedding_picker_keeps_a_model_that_only_the_config_names() {
+        let empty = PagerLocalSnapshot::default();
+        let choices = dynamic_enum_choices(DynamicEnumSource::EmbeddingModels, &empty);
+        assert_eq!(choices.len(), 1);
+        assert!(
+            choices[0].description.contains("words alone"),
+            "{}",
+            choices[0].description
+        );
+        assert_eq!(
+            embedding_model_value_text("", &empty),
+            "automatic \u{00B7} words only"
+        );
+
+        let by_hand = PagerLocalSnapshot {
+            embedding: embedding_catalog(vec![embedding_choice(
+                "ollama",
+                "nomic-embed-text",
+                true,
+            )]),
+            memory_settings: xai_grok_shell::util::config::MemorySettingsMirror {
+                recall_enabled: None,
+                embedding_model: Some("bge-m3".into()),
+                embedding_base_url: Some("http://embed.test/v1".into()),
+            },
+            ..PagerLocalSnapshot::default()
+        };
+        let choices = dynamic_enum_choices(DynamicEnumSource::EmbeddingModels, &by_hand);
+        let last = choices.last().expect("the config row");
+        assert_eq!(last.canonical, "bge-m3");
+        assert_eq!(
+            last.description,
+            "from config.json \u{00B7} http://embed.test/v1"
+        );
+        assert_eq!(choices.len(), 3);
     }
 
     /// Unregistered keys return `None`.

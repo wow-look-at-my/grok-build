@@ -120,6 +120,7 @@ pub(crate) fn refresh_open_settings_modals(app: &mut AppView) {
                 context_limits: context_limits_from_app.clone(),
                 keep_awake: keep_awake_from_app,
                 memory_settings: memory_settings_from_app.clone(),
+                embedding: agent.session.models.embedding.clone(),
             };
             if coding_data_sharing_lock_from_app.is_some()
                 && matches!(
@@ -291,6 +292,7 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(
         context_limits: context_limits_from_app,
         keep_awake: keep_awake_from_app,
         memory_settings: memory_settings_from_app,
+        embedding: agent.session.models.embedding.clone(),
     };
     let mut state = Box::new(SettingsModalState::new(
         registry,
@@ -649,6 +651,14 @@ pub(crate) fn build_pager_snapshot(app: &AppView) -> crate::settings::PagerLocal
         context_limits: app.model_context_limits.clone(),
         keep_awake: app.notification_service.sleep_inhibitor.mode(),
         memory_settings: app.memory_settings.clone(),
+        embedding: match app.active_view {
+            ActiveView::Agent(id) => app.agents.get(&id),
+            _ => None,
+        }
+        .map_or_else(
+            || app.models.embedding.clone(),
+            |agent| agent.session.models.embedding.clone(),
+        ),
     }
 }
 
