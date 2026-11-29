@@ -57,6 +57,8 @@ pub enum CompactionSampleError {
     /// payload limit). Deterministic; hosts with an input ladder step down
     /// instead of retrying.
     ContextOverflow(String),
+    /// The response stream died part-way through: the connection dropped, or the body stopped arriving. Transient.
+    StreamInterrupted(String),
     /// Anything else — classified by string matching for backward
     /// compatibility with samplers that pre-date the structured variants.
     Other(anyhow::Error),
@@ -67,6 +69,9 @@ pub enum CompactionSampleError {
 pub const SAMPLER_BUILD_FAILED_PREFIX: &str = "Compaction sampler build failed: ";
 /// Prefix [`CompactionSampleError::Start`]'s Display stamps; see above.
 pub const SAMPLER_START_FAILED_PREFIX: &str = "Compaction sampler start failed: ";
+
+/// Retries a summary sample gets for [`CompactionSampleError::StreamInterrupted`].
+pub const STREAM_INTERRUPT_MAX_RETRIES: u32 = 10;
 
 impl std::fmt::Display for CompactionSampleError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -87,7 +92,7 @@ impl std::fmt::Display for CompactionSampleError {
                 write!(f, "Compaction sampler returned no response channel content")
             }
             // Verbatim: callers surface this to users and telemetry.
-            Self::ContextOverflow(msg) => write!(f, "{msg}"),
+            Self::ContextOverflow(msg) | Self::StreamInterrupted(msg) => write!(f, "{msg}"),
             Self::Other(e) => write!(f, "{}", e),
         }
     }
@@ -104,7 +109,7 @@ impl CompactionSampleError {
     /// will produce the same failure.
     pub fn is_deterministic(&self) -> bool {
         match self {
-            Self::Timeout { .. } | Self::EmptyResponse => false,
+            Self::Timeout { .. } | Self::EmptyResponse | Self::StreamInterrupted(_) => false,
             Self::Build(_) | Self::Start(_) | Self::ContextOverflow(_) => true,
             Self::Other(err) => {
                 let msg = err.to_string();
@@ -117,6 +122,11 @@ impl CompactionSampleError {
     /// Structurally-detected size overflow — the input-ladder step-down signal.
     pub fn is_context_overflow(&self) -> bool {
         matches!(self, Self::ContextOverflow(_))
+    }
+
+    /// The response stream died part-way through.
+    pub fn is_stream_interrupted(&self) -> bool {
+        matches!(self, Self::StreamInterrupted(_))
     }
 }
 

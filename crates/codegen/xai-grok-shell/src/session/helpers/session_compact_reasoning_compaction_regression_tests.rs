@@ -597,6 +597,8 @@ async fn stalled_compaction_stream_times_out_as_transient() {
         Err(
             CompactFailure::Deterministic(_)
             | CompactFailure::Overflow(_)
+            | CompactFailure::StreamInterrupted(_)
+            | CompactFailure::ToolSchemaRejected(_)
             | CompactFailure::Cancelled,
         ) => {
             panic!("a stalled stream must be retryable (Transient), not Deterministic/Cancelled")
@@ -683,6 +685,8 @@ async fn completed_then_stalled_stream_errors_no_salvage() {
         Err(
             CompactFailure::Deterministic(_)
             | CompactFailure::Overflow(_)
+            | CompactFailure::StreamInterrupted(_)
+            | CompactFailure::ToolSchemaRejected(_)
             | CompactFailure::Cancelled,
         ) => {
             panic!("a stalled stream must be retryable (Transient), not Deterministic")
@@ -771,6 +775,8 @@ async fn substantial_partial_errors_no_salvage() {
         Err(
             CompactFailure::Deterministic(_)
             | CompactFailure::Overflow(_)
+            | CompactFailure::StreamInterrupted(_)
+            | CompactFailure::ToolSchemaRejected(_)
             | CompactFailure::Cancelled,
         ) => {
             panic!("a stalled stream must be retryable (Transient), not Deterministic")
@@ -847,4 +853,321 @@ async fn thin_partial_retries_on_stall() {
     }
 
     let _ = shutdown_tx.send(());
+}
+
+/// A server that closes the connection inside a chunked SSE body.
+#[tokio::test]
+async fn body_cut_mid_stream_is_a_stream_interruption() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    xai_spawn::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 1 << 20];
+        let mut read = Vec::new();
+        // Read the request headers and the whole body before the reply.
+        loop {
+            let n = sock.read(&mut buf).await.unwrap();
+            read.extend_from_slice(&buf[..n]);
+            let text = String::from_utf8_lossy(&read);
+            let Some(head_end) = text.find("\r\n\r\n") else {
+                continue;
+            };
+            let len = text[..head_end]
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse::<usize>().ok())?
+                })
+                .unwrap_or(0);
+            if read.len() >= head_end + 4 + len {
+                break;
+            }
+        }
+        let event = format!(
+            "data: {}\n\n",
+            json!({
+                "id": "chatcmpl-test",
+                "object": "chat.completion.chunk",
+                "created": 1234567890,
+                "model": "test-model",
+                "choices": [{"index": 0, "delta": {"content": "partial"}, "finish_reason": null}]
+            })
+        );
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{event}\r\n",
+            event.len()
+        );
+        sock.write_all(reply.as_bytes()).await.unwrap();
+        sock.flush().await.unwrap();
+        // Close with no terminating zero-length chunk.
+        drop(sock);
+    });
+
+    let config = test_config(&format!("http://{addr}/v1"));
+    let client = Client::new(config.clone()).unwrap();
+    let result = generate_session_compact(
+        vec![
+            ConversationItem::system("You are a helpful assistant."),
+            ConversationItem::user("Summarize the conversation so far."),
+        ],
+        0,
+        vec![],
+        vec![],
+        client,
+        acp::SessionId::new("test-session"),
+        &config,
+        std::time::Duration::from_secs(10),
+        0,
+        crate::util::config::CompactionToolChoice::Auto,
+        &tokio_util::sync::CancellationToken::new(),
+    )
+    .await;
+
+    let Err(CompactFailure::StreamInterrupted(err)) = result else {
+        panic!(
+            "a body cut mid-stream must be a stream interruption, got {:?}",
+            result.err()
+        );
+    };
+    let data = err
+        .data
+        .as_ref()
+        .and_then(|d| d.as_str())
+        .unwrap_or_default();
+    assert!(data.contains("stream dropped after"), "{data}");
+    assert!(data.contains("7 chars received"), "{data}");
+}
+
+/// A provider that refuses a top-level `oneOf` in a tool schema gets the request
+/// once more in the merged object form. A later compaction starts in that form.
+#[tokio::test]
+async fn tool_schema_combinator_rejection_resends_in_fallback_form() {
+    use axum::response::IntoResponse;
+    use std::sync::{Arc, Mutex};
+
+    let captured: Arc<Mutex<Vec<serde_json::Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let cap = captured.clone();
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(move |body: axum::Json<serde_json::Value>| {
+            let cap = cap.clone();
+            async move {
+                let tools = body.0["tools"].to_string();
+                cap.lock().unwrap().push(body.0);
+                if tools.contains("oneOf") {
+                    let error = json!({"error": {
+                        "type": "invalid_request_error",
+                        "message": "tools.0.custom.input_schema: input_schema does not support \
+                                    oneOf, allOf, or anyOf at the top level"
+                    }});
+                    return (axum::http::StatusCode::BAD_REQUEST, axum::Json(error))
+                        .into_response();
+                }
+                let stream = stream::iter(
+                    summary_stream()
+                        .into_iter()
+                        .map(Ok::<_, std::convert::Infallible>),
+                );
+                Sse::new(stream).into_response()
+            }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    xai_spawn::spawn(async move {
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async {
+                let _ = shutdown_rx.await;
+            })
+            .await
+            .unwrap();
+    });
+
+    let mut config = test_config(&format!("http://{addr}/v1"));
+    // The rejection memory is process-wide, so this test owns its model name.
+    config.model = "schema-fallback-test-model".to_string();
+    let tools = vec![ToolSpec {
+        name: "use_tool".to_string(),
+        description: Some("Runs a tool".to_string()),
+        parameters: json!({
+            "oneOf": [
+                {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]},
+                {"type": "object", "properties": {"b": {"type": "string"}}, "required": ["b"]}
+            ]
+        }),
+    }];
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let compact = || {
+        generate_session_compact(
+            vec![
+                ConversationItem::system("You are a helpful assistant."),
+                ConversationItem::user("Summarize the conversation so far."),
+            ],
+            0,
+            tools.clone(),
+            vec![],
+            Client::new(config.clone()).unwrap(),
+            acp::SessionId::new("test-session"),
+            &config,
+            std::time::Duration::from_secs(30),
+            0,
+            crate::util::config::CompactionToolChoice::Auto,
+            &cancel,
+        )
+    };
+
+    let output = compact()
+        .await
+        .unwrap_or_else(|e| panic!("the fallback form must succeed: {e:?}"));
+    assert_eq!(output.content, "<summary>ok</summary>");
+    {
+        let bodies = captured.lock().unwrap();
+        assert_eq!(bodies.len(), 2, "one rejection, one resend");
+        assert!(bodies[0]["tools"].to_string().contains("oneOf"));
+        let resent = &bodies[1]["tools"][0]["function"]["parameters"];
+        assert_eq!(resent["type"], "object", "{resent}");
+        assert!(!resent.to_string().contains("oneOf"), "{resent}");
+    }
+
+    compact()
+        .await
+        .unwrap_or_else(|e| panic!("a later compaction must succeed: {e:?}"));
+    assert_eq!(
+        captured.lock().unwrap().len(),
+        3,
+        "a later compaction starts in the fallback form"
+    );
+
+    let _ = shutdown_tx.send(());
+}
+
+/// Reads one HTTP request (headers and a `content-length` body) from `sock`.
+async fn read_http_request(sock: &mut tokio::net::TcpStream) {
+    use tokio::io::AsyncReadExt;
+
+    let mut buf = vec![0u8; 1 << 20];
+    let mut read = Vec::new();
+    loop {
+        let n = sock.read(&mut buf).await.unwrap();
+        if n == 0 {
+            return;
+        }
+        read.extend_from_slice(&buf[..n]);
+        let text = String::from_utf8_lossy(&read);
+        let Some(head_end) = text.find("\r\n\r\n") else {
+            continue;
+        };
+        let len = text[..head_end]
+            .lines()
+            .find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                k.eq_ignore_ascii_case("content-length")
+                    .then(|| v.trim().parse::<usize>().ok())?
+            })
+            .unwrap_or(0);
+        if read.len() >= head_end + 4 + len {
+            return;
+        }
+    }
+}
+
+fn sse_chunk(content: &str, finish: Option<&str>) -> String {
+    let event = format!(
+        "data: {}\n\n",
+        json!({
+            "id": "chatcmpl-test",
+            "object": "chat.completion.chunk",
+            "created": 1234567890,
+            "model": "test-model",
+            "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": finish}]
+        })
+    );
+    format!("{:x}\r\n{event}\r\n", event.len())
+}
+
+/// The whole summarizer path, shell sampler plus the shared retry loop, rides
+/// out more dropped streams than `max_attempts` allows.
+#[tokio::test]
+async fn compaction_recovers_after_more_dropped_streams_than_max_attempts() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::AsyncWriteExt;
+
+    const DROPS: usize = 5;
+    const MAX_ATTEMPTS: u32 = 3;
+    let summary = format!(
+        "Summary:\n1. Primary Request: fix the bug\n{}",
+        "x".repeat(xai_grok_compaction::MIN_SUMMARY_SEED_CHARS + 100)
+    );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let served = connections.clone();
+    let body = summary.clone();
+    xai_spawn::spawn(async move {
+        loop {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            read_http_request(&mut sock).await;
+            let n = served.fetch_add(1, Ordering::SeqCst);
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+                        transfer-encoding: chunked\r\nconnection: close\r\n\r\n";
+            let reply = if n < DROPS {
+                // Close with no terminating chunk: the client reads "end of file before message length reached".
+                format!("{head}{}", sse_chunk("partial", None))
+            } else {
+                format!(
+                    "{head}{}{}0\r\n\r\n",
+                    sse_chunk(&body, Some("stop")),
+                    format!("{:x}\r\ndata: [DONE]\n\n\r\n", "data: [DONE]\n\n".len())
+                )
+            };
+            sock.write_all(reply.as_bytes()).await.unwrap();
+            sock.flush().await.unwrap();
+        }
+    });
+
+    let config = test_config(&format!("http://{addr}/v1"));
+    let sampler = crate::session::helpers::full_replace_compaction::ShellCompactionSampler::new(
+        false,
+        None,
+        vec![],
+        vec![],
+        0,
+        Client::new(config.clone()).unwrap(),
+        acp::SessionId::new("test-session"),
+        config.clone(),
+        std::time::Duration::from_secs(10),
+        0,
+        crate::util::config::CompactionToolChoice::Auto,
+        tokio_util::sync::CancellationToken::new(),
+    );
+    let fr_config = xai_grok_compaction::FullReplaceConfig {
+        max_attempts: MAX_ATTEMPTS,
+        retry_delay_secs: 0,
+        sampling_timeout_secs: 0,
+    };
+    let turns = vec![
+        ConversationItem::user("<user_query>\nfix the bug\n</user_query>"),
+        ConversationItem::assistant("I fixed it."),
+    ];
+
+    let out =
+        xai_grok_compaction::sample_full_replace_summary(&sampler, &turns, None, &fr_config, &())
+            .await
+            .unwrap_or_else(|e| {
+                panic!("dropped streams must be retried until one succeeds: {e:?}")
+            });
+
+    assert_eq!(out.summary, summary);
+    assert_eq!(out.attempts, DROPS as u32 + 1);
+    assert!(
+        out.attempts > MAX_ATTEMPTS,
+        "the drops outnumber max_attempts"
+    );
+    assert_eq!(connections.load(Ordering::SeqCst), DROPS + 1);
 }
