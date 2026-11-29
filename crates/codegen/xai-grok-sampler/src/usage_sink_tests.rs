@@ -3,6 +3,7 @@
 use super::*;
 use futures_util::stream;
 use parking_lot::Mutex;
+use xai_grok_sampling_types::SamplingError;
 
 #[derive(Debug, Default)]
 struct Recorder {
