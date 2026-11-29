@@ -206,6 +206,7 @@ where
         llm_turns,
         &prompt,
         config.max_attempts,
+        config.stream_interrupt_retries,
         Duration::from_secs(config.retry_delay_secs),
         timeout,
         observer,
@@ -339,6 +340,7 @@ mod tests {
             max_attempts: 3,
             retry_delay_secs: 0,
             sampling_timeout_secs: 5,
+            stream_interrupt_retries: 0,
         }
     }
 

@@ -11,7 +11,6 @@ use xai_grok_sampling_types::ConversationItem;
 use super::session_compact::build_compaction_prompt;
 
 /// The exact owned history sent by a compaction attempt and persisted in its artifact.
-#[derive(Clone)]
 pub(crate) struct PreparedCompactionHistory {
     /// Items ending with the summarization prompt, after the one image-budget transformation.
     pub(crate) items: Vec<ConversationItem>,

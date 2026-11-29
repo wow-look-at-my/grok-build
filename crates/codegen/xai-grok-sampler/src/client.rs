@@ -1783,7 +1783,8 @@ impl SamplingClient {
         Option<ResponseModelMetadata>,
     )> {
         let slot = crate::request_slots::acquire_unless_held().await;
-        let meter = self.meter(request.model.as_deref());
+        let mut meter = self.meter(request.model.as_deref());
+        meter.estimate_request(&request);
         let region = crate::span_timing::stream_span!(
             "http.chat_completion_stream",
             endpoint = %self.endpoint("chat/completions"),
@@ -2171,7 +2172,8 @@ impl SamplingClient {
         Option<crate::doom_loop::DoomLoopSignalCollector>,
     )> {
         let slot = crate::request_slots::acquire_unless_held().await;
-        let meter = self.meter(request.inner.model.as_deref());
+        let mut meter = self.meter(request.inner.model.as_deref());
+        meter.estimate_request(&request.inner);
         let region = crate::span_timing::stream_span!(
             "http.create_response_stream",
             endpoint = %self.endpoint("responses"),
@@ -2552,7 +2554,8 @@ impl SamplingClient {
         Option<ResponseModelMetadata>,
     )> {
         let slot = crate::request_slots::acquire_unless_held().await;
-        let meter = self.meter(Some(&request.inner.model));
+        let mut meter = self.meter(Some(&request.inner.model));
+        meter.estimate_request(&request.inner);
         let region = crate::span_timing::stream_span!(
             "http.create_message_stream",
             endpoint = %self.endpoint("messages"),
@@ -2812,8 +2815,36 @@ impl SamplingClient {
         Ok(())
     }
 
+    /// Run `send` with the tool-schema fallback ([`crate::tool_schema_fallback`]).
+    /// Every `conversation*` method goes through it.
+    async fn with_tool_schema_fallback<T, Fut>(
+        &self,
+        request: ConversationRequest,
+        send: impl Fn(ConversationRequest) -> Fut,
+    ) -> Result<T>
+    where
+        Fut: std::future::Future<Output = Result<T>>,
+    {
+        let model = request
+            .model
+            .clone()
+            .unwrap_or_else(|| self.defaults.model.clone());
+        crate::tool_schema_fallback::send(&model, request, send).await
+    }
+
     /// Send a conversation request using the Chat Completions API (streaming).
     pub async fn conversation_stream(
+        &self,
+        request: ConversationRequest,
+    ) -> Result<(
+        BoxStream<'static, Result<ChatCompletionChunk>>,
+        Option<ResponseModelMetadata>,
+    )> {
+        self.with_tool_schema_fallback(request, |r| self.conversation_stream_once(r))
+            .await
+    }
+
+    async fn conversation_stream_once(
         &self,
         mut request: ConversationRequest,
     ) -> Result<(
@@ -2834,6 +2865,14 @@ impl SamplingClient {
     /// Send a conversation request using the Chat Completions API (non-streaming).
     pub async fn conversation(
         &self,
+        request: ConversationRequest,
+    ) -> Result<ChatCompletionResponse> {
+        self.with_tool_schema_fallback(request, |r| self.conversation_once(r))
+            .await
+    }
+
+    async fn conversation_once(
+        &self,
         mut request: ConversationRequest,
     ) -> Result<ChatCompletionResponse> {
         self.apply_conversation_defaults(&mut request)?;
@@ -2852,6 +2891,19 @@ impl SamplingClient {
     /// Callers that don't consume the signals can ignore it.
     #[allow(clippy::type_complexity)]
     pub async fn conversation_stream_responses(
+        &self,
+        request: ConversationRequest,
+    ) -> Result<(
+        BoxStream<'static, Result<rs::ResponseStreamEvent>>,
+        Option<ResponseModelMetadata>,
+        Option<crate::doom_loop::DoomLoopSignalCollector>,
+    )> {
+        self.with_tool_schema_fallback(request, |r| self.conversation_stream_responses_once(r))
+            .await
+    }
+
+    #[allow(clippy::type_complexity)]
+    async fn conversation_stream_responses_once(
         &self,
         mut request: ConversationRequest,
     ) -> Result<(
@@ -2894,6 +2946,14 @@ impl SamplingClient {
     /// Send a conversation request using the Responses API (non-streaming).
     pub async fn conversation_responses(
         &self,
+        request: ConversationRequest,
+    ) -> Result<rs::Response> {
+        self.with_tool_schema_fallback(request, |r| self.conversation_responses_once(r))
+            .await
+    }
+
+    async fn conversation_responses_once(
+        &self,
         mut request: ConversationRequest,
     ) -> Result<rs::Response> {
         self.apply_conversation_defaults(&mut request)?;
@@ -2929,6 +2989,17 @@ impl SamplingClient {
 
     /// Send a conversation request using the Anthropic Messages API (streaming).
     pub async fn conversation_stream_messages(
+        &self,
+        request: ConversationRequest,
+    ) -> Result<(
+        BoxStream<'static, Result<messages::MessageStreamEvent>>,
+        Option<ResponseModelMetadata>,
+    )> {
+        self.with_tool_schema_fallback(request, |r| self.conversation_stream_messages_once(r))
+            .await
+    }
+
+    async fn conversation_stream_messages_once(
         &self,
         mut request: ConversationRequest,
     ) -> Result<(
@@ -2970,6 +3041,17 @@ impl SamplingClient {
     /// them.
     pub async fn conversation_stream_ollama(
         &self,
+        request: ConversationRequest,
+    ) -> Result<(
+        BoxStream<'static, Result<xai_grok_sampling_types::ollama::OllamaChatChunk>>,
+        Option<ResponseModelMetadata>,
+    )> {
+        self.with_tool_schema_fallback(request, |r| self.conversation_stream_ollama_once(r))
+            .await
+    }
+
+    async fn conversation_stream_ollama_once(
+        &self,
         mut request: ConversationRequest,
     ) -> Result<(
         BoxStream<'static, Result<xai_grok_sampling_types::ollama::OllamaChatChunk>>,
@@ -2983,7 +3065,8 @@ impl SamplingClient {
         let model_id = request.model.clone().unwrap_or_default();
         let chat_request = build_ollama_chat_request(&request);
         let slot = crate::request_slots::acquire_unless_held().await;
-        let meter = self.meter(Some(&model_id));
+        let mut meter = self.meter(Some(&model_id));
+        meter.estimate_request(&chat_request);
 
         let mut body = serde_json::to_value(&chat_request).map_err(SamplingError::Serialization)?;
         xai_grok_sampling_types::merge_extra_body(&mut body, &self.extra_body);
@@ -3056,6 +3139,14 @@ impl SamplingClient {
     /// Send a conversation request using the Anthropic Messages API (non-streaming).
     pub async fn conversation_messages(
         &self,
+        request: ConversationRequest,
+    ) -> Result<messages::MessagesResponse> {
+        self.with_tool_schema_fallback(request, |r| self.conversation_messages_once(r))
+            .await
+    }
+
+    async fn conversation_messages_once(
+        &self,
         mut request: ConversationRequest,
     ) -> Result<messages::MessagesResponse> {
         self.apply_conversation_defaults(&mut request)?;
@@ -3115,6 +3206,7 @@ impl SamplingClient {
     }
 
     /// Collect one response before the length policy. A model the provider refuses on this backend goes out on the others.
+    /// A stream that stops part-way is sent again, with the budget and backoff the actor gives a turn.
     async fn collect_switching_backends(
         &self,
         request: ConversationRequest,
@@ -3123,6 +3215,7 @@ impl SamplingClient {
     ) -> Result<ConversationResponse> {
         let mut probe = crate::backend_detect::BackendProbe::default();
         let mut client = self.clone();
+        let mut stream_retries = 0;
         loop {
             let err = match client
                 .collect_on_backend(request.clone(), idle_timeout)
@@ -3140,6 +3233,21 @@ impl SamplingClient {
                 }
                 Err(err) => err,
             };
+            if err.is_stream_interrupted()
+                && stream_retries < crate::retry::STREAM_INTERRUPT_MAX_RETRIES
+            {
+                stream_retries += 1;
+                let backoff = crate::retry::retry_backoff_with_jitter(stream_retries);
+                tracing::warn!(
+                    model = %model,
+                    stream_retries,
+                    backoff_ms = backoff.as_millis() as u64,
+                    error = %err,
+                    "side call stream interrupted; sending it again"
+                );
+                tokio::time::sleep(backoff).await;
+                continue;
+            }
             if !probe.should_switch(&err) {
                 return Err(err);
             }
@@ -3200,9 +3308,15 @@ impl SamplingClient {
                 crate::stream::collect_response(events).await
             }
         };
-        result
-            .map(|(response, _metrics)| response)
-            .map_err(stream_collect_error)
+        result.map(|(response, _metrics)| response).map_err(|info| {
+            // An `Http` failure after the stream opened is a body that
+            // stopped arriving. Keep that class, so the caller can retry it.
+            if info.kind == crate::events::SamplingErrorKind::Http {
+                SamplingError::EventStreamError(info.message)
+            } else {
+                stream_collect_error(info)
+            }
+        })
     }
 }
 

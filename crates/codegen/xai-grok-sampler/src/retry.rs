@@ -107,9 +107,6 @@ pub enum RetryDecision {
     /// Retry with the request's thinking replay stepped down one level.
     RetryWithReasoningStrip,
 
-    /// Retry with the tool schemas in their fallback form.
-    RetryWithToolSchemaFallback,
-
     /// Retry the same request on another API backend: the model is not served on this ([`crate::backend_detect`]).
     RetryWithBackendSwitch,
 
@@ -148,10 +145,10 @@ pub fn classify_error(
         return RetryDecision::RetryWithReasoningStrip;
     }
 
-    // The tool list rides every request, so the status-code arms below would
-    // fail every turn on the same schema.
+    // The client already sent the fallback form (`crate::tool_schema_fallback`).
+    // A rejection that still reaches here is the real error.
     if err.is_tool_schema_combinator_error() {
-        return RetryDecision::RetryWithToolSchemaFallback;
+        return RetryDecision::Fatal(clone_error(err));
     }
 
     // A wrong API for the model fails every attempt on it.
@@ -594,9 +591,10 @@ mod tests {
         ));
     }
 
-    /// The fallback schema form is a different body, so it outranks the veto.
+    /// The client sends the fallback form itself, so a rejection that reaches
+    /// the actor is final.
     #[test]
-    fn classify_top_level_schema_combinator_falls_back() {
+    fn classify_top_level_schema_combinator_is_fatal() {
         let err = SamplingError::Api {
             status: StatusCode::BAD_REQUEST,
             message: "invalid_request_error: tools.16.custom.input_schema: input_schema does not \
@@ -609,7 +607,7 @@ mod tests {
         };
         assert!(matches!(
             classify_error(&err, 0, 5, RATE_LIMIT_RETRY_THRESHOLD),
-            RetryDecision::RetryWithToolSchemaFallback
+            RetryDecision::Fatal(_)
         ));
     }
 
