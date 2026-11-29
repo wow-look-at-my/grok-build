@@ -357,6 +357,13 @@ const REVIEWED_SITES: &[(&str, &str, &str, usize, &str)] = &[
     (
         "xai-grok-shell",
         "remote/client.rs",
+        "/embeddings",
+        1,
+        "reads a listing's supported_endpoints to tell an embedding model from a chat model",
+    ),
+    (
+        "xai-grok-shell",
+        "remote/client.rs",
         "/messages\"",
         1,
         "reads a listing's supported_endpoints to pick a backend",

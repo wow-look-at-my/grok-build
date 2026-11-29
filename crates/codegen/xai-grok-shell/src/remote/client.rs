@@ -1217,15 +1217,15 @@ pub(crate) fn is_embedding_row(
     ]
     .concat();
     if !endpoints.is_empty() {
-        let serves = |path: &str| {
-            endpoints
-                .iter()
-                .any(|e| e.trim_end_matches('/').ends_with(path))
-        };
-        return serves("/embeddings")
-            && !["/chat/completions", "/responses", "/messages"]
-                .into_iter()
-                .any(serves);
+        let serves_embeddings = endpoints
+            .iter()
+            .any(|e| e.trim_end_matches('/').ends_with("/embeddings"));
+        // `listed_apis` reads the same list for the chat APIs.
+        let serves_chat = matches!(
+            listed_apis(obj, model, None),
+            crate::agent::config::ListedApis::Exactly(apis) if !apis.is_empty()
+        );
+        return serves_embeddings && !serves_chat;
     }
     // OpenRouter lists what the model returns. Gemini lists its methods.
     let outputs = strings(
