@@ -4310,6 +4310,9 @@ pub struct ModelInfo {
     /// Whether this model is resident in VRAM right now.
     #[serde(skip, default)]
     pub loaded_in_vram: Option<bool>,
+    /// The listing says this model serves embeddings and cannot chat, so the picker leaves it out.
+    #[serde(skip, default)]
+    pub listed_embedding: bool,
     /// A config block or a listing set `context_window`. Nothing replaces a pinned window with a guessed one.
     #[serde(skip, default)]
     pub context_window_pinned: bool,
@@ -4376,6 +4379,7 @@ impl ModelInfo {
             extra_body: Default::default(),
             pricing_lookup_enabled: true,
             loaded_in_vram: None,
+            listed_embedding: false,
             context_window_pinned: false,
         }
     }
@@ -4431,6 +4435,7 @@ impl ModelInfo {
             extra_body: Default::default(),
             pricing_lookup_enabled: true,
             loaded_in_vram: entry.loaded_in_vram,
+            listed_embedding: entry.listed_embedding,
             context_window_pinned: false,
         }
     }
@@ -4496,8 +4501,9 @@ impl ModelInfo {
         !self.hidden && (is_session_auth || self.supported_in_api)
     }
     /// One rule for the model list, explicit task-model admission, and the task-model presentation.
+    /// 
     pub(crate) fn is_picker_eligible(&self, is_session_auth: bool) -> bool {
-        self.user_selectable && self.visible_for_auth(is_session_auth)
+        self.user_selectable && !self.listed_embedding && self.visible_for_auth(is_session_auth)
     }
 }
 /// Flat struct so credential and endpoint fields coexist after deep-merge.
@@ -5393,6 +5399,7 @@ pub(crate) fn resolve_aux_model_sampling_config(
                 extra_body: Default::default(),
                 pricing_lookup_enabled: true,
                 loaded_in_vram: None,
+                listed_embedding: false,
                 context_window_pinned: false,
             },
             mtls_cert_dir: None,
@@ -5647,6 +5654,7 @@ fn resolve_hidden_default_web_search_sampling_config(
             extra_body: Default::default(),
             pricing_lookup_enabled: true,
             loaded_in_vram: None,
+            listed_embedding: false,
             context_window_pinned: false,
         },
         mtls_cert_dir: None,

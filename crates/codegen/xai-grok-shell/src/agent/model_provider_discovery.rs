@@ -43,6 +43,8 @@ pub(crate) struct DiscoveredModel {
     pub(crate) provider_id: String,
     /// What the listing says, with the provider's own window.
     pub(crate) listed: ConfigModelOverride,
+    /// The listing says this model serves embeddings and cannot chat.
+    pub(crate) listed_embedding: bool,
     /// Runtime state, not config. The residency poll writes it here.
     pub(crate) loaded_in_vram: Option<bool>,
 }
@@ -117,6 +119,7 @@ pub(crate) fn resolve_discovered_models(
             }
         };
         entry.info.loaded_in_vram = model.loaded_in_vram;
+        entry.info.listed_embedding = model.listed_embedding;
         entries.insert(key, entry);
     }
     entries
@@ -500,6 +503,7 @@ fn build_provider_entries(listing: ProviderListing<'_>) -> IndexMap<String, Disc
             DiscoveredModel {
                 provider_id: provider_id.to_owned(),
                 listed: override_for_listed,
+                listed_embedding: listed.listed_embedding,
                 loaded_in_vram: listed.loaded_in_vram,
             },
         );
@@ -788,9 +792,10 @@ mod tests {
         (base, handle)
     }
 
-    /// An embedding model is no chat model. The listing keeps it for memory recall.
+    /// An embedding model is no chat model. The listing keeps it for memory recall
+    /// and the picker leaves it out.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn an_ollama_embedding_model_is_kept_for_recall_and_left_out_of_the_catalog() {
+    async fn an_ollama_embedding_model_is_kept_for_recall_and_left_out_of_the_picker() {
         use axum::routing::{get, post};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
@@ -834,18 +839,15 @@ mod tests {
         server.abort();
 
         assert!(discovered.contains_key("ollama/llama3.2:latest"));
+        let found = discovered.get("ollama/nomic-embed-text:latest").expect(
+            "the runtime's embedding model stays in the catalog, where recall finds it",
+        );
+        assert!(found.info.listed_embedding);
         assert!(
-            !discovered.contains_key("ollama/nomic-embed-text:latest"),
+            !found.info.is_picker_eligible(true),
             "an embedding model cannot chat, so the picker must not offer it"
         );
-        let found = crate::remote::local_embedding_models();
-        assert!(
-            found.contains(&crate::remote::LocalEmbeddingModel {
-                base_url: format!("{base}/v1"),
-                model: "nomic-embed-text:latest".to_owned(),
-            }),
-            "recall must find the embedding model of the runtime: {found:?}"
-        );
+        assert_eq!(found.info.base_url, format!("{base}/v1"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

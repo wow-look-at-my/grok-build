@@ -954,16 +954,29 @@ pub(crate) async fn spawn_session_actor(
         .as_ref()
         .is_some_and(|mc| mc.root_dir_override.is_none() && mc.v2.can_run_maintenance());
     let mut memory_v2_access = None;
-    // With no embedding model in the config, recall takes one from a configured local runtime.
-    let recall_auto_embedding = memory_config
-        .as_ref()
-        .filter(|config| config.mode.is_v2() && config.v2.can_recall())
-        .filter(|config| config.embedding.model.as_ref().is_none_or(String::is_empty))
-        .map(|_| crate::session::memory_state::AutoEmbedding {
-            auth_manager: auth_manager.clone(),
-            api_key_provider: api_key_provider.clone(),
-            usage_sink: crate::session::billed_client::session_usage_sink(&chat_state_handle),
-        });
+    // With no embedding model in the config, recall takes one that a provider's listing named.
+    let recall_listed_embedding = if memory_config.as_ref().is_some_and(|config| {
+        config.mode.is_v2()
+            && config.v2.can_recall()
+            && config.embedding.model.as_ref().is_none_or(String::is_empty)
+    }) {
+        let usage_sink = crate::session::billed_client::session_usage_sink(&chat_state_handle);
+        models_manager
+            .listed_embedding_model()
+            .await
+            .map(|(model, base_url, provider_route)| {
+                crate::session::memory_state::listed_embedding_params(
+                    &base_url,
+                    &model,
+                    provider_route,
+                    auth_manager.as_ref(),
+                    api_key_provider.clone(),
+                    usage_sink,
+                )
+            })
+    } else {
+        None
+    };
     let recall_embedding = memory_config
         .as_ref()
         .filter(|config| config.mode.is_v2() && config.v2.can_recall())
@@ -980,6 +993,7 @@ pub(crate) async fn spawn_session_actor(
                     api_key_provider.clone(),
                 ),
                 usage_sink: crate::session::billed_client::session_usage_sink(&chat_state_handle),
+                provider_route: None,
             },
         );
     if let Some(storage) = memory_storage_for_session.clone() {
@@ -1997,7 +2011,7 @@ pub(crate) async fn spawn_session_actor(
             token_totals: Default::default(),
             recall: crate::session::memory_state::SessionRecall {
                 embedding: recall_embedding,
-                auto_embedding: recall_auto_embedding,
+                listed_embedding: recall_listed_embedding,
                 ..Default::default()
             },
         },

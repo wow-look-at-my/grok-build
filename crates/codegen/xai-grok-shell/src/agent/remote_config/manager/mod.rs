@@ -469,6 +469,38 @@ impl ModelsManager {
         }
     }
 
+    /// The embedding model that a provider's listing named. That model is with the
+    /// OpenAI-compatible base that serves its `/embeddings` and the sampler config a
+    /// chat model of that provider gets. `None` when no listing names an embedding
+    /// model.
+    pub(crate) async fn listed_embedding_model(
+        &self,
+    ) -> Option<(String, String, Option<xai_grok_sampler::SamplerConfig>)> {
+        let (provider_id, model, base_url) = {
+            let catalog = self.inner.catalog.read();
+            let info = catalog
+                .models
+                .values()
+                .map(|entry| &entry.info)
+                .find(|info| info.listed_embedding)?;
+            (
+                info.model_provider.clone()?,
+                info.model.clone(),
+                info.base_url.clone(),
+            )
+        };
+        let cfg = self.inner.cfg.read().clone();
+        let route = crate::agent::config::resolve_provider_embedding_sampler_config(
+            &cfg,
+            &provider_id,
+            &model,
+            Some(&base_url),
+            cfg.client_version.clone(),
+        )
+        .await;
+        Some((model, base_url, route))
+    }
+
     /// Whether a catalog fetch or a catalog retry sequence runs now.
     pub(crate) fn catalog_fetch_running(&self) -> bool {
         self.inner.fetches_in_flight.load(Ordering::Acquire) > 0

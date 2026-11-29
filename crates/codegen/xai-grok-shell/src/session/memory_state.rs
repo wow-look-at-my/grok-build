@@ -182,8 +182,8 @@ pub(crate) struct SessionRecall {
     pub state: RefCell<RecallState>,
     /// Builds the provider that adds vectors to recall, for the model the config names.
     pub embedding: Option<xai_grok_memory::backend::EmbeddingProviderParams>,
-    /// Set when the config names no model.
-    pub auto_embedding: Option<AutoEmbedding>,
+    /// Set when the config names no model: the one a provider's listing named.
+    pub listed_embedding: Option<xai_grok_memory::backend::EmbeddingProviderParams>,
     /// Notes shown to the model.
     pub shown: AtomicU64,
 }
@@ -193,46 +193,44 @@ impl SessionRecall {
     pub(crate) fn active_embedding(
         &self,
     ) -> Option<xai_grok_memory::backend::EmbeddingProviderParams> {
-        if let Some(configured) = &self.embedding {
-            return Some(configured.clone());
-        }
-        let auto = self.auto_embedding.as_ref()?;
-        crate::remote::local_embedding_model().map(|found| auto.params(&found))
+        self.embedding
+            .clone()
+            .or_else(|| self.listed_embedding.clone())
     }
 }
 
 /// The key sent to an embedding endpoint that names no key variable. A local runtime reads none.
 pub(crate) const KEYLESS_EMBEDDING_KEY: &str = "none";
 
-/// What an embedding provider for a local runtime's model is built from.
-pub(crate) struct AutoEmbedding {
-    pub auth_manager: Option<Arc<xai_grok_login::AuthManager>>,
-    pub api_key_provider: Option<xai_grok_tools::types::SharedApiKeyProvider>,
-    pub usage_sink: xai_grok_sampler::SharedUsageSink,
-}
-
-impl AutoEmbedding {
-    pub(crate) fn params(
-        &self,
-        found: &crate::remote::LocalEmbeddingModel,
-    ) -> xai_grok_memory::backend::EmbeddingProviderParams {
-        xai_grok_memory::backend::EmbeddingProviderParams {
-            config: crate::config::MemoryEmbeddingConfig {
-                model: Some(found.model.clone()),
-                base_url: Some(found.base_url.clone()),
-                // The runtime refuses a size above the model's own.
-                request_dimensions: false,
-                ..Default::default()
-            },
-            base_url: found.base_url.clone(),
-            api_key: Some(KEYLESS_EMBEDDING_KEY.to_owned()),
-            credentials: xai_grok_login::credential_provider::embedding_session_credentials(
-                &found.base_url,
-                self.auth_manager.as_ref(),
-                self.api_key_provider.clone(),
-            ),
-            usage_sink: self.usage_sink.clone(),
-        }
+/// What builds the provider for an embedding model that a provider's listing named.
+/// `provider_route` carries that provider's endpoint, credential and headers, so the
+/// call is authenticated the way the provider's chat models are. Without one the
+/// listing's OpenAI-compatible base serves `/embeddings` and reads no key.
+pub(crate) fn listed_embedding_params(
+    base_url: &str,
+    model: &str,
+    provider_route: Option<xai_grok_sampler::SamplerConfig>,
+    auth_manager: Option<&Arc<xai_grok_login::AuthManager>>,
+    api_key_provider: Option<xai_grok_tools::types::SharedApiKeyProvider>,
+    usage_sink: xai_grok_sampler::SharedUsageSink,
+) -> xai_grok_memory::backend::EmbeddingProviderParams {
+    xai_grok_memory::backend::EmbeddingProviderParams {
+        config: crate::config::MemoryEmbeddingConfig {
+            model: Some(model.to_owned()),
+            base_url: Some(base_url.to_owned()),
+            // The runtime refuses a size above the model's own.
+            request_dimensions: false,
+            ..Default::default()
+        },
+        base_url: base_url.to_owned(),
+        api_key: Some(KEYLESS_EMBEDDING_KEY.to_owned()),
+        credentials: xai_grok_login::credential_provider::embedding_session_credentials(
+            base_url,
+            auth_manager,
+            api_key_provider,
+        ),
+        usage_sink,
+        provider_route: provider_route.map(Box::new),
     }
 }
 

@@ -536,6 +536,7 @@ fn a_provider_models_requests_go_to_the_provider_url() {
             model: Some(slug.to_owned()),
             ..Default::default()
         },
+        listed_embedding: false,
         loaded_in_vram: None,
     };
     let mut discovered = IndexMap::new();
@@ -638,6 +639,7 @@ fn a_default_that_names_a_listed_model_takes_effect_when_the_listing_lands() {
                 model: Some("slug-c".to_owned()),
                 ..Default::default()
             },
+            listed_embedding: false,
             loaded_in_vram: None,
         },
     );
