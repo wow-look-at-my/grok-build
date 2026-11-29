@@ -734,7 +734,10 @@ pub(crate) fn parse_remote_model_value(
     let base_url = get_string(obj, "baseUrl")
         .or_else(|| get_string(obj, "base_url"))
         .unwrap_or_else(|| default_base_url.to_owned());
-    let name = get_string(obj, "name").or_else(|| Some(model.clone()));
+    // A blank name is no name. The picker groups rows by name, so blank ones collapse into one unnamed row.
+    let name = get_string(obj, "name")
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| Some(model.clone()));
     // Anthropic exposes its per-model input-context-window in the `/v1/models` listing as `max_input_tokens` ("Maximum input context window size in tokens for this model").
     let top_provider = obj.get("top_provider").and_then(|v| v.as_object());
     let capabilities = obj.get("capabilities").and_then(|v| v.as_object());

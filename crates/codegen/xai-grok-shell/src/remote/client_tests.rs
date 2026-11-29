@@ -220,6 +220,20 @@ fn parse_openai_format_uses_id_field() {
     assert_eq!(result.base_url, "https://api.example.invalid/v1");
     assert_eq!(result.name.as_deref(), Some("grok-3"));
 }
+
+#[test]
+fn a_blank_listed_name_falls_back_to_the_model_id() {
+    for blank in ["", "   "] {
+        let row = serde_json::json!({ "id": "vendor/some-model", "name": blank });
+        let parsed = parse_remote_model_value(&row, "https://gw.example/v1").unwrap();
+        assert_eq!(
+            parsed.name.as_deref(),
+            Some("vendor/some-model"),
+            "{blank:?}"
+        );
+    }
+}
+
 fn listed_backend(row: serde_json::Value) -> crate::sampling::ApiBackend {
     parse_remote_model_value(&row, "https://gw.example/v1")
         .unwrap()
