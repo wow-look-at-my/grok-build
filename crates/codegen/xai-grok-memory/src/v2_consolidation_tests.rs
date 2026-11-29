@@ -1698,3 +1698,128 @@ fn legacy_provenance_comments_are_stripped_from_topic_content() {
         "# Topic\nSummary."
     );
 }
+
+#[test]
+fn a_plan_that_mislabels_a_whole_topic_write_still_commits() {
+    let fixture = Fixture::new();
+    let first = fixture.add_observation("one", 1, "First durable fact", 10);
+    let lease = fixture.claim("dream-a", 20, 60);
+    // `update` of a topic that does not exist yet, with a wrong citation beside a claimed one.
+    let operations = [TopicOperation::Update {
+        path: PathBuf::from("topics/build.md"),
+        content: "# Build\nHow the build runs.".to_owned(),
+        evidence: vec![PathBuf::from("observations/_inbox/unclaimed.md"), first],
+    }];
+    fixture.dream.check_plan(&lease, &operations).unwrap();
+    fixture.dream.commit(&lease, &operations, 21).unwrap();
+    let topic = fixture.workspace.join("topics/build.md");
+    assert_eq!(
+        std::fs::read_to_string(&topic).unwrap().trim_end(),
+        "# Build\nHow the build runs."
+    );
+
+    let second = fixture.add_observation("two", 2, "Second durable fact", 30);
+    let lease = fixture.claim("dream-b", 40, 60);
+    // `create` of a topic that exists.
+    let operations = [TopicOperation::Create {
+        path: PathBuf::from("topics/build.md"),
+        content: "# Build\nHow the build runs.\n\n## Steps\n- Second durable fact.".to_owned(),
+        evidence: vec![second],
+    }];
+    fixture.dream.check_plan(&lease, &operations).unwrap();
+    fixture.dream.commit(&lease, &operations, 41).unwrap();
+    assert!(
+        std::fs::read_to_string(&topic)
+            .unwrap()
+            .contains("Second durable fact")
+    );
+}
+
+#[test]
+fn a_bounded_claim_leaves_the_rest_for_the_next_pass() {
+    let fixture = Fixture::new();
+    for turn in 1..=5 {
+        fixture.add_observation("one", turn, &format!("Durable fact {turn}"), 10);
+    }
+    let request = |owner: &str, now| DreamClaimRequest {
+        owner: owner.to_owned(),
+        now,
+        duration: Duration::from_secs(60),
+    };
+    let mut claimed = Vec::new();
+    for (pass, expected, more) in [(0, 2, true), (1, 2, true), (2, 1, false)] {
+        let now = 20 + pass * 10;
+        let lease = fixture
+            .dream
+            .claim_at_most(&request("dream", now), 2)
+            .unwrap()
+            .expect("observations are pending");
+        assert_eq!(lease.observations.len(), expected, "pass {pass}");
+        let evidence: Vec<_> = lease
+            .observations
+            .iter()
+            .map(|observation| observation.relative_path.clone())
+            .collect();
+        fixture
+            .dream
+            .commit(
+                &lease,
+                &[TopicOperation::Update {
+                    path: PathBuf::from("topics/facts.md"),
+                    content: format!("# Facts\nPass {pass}."),
+                    evidence: evidence.clone(),
+                }],
+                now + 1,
+            )
+            .unwrap();
+        assert_eq!(
+            fixture.dream.has_coalesced_trigger().unwrap(),
+            more,
+            "pass {pass} must ask for another pass exactly while notes are pending"
+        );
+        claimed.extend(evidence);
+    }
+    claimed.sort();
+    claimed.dedup();
+    assert_eq!(claimed.len(), 5, "each note is claimed one time");
+    assert!(
+        fixture
+            .dream
+            .claim_at_most(&request("dream", 60), 2)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn check_plan_names_the_defect_and_keeps_the_lease() {
+    let fixture = Fixture::new();
+    let first = fixture.add_observation("one", 1, "First durable fact", 10);
+    let lease = fixture.claim("dream-a", 20, 60);
+    let bad = [TopicOperation::Delete {
+        path: PathBuf::from("topics/missing.md"),
+        evidence: vec![first.clone()],
+    }];
+    let error = fixture.dream.check_plan(&lease, &bad).unwrap_err();
+    assert!(
+        error.to_string().contains("topics/missing.md"),
+        "the error must name the path the model has to correct: {error}"
+    );
+    assert!(matches!(
+        fixture.dream.check_plan(&lease, &[]),
+        Err(V2ConsolidationError::Invalid(_))
+    ));
+    // The lease still holds: a corrected plan commits under it.
+    fixture
+        .dream
+        .commit(
+            &lease,
+            &[TopicOperation::Create {
+                path: PathBuf::from("topics/build.md"),
+                content: "# Build".to_owned(),
+                evidence: vec![first],
+            }],
+            21,
+        )
+        .unwrap();
+}

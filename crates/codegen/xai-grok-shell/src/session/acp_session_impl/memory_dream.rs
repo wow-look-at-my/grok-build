@@ -305,6 +305,7 @@ impl SessionActor {
                     result: format!("skipped: {reason}"),
                     path: None,
                     automatic: false,
+                    detail: None,
                 })
                 .await;
                 MemoryDreamResponse::new(disposition)
@@ -488,6 +489,7 @@ impl SessionActor {
             result: dream_result_str,
             path: dream_path,
             automatic: false,
+            detail: None,
         })
         .await;
 

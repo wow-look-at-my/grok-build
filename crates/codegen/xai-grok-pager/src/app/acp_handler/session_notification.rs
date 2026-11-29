@@ -2086,16 +2086,19 @@ fn memory_capture_failure_message(
     }
 }
 /// The scrollback line for an automatic Dream that did not finish, or `None` for any other result.
-fn automatic_dream_failure_message(result: &str) -> Option<&'static str> {
-    match result {
-        "failed" => Some(
-            "Automatic memory consolidation (Dream) failed. Captured notes stay pending. Consolidation runs again after the next capture or at the next session start.",
-        ),
-        "retry required" => Some(
-            "Automatic memory consolidation (Dream) did not finish. Captured notes stay pending. Consolidation runs again after the next capture or at the next session start.",
-        ),
-        _ => None,
-    }
+fn automatic_dream_failure_message(result: &str, detail: Option<&str>) -> Option<String> {
+    let head = match result {
+        "failed" => "Automatic memory consolidation (Dream) failed.",
+        "retry required" => "Automatic memory consolidation (Dream) did not finish.",
+        _ => return None,
+    };
+    let tail = "Captured notes stay pending. Consolidation runs again after the next capture or at the next session start.";
+    Some(match detail.map(memory_failure_detail_line) {
+        Some(detail) if !detail.is_empty() => {
+            format!("{head} Cause: {}. {tail}", detail.trim_end_matches('.'))
+        }
+        _ => format!("{head} {tail}"),
+    })
 }
 pub(super) fn apply_session_event(
     update: &XaiSessionUpdate,
@@ -2233,8 +2236,9 @@ pub(super) fn apply_session_event(
         XaiSessionUpdate::MemoryDreamCompleted {
             result,
             automatic: true,
+            detail,
             ..
-        } => match automatic_dream_failure_message(result) {
+        } => match automatic_dream_failure_message(result, detail.as_deref()) {
             Some(message) => {
                 scrollback.push_block(RenderBlock::system(message));
                 true
@@ -2572,10 +2576,24 @@ mod memory_capture_privacy_tests {
 
     #[test]
     fn only_a_failed_automatic_dream_is_reported() {
-        assert!(super::automatic_dream_failure_message("failed").is_some());
-        assert!(super::automatic_dream_failure_message("retry required").is_some());
-        assert!(super::automatic_dream_failure_message("completed").is_none());
-        assert!(super::automatic_dream_failure_message("no work").is_none());
+        assert!(super::automatic_dream_failure_message("failed", None).is_some());
+        assert!(super::automatic_dream_failure_message("retry required", None).is_some());
+        assert!(super::automatic_dream_failure_message("completed", None).is_none());
+        assert!(super::automatic_dream_failure_message("no work", Some("unused")).is_none());
+    }
+
+    #[test]
+    fn a_dream_that_did_not_finish_says_why() {
+        assert_eq!(
+            super::automatic_dream_failure_message(
+                "retry required",
+                Some("v2 Dream model call failed: 400 output_config.format is not supported\n"),
+            )
+            .as_deref(),
+            Some(
+                "Automatic memory consolidation (Dream) did not finish. Cause: v2 Dream model call failed: 400 output_config.format is not supported. Captured notes stay pending. Consolidation runs again after the next capture or at the next session start."
+            )
+        );
     }
 
     #[test]
