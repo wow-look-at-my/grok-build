@@ -501,70 +501,6 @@ pub(crate) async fn generate_session_compact(
 
     let output = match sampling_config.api_backend {
         ApiBackend::ChatCompletions => {
-<<<<<<< HEAD
-            // Honor the model's message-schema profile: compaction replays
-            // the same assistant items.
-            let chat_messages: Vec<ChatRequestMessage> = conversation_to_chat_messages_with_profile(
-                chat_history,
-                sampling_config.chat_message_profile,
-            );
-            let mut message =
-                ChatCompletionRequest::new(sampling_config.model.to_owned(), chat_messages)
-                    .with_temperature(1.0);
-            message.reasoning_effort = sampling_config.reasoning_effort;
-            // Prefix-cache alignment (see doc comment)
-            // `tool_choice` is set only when tools are present; Chat Completions rejects it otherwise
-            if !tools.is_empty() {
-                message = message
-                    .with_tools(
-                        tools
-                            .into_iter()
-                            .map(|t| {
-                                let parameters = tool_schema_form.apply(&t.parameters).into_owned();
-                                ToolDefinition::function(t.name, t.description, parameters)
-                            })
-                            .collect(),
-                    )
-                    .with_tool_choice(wire_tool_choice);
-            }
-
-            let sid = session_id.to_string();
-            message.x_grok_conv_id = Some(sid.clone());
-            message.x_grok_req_id = Some(format!("xai-compact-{}", uuid::Uuid::new_v4()));
-            message.x_grok_session_id = Some(sid);
-            message.x_grok_agent_id = Some(xai_grok_telemetry::id::agent_id());
-||||||| 63c4b3a3
-            // Honor the model's message-schema profile: compaction replays
-            // the same assistant items.
-            let chat_messages: Vec<ChatRequestMessage> = conversation_to_chat_messages_with_profile(
-                chat_history,
-                sampling_config.chat_message_profile,
-            );
-            let mut message =
-                ChatCompletionRequest::new(sampling_config.model.to_owned(), chat_messages)
-                    .with_temperature(1.0);
-            // Prefix-cache alignment (see doc comment)
-            // `tool_choice` is set only when tools are present; Chat Completions rejects it otherwise
-            if !tools.is_empty() {
-                message = message
-                    .with_tools(
-                        tools
-                            .into_iter()
-                            .map(|t| {
-                                let parameters = tool_schema_form.apply(&t.parameters).into_owned();
-                                ToolDefinition::function(t.name, t.description, parameters)
-                            })
-                            .collect(),
-                    )
-                    .with_tool_choice(wire_tool_choice);
-            }
-
-            let sid = session_id.to_string();
-            message.x_grok_conv_id = Some(sid.clone());
-            message.x_grok_req_id = Some(format!("xai-compact-{}", uuid::Uuid::new_v4()));
-            message.x_grok_session_id = Some(sid);
-            message.x_grok_agent_id = Some(xai_grok_telemetry::id::agent_id());
-=======
             // The same conversion as a main turn: the model's message-schema
             // profile, and `tool_choice` only when tools are present.
             let request = ConversationRequest {
@@ -574,13 +510,13 @@ pub(crate) async fn generate_session_compact(
                 tools,
                 model: Some(sampling_config.model.to_owned()),
                 temperature: Some(1.0),
+                reasoning_effort: sampling_config.reasoning_effort,
                 x_grok_conv_id: Some(session_id.to_string()),
                 x_grok_req_id: Some(format!("xai-compact-{}", uuid::Uuid::new_v4())),
                 x_grok_session_id: Some(session_id.to_string()),
                 x_grok_agent_id: Some(xai_grok_telemetry::id::agent_id()),
                 ..Default::default()
             };
->>>>>>> origin/master
 
             tracing::info!(
                 compact_model = %sampling_config.model,
