@@ -320,32 +320,34 @@ struct ProviderListing<'a> {
 /// without this both show every model and half of them fail.
 fn leave_out_models_of_another_api(listings: &mut [ProviderListing<'_>]) {
     use std::collections::HashSet;
-    let slugs: Vec<HashSet<String>> = listings
+    // Each provider's pin, listing URL and listed slugs.
+    let facts: Vec<(Option<crate::sampling::ApiBackend>, String, HashSet<String>)> = listings
         .iter()
-        .map(|l| l.models.iter().map(|m| m.model.clone()).collect())
+        .map(|l| {
+            (
+                l.provider.api_backend.clone(),
+                normalize_url(&l.url),
+                l.models.iter().map(|m| m.model.clone()).collect(),
+            )
+        })
         .collect();
-    let pins: Vec<(Option<crate::sampling::ApiBackend>, String)> = listings
-        .iter()
-        .map(|l| (l.provider.api_backend.clone(), normalize_url(&l.url)))
-        .collect();
-    for (i, listing) in listings.iter_mut().enumerate() {
-        let (Some(pinned), url) = &pins[i] else {
+    for (listing, (pin, url, _)) in listings.iter_mut().zip(&facts) {
+        let Some(pinned) = pin else {
             // An unpinned provider sends each model to its own API, and falls back to the others.
             continue;
         };
         let mut left_out = Vec::new();
         listing.models.retain(|m| {
-            // The other APIs that serve this model on the same URL.
-            let others: Vec<&crate::sampling::ApiBackend> = pins
+            // The APIs that sibling providers on the same URL are pinned to,
+            // when their listing also names this model.
+            let others: Vec<&crate::sampling::ApiBackend> = facts
                 .iter()
-                .enumerate()
-                .filter(|(j, (pin, other_url))| {
-                    *j != i
-                        && other_url == url
-                        && pin.as_ref() != Some(pinned)
-                        && slugs[*j].contains(&m.model)
+                .filter(|(other_pin, other_url, other_slugs)| {
+                    other_url == url
+                        && other_pin.as_ref() != Some(pinned)
+                        && other_slugs.contains(&m.model)
                 })
-                .filter_map(|(_, (pin, _))| pin.as_ref())
+                .filter_map(|(other_pin, _, _)| other_pin.as_ref())
                 .collect();
             let keep = api_serves(&m.listed_apis, pinned, &others);
             if !keep {
