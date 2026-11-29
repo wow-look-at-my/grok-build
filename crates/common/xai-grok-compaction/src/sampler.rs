@@ -70,9 +70,6 @@ pub const SAMPLER_BUILD_FAILED_PREFIX: &str = "Compaction sampler build failed: 
 /// Prefix [`CompactionSampleError::Start`]'s Display stamps; see above.
 pub const SAMPLER_START_FAILED_PREFIX: &str = "Compaction sampler start failed: ";
 
-/// Retries a summary sample gets for [`CompactionSampleError::StreamInterrupted`].
-pub const STREAM_INTERRUPT_MAX_RETRIES: u32 = 10;
-
 impl std::fmt::Display for CompactionSampleError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

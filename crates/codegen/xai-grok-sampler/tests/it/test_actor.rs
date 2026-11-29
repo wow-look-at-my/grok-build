@@ -3468,17 +3468,17 @@ async fn top_level_schema_combinator_falls_back_and_names_the_tool() {
     }
     server.shutdown();
 
-    let mut reason = None;
+    // The client resends before the actor sees an error, so no retry and no
+    // failure reaches the session.
     while let Ok(event) = event_rx.try_recv() {
-        if let SamplingEvent::Retrying { reason: r, .. } = event {
-            reason = Some(r);
-        }
+        assert!(
+            !matches!(
+                event,
+                SamplingEvent::Retrying { .. } | SamplingEvent::Failed { .. }
+            ),
+            "the fallback must stay inside the client: {event:?}"
+        );
     }
-    let reason = reason.expect("the fallback announces itself as a retry");
-    assert!(
-        reason.contains("tool `mcp__lookup__find`"),
-        "the retry reason must name the tool, not only its index: {reason}"
-    );
 
     let bodies = bodies.lock().unwrap().clone();
     assert_eq!(

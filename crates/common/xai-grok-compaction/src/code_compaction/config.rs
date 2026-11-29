@@ -28,6 +28,8 @@ pub struct FullReplaceConfig {
     pub retry_delay_secs: u64,
     /// End-to-end timeout for each compaction LLM call.
     pub sampling_timeout_secs: u64,
+    /// Retries for a dropped response stream that do not count against `max_attempts`.
+    pub stream_interrupt_retries: u32,
 }
 
 impl Default for FullReplaceConfig {
@@ -36,6 +38,7 @@ impl Default for FullReplaceConfig {
             max_attempts: 3,
             retry_delay_secs: 3,
             sampling_timeout_secs: 120,
+            stream_interrupt_retries: 0,
         }
     }
 }

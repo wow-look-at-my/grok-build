@@ -1308,6 +1308,8 @@ impl SessionActor {
             max_attempts: max_retries,
             retry_delay_secs,
             sampling_timeout_secs: 0,
+            // The budget a main turn gets for a dropped stream.
+            stream_interrupt_retries: xai_grok_sampler::STREAM_INTERRUPT_MAX_RETRIES,
         };
         let mut request_turns = simplified_messages.clone();
         let mut input_overflow_rejections: u32 = 0;
