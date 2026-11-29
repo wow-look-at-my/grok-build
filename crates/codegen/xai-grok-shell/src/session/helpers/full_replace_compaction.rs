@@ -167,9 +167,14 @@ fn compact_failure_to_sample_error(failure: CompactFailure) -> CompactionSampleE
         CompactFailure::Overflow(err) => {
             CompactionSampleError::ContextOverflow(acp_error_message(&err))
         }
-        CompactFailure::Deterministic(err) => CompactionSampleError::Build(acp_error_message(&err)),
+        CompactFailure::Deterministic(err) | CompactFailure::ToolSchemaRejected(err) => {
+            CompactionSampleError::Build(acp_error_message(&err))
+        }
         CompactFailure::Transient(err) => {
             CompactionSampleError::Other(anyhow::anyhow!(acp_error_message(&err)))
+        }
+        CompactFailure::StreamInterrupted(err) => {
+            CompactionSampleError::StreamInterrupted(acp_error_message(&err))
         }
         CompactFailure::Cancelled => {
             CompactionSampleError::Build(acp_error_message(&CompactFailure::cancelled_error()))
