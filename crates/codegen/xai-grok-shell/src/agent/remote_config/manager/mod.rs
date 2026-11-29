@@ -37,6 +37,8 @@ enum CatalogProgress {
     Ready,
 }
 
+use crate::agent::model_provider_discovery::ConfiguredEmbedding;
+
 /// Catalog fields written together under one lock, so readers never see a torn mix.
 #[derive(Default)]
 struct CatalogState {
@@ -56,6 +58,10 @@ struct Inner {
     /// Models autodetected from each `[model_providers.<id>]` listing.
     provider_models:
         RwLock<IndexMap<String, crate::agent::model_provider_discovery::DiscoveredModel>>,
+    /// The embedding models those listings named. They are in no chat catalog.
+    embedding_models: RwLock<Vec<crate::agent::model_provider_discovery::ListedEmbeddingModel>>,
+    /// `[memory.embedding]` as a config reload last read it. `None` until the first reload.
+    configured_embedding: RwLock<Option<ConfiguredEmbedding>>,
     current_model_id: RwLock<acp::ModelId>,
     current_reasoning_effort: RwLock<Option<ReasoningEffort>>,
     auth_manager: Arc<AuthManager>,
@@ -220,6 +226,8 @@ impl ModelsManagerBuilder {
                     ..Default::default()
                 }),
                 provider_models: RwLock::new(IndexMap::new()),
+                embedding_models: RwLock::new(Vec::new()),
+                configured_embedding: RwLock::new(None),
                 current_model_id: RwLock::new(self.current_model_id),
                 current_reasoning_effort: RwLock::new(current_reasoning_effort),
                 auth_manager: self.auth_manager,
@@ -538,6 +546,107 @@ impl ModelsManager {
             self.reselect_default_model(&cfg);
         }
         self.notify_models_updated();
+    }
+
+    /// Replace the embedding models the provider listings named. `true` when the list changed.
+    /// It notifies nobody: the caller pushes the model state.
+    pub(crate) fn set_embedding_models(
+        &self,
+        models: Vec<crate::agent::model_provider_discovery::ListedEmbeddingModel>,
+    ) -> bool {
+        let mut known = self.inner.embedding_models.write();
+        let changed = *known != models;
+        *known = models;
+        changed
+    }
+
+    /// The embedding models of the configured providers, the automatic choice first.
+    /// A provider that a config reload removed gives none.
+    pub(crate) fn embedding_models(
+        &self,
+    ) -> Vec<crate::agent::model_provider_discovery::ListedEmbeddingModel> {
+        let cfg = self.inner.cfg.read();
+        self.inner
+            .embedding_models
+            .read()
+            .iter()
+            .filter(|model| cfg.model_providers.contains_key(&model.provider_id))
+            .cloned()
+            .collect()
+    }
+
+    /// Read the config this manager resolves models against, with no clone of it.
+    pub(crate) fn with_config<T>(&self, read: impl FnOnce(&config::Config) -> T) -> T {
+        read(&self.inner.cfg.read())
+    }
+
+    /// Record the embedding choice of a reloaded memory config. Each running session reads
+    /// it at its next recall, so a model picked in the settings applies with no restart.
+    pub(crate) fn set_configured_embedding(
+        &self,
+        embedding: &crate::config::MemoryEmbeddingConfig,
+    ) {
+        *self.inner.configured_embedding.write() = Some(ConfiguredEmbedding {
+            model: embedding.model.clone().filter(|model| !model.is_empty()),
+            own_endpoint: embedding.base_url.is_some(),
+        });
+    }
+
+    /// The embedding choice of the last config reload.
+    pub(crate) fn configured_embedding(&self) -> Option<ConfiguredEmbedding> {
+        self.inner.configured_embedding.read().clone()
+    }
+
+    /// What the memory settings picker offers: the listed embedding models, and each provider
+    /// that can take a model by name.
+    pub(crate) fn embedding_catalog(&self) -> crate::extensions::memory::EmbeddingCatalog {
+        use crate::agent::model_provider_discovery::embedding_base_url;
+        use crate::extensions::memory::{EmbeddingModelChoice, EmbeddingProviderChoice};
+        let host = |base_url: &str| {
+            xai_grok_sampling_types::endpoint_host(base_url).unwrap_or_else(|| base_url.to_owned())
+        };
+        let models = self
+            .embedding_models()
+            .into_iter()
+            .map(|found| EmbeddingModelChoice {
+                id: found.key(),
+                endpoint: host(&found.base_url),
+                model: found.model,
+                provider: found.provider_id,
+                local: found.local,
+            })
+            .collect();
+        let cfg = self.inner.cfg.read();
+        let providers = cfg
+            .model_providers
+            .iter()
+            .filter_map(|(id, provider)| {
+                Some(EmbeddingProviderChoice {
+                    id: id.clone(),
+                    endpoint: host(&embedding_base_url(provider)?),
+                    local: provider.dialect().is_local_runtime(),
+                })
+            })
+            .collect();
+        crate::extensions::memory::EmbeddingCatalog { models, providers }
+    }
+
+    /// `state`, with the embedding catalog in its `_meta`. The memory settings picker reads it.
+    pub(crate) fn with_embedding_models(
+        &self,
+        mut state: acp::SessionModelState,
+    ) -> acp::SessionModelState {
+        let catalog = self.embedding_catalog();
+        if catalog.is_empty() {
+            return state;
+        }
+        if let Ok(value) = serde_json::to_value(catalog) {
+            state.meta.get_or_insert_with(Default::default).insert(
+                crate::extensions::memory::EMBEDDING_CATALOG_META_KEY.to_owned(),
+                value,
+            );
+        }
+        state
     }
 
     /// Mark the provider listings as in flight, until the returned guard drops.
@@ -918,7 +1027,7 @@ impl ModelsManager {
         self.notify_models_updated();
     }
 
-    fn notify_models_updated(&self) {
+    pub(crate) fn notify_models_updated(&self) {
         let available = self.available();
         let current = self.current_model_id();
         let count = available.len();
@@ -931,8 +1040,10 @@ impl ModelsManager {
             })),
         );
         if let Some(ref gw) = *self.inner.gateway.read() {
-            let model_state =
-                acp::SessionModelState::new(current, available.values().cloned().collect());
+            let model_state = self.with_embedding_models(acp::SessionModelState::new(
+                current,
+                available.values().cloned().collect(),
+            ));
             if let Ok(params) = serde_json::value::to_raw_value(&model_state) {
                 gw.forward_fire_and_forget(acp::ExtNotification::new(
                     "example.invalid/models/update",

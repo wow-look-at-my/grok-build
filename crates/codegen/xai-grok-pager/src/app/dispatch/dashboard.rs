@@ -1245,6 +1245,7 @@ pub(super) fn dispatch_dashboard_dispatch_slash(app: &mut AppView, text: String)
                 context_limits: app.model_context_limits.clone(),
                 keep_awake: keep_awake_from_app,
                 memory_settings: app.memory_settings.clone(),
+                embedding: app.models.embedding.clone(),
             },
         };
         command.run_with_token(&mut ctx, invocation.token, invocation.args)

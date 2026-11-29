@@ -994,7 +994,9 @@ pub(super) fn render_picking_enum(
     if filtering {
         let query = state.picker_query.trim();
         let idle = query.is_empty() && !state.picker_search_active;
-        let prompt = if idle {
+        let prompt = if idle && meta.key == "memory.embedding.model" {
+            "Type to search, or to name a model that is not listed".to_string()
+        } else if idle {
             "Press / or type to search".to_string()
         } else {
             format!("Search: {query}\u{258F}")
@@ -1383,6 +1385,10 @@ fn render_picking_group(
         let value = state.value_for(child_key);
         let on = matches!(value, Some(SettingValue::Bool(true)));
         let value_owned = match &value {
+            // The row names the model that the automatic choice resolves to.
+            Some(SettingValue::String(model)) if *child_key == "memory.embedding.model" => {
+                crate::settings::embedding_model_value_text(model, &state.pager_snapshot)
+            }
             Some(v @ (SettingValue::Int(_) | SettingValue::String(_) | SettingValue::Enum(_))) => {
                 value_display(child_meta, v, None)
             }

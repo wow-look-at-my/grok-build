@@ -215,6 +215,10 @@ where
         agent_config.memory_config = Some(xai_grok_shell::config::MemoryConfig::resolve(
             false, false, &config, None,
         ));
+        // A `[model_providers.<id>]` block of the same TOML reaches the agent too.
+        agent_config.model_providers = AgentConfig::new_from_toml_cfg(&config)
+            .expect("valid agent config")
+            .model_providers;
     });
     connect_client(client, client_type, pipes).await
 }

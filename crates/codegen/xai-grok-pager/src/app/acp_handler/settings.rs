@@ -12,6 +12,7 @@ pub(super) fn handle_models_update(notif: &acp::ExtNotification, app: &mut AppVi
         );
 
         app.models.update_catalog(new_models.available.clone());
+        app.models.embedding = new_models.embedding.clone();
         let stale = app
             .models
             .current
@@ -35,9 +36,12 @@ pub(super) fn handle_models_update(notif: &acp::ExtNotification, app: &mut AppVi
                 .session
                 .models
                 .update_catalog(new_models.available.clone());
+            agent.session.models.embedding = new_models.embedding.clone();
             // A config edit can change the window. The bar must show it now, not after the next turn.
             agent.refresh_context_total();
         }
+        // An open settings sheet lists these models. A listing that arrives late must reach it.
+        crate::app::dispatch::refresh_open_settings_modals(app);
         true
     } else {
         tracing::warn!("Failed to parse example.invalid/models/update");

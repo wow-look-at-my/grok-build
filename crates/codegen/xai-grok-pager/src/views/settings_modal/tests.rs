@@ -534,6 +534,21 @@ fn every_dynamic_enum_setting_has_action_for_string_arm() {
                     "`{key}` non-empty canonical must set its own type, got {nonempty_action:?}",
                 );
             }
+            // The picker's canonical is saved as written. Empty is the automatic choice.
+            "memory.embedding.model" => {
+                for (action, expected) in [(empty_action, ""), (nonempty_action, "Test Model")] {
+                    assert!(
+                        matches!(
+                            &action,
+                            Some(Action::SetMemorySetting {
+                                key: "memory.embedding.model",
+                                value: SettingValue::String(saved),
+                            }) if saved == expected
+                        ),
+                        "memory.embedding.model must save {expected:?}, got {action:?}",
+                    );
+                }
+            }
             other => panic!(
                 "Unknown DynamicEnum key `{other}` — add a discriminating arm in \
                  every_dynamic_enum_setting_has_action_for_string_arm so future \

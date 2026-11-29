@@ -361,11 +361,15 @@ impl acp::Agent for MvpAgent {
             let discovery_guard = self.models_manager.begin_provider_discovery();
             xai_spawn::spawn_local(async move {
                 use crate::agent::model_provider_discovery as discovery;
-                let discovered = discovery::discover_provider_models(&cfg).await;
-                if !discovered.is_empty() {
-                    let count = discovered.len();
-                    models_manager.set_provider_models(discovered);
+                let found = discovery::discover_provider_listings(&cfg).await;
+                let embedding_changed = models_manager.set_embedding_models(found.embedding_models);
+                if !found.models.is_empty() {
+                    let count = found.models.len();
+                    // This push carries the embedding models too.
+                    models_manager.set_provider_models(found.models);
                     tracing::info!(count, "autodetected models from configured model providers");
+                } else if embedding_changed {
+                    models_manager.notify_models_updated();
                 }
                 drop(discovery_guard);
                 // A local runtime loads a model on its first request.

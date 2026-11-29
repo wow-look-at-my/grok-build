@@ -869,6 +869,7 @@ pub(super) fn dispatch_send_prompt_submission(
                     context_limits: context_limits_from_app,
                     keep_awake: keep_awake_from_app,
                     memory_settings: memory_settings_from_app,
+                    embedding: agent.session.models.embedding.clone(),
                 },
             };
 

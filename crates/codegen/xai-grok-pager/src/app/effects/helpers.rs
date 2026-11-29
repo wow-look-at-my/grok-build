@@ -1280,8 +1280,9 @@ pub(crate) async fn persist_setting(
             let value = match value {
                 SettingValue::Bool(b) => MemorySettingValue::Bool(b),
                 SettingValue::String(s) => MemorySettingValue::Text(s),
-                SettingValue::Int(i) => MemorySettingValue::Int(i),
-                SettingValue::Enum(_) => return Err(kind_mismatch(key, "Bool, String or Int", &value)),
+                SettingValue::Int(_) | SettingValue::Enum(_) => {
+                    return Err(kind_mismatch(key, "Bool or String", &value));
+                }
             };
             xai_grok_shell::util::config::set_memory_setting(setting, value)
                 .await

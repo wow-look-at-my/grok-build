@@ -131,6 +131,8 @@ pub struct ModelState {
     /// The model the backend routed the current turn to, when it named one other than `current`.
     /// Footer only; `current` stays the user's selection.
     served_model_name: Option<String>,
+    /// The embedding models of the configured providers, and those providers. No chat model is in it.
+    pub embedding: xai_grok_shell::extensions::memory::EmbeddingCatalog,
 }
 
 impl ModelState {
@@ -508,6 +510,9 @@ impl From<Option<acp::SessionModelState>> for ModelState {
     fn from(state: Option<acp::SessionModelState>) -> Self {
         state
             .map(|state| {
+                let embedding = xai_grok_shell::extensions::memory::embedding_catalog_from_meta(
+                    state.meta.as_ref(),
+                );
                 let mut models = IndexMap::new();
                 for model in state.available_models {
                     models.insert(model.model_id.clone(), model);
@@ -532,6 +537,7 @@ impl From<Option<acp::SessionModelState>> for ModelState {
                     context_window_selection,
                     model_changed_during_switch: false,
                     served_model_name: None,
+                    embedding,
                 }
             })
             .unwrap_or_default()

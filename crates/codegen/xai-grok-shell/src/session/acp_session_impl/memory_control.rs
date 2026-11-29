@@ -218,11 +218,11 @@ impl SessionActor {
             recall_embedding: self
                 .memory
                 .can_recall_v2()
-                .then(|| self.memory.recall.active_embedding())
+                .then(|| self.recall_embedding_route())
                 .flatten()
-                .map(|params| crate::extensions::memory::MemoryRecallEmbedding {
-                    model: params.config.model.unwrap_or_default(),
-                    endpoint: params.base_url,
+                .map(|route| crate::extensions::memory::MemoryRecallEmbedding {
+                    model: route.model().to_owned(),
+                    endpoint: route.base_url().to_owned(),
                 }),
         })
     }

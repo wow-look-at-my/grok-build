@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use super::*;
+use crate::session::memory_state::EmbeddingRoute;
 use xai_grok_memory::embedding::EmbeddingProvider;
 use xai_grok_memory::{V2MemoryScope, V2Recall, V2RecallHit, V2RecallKind, V2RecallMode};
 use xai_grok_sampling_types::SyntheticReason;
@@ -175,6 +176,57 @@ impl EmbeddingProvider for BoundedEmbeddingProvider<'_> {
 }
 
 impl SessionActor {
+    /// Where recall sends its embedding calls right now. `None` is word matching alone.
+    pub(super) fn recall_embedding_route(&self) -> Option<EmbeddingRoute> {
+        let listed = self.models_manager.embedding_models();
+        let reloaded = self.models_manager.configured_embedding();
+        self.models_manager.with_config(|cfg| {
+            self.memory
+                .recall
+                .embedding_route(cfg, &listed, reloaded.as_ref())
+        })
+    }
+
+    /// What builds the embedding provider for this recall. A provider's model gets the
+    /// provider's own credential and headers.
+    async fn recall_embedding_params(
+        &self,
+    ) -> Option<xai_grok_memory::backend::EmbeddingProviderParams> {
+        let found = match self.recall_embedding_route()? {
+            EmbeddingRoute::Endpoint(params) => return Some(*params),
+            EmbeddingRoute::Provider(found) => found,
+        };
+        let usage_sink = self
+            .memory
+            .recall
+            .provider_embedding
+            .as_ref()?
+            .usage_sink
+            .clone();
+        let route = self.models_manager.with_config(|cfg| {
+            crate::agent::config::provider_embedding_route(cfg, &found.provider_id, &found.model)
+        })?;
+        let sampler = crate::agent::config::resolve_provider_embedding_sampler_config(
+            route,
+            Some(&found.base_url),
+            Some(xai_grok_version::version().to_owned()),
+        )
+        .await;
+        Some(xai_grok_memory::backend::EmbeddingProviderParams {
+            config: crate::config::MemoryEmbeddingConfig {
+                model: Some(found.model),
+                base_url: Some(found.base_url.clone()),
+                request_dimensions: false,
+                ..Default::default()
+            },
+            base_url: found.base_url,
+            api_key: None,
+            credentials: xai_grok_memory::EndpointScopedCredentials::none(),
+            usage_sink,
+            provider_route: Some(Box::new(sampler)),
+        })
+    }
+
     /// Tells the log and the client, one time for a session, that recall lost its embedding lookup.
     async fn report_recall_degraded(&self, reason: String) {
         tracing::error!(
@@ -245,7 +297,7 @@ impl SessionActor {
                 )
             })
             .clone();
-        let embedding = self.memory.recall.active_embedding();
+        let embedding = self.recall_embedding_params().await;
         let provider = match embedding.as_ref() {
             Some(params) => {
                 let mut params = params.clone();
