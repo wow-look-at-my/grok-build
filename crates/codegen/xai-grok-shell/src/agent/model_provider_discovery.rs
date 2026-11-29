@@ -280,7 +280,7 @@ impl ConfigModelOverride {
 pub(crate) async fn discover_provider_models(
     cfg: &config::Config,
 ) -> IndexMap<String, DiscoveredModel> {
-    let mut discovered = IndexMap::new();
+    let mut listings = Vec::new();
     for (id, provider) in &cfg.model_providers {
         if !provider.autodetect_enabled() {
             tracing::debug!(provider = %id, "model autodetection is off for this provider");
@@ -293,19 +293,112 @@ pub(crate) async fn discover_provider_models(
             );
             continue;
         };
-        let models = discover_one_provider(cfg, id, provider, &url).await;
-        discovered.extend(models);
+        if let Some(models) = fetch_provider_listing(cfg, id, provider, &url).await {
+            listings.push(ProviderListing {
+                id,
+                provider,
+                url,
+                models,
+            });
+        }
+    }
+    leave_out_models_of_another_api(&mut listings);
+    let mut discovered = IndexMap::new();
+    for listing in listings {
+        discovered.extend(build_provider_entries(listing));
     }
     discovered
 }
 
-/// One provider's listing, resolved into catalog entries.
-async fn discover_one_provider(
+/// One provider's parsed listing.
+struct ProviderListing<'a> {
+    id: &'a str,
+    provider: &'a ModelProviderConfig,
+    url: String,
+    models: Vec<config::ModelEntryConfig>,
+}
+
+/// Remove each model from a provider pinned to an API that does not serve it.
+/// Nothing is requested: the listing rows are the evidence. Providers on one
+/// gateway URL with different `api_backend` values get the same listing, so
+/// without this both show every model and half of them fail.
+fn leave_out_models_of_another_api(listings: &mut [ProviderListing<'_>]) {
+    use std::collections::HashSet;
+    // Each provider's pin, listing URL and listed slugs.
+    let facts: Vec<(Option<crate::sampling::ApiBackend>, String, HashSet<String>)> = listings
+        .iter()
+        .map(|l| {
+            (
+                l.provider.api_backend.clone(),
+                normalize_url(&l.url),
+                l.models.iter().map(|m| m.model.clone()).collect(),
+            )
+        })
+        .collect();
+    for (listing, (pin, url, _)) in listings.iter_mut().zip(&facts) {
+        let Some(pinned) = pin else {
+            // An unpinned provider sends each model to its own API, and falls back to the others.
+            continue;
+        };
+        let mut left_out = Vec::new();
+        listing.models.retain(|m| {
+            // The APIs that sibling providers on the same URL are pinned to,
+            // when their listing also names this model.
+            let others: Vec<&crate::sampling::ApiBackend> = facts
+                .iter()
+                .filter(|(other_pin, other_url, other_slugs)| {
+                    other_url == url
+                        && other_pin.as_ref() != Some(pinned)
+                        && other_slugs.contains(&m.model)
+                })
+                .filter_map(|(other_pin, _, _)| other_pin.as_ref())
+                .collect();
+            let keep = api_serves(&m.listed_apis, pinned, &others);
+            if !keep {
+                left_out.push(m.model.clone());
+            }
+            keep
+        });
+        if !left_out.is_empty() {
+            tracing::info!(
+                provider = %listing.id,
+                api = ?pinned,
+                count = left_out.len(),
+                models = ?left_out,
+                "left out listed models that this provider's API does not serve"
+            );
+        }
+    }
+}
+
+/// Whether the `pinned` API serves a model with this listing evidence.
+/// `others` are the APIs that sibling providers on the same URL are pinned to.
+fn api_serves(
+    apis: &config::ListedApis,
+    pinned: &crate::sampling::ApiBackend,
+    others: &[&crate::sampling::ApiBackend],
+) -> bool {
+    use crate::sampling::ApiBackend;
+    match apis {
+        // The row lists every API that serves the model.
+        config::ListedApis::Exactly(served) => served.contains(pinned),
+        // A sibling pinned to the model's own API takes it.
+        config::ListedApis::Native(native) => native == pinned || !others.contains(&native),
+        // A row with no Anthropic mark is not a Messages model. A Messages
+        // sibling keeps it only when no sibling speaks another API.
+        config::ListedApis::Unknown => {
+            *pinned != ApiBackend::Messages || others.iter().all(|o| **o == ApiBackend::Messages)
+        }
+    }
+}
+
+/// One provider's listing, or `None` when the provider cannot be reached.
+async fn fetch_provider_listing(
     cfg: &config::Config,
     provider_id: &str,
     provider: &ModelProviderConfig,
     url: &str,
-) -> IndexMap<String, DiscoveredModel> {
+) -> Option<Vec<config::ModelEntryConfig>> {
     // The credential comes from the provider's own fields.
     let probe = config::provider_probe_entry(cfg, provider_id, provider);
     let api_key = match probe.own_credential() {
@@ -348,10 +441,21 @@ async fn discover_one_provider(
                 %error,
                 "model autodetection failed; this provider contributes no models"
             );
-            return IndexMap::new();
+            return None;
         }
     };
+    Some(listing)
+}
 
+/// One provider's listing, resolved into catalog entries.
+fn build_provider_entries(listing: ProviderListing<'_>) -> IndexMap<String, DiscoveredModel> {
+    let ProviderListing {
+        id: provider_id,
+        provider,
+        url,
+        models: listing,
+    } = listing;
+    let dialect = provider.dialect();
     crate::agent::model_pricing::register_listed_prices(
         listing
             .iter()
@@ -543,16 +647,7 @@ fn normalize_url(url: &str) -> String {
 
 /// The provider's static headers, then each `env_http_headers` header whose variable is set.
 fn listing_headers(provider: &ModelProviderConfig) -> Vec<(String, String)> {
-    let from_env = provider
-        .env_http_headers
-        .iter()
-        .filter_map(|(name, var)| Some((name.clone(), std::env::var(var).ok()?)));
-    provider
-        .extra_headers
-        .iter()
-        .map(|(name, value)| (name.clone(), value.clone()))
-        .chain(from_env)
-        .collect()
+    crate::remote::provider_headers(&provider.extra_headers, &provider.env_http_headers)
 }
 
 /// `Anthropic: Claude Fable 5` becomes `Claude Fable 5`. An aggregator puts
@@ -1064,6 +1159,141 @@ mod tests {
                 entry.info.api_backend,
                 crate::sampling::ApiBackend::Messages,
                 "{key}: the backend the user wrote is the backend"
+            );
+        }
+    }
+
+    /// A gateway that serves Claude on Messages, GPT on Chat Completions, and
+    /// one model that lists both paths.
+    fn mixed_api_listing() -> serde_json::Value {
+        serde_json::json!({
+            "data": [
+                { "id": "claude-fable-5", "owned_by": "anthropic" },
+                { "id": "gpt-6", "owned_by": "openai" },
+                { "id": "both-ways", "supported_endpoints": ["/chat/completions", "/v1/messages"] },
+                { "id": "chat-only", "owned_by": "anthropic", "supported_endpoints": ["/chat/completions"] },
+            ]
+        })
+    }
+
+    fn listed_keys(discovered: &IndexMap<String, ModelEntry>, provider: &str) -> Vec<String> {
+        let prefix = format!("{provider}/");
+        let mut keys: Vec<String> = discovered
+            .keys()
+            .filter_map(|k| k.strip_prefix(&prefix).map(str::to_owned))
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn providers_on_one_url_each_show_only_the_models_their_api_serves() {
+        let (base, server) = start_listing_server(mixed_api_listing()).await;
+        let cfg = config_from(&format!(
+            r#"
+            [model_providers.gw-messages]
+            base_url = "{base}/v1"
+            api_backend = "messages"
+
+            [model_providers.gw-chat]
+            base_url = "{base}/v1/"
+            api_backend = "chat_completions"
+            "#
+        ));
+
+        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await);
+        server.abort();
+
+        assert_eq!(
+            listed_keys(&discovered, "gw-messages"),
+            ["both-ways", "claude-fable-5"],
+            "the Messages provider keeps the Anthropic model and the one that lists /messages"
+        );
+        assert_eq!(
+            listed_keys(&discovered, "gw-chat"),
+            ["both-ways", "chat-only", "gpt-6"],
+            "the Chat Completions provider keeps the rest"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_provider_alone_on_its_url_loses_only_what_the_listing_excludes() {
+        let (base, server) = start_listing_server(mixed_api_listing()).await;
+        let cfg = config_from(&format!(
+            r#"
+            [model_providers.gw-messages]
+            base_url = "{base}/v1"
+            api_backend = "messages"
+            "#
+        ));
+
+        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await);
+        server.abort();
+
+        // Nothing says that the Messages route refuses `gpt-6`. `chat-only`
+        // lists its paths, and /messages is not one of them.
+        assert_eq!(
+            listed_keys(&discovered, "gw-messages"),
+            ["both-ways", "claude-fable-5", "gpt-6"],
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unpinned_provider_keeps_the_whole_listing() {
+        let (base, server) = start_listing_server(mixed_api_listing()).await;
+        let cfg = config_from(&format!(
+            r#"
+            [model_providers.gw-messages]
+            base_url = "{base}/v1"
+            api_backend = "messages"
+
+            [model_providers.gw-auto]
+            base_url = "{base}/v1"
+            "#
+        ));
+
+        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await);
+        server.abort();
+
+        assert_eq!(
+            listed_keys(&discovered, "gw-auto"),
+            ["both-ways", "chat-only", "claude-fable-5", "gpt-6"],
+            "an unpinned provider sends each model to its own API"
+        );
+        assert_eq!(
+            listed_keys(&discovered, "gw-messages"),
+            ["both-ways", "claude-fable-5", "gpt-6"],
+            "an unpinned sibling takes no model away from a pinned one"
+        );
+    }
+
+    #[test]
+    fn api_serves_reads_the_listing_evidence() {
+        use crate::sampling::ApiBackend::{ChatCompletions, Messages, Responses};
+        use config::ListedApis::{Exactly, Native, Unknown};
+        let cases = [
+            (Exactly(vec![ChatCompletions]), Messages, vec![], false),
+            (
+                Exactly(vec![Messages, ChatCompletions]),
+                Messages,
+                vec![ChatCompletions],
+                true,
+            ),
+            (Exactly(vec![]), ChatCompletions, vec![], false),
+            (Native(Messages), ChatCompletions, vec![], true),
+            (Native(Messages), ChatCompletions, vec![Messages], false),
+            (Native(Messages), Messages, vec![ChatCompletions], true),
+            (Native(Responses), ChatCompletions, vec![Messages], true),
+            (Unknown, Messages, vec![], true),
+            (Unknown, Messages, vec![ChatCompletions], false),
+            (Unknown, ChatCompletions, vec![Messages], true),
+        ];
+        for (apis, pinned, others, want) in cases {
+            let others: Vec<&crate::sampling::ApiBackend> = others.iter().collect();
+            assert_eq!(
+                api_serves(&apis, &pinned, &others),
+                want,
+                "{apis:?} on {pinned:?} with siblings {others:?}"
             );
         }
     }

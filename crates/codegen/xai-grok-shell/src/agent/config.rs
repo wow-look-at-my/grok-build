@@ -1423,6 +1423,16 @@ impl Config {
         } = super::config_model_override_parse::parse_model_overrides(raw_config);
         let (mut auth_providers, auth_provider_warnings) = parse_auth_providers(raw_config);
         let (model_providers, mut model_provider_warnings) = parse_model_providers(raw_config);
+        for (provider_id, reason) in super::model_route::publish_provider_routes(&model_providers) {
+            model_provider_warnings.push(
+                super::config_model_override_parse::ConfigWarning::model_provider(
+                    &provider_id,
+                    Some("hops"),
+                    super::config_model_override_parse::ConfigWarningKind::InvalidValue,
+                    format!("{reason}; requests to this provider are refused"),
+                ),
+            );
+        }
         for (model_id, model) in &config_models {
             let Some(cert_dir) = model.mtls_cert_dir.as_deref() else {
                 continue;
@@ -3315,6 +3325,10 @@ pub(crate) fn resolve_model_list(
                     &entry.info.model,
                     &base_url,
                     api_key.as_deref(),
+                    &crate::remote::provider_headers(
+                        &entry.info.extra_headers,
+                        &entry.info.env_http_headers,
+                    ),
                 ) {
                     tracing::info!(
                         model = %entry.info.model,
@@ -3607,6 +3621,7 @@ fn default_models(endpoints: &EndpointsConfig) -> IndexMap<String, ModelEntryCon
                 min_output_tokens_per_sec: None,
                 ttft_timeout_secs: None,
                 loaded_in_vram: None,
+                listed_apis: ListedApis::Unknown,
             };
             (key, config)
         })
@@ -3773,6 +3788,32 @@ pub struct ModelEntryConfig {
     /// Whether this model is resident in VRAM, for a listing dialect that reports residency.
     #[serde(skip, default)]
     pub loaded_in_vram: Option<bool>,
+    /// Which APIs the listing row says serve this model.
+    #[serde(skip, default)]
+    pub listed_apis: ListedApis,
+}
+
+/// What a listing row says about the APIs that serve its model.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ListedApis {
+    /// The row says nothing.
+    #[default]
+    Unknown,
+    /// The row names the API the model is native to. Other APIs can serve it too.
+    Native(ApiBackend),
+    /// The row lists every API that serves the model (`supported_endpoints`).
+    Exactly(Vec<ApiBackend>),
+}
+
+impl ListedApis {
+    /// The API to send the model to when nothing else decides.
+    pub fn native(&self) -> Option<ApiBackend> {
+        match self {
+            Self::Unknown => None,
+            Self::Native(api) => Some(api.clone()),
+            Self::Exactly(apis) => apis.first().cloned(),
+        }
+    }
 }
 
 /// Convert a `[.*.extra_body]` TOML table into the JSON body fields it names.
@@ -3875,6 +3916,7 @@ impl Default for ModelEntryConfig {
             min_output_tokens_per_sec: None,
             ttft_timeout_secs: None,
             loaded_in_vram: None,
+            listed_apis: ListedApis::Unknown,
             strict_message_schema: false,
         }
     }

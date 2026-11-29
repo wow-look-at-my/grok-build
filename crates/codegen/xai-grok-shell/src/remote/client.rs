@@ -662,9 +662,53 @@ pub struct FetchModelsResult {
 pub(crate) fn fetch_models_for_api_base_blocking(
     base_url: &str,
     api_key: Option<&str>,
+    headers: &[(String, String)],
 ) -> Result<Vec<crate::agent::config::ModelEntryConfig>, BackendError> {
     let url = models_list_url_for_base(base_url.trim_end_matches('/'));
-    fetch_models_for_list_url_blocking(&url, api_key, &[])
+    fetch_models_for_list_url_blocking(&url, api_key, headers)
+}
+
+/// The headers a provider's own requests carry: its static headers, then each
+/// `env_http_headers` header whose variable holds a value.
+pub(crate) fn provider_headers(
+    extra_headers: &indexmap::IndexMap<String, String>,
+    env_http_headers: &indexmap::IndexMap<String, String>,
+) -> Vec<(String, String)> {
+    provider_headers_with(extra_headers, env_http_headers, |var| {
+        std::env::var(var).ok()
+    })
+}
+
+/// [`provider_headers`] with the environment passed in. A variable that is
+/// unset or blank sends no header, and the log names the header and the variable.
+pub(crate) fn provider_headers_with(
+    extra_headers: &indexmap::IndexMap<String, String>,
+    env_http_headers: &indexmap::IndexMap<String, String>,
+    getenv: impl Fn(&str) -> Option<String>,
+) -> Vec<(String, String)> {
+    let mut headers: Vec<(String, String)> = extra_headers
+        .iter()
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    for (name, var) in env_http_headers {
+        let value = getenv(var).unwrap_or_default();
+        let value = value.trim();
+        if value.is_empty() {
+            tracing::warn!(
+                header = %name,
+                env_var = %var,
+                "env_http_headers variable is unset or blank; the header is not sent"
+            );
+            continue;
+        }
+        headers.push((name.clone(), value.to_owned()));
+    }
+    headers
+}
+
+/// The names of the headers a request carries, for a log line. Never the values.
+fn header_names(headers: &[(String, String)]) -> Vec<&str> {
+    headers.iter().map(|(name, _)| name.as_str()).collect()
 }
 
 /// Fetch and parse a listing from an exact URL.
@@ -683,7 +727,13 @@ pub(crate) fn fetch_models_for_list_url_blocking(
     // The listing carries no base of its own, so an entry that names none falls back to this.
     let base_url = url.trim_end_matches("/models").trim_end_matches('/');
     allow_endpoint(url)?;
-    tracing::debug!(models_url = %url, "Fetching models for BYOK/custom API base");
+    let has_api_key = api_key.is_some_and(|key| !key.is_empty());
+    tracing::debug!(
+        models_url = %url,
+        has_api_key,
+        provider_headers = ?header_names(headers),
+        "Fetching models for BYOK/custom API base"
+    );
     let (auth, plain) = provider_request_auth(api_key, headers);
     let mut request = client.get(url, auth);
     for (name, value) in &plain {
@@ -693,7 +743,14 @@ pub(crate) fn fetch_models_for_list_url_blocking(
     if !response.status().is_success() {
         let status = response.status().as_u16();
         let body = response.text().unwrap_or_default();
-        tracing::warn!("Failed to fetch models for base: {} - {}", status, body);
+        tracing::warn!(
+            models_url = %url,
+            has_api_key,
+            provider_headers = ?header_names(headers),
+            "Failed to fetch models for base: {} - {}",
+            status,
+            body
+        );
         return Err(BackendError::RequestFailed { status, body });
     }
     let models_response: ModelsResponse = response.json()?;
@@ -777,8 +834,7 @@ pub(crate) fn parse_remote_model_value(
         .or_else(|| meta.and_then(|m| get_string(m, "agentType")))
         .or_else(|| meta.and_then(|m| get_string(m, "agent_type")))
         .unwrap_or_else(crate::agent::config::default_agent_type);
-
-    let api_backend = get_string(obj, "apiBackend")
+    let listed_apis = get_string(obj, "apiBackend")
         .or_else(|| get_string(obj, "api_backend"))
         .and_then(|s| match s.as_str() {
             "responses" => Some(crate::sampling::ApiBackend::Responses),
@@ -787,8 +843,9 @@ pub(crate) fn parse_remote_model_value(
             "ollama" => Some(crate::sampling::ApiBackend::Ollama),
             _ => None,
         })
-        .or_else(|| listed_native_backend(obj, &model, model_family.as_deref()))
-        .unwrap_or_default();
+        .map(crate::agent::config::ListedApis::Native)
+        .unwrap_or_else(|| listed_apis(obj, &model, model_family.as_deref()));
+    let api_backend = listed_apis.native().unwrap_or_default();
 
     // A non-empty explicit menu wins; the public `/v1/models` advertises one under `capabilities` instead.
     let (reasoning_efforts, reasoning_effort_server_default) = obj
@@ -855,6 +912,7 @@ pub(crate) fn parse_remote_model_value(
             .unwrap_or(false),
         agent_type,
         loaded_in_vram: None,
+        listed_apis,
         inference_idle_timeout_secs: get_u64(obj, "inferenceIdleTimeoutSecs")
             .or_else(|| get_u64(obj, "inference_idle_timeout_secs")),
         max_retries: get_u64(obj, "maxRetries")
@@ -1054,15 +1112,17 @@ pub(crate) fn parse_listing_pricing(
     xai_grok_sampling_types::ModelPricing::default()
 }
 
-/// The API a listed model is native to, for a listing row that names no
-/// `apiBackend`. A gateway can serve a Claude model through Chat Completions
-/// too, but that path drops the thinking. A guess the server has no route for
-/// falls back to the other backends (`xai_grok_sampler::backend_detect`).
-fn listed_native_backend(
+/// What a listing row that names no `apiBackend` says about the APIs that
+/// serve its model. A gateway can serve a Claude model through Chat
+/// Completions too, but that path drops the thinking. A guess the server has
+/// no route for falls back to the other backends
+/// (`xai_grok_sampler::backend_detect`).
+fn listed_apis(
     obj: &serde_json::Map<String, serde_json::Value>,
     model: &str,
     model_family: Option<&str>,
-) -> Option<crate::sampling::ApiBackend> {
+) -> crate::agent::config::ListedApis {
+    use crate::agent::config::ListedApis;
     use crate::sampling::ApiBackend;
     // GitHub Copilot and the gateways that copy it list the paths per model.
     let endpoints: Vec<&str> = ["supported_endpoints", "supportedEndpoints"]
@@ -1077,15 +1137,17 @@ fn listed_native_backend(
                 .iter()
                 .any(|e| e.trim_end_matches('/').ends_with(path))
         };
-        return if serves("/messages") {
-            Some(ApiBackend::Messages)
-        } else if serves("/responses") {
-            Some(ApiBackend::Responses)
-        } else if serves("/chat/completions") {
-            Some(ApiBackend::ChatCompletions)
-        } else {
-            None
-        };
+        // The order is the preference: the first one is the native API.
+        let apis = [
+            ("/messages", ApiBackend::Messages),
+            ("/responses", ApiBackend::Responses),
+            ("/chat/completions", ApiBackend::ChatCompletions),
+        ]
+        .into_iter()
+        .filter(|(path, _)| serves(path))
+        .map(|(_, api)| api)
+        .collect();
+        return ListedApis::Exactly(apis);
     }
     let is_anthropic = |s: &str| {
         let s = s.to_ascii_lowercase();
@@ -1103,7 +1165,11 @@ fn listed_native_backend(
         || get_string(obj, "owned_by").is_some_and(|o| is_anthropic(&o))
         || model_family.is_some_and(is_anthropic)
         || slug.starts_with("claude");
-    anthropic.then_some(ApiBackend::Messages)
+    if anthropic {
+        ListedApis::Native(ApiBackend::Messages)
+    } else {
+        ListedApis::Unknown
+    }
 }
 
 fn get_string(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<String> {
