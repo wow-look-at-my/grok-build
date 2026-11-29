@@ -325,6 +325,7 @@ Every one of those is the test doing its job. Making them pass there means weake
 ## Stream-interruption retry notes
 
 - A response stream that dies mid-body has its own retry budget: `STREAM_INTERRUPT_MAX_RETRIES` = 10, on the transport path's exponential backoff (2s, 4s, 8s, ... capped at `MAX_RETRY_BACKOFF`, jittered). `SamplingError::is_stream_interrupted` names the class. `request_task` charges it to `stream_retry_count` and not to the transport budget. A dropped connection is not a server fault, and the next 5xx still needs its own retries.
+- `conversation_collect` side calls send a dropped stream again with the same budget and backoff (`collect_switching_backends`). The collect keeps the class: an `Http` failure after the stream opened becomes `EventStreamError`, not an `Api` 500. Compaction reads the same constant through `FullReplaceConfig::stream_interrupt_retries`.
 - The budget is a floor as well as a cap. A model configured with `max_retries = 3` still gets these 10. Only `max_retries = 0` (observe-only) and a caller that cannot take duplicate output (`retry_only_before_output` after output) get zero, through `stream_interrupt_budget`.
 - An HTTP decode failure is in that class, and `is_retryable_request` answers true for it. Its Display is "error decoding response body". A body that stopped arriving mid-read is transient, so calling it fatal ends a turn on one network blip. The same failure reaches the user as `EventStreamError` when the SSE stream is what broke.
 

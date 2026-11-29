@@ -3202,6 +3202,7 @@ impl SamplingClient {
     }
 
     /// Collect one response before the length policy. A model the provider refuses on this backend goes out on the others.
+    /// A stream that stops part-way is sent again, with the budget and backoff the actor gives a turn.
     async fn collect_switching_backends(
         &self,
         request: ConversationRequest,
@@ -3210,6 +3211,7 @@ impl SamplingClient {
     ) -> Result<ConversationResponse> {
         let mut probe = crate::backend_detect::BackendProbe::default();
         let mut client = self.clone();
+        let mut stream_retries = 0;
         loop {
             let err = match client
                 .collect_on_backend(request.clone(), idle_timeout)
@@ -3227,6 +3229,21 @@ impl SamplingClient {
                 }
                 Err(err) => err,
             };
+            if err.is_stream_interrupted()
+                && stream_retries < crate::retry::STREAM_INTERRUPT_MAX_RETRIES
+            {
+                stream_retries += 1;
+                let backoff = crate::retry::retry_backoff_with_jitter(stream_retries);
+                tracing::warn!(
+                    model = %model,
+                    stream_retries,
+                    backoff_ms = backoff.as_millis() as u64,
+                    error = %err,
+                    "side call stream interrupted; sending it again"
+                );
+                tokio::time::sleep(backoff).await;
+                continue;
+            }
             if !probe.should_switch(&err) {
                 return Err(err);
             }
@@ -3287,9 +3304,15 @@ impl SamplingClient {
                 crate::stream::collect_response(events).await
             }
         };
-        result
-            .map(|(response, _metrics)| response)
-            .map_err(stream_collect_error)
+        result.map(|(response, _metrics)| response).map_err(|info| {
+            // An `Http` failure after the stream opened is a body that
+            // stopped arriving. Keep that class, so the caller can retry it.
+            if info.kind == crate::events::SamplingErrorKind::Http {
+                SamplingError::EventStreamError(info.message)
+            } else {
+                stream_collect_error(info)
+            }
+        })
     }
 }
 

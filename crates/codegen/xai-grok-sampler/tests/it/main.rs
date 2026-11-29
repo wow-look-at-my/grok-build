@@ -12,6 +12,7 @@ macro_rules! own_process {
 
 mod backend_detect;
 mod cf_edge_error_message;
+mod collect_recovery;
 mod endpoints;
 mod prewarm;
 mod request_query_and_headers;

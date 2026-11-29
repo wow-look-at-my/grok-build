@@ -711,6 +711,7 @@ where
         turns,
         &prompt,
         policy.max_attempts,
+        0,
         Duration::from_secs(policy.retry_delay_secs),
         timeout,
         &(),
