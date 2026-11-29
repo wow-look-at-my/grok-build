@@ -206,12 +206,18 @@ impl SessionActor {
         let route = self.models_manager.with_config(|cfg| {
             crate::agent::config::provider_embedding_route(cfg, &found.provider_id, &found.model)
         })?;
-        let sampler = crate::agent::config::resolve_provider_embedding_sampler_config(
-            route,
-            Some(&found.base_url),
-            Some(xai_grok_version::version().to_owned()),
+        // A provider with an auth helper can mint a token here. A slow mint costs this recall
+        // its vectors and never stalls the turn.
+        let sampler = tokio::time::timeout(
+            EMBEDDING_TIMEOUT,
+            crate::agent::config::resolve_provider_embedding_sampler_config(
+                route,
+                Some(&found.base_url),
+                Some(xai_grok_version::version().to_owned()),
+            ),
         )
-        .await;
+        .await
+        .ok()?;
         Some(xai_grok_memory::backend::EmbeddingProviderParams {
             config: crate::config::MemoryEmbeddingConfig {
                 model: Some(found.model),
