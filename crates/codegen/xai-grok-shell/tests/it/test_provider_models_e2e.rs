@@ -196,6 +196,82 @@ api_key = "{PROVIDER_KEY}"
     );
 }
 
+/// The model slugs that reached the provider on one API path.
+fn slugs_on(server: &MockInferenceServer, path: &str) -> Vec<String> {
+    server
+        .requests()
+        .into_iter()
+        .filter(|e| e.method == "POST" && e.path.contains(path))
+        .filter_map(|e| {
+            e.body
+                .and_then(|b| b.get("model").and_then(|m| m.as_str()).map(str::to_owned))
+        })
+        .collect()
+}
+
+/// Providers share one gateway URL and pin different APIs. Each catalog holds
+/// only the models its API serves: the Claude under Messages, the other model
+/// under Chat Completions.
+#[tokio::test]
+async fn providers_on_one_url_route_each_model_to_the_api_that_serves_it() {
+    let provider = MockInferenceServer::start_with_models(vec![
+        MockModelEntry::new("claude-fable-5"),
+        MockModelEntry::new("gpt-6"),
+    ])
+    .await
+    .expect("start provider mock");
+    let config = format!(
+        r#"[model_providers.gw-messages]
+base_url = "{url}"
+api_key = "{PROVIDER_KEY}"
+api_backend = "messages"
+
+[model_providers.gw-chat]
+base_url = "{url}"
+api_key = "{PROVIDER_KEY}"
+api_backend = "chat_completions"
+"#,
+        url = provider.url()
+    );
+
+    for (model, path, slug) in [
+        ("gw-messages/claude-fable-5", "/messages", "claude-fable-5"),
+        ("gw-chat/gpt-6", "chat/completions", "gpt-6"),
+    ] {
+        let mut sandbox = TestSandbox::builder().git().build();
+        allow(&mut sandbox, &provider.url());
+        std::fs::write(sandbox.grok_home().join("config.toml"), &config)
+            .expect("write config.toml");
+        let result = run_prompt(&sandbox, Some(model)).await;
+        assert_headless_success(&result, model, Some(&provider));
+        assert!(
+            slugs_on(&provider, path).iter().any(|s| s == slug),
+            "{model} must send {slug} on {path}; provider requests:\n{}",
+            provider.request_log_summary()
+        );
+    }
+
+    // The Messages provider does not list `gpt-6`, so no prompt reaches the Messages route with it.
+    let mut sandbox = TestSandbox::builder().git().build();
+    allow(&mut sandbox, &provider.url());
+    std::fs::write(sandbox.grok_home().join("config.toml"), &config).expect("write config.toml");
+    let _ = run_prompt(&sandbox, Some("gw-messages/gpt-6")).await;
+    assert!(
+        !slugs_on(&provider, "/messages")
+            .iter()
+            .any(|s| s == "gpt-6"),
+        "gpt-6 was sent on the Messages API; provider requests:\n{}",
+        provider.request_log_summary()
+    );
+    assert!(
+        !slugs_on(&provider, "chat/completions")
+            .iter()
+            .any(|s| s == "claude-fable-5"),
+        "claude-fable-5 was sent on Chat Completions; provider requests:\n{}",
+        provider.request_log_summary()
+    );
+}
+
 /// No first-party URL is set and no default is named. The session must start
 /// on a provider model, because the built-in models have nowhere to go.
 #[tokio::test]
