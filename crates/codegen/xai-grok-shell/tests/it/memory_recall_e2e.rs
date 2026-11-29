@@ -615,3 +615,204 @@ fn a_dead_embedding_endpoint_is_reported_one_time_and_word_recall_goes_on() {
         );
     });
 }
+
+#[test]
+fn a_dream_finishes_after_the_model_corrects_a_plan_the_store_refused() {
+    run_agent_test(|_cwd, server| async move {
+        let workspace = Workspace::new("dream-repair");
+        let recorder = UpdateRecorder::default();
+        let (conn, _init) =
+            connect_and_auth_with_memory(recorder.clone(), "memory-dream-repair-test").await;
+
+        // The mock gives every request this reply, so the extractor reads it as its output.
+        server.set_response(
+            serde_json::json!({
+                "outcome": "observations",
+                "observations": [{
+                    "type": "user",
+                    "scope": "global",
+                    "topic_hint": "code style",
+                    "statement": "The user wants every indent to be a tab, never spaces.",
+                    "keywords": ["indent", "indentation", "tabs", "whitespace"],
+                    "aliases": ["tab"],
+                    "body": null
+                }]
+            })
+            .to_string(),
+        );
+        let session_id = new_session(&conn, &workspace.0).await;
+        prompt_turn(&conn, &session_id, "Reformat this file the way I like it.").await;
+        let inbox = global_scope_dir().join("observations/_inbox");
+        let note = wait_for("the captured note in global memory", || {
+            std::fs::read_dir(&inbox)
+                .ok()?
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .find(|path| {
+                    std::fs::read_to_string(path)
+                        .is_ok_and(|text| text.contains("every indent to be a tab"))
+                })
+        })
+        .await;
+        let evidence = format!(
+            "observations/_inbox/{}",
+            note.file_name()
+                .and_then(|name| name.to_str())
+                .expect("name")
+        );
+
+        // The first plan deletes a topic that does not exist. The mock fixes a reply when its
+        // request arrives, so the held first request keeps this plan.
+        server.set_response(
+            serde_json::json!({
+                "operations": [{
+                    "op": "delete",
+                    "path": "topics/missing.md",
+                    "evidence": [evidence]
+                }]
+            })
+            .to_string(),
+        );
+        server.set_auxiliary_hold_matching("xai-dream-v2-");
+        let dream = ext_method(
+            &conn,
+            "example.invalid/memory/dream",
+            serde_json::json!({ "session_id": session_id.to_string() }),
+        );
+        let correct_the_plan = async {
+            server.wait_until_matching_parked(1).await;
+            server.set_response(
+                serde_json::json!({
+                    "operations": [{
+                        "op": "create",
+                        "path": "topics/code-style.md",
+                        "content": "# Code style\nHow the user wants code written.\n\n## Indentation\n- Every indent is a tab, never spaces.",
+                        "evidence": [evidence]
+                    }]
+                })
+                .to_string(),
+            );
+            server.release_auxiliary_replies();
+            server.release_parked_replies();
+        };
+        let (response, ()) = tokio::join!(dream, correct_the_plan);
+
+        assert_eq!(
+            response["disposition"], "completed",
+            "the Dream must finish in the pass that got the refused plan: {response}"
+        );
+        assert!(
+            std::fs::read_to_string(global_scope_dir().join("topics/code-style.md"))
+                .expect("the Dream must write the topic")
+                .contains("Every indent is a tab"),
+        );
+        let dream_bodies: Vec<String> = server
+            .requests()
+            .into_iter()
+            .filter(|request| {
+                request
+                    .header("x-grok-req-id")
+                    .is_some_and(|id| id.starts_with("xai-dream-v2-"))
+            })
+            .filter_map(|request| request.body.map(|body| body.to_string()))
+            .collect();
+        assert_eq!(dream_bodies.len(), 2, "one plan and one correction");
+        let correction = dream_bodies.last().expect("the correction request");
+        assert!(
+            correction.contains("topic does not exist: topics/missing.md"),
+            "the model must be told why its plan was refused: {correction}"
+        );
+        let results: Vec<_> = recorder
+            .of_kind("memory_dream_completed")
+            .into_iter()
+            .map(|update| update["result"].clone())
+            .collect();
+        assert!(
+            results.iter().any(|result| result == "completed")
+                && !results.iter().any(|result| result == "retry required"),
+            "the client must hear of a finished Dream and of no retry: {results:?}"
+        );
+    });
+}
+
+#[test]
+fn a_dream_writes_the_topic_when_the_plan_updates_a_topic_that_is_new() {
+    run_agent_test(|_cwd, server| async move {
+        let workspace = Workspace::new("dream");
+        let recorder = UpdateRecorder::default();
+        let (conn, _init) =
+            connect_and_auth_with_memory(recorder.clone(), "memory-dream-test").await;
+
+        // The mock gives every request this reply, so the extractor reads it as its output.
+        server.set_response(
+            serde_json::json!({
+                "outcome": "observations",
+                "observations": [{
+                    "type": "user",
+                    "scope": "global",
+                    "topic_hint": "code style",
+                    "statement": "The user wants every indent to be a tab, never spaces.",
+                    "keywords": ["indent", "indentation", "tabs", "whitespace"],
+                    "aliases": ["tab"],
+                    "body": null
+                }]
+            })
+            .to_string(),
+        );
+        let session_id = new_session(&conn, &workspace.0).await;
+        prompt_turn(&conn, &session_id, "Reformat this file the way I like it.").await;
+        let inbox = global_scope_dir().join("observations/_inbox");
+        let note = wait_for("the captured note in global memory", || {
+            std::fs::read_dir(&inbox)
+                .ok()?
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .find(|path| {
+                    std::fs::read_to_string(path)
+                        .is_ok_and(|text| text.contains("every indent to be a tab"))
+                })
+        })
+        .await;
+        let note_name = note
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("name");
+
+        // No topic exists yet, so `create` is the right operation. A model also answers `update`.
+        server.set_response(
+            serde_json::json!({
+                "operations": [{
+                    "op": "update",
+                    "path": "topics/code-style.md",
+                    "content": "# Code style\nHow the user wants code written.\n\n## Indentation\n- Every indent is a tab, never spaces.",
+                    "evidence": [format!("observations/_inbox/{note_name}")]
+                }]
+            })
+            .to_string(),
+        );
+        let response = ext_method(
+            &conn,
+            "example.invalid/memory/dream",
+            serde_json::json!({ "session_id": session_id.to_string() }),
+        )
+        .await;
+        assert_eq!(
+            response["disposition"], "completed",
+            "the Dream must commit the plan: {response}"
+        );
+        let topic = global_scope_dir().join("topics/code-style.md");
+        assert!(
+            std::fs::read_to_string(&topic)
+                .expect("the Dream must write the topic")
+                .contains("Every indent is a tab"),
+        );
+        assert!(!note.exists(), "the consolidated note must leave the inbox");
+        let completed = recorder.of_kind("memory_dream_completed");
+        assert!(
+            completed
+                .iter()
+                .any(|update| update["result"] == "completed"),
+            "{completed:?}"
+        );
+    });
+}
