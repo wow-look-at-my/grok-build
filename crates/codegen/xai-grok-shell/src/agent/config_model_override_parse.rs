@@ -1084,6 +1084,7 @@ mod tests {
             "auth_scheme",
             "laziness_detector",
             "loaded_in_vram",
+            "listed_apis",
             "reasoning_effort_server_default",
             "variants",
         ];
