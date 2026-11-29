@@ -211,14 +211,10 @@ impl SamplerActor {
                 let retry_policy = self.state.retry_policy.clone();
                 let mut request_inner = *request;
                 let rejections = self.state.rejections.clone();
-                // Skip what this model already rejected: images it cannot
-                // read, and tool schema forms it does not accept.
+                // Skip the images this model already rejected.
                 rejections
                     .images
                     .strip_if_rejected(&effective_config.model, &mut request_inner);
-                rejections
-                    .tool_schemas
-                    .apply(&effective_config.model, &mut request_inner);
                 // The id is what the actor needs back to clear `active_requests`.
                 let tracked_id = request_id.clone();
                 // The round runs on its own task, so the submitter's queue

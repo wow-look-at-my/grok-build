@@ -62,6 +62,15 @@ pub(crate) struct CallMeter {
     messages: MessagesUsageAccumulator,
     started: Instant,
     reported: bool,
+    /// The provider bills the input it received, whether the response ever reports usage.
+    request_bytes: usize,
+    output_bytes: usize,
+    /// The request body and the output text, kept only while go-tokenizer is installed to count them.
+    request_body: Option<Vec<u8>>,
+    output_text: Option<String>,
+    tokenizer: Option<&'static std::path::Path>,
+    /// A response body began to arrive: the provider accepted the request.
+    streamed: bool,
 }
 
 impl CallMeter {
@@ -74,6 +83,38 @@ impl CallMeter {
             messages: MessagesUsageAccumulator::default(),
             started: Instant::now(),
             reported: false,
+            request_bytes: 0,
+            output_bytes: 0,
+            request_body: None,
+            output_text: None,
+            tokenizer: crate::token_estimate::go_tokenizer(),
+            streamed: false,
+        }
+    }
+
+    /// Size `body` for the estimate a stream that ends without usage is billed at.
+    pub(crate) fn estimate_request<T: serde::Serialize + ?Sized>(&mut self, body: &T) {
+        if self.sink.is_none() {
+            return;
+        }
+        if self.tokenizer.is_some() {
+            if let Ok(bytes) = serde_json::to_vec(body) {
+                self.request_bytes = bytes.len();
+                self.request_body = Some(bytes);
+                self.output_text = Some(String::new());
+            }
+            return;
+        }
+        let mut counter = ByteCounter(0);
+        if serde_json::to_writer(&mut counter, body).is_ok() {
+            self.request_bytes = counter.0;
+        }
+    }
+
+    fn note_output(&mut self, text: &str) {
+        self.output_bytes += text.len();
+        if let Some(output) = self.output_text.as_mut() {
+            output.push_str(text);
         }
     }
 
@@ -83,30 +124,63 @@ impl CallMeter {
         }
     }
 
-    /// Report what arrived. A call with neither usage nor cost reports nothing.
+    /// Report what arrived. A stream that ended with neither usage nor cost is
+    /// billed at its estimate. Any other call without them reports nothing.
     pub(crate) fn finish(&mut self) {
         if std::mem::replace(&mut self.reported, true) {
             return;
         }
-        let Some(sink) = self.sink.as_ref() else {
+        if self.sink.is_none() {
             return;
-        };
+        }
         let CallUsage {
             usage,
             cost_usd_ticks,
         } = std::mem::take(&mut self.usage);
-        if usage.is_none() && cost_usd_ticks.is_none() {
-            return;
-        }
         let model = self
             .reported_model
             .take()
             .unwrap_or_else(|| std::mem::take(&mut self.request_model));
+        let Some(sink) = self.sink.clone() else {
+            return;
+        };
+        let duration = self.started.elapsed();
+        if usage.is_none() && cost_usd_ticks.is_none() {
+            if !self.streamed || self.request_bytes == 0 {
+                return;
+            }
+            if let (Some(tokenizer), Some(body)) = (self.tokenizer, self.request_body.take()) {
+                // A count of a large request takes a while: keep it off the thread that polls the stream.
+                let output = self.output_text.take().unwrap_or_default();
+                let (request_bytes, output_bytes) = (self.request_bytes, self.output_bytes);
+                std::thread::spawn(move || {
+                    let request = crate::token_estimate::request_text(&body);
+                    let encoding = crate::token_estimate::encoding_for_model(&model);
+                    let (usage, source) = match crate::token_estimate::count_with(
+                        tokenizer,
+                        encoding,
+                        &[&request, &output],
+                    )
+                    .as_deref()
+                    {
+                        Some(&[prompt, completion]) => {
+                            (estimated_usage(prompt, completion), encoding)
+                        }
+                        _ => (estimate_from_bytes(request_bytes, output_bytes), "bytes/4"),
+                    };
+                    record_estimate(&*sink, model, usage, duration, source);
+                });
+                return;
+            }
+            let estimate = estimate_from_bytes(self.request_bytes, self.output_bytes);
+            record_estimate(&*sink, model, estimate, duration, "bytes/4");
+            return;
+        }
         sink.record_call(BilledCall {
             model,
             usage,
             cost_usd_ticks,
-            duration: self.started.elapsed(),
+            duration,
         });
     }
 
@@ -194,6 +268,22 @@ pub(crate) type Observe<T> = fn(&mut CallMeter, &T) -> bool;
 
 pub(crate) fn observe_chat_chunk(meter: &mut CallMeter, chunk: &ChatCompletionChunk) -> bool {
     meter.note_model(&chunk.model);
+    for choice in &chunk.choices {
+        let delta = &choice.delta;
+        for text in [&delta.content, &delta.reasoning_content]
+            .into_iter()
+            .flatten()
+        {
+            meter.note_output(text);
+        }
+        for arguments in delta
+            .tool_calls
+            .iter()
+            .filter_map(|t| t.function.as_ref()?.arguments.as_ref())
+        {
+            meter.note_output(arguments);
+        }
+    }
     if let Some(usage) = chunk.usage.as_ref() {
         meter.usage.observe_chat_completions(usage);
     }
@@ -205,6 +295,14 @@ pub(crate) fn observe_responses_event(
     event: &rs::ResponseStreamEvent,
 ) -> bool {
     use rs::ResponseStreamEvent as E;
+    match event {
+        E::ResponseOutputTextDelta(e) => meter.note_output(&e.delta),
+        E::ResponseRefusalDelta(e) => meter.note_output(&e.delta),
+        E::ResponseFunctionCallArgumentsDelta(e) => meter.note_output(&e.delta),
+        E::ResponseReasoningSummaryTextDelta(e) => meter.note_output(&e.delta),
+        E::ResponseReasoningTextDelta(e) => meter.note_output(&e.delta),
+        _ => {}
+    }
     let response = match event {
         E::ResponseCompleted(e) => &e.response,
         E::ResponseIncomplete(e) => &e.response,
@@ -226,6 +324,17 @@ pub(crate) fn observe_messages_event(
             meter.messages.observe_start(&message.usage);
         }
         E::MessageDelta { usage, .. } => meter.messages.observe_delta(usage),
+        E::ContentBlockDelta { delta, .. } => {
+            match delta {
+                messages::StreamDelta::TextDelta { text } => meter.note_output(text),
+                messages::StreamDelta::InputJsonDelta { partial_json } => {
+                    meter.note_output(partial_json)
+                }
+                messages::StreamDelta::ThinkingDelta { thinking } => meter.note_output(thinking),
+                messages::StreamDelta::SignatureDelta { .. } | messages::StreamDelta::Unknown => {}
+            }
+            return false;
+        }
         E::MessageStop => {
             meter.usage = meter.messages.finish();
             return true;
@@ -256,12 +365,70 @@ pub(crate) fn meter_stream<T: Send + 'static>(
     if meter.sink.is_none() {
         return stream;
     }
+    let mut meter = meter;
+    meter.streamed = true;
     Metered {
         inner: stream,
         meter,
         observe,
     }
     .boxed()
+}
+
+fn estimated_usage(prompt: u32, completion: u32) -> TokenUsage {
+    TokenUsage {
+        prompt_tokens: prompt,
+        completion_tokens: completion,
+        total_tokens: prompt.saturating_add(completion),
+        reasoning_tokens: 0,
+        cached_prompt_tokens: 0,
+        cache_creation_prompt_tokens: 0,
+    }
+}
+
+fn estimate_from_bytes(request_bytes: usize, output_bytes: usize) -> TokenUsage {
+    use crate::token_estimate::bytes_over_four;
+    estimated_usage(
+        bytes_over_four(request_bytes),
+        bytes_over_four(output_bytes),
+    )
+}
+
+/// Bill a stream that ended with no usage reported, at `usage`.
+fn record_estimate(
+    sink: &dyn UsageSink,
+    model: String,
+    usage: TokenUsage,
+    duration: Duration,
+    source: &str,
+) {
+    tracing::warn!(
+        model = %model,
+        prompt_tokens = usage.prompt_tokens,
+        completion_tokens = usage.completion_tokens,
+        source,
+        "stream ended with no usage reported; billing the call at an estimate of its request and output"
+    );
+    sink.record_call(BilledCall {
+        model,
+        usage: Some(usage),
+        cost_usd_ticks: None,
+        duration,
+    });
+}
+
+/// An `io::Write` that only counts what is written to it.
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 struct Metered<T> {

@@ -12270,6 +12270,7 @@ dependencies = [
  "xai-grok-version",
  "xai-spawn",
  "xai-token-estimation",
+ "xai-tty-utils",
  "zstd",
 ]
 

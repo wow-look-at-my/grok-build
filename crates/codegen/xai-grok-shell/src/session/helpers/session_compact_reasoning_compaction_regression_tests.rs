@@ -598,7 +598,6 @@ async fn stalled_compaction_stream_times_out_as_transient() {
             CompactFailure::Deterministic(_)
             | CompactFailure::Overflow(_)
             | CompactFailure::StreamInterrupted(_)
-            | CompactFailure::ToolSchemaRejected(_)
             | CompactFailure::Cancelled,
         ) => {
             panic!("a stalled stream must be retryable (Transient), not Deterministic/Cancelled")
@@ -686,7 +685,6 @@ async fn completed_then_stalled_stream_errors_no_salvage() {
             CompactFailure::Deterministic(_)
             | CompactFailure::Overflow(_)
             | CompactFailure::StreamInterrupted(_)
-            | CompactFailure::ToolSchemaRejected(_)
             | CompactFailure::Cancelled,
         ) => {
             panic!("a stalled stream must be retryable (Transient), not Deterministic")
@@ -776,7 +774,6 @@ async fn substantial_partial_errors_no_salvage() {
             CompactFailure::Deterministic(_)
             | CompactFailure::Overflow(_)
             | CompactFailure::StreamInterrupted(_)
-            | CompactFailure::ToolSchemaRejected(_)
             | CompactFailure::Cancelled,
         ) => {
             panic!("a stalled stream must be retryable (Transient), not Deterministic")
@@ -1150,6 +1147,7 @@ async fn compaction_recovers_after_more_dropped_streams_than_max_attempts() {
         max_attempts: MAX_ATTEMPTS,
         retry_delay_secs: 0,
         sampling_timeout_secs: 0,
+        stream_interrupt_retries: xai_grok_sampler::STREAM_INTERRUPT_MAX_RETRIES,
     };
     let turns = vec![
         ConversationItem::user("<user_query>\nfix the bug\n</user_query>"),

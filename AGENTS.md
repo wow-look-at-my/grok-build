@@ -249,9 +249,9 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 ## Tool-schema fallback notes
 
 - Every tool schema goes out as the tool published it (`ToolSchemaForm::Native`). A top-level `oneOf`/`anyOf`/`allOf` is valid JSON Schema. Anthropic's Messages API still rejects it with a 400, and MCP servers publish that shape.
-- The sampler answers that 400 with `RetryDecision::RetryWithToolSchemaFallback`: `ConversationRequest::degrade_tool_schemas` moves the request to `NoTopLevelCombinators` and sends it again. Every builder reads the form (`tool_parameters`), so the fallback covers every backend. A schema with no top-level combinator is same in both forms.
+- `SamplingClient` answers that 400 in `tool_schema_fallback::send`, which every `conversation*` method runs through. So the actor, `conversation_collect` and the compaction summarizer share it. `ConversationRequest::degrade_tool_schemas` moves the request to `NoTopLevelCombinators` and sends it again. Every builder reads the form (`tool_parameters`), so the fallback covers every backend. A schema with no top-level combinator is same in both forms. The resend stays inside the client: the session sees no retry row. The unified log gets a warning that names the tools.
 - The fallback merges the branches into one `type: object` (`conversation/tool_schema.rs`). `allOf` keeps every required field. `anyOf`/`oneOf` keep only the fields that every branch requires, and the description lists each branch's required set. The tool still validates its input against its own schema.
-- `ModelRejections::tool_schemas` remembers the model. Later requests start in the fallback form instead of paying the same 400 first. The fallback runs one time per request: a second rejection is the real error.
+- A process-wide set in `tool_schema_fallback` remembers the model. Later requests start in the fallback form instead of paying the same 400 first. The fallback runs one time per request: a second rejection is the real error, and the actor treats it as fatal.
 - A provider names a bad tool by index (`tools.16.custom.input_schema`). `name_tool_indices` adds the tool's name to that path in the error text for the Messages, Chat Completions and Ollama clients. Responses is not covered, because its wire `tools` array also holds hosted tools.
 
 ## API-backend autodetection
@@ -330,6 +330,7 @@ Every one of those is the test doing its job. Making them pass there means weake
 ## Stream-interruption retry notes
 
 - A response stream that dies mid-body has its own retry budget: `STREAM_INTERRUPT_MAX_RETRIES` = 10, on the transport path's exponential backoff (2s, 4s, 8s, ... capped at `MAX_RETRY_BACKOFF`, jittered). `SamplingError::is_stream_interrupted` names the class. `request_task` charges it to `stream_retry_count` and not to the transport budget. A dropped connection is not a server fault, and the next 5xx still needs its own retries.
+- `conversation_collect` side calls send a dropped stream again with the same budget and backoff (`collect_switching_backends`). The collect keeps the class: an `Http` failure after the stream opened becomes `EventStreamError`, not an `Api` 500. Compaction reads the same constant through `FullReplaceConfig::stream_interrupt_retries`.
 - The budget is a floor as well as a cap. A model configured with `max_retries = 3` still gets these 10. Only `max_retries = 0` (observe-only) and a caller that cannot take duplicate output (`retry_only_before_output` after output) get zero, through `stream_interrupt_budget`.
 - An HTTP decode failure is in that class, and `is_retryable_request` answers true for it. Its Display is "error decoding response body". A body that stopped arriving mid-read is transient, so calling it fatal ends a turn on one network blip. The same failure reaches the user as `EventStreamError` when the SSE stream is what broke.
 
