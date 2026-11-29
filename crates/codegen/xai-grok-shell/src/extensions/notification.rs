@@ -652,6 +652,9 @@ pub enum SessionUpdate {
         /// The session started this Dream itself.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         automatic: bool,
+        /// Why a Dream that wrote nothing stopped.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
     },
     /// Recall found stored memory notes that match the conversation and showed them to the model.
     MemoryRecalled { notes: Vec<MemoryRecalledNote> },
@@ -2339,6 +2342,7 @@ mod tests {
             result: "written (500 chars)".into(),
             path: Some("/home/user/.grok/memory/ws/MEMORY.md".into()),
             automatic: false,
+            detail: None,
         };
         let json_str = serde_json::to_string(&update).unwrap();
         assert!(!json_str.contains("automatic"), "{json_str}");
@@ -2346,9 +2350,10 @@ mod tests {
         assert_eq!(update, parsed);
 
         let automatic = SessionUpdate::MemoryDreamCompleted {
-            result: "failed".into(),
+            result: "retry required".into(),
             path: None,
             automatic: true,
+            detail: Some("Dream commit failed: topic does not exist: topics/a.md".into()),
         };
         let json_str = serde_json::to_string(&automatic).unwrap();
         let parsed: SessionUpdate = serde_json::from_str(&json_str).unwrap();

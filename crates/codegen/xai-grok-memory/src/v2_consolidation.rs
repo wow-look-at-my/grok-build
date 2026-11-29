@@ -1012,6 +1012,25 @@ impl V2ConsolidationStore {
         self.finish_operation(lease, now, ConsolidationStatus::Committed)
     }
 
+    /// Says whether `commit` accepts this plan. It writes nothing and keeps the lease.
+    pub fn check_plan(
+        &self,
+        lease: &ConsolidationLease,
+        operations: &[TopicOperation],
+    ) -> Result<()> {
+        if operations.len() > MAX_TOPIC_OPERATIONS {
+            return Err(V2ConsolidationError::Invalid(format!(
+                "plan exceeds the {MAX_TOPIC_OPERATIONS}-operation limit"
+            )));
+        }
+        if self.prepare_changes(lease, operations)?.is_empty() {
+            return Err(V2ConsolidationError::Invalid(
+                "consolidation plan must contain at least one topic change".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Resume a deterministic plan persisted by an interrupted worker.
     ///
     /// Returns `None` when the claim has not reached the durable-plan boundary.
@@ -1329,18 +1348,11 @@ impl V2ConsolidationStore {
         for operation in operations {
             validate_evidence(operation.evidence(), &claimed)?;
             match operation {
-                TopicOperation::Create { path, content, .. } => {
+                // Each writes one whole topic. A plan that names the wrong one of those
+                // still says which file gets which text.
+                TopicOperation::Create { path, content, .. }
+                | TopicOperation::Update { path, content, .. } => {
                     self.validate_topic_path(path)?;
-                    if self.scope_dir.join(path).exists() {
-                        return Err(V2ConsolidationError::Conflict(format!(
-                            "create target already exists: {}",
-                            path.display()
-                        )));
-                    }
-                    insert_change(&mut changes, path, Some(normalize_topic_content(content)?))?;
-                }
-                TopicOperation::Update { path, content, .. } => {
-                    self.require_existing_topic(path)?;
                     insert_change(&mut changes, path, Some(normalize_topic_content(content)?))?;
                 }
                 TopicOperation::Delete { path, .. } => {
@@ -1690,13 +1702,15 @@ fn validate_evidence(evidence: &[PathBuf], claimed: &BTreeSet<PathBuf>) -> Resul
             "every topic operation requires 1..={MAX_EVIDENCE_PER_OPERATION} claimed evidence files"
         )));
     }
-    if let Some(unclaimed) = evidence.iter().find(|path| !claimed.contains(*path)) {
-        return Err(V2ConsolidationError::Invalid(format!(
-            "operation cites unclaimed observation: {}",
-            unclaimed.display()
-        )));
+    // One claimed citation ties the operation to this claim. A wrong path beside it adds nothing
+    // and takes nothing away.
+    if evidence.iter().any(|path| claimed.contains(path)) {
+        return Ok(());
     }
-    Ok(())
+    Err(V2ConsolidationError::Invalid(format!(
+        "operation cites no claimed observation: {}",
+        evidence[0].display()
+    )))
 }
 
 fn insert_change(

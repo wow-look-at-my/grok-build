@@ -400,3 +400,87 @@ fn dream_and_its_housekeeping_cover_both_scopes() {
         storage.workspace_dir()
     );
 }
+
+const VALID_PLAN: &str = r##"{"operations":[{"op":"update","path":"topics/a.md","content":"# A","evidence":["observations/_inbox/1.md"]}]}"##;
+
+/// Runs the repair loop against scripted model replies. `check` refuses a plan that touches
+/// `topics/missing.md`. Returns the result and the conversation of each model call.
+async fn run_repairs(
+    replies: &[&str],
+) -> (
+    Result<Vec<xai_grok_memory::TopicOperation>, String>,
+    Vec<Vec<super::ConversationItem>>,
+) {
+    let calls = std::cell::RefCell::new(Vec::new());
+    let result = super::plan_v2_dream_with_repairs(
+        "the input",
+        |items| {
+            let reply = replies
+                .get(calls.borrow().len())
+                .map(|reply| (*reply).to_owned());
+            calls.borrow_mut().push(items);
+            async move {
+                Ok((
+                    reply.expect("the loop asked the model more times than the script allows"),
+                    super::V2DreamModelUsage::default(),
+                ))
+            }
+        },
+        |operations| async move {
+            let missing = operations.iter().any(|operation| {
+                matches!(
+                    operation,
+                    xai_grok_memory::TopicOperation::Delete { path, .. }
+                        if path == std::path::Path::new("topics/missing.md")
+                )
+            });
+            if missing {
+                Err("topic does not exist: topics/missing.md".to_owned())
+            } else {
+                Ok(operations)
+            }
+        },
+    )
+    .await;
+    (
+        result
+            .map(|(operations, _)| operations)
+            .map_err(|failure| failure.detail),
+        calls.into_inner(),
+    )
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_rejected_plan_goes_back_to_the_model_with_the_reason() {
+    let bad = r#"{"operations":[{"op":"delete","path":"topics/missing.md","evidence":["observations/_inbox/1.md"]}]}"#;
+    let (result, calls) = run_repairs(&[bad, "not json", VALID_PLAN]).await;
+    assert_eq!(result.expect("the third plan is valid").len(), 1);
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0].len(), 2, "the first call carries the prompt alone");
+
+    let second = serde_json::to_string(&calls[1]).unwrap();
+    assert!(second.contains("topics/missing.md"), "{second}");
+    assert!(second.contains("topic does not exist"), "{second}");
+    let third = serde_json::to_string(&calls[2]).unwrap();
+    assert!(third.contains("invalid Dream plan"), "{third}");
+    assert!(
+        third.contains("not json"),
+        "the model must see its own reply: {third}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_plan_rejected_in_every_round_fails_with_the_last_reason() {
+    let (result, calls) = run_repairs(&["no", "no", "no"]).await;
+    assert_eq!(calls.len(), super::V2_DREAM_PLAN_REPAIR_ROUNDS + 1);
+    let detail = result.expect_err("no reply was a plan");
+    assert!(detail.contains("rejected 3 times"), "{detail}");
+    assert!(detail.contains("invalid Dream plan"), "{detail}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_valid_first_plan_makes_one_model_call() {
+    let (result, calls) = run_repairs(&[VALID_PLAN]).await;
+    assert!(result.is_ok());
+    assert_eq!(calls.len(), 1);
+}

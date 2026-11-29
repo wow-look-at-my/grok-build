@@ -7,6 +7,11 @@ const V2_DREAM_MODEL_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::fr
 const V2_DREAM_MIN_PENDING_COUNT: usize = 12;
 /// Short enough that the notes of one working session are topics before the next one starts.
 const V2_DREAM_MAX_PENDING_AGE: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
+/// How many times one pass sends a rejected plan back to the model with the reason.
+const V2_DREAM_PLAN_REPAIR_ROUNDS: usize = 2;
+/// The lease outlives every model call of one pass, and the commit after them.
+const V2_DREAM_LEASE_DURATION: std::time::Duration =
+    V2_DREAM_MODEL_TIMEOUT.saturating_mul(V2_DREAM_PLAN_REPAIR_ROUNDS as u32 + 2);
 const V2_PROMOTION_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 const V2_PROMOTION_MAX_RETRIES: usize = 120;
 
@@ -491,6 +496,64 @@ fn parse_v2_dream_plan(response: &str) -> Result<Vec<xai_grok_memory::TopicOpera
         .collect())
 }
 
+/// What the model is told about a plan the host refused. The reason names the path at fault.
+fn dream_plan_repair_message(reason: &str) -> String {
+    format!(
+        "The host rejected that plan and wrote nothing. Reason: {reason}. Return the whole \
+         corrected JSON object and nothing else. Name a topic that exists only by its exact path \
+         in `existing_topics`. Cite only exact paths from `claimed_observations`. Put each topic \
+         path in one operation only. When nothing new needs a change, `update` the topic that \
+         best covers the observations with its content and cite them."
+    )
+}
+
+type V2DreamModelUsage = xai_grok_telemetry::memory_telemetry::MemoryV2ModelUsage;
+
+/// Ask for a plan until `check` accepts one. A refused plan goes back to the model with the
+/// reason, up to `V2_DREAM_PLAN_REPAIR_ROUNDS` times. A failed model call ends it at once.
+async fn plan_v2_dream_with_repairs<Call, CallFuture, Check, CheckFuture>(
+    prompt: &str,
+    mut call: Call,
+    mut check: Check,
+) -> Result<(Vec<xai_grok_memory::TopicOperation>, V2DreamModelUsage), V2DreamModelFailure>
+where
+    Call: FnMut(Vec<ConversationItem>) -> CallFuture,
+    CallFuture: Future<Output = Result<(String, V2DreamModelUsage), V2DreamModelFailure>>,
+    Check: FnMut(Vec<xai_grok_memory::TopicOperation>) -> CheckFuture,
+    CheckFuture: Future<Output = Result<Vec<xai_grok_memory::TopicOperation>, String>>,
+{
+    let mut items = vec![
+        ConversationItem::system(V2_DREAM_SYSTEM_PROMPT),
+        ConversationItem::user(prompt),
+    ];
+    let mut round = 0;
+    loop {
+        let (text, usage) = call(items.clone()).await?;
+        let checked = match parse_v2_dream_plan(&text) {
+            Ok(operations) => check(operations).await,
+            Err(reason) => Err(reason),
+        };
+        let reason = match checked {
+            Ok(operations) => return Ok((operations, usage)),
+            Err(reason) => reason,
+        };
+        if round == V2_DREAM_PLAN_REPAIR_ROUNDS {
+            return Err(V2DreamModelFailure {
+                class: xai_grok_telemetry::memory_telemetry::MemoryV2FailureClass::MalformedOutput,
+                detail: format!(
+                    "the model's plan was rejected {} times; last reason: {reason}",
+                    round + 1
+                ),
+                usage,
+            });
+        }
+        round += 1;
+        tracing::warn!(error = %reason, round, "memory-v2 Dream plan rejected; asking again");
+        items.push(ConversationItem::assistant(text));
+        items.push(ConversationItem::user(dream_plan_repair_message(&reason)));
+    }
+}
+
 impl SessionActor {
     pub(super) async fn promote_v2_hidden_observations(
         &self,
@@ -830,6 +893,7 @@ impl SessionActor {
                             result: dream_notice(pass.outcome.disposition).to_owned(),
                             path: None,
                             automatic: matches!(invocation, V2DreamInvocation::Automatic),
+                            detail: pass.outcome.detail.clone(),
                         })
                         .await;
                 }
@@ -951,7 +1015,7 @@ impl SessionActor {
                 let request = xai_grok_memory::DreamClaimRequest {
                     owner,
                     now,
-                    duration: V2_DREAM_MODEL_TIMEOUT.saturating_mul(2),
+                    duration: V2_DREAM_LEASE_DURATION,
                 };
                 let lease = if is_shadow {
                     store.claim_shadow(&request)?
@@ -1078,23 +1142,44 @@ impl SessionActor {
             "existing_topics": input.topics,
         })
         .to_string();
+        let check_plan = {
+            let scope_dir = v2_scope_dir(&storage, scope);
+            let lease = guard.lease().clone();
+            let clock = clock.clone();
+            move |operations: Vec<xai_grok_memory::TopicOperation>| {
+                let (scope_dir, global, workspace) =
+                    (scope_dir.clone(), global.clone(), workspace.clone());
+                let (lease, clock) = (lease.clone(), clock.clone());
+                async move {
+                    xai_spawn::spawn_blocking(move || {
+                        let store = xai_grok_memory::V2ConsolidationStore::open_with_clock(
+                            &scope_dir, scope, &global, &workspace, clock,
+                        )
+                        .map_err(|error| error.to_string())?;
+                        match store.check_plan(&lease, &operations) {
+                            Ok(()) => Ok(operations),
+                            Err(error) => Err(error.to_string()),
+                        }
+                    })
+                    .await
+                    .unwrap_or_else(|error| Err(format!("Dream plan check panicked: {error}")))
+                }
+            }
+        };
         let response = tokio::select! {
             biased;
-            () = cancel.cancelled() => {
-                guard.fail_retryable("Dream task cancelled").await;
-                return cancelled(true);
-            },
-            response = self.run_v2_dream_model_call(&prompt) => response,
+            () = cancel.cancelled() => None,
+            response = plan_v2_dream_with_repairs(
+                &prompt,
+                |items| self.run_v2_dream_model_call(items),
+                check_plan,
+            ) => Some(response),
         };
-        let (operations, usage) = match response.and_then(|(text, usage)| {
-            parse_v2_dream_plan(&text)
-                .map(|operations| (operations, usage.clone()))
-                .map_err(|detail| V2DreamModelFailure {
-                    class: MemoryV2FailureClass::MalformedOutput,
-                    detail,
-                    usage,
-                })
-        }) {
+        let Some(response) = response else {
+            guard.fail_retryable("Dream task cancelled").await;
+            return cancelled(true);
+        };
+        let (operations, usage) = match response {
             Ok(result) => result,
             Err(error) => {
                 let observation_count = guard.lease().observations.len();
@@ -1283,7 +1368,7 @@ impl SessionActor {
 
     async fn run_v2_dream_model_call(
         &self,
-        input: &str,
+        items: Vec<ConversationItem>,
     ) -> Result<
         (
             String,
@@ -1313,10 +1398,7 @@ impl SessionActor {
         let (model, reasoning_effort) =
             super::memory_capture::resolve_memory_model_and_effort(&self.models_manager, model);
         let request = ConversationRequest {
-            items: vec![
-                ConversationItem::system(V2_DREAM_SYSTEM_PROMPT),
-                ConversationItem::user(input),
-            ],
+            items,
             tools: vec![],
             model: Some(model.clone()),
             reasoning_effort,
