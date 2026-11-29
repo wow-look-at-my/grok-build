@@ -22,6 +22,16 @@ fn compact_failure_maps_onto_engine_error_classes() {
         compact_failure_to_sample_error(CompactFailure::Transient(err("compact failed: blip")));
     assert!(matches!(&mapped, CompactionSampleError::Other(_)));
     assert!(!mapped.is_deterministic());
+
+    let mapped = compact_failure_to_sample_error(CompactFailure::StreamInterrupted(err(
+        "compact failed: request error: error decoding response body",
+    )));
+    assert!(
+        matches!(&mapped, CompactionSampleError::StreamInterrupted(m)
+        if m.contains("error decoding response body"))
+    );
+    assert!(mapped.is_stream_interrupted());
+    assert!(!mapped.is_deterministic());
 }
 
 #[test]

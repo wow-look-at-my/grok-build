@@ -17,7 +17,7 @@
 //!   [`ContextOverflow`](crate::CompactionSampleError::ContextOverflow) or a
 //!   size-worded message per [`is_context_length_error`], except a rendered
 //!   HTTP 429 — those stay transient so a TPM Retry-After is not re-flagged);
-//!   otherwise it is transient and retried.
+//!   otherwise it is transient and retried; - a dropped response stream gets [`STREAM_INTERRUPT_MAX_RETRIES`] retries of its own before a drop counts against `max_attempts`.
 //!
 //! The loop is *content-neutral*: callers build the prompt, map the structured
 //! [`SampleRetryError`] onto their own error type, and decide whether to clean
@@ -31,7 +31,7 @@ use std::time::Duration;
 use tracing::warn;
 
 use crate::prompt::CompactionPrompt;
-use crate::sampler::CompactionSampler;
+use crate::sampler::{CompactionSampler, STREAM_INTERRUPT_MAX_RETRIES};
 
 use super::failure::is_context_length_error;
 use super::observer::{FullReplaceAttemptOutcome, FullReplaceObserver};
@@ -100,9 +100,37 @@ where
     O: FullReplaceObserver + ?Sized,
 {
     let max_attempts = max_attempts.max(1);
-    for attempt in 1..=max_attempts {
-        let will_retry = attempt < max_attempts;
+    // `attempt` counts every try. `charged` counts the tries that use up `max_attempts`.
+    let mut attempt = 0;
+    let mut charged = 0;
+    let mut stream_retries = 0;
+    loop {
+        attempt += 1;
+        let will_retry = charged + 1 < max_attempts;
         match sampler.sample_compaction(turns, prompt, timeout).await {
+            Err(e)
+                if e.is_stream_interrupted() && stream_retries < STREAM_INTERRUPT_MAX_RETRIES =>
+            {
+                stream_retries += 1;
+                let message = e.to_string();
+                observer.on_attempt(
+                    attempt,
+                    &FullReplaceAttemptOutcome::Failure {
+                        message: &message,
+                        deterministic: false,
+                        context_overflow: false,
+                        will_retry: true,
+                    },
+                );
+                warn!(
+                    attempt,
+                    stream_retries,
+                    error = %message,
+                    "[CompactionSample] response stream interrupted, retrying"
+                );
+                tokio::time::sleep(retry_delay).await;
+                continue;
+            }
             Ok(output) if !output.response.trim().is_empty() => {
                 // Reject summaries whose cleaned seed is too short;
                 // retry like a transient failure.
@@ -186,11 +214,9 @@ where
                 warn!(attempt, error = %message, "[CompactionSample] transient sampler error, retrying");
             }
         }
+        charged += 1;
         tokio::time::sleep(retry_delay).await;
     }
-    Err(SampleRetryError::Empty {
-        attempts: max_attempts,
-    })
 }
 
 #[cfg(test)]
@@ -456,5 +482,49 @@ mod tests {
         let sampler = MockSampler::scripted(vec![Ok(String::new()), Ok(short.into())]);
         let err = run(&sampler, 2).await.expect_err("should fail");
         assert!(matches!(err, SampleRetryError::Empty { attempts: 2 }));
+    }
+
+    fn dropped_stream() -> Result<String, CompactionSampleError> {
+        Err(CompactionSampleError::StreamInterrupted(
+            "compact failed: request error: error decoding response body: error reading a body \
+             from connection: end of file before message length reached"
+                .into(),
+        ))
+    }
+
+    #[tokio::test]
+    async fn dropped_streams_do_not_use_up_max_attempts() {
+        let mut script: Vec<_> = (0..STREAM_INTERRUPT_MAX_RETRIES)
+            .map(|_| dropped_stream())
+            .collect();
+        script.push(Ok(healthy()));
+        let sampler = MockSampler::scripted(script);
+        let out = run(&sampler, 3)
+            .await
+            .expect("every dropped stream within the budget must retry");
+        assert_eq!(out.attempts, STREAM_INTERRUPT_MAX_RETRIES + 1);
+    }
+
+    #[tokio::test]
+    async fn dropped_streams_past_the_budget_use_up_max_attempts() {
+        let total = STREAM_INTERRUPT_MAX_RETRIES + 3;
+        let sampler = MockSampler::scripted((0..total).map(|_| dropped_stream()).collect());
+        let err = run(&sampler, 3).await.expect_err("should fail");
+        let SampleRetryError::Failure {
+            deterministic,
+            context_overflow,
+            attempts,
+            message,
+        } = err
+        else {
+            panic!("expected a sampler failure, got {err:?}");
+        };
+        assert!(!deterministic && !context_overflow);
+        assert_eq!(attempts, total);
+        assert!(
+            message.contains("end of file before message length reached"),
+            "{message}"
+        );
+        assert_eq!(sampler.call_count(), total as usize);
     }
 }
