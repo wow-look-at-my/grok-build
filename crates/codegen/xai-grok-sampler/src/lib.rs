@@ -38,6 +38,7 @@ mod shared_http;
 mod span_timing;
 pub mod stream;
 mod stream_classify;
+mod token_estimate;
 mod tool_schema_fallback;
 pub mod types;
 pub mod usage_sink;

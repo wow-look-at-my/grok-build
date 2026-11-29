@@ -89,21 +89,29 @@ fn chat_text_chunk(text: &str) -> ChatCompletionChunk {
     .expect("chunk parses")
 }
 
-/// The provider bills the input it received. A stream cut before its usage
-/// chunk must still reach the ledger.
-#[tokio::test]
-async fn a_stream_that_ends_without_usage_is_billed_at_an_estimate() {
-    let (recorder, sink) = recorder();
-    let mut meter = CallMeter::new(Some(sink), "m".into());
-    let body = serde_json::json!({ "prompt": "x".repeat(4_000) });
-    meter.estimate_request(&body);
-    let items: Vec<Result<ChatCompletionChunk>> = vec![
+fn dropped_stream_items() -> Vec<Result<ChatCompletionChunk>> {
+    vec![
         Ok(chat_text_chunk(&"y".repeat(400))),
         Err(SamplingError::EventStreamError(
             "end of file before message length reached".into(),
         )),
-    ];
-    let mut metered = meter_stream(stream::iter(items).boxed(), meter, observe_chat_chunk);
+    ]
+}
+
+/// The provider bills the input it received. A stream cut before its usage
+/// chunk must still reach the ledger. Without go-tokenizer the estimate is bytes/4.
+#[tokio::test]
+async fn a_stream_that_ends_without_usage_is_billed_at_an_estimate() {
+    let (recorder, sink) = recorder();
+    let mut meter = CallMeter::new(Some(sink), "m".into());
+    meter.tokenizer = None;
+    let body = serde_json::json!({ "prompt": "x".repeat(4_000) });
+    meter.estimate_request(&body);
+    let mut metered = meter_stream(
+        stream::iter(dropped_stream_items()).boxed(),
+        meter,
+        observe_chat_chunk,
+    );
     while metered.next().await.is_some() {}
     drop(metered);
 
@@ -116,6 +124,39 @@ async fn a_stream_that_ends_without_usage_is_billed_at_an_estimate() {
     assert_eq!(usage.prompt_tokens, body_bytes / 4);
     assert_eq!(usage.completion_tokens, 100);
     assert_eq!(calls.first().and_then(|c| c.cost_usd_ticks), None);
+}
+
+/// With go-tokenizer installed, the estimate is its count of the request's
+/// text and of the output.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_installed_go_tokenizer_counts_the_estimate() {
+    use crate::token_estimate::tests::{LINE_LENGTH_TOKENIZER, fake_tokenizer};
+    let binary = fake_tokenizer("meter_estimate", LINE_LENGTH_TOKENIZER);
+    let (recorder, sink) = recorder();
+    let mut meter = CallMeter::new(Some(sink), "deepseek-chat".into());
+    meter.tokenizer = Some(Box::leak(binary.into_boxed_path()));
+    meter.estimate_request(&serde_json::json!({ "prompt": "hello" }));
+    let mut metered = meter_stream(
+        stream::iter(dropped_stream_items()).boxed(),
+        meter,
+        observe_chat_chunk,
+    );
+    while metered.next().await.is_some() {}
+    drop(metered);
+
+    // The count runs on its own thread.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while recorder.calls.lock().is_empty() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let calls = recorder.calls.lock();
+    let usage = calls
+        .first()
+        .and_then(|c| c.usage.clone())
+        .expect("an estimate is billed");
+    assert_eq!(usage.prompt_tokens, 17);
+    assert_eq!(usage.completion_tokens, 402);
 }
 
 #[test]
