@@ -49,14 +49,23 @@ pub(crate) fn encoding_for_model(model: &str) -> &'static str {
 /// Count `texts` with the tokenizer at `binary`. `None` when the binary fails
 /// or answers with anything but one count per text.
 pub(crate) fn count_with(binary: &Path, encoding: &str, texts: &[&str]) -> Option<Vec<u32>> {
-    let mut child = Command::new(binary)
+    let mut command = Command::new(binary);
+    command
         .args(["count", "--batch", "--encoding", encoding])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    xai_tty_utils::detach_std_command(&mut command);
+    #[allow(clippy::disallowed_methods)] // Enrolled in the process scope on the next line.
+    let mut child = command
         .spawn()
         .inspect_err(|e| tracing::warn!(error = %e, "go-tokenizer did not start"))
         .ok()?;
+    // The scope kills the tokenizer if the process exits first.
+    let _group = xai_tty_utils::global_process_scope()
+        .enroll_std(&child)
+        .inspect_err(|e| tracing::warn!(error = %e, "go-tokenizer is not in the process scope"))
+        .ok();
     let mut stdin = child.stdin.take()?;
     let lines: Vec<String> = texts
         .iter()

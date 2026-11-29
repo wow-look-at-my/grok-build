@@ -160,9 +160,13 @@ impl CallMeter {
                         tokenizer,
                         encoding,
                         &[&request, &output],
-                    ) {
-                        Some(counts) => (estimated_usage(counts[0], counts[1]), encoding),
-                        None => (estimate_from_bytes(request_bytes, output_bytes), "bytes/4"),
+                    )
+                    .as_deref()
+                    {
+                        Some(&[prompt, completion]) => {
+                            (estimated_usage(prompt, completion), encoding)
+                        }
+                        _ => (estimate_from_bytes(request_bytes, output_bytes), "bytes/4"),
                     };
                     record_estimate(&*sink, model, usage, duration, source);
                 });
