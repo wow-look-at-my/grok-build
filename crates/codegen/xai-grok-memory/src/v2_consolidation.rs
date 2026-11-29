@@ -1697,11 +1697,14 @@ fn read_durable_changes(
 }
 
 fn validate_evidence(evidence: &[PathBuf], claimed: &BTreeSet<PathBuf>) -> Result<()> {
-    if evidence.is_empty() || evidence.len() > MAX_EVIDENCE_PER_OPERATION {
+    let Some(first) = evidence
+        .first()
+        .filter(|_| evidence.len() <= MAX_EVIDENCE_PER_OPERATION)
+    else {
         return Err(V2ConsolidationError::Invalid(format!(
             "every topic operation requires 1..={MAX_EVIDENCE_PER_OPERATION} claimed evidence files"
         )));
-    }
+    };
     // One claimed citation ties the operation to this claim. A wrong path beside it adds nothing
     // and takes nothing away.
     if evidence.iter().any(|path| claimed.contains(path)) {
@@ -1709,7 +1712,7 @@ fn validate_evidence(evidence: &[PathBuf], claimed: &BTreeSet<PathBuf>) -> Resul
     }
     Err(V2ConsolidationError::Invalid(format!(
         "operation cites no claimed observation: {}",
-        evidence[0].display()
+        first.display()
     )))
 }
 
