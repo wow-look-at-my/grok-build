@@ -3622,6 +3622,7 @@ fn default_models(endpoints: &EndpointsConfig) -> IndexMap<String, ModelEntryCon
                 ttft_timeout_secs: None,
                 loaded_in_vram: None,
                 listed_apis: ListedApis::Unknown,
+                listed_embedding: false,
             };
             (key, config)
         })
@@ -3791,6 +3792,9 @@ pub struct ModelEntryConfig {
     /// Which APIs the listing row says serve this model.
     #[serde(skip, default)]
     pub listed_apis: ListedApis,
+    /// The listing says this model serves embeddings and cannot chat.
+    #[serde(skip, default)]
+    pub listed_embedding: bool,
 }
 
 /// What a listing row says about the APIs that serve its model.
@@ -3917,6 +3921,7 @@ impl Default for ModelEntryConfig {
             ttft_timeout_secs: None,
             loaded_in_vram: None,
             listed_apis: ListedApis::Unknown,
+            listed_embedding: false,
             strict_message_schema: false,
         }
     }
@@ -5262,6 +5267,40 @@ fn provider_base_url(
 
 fn same_endpoint(a: &str, b: &str) -> bool {
     a.trim_end_matches('/') == b.trim_end_matches('/')
+}
+/// The `SamplerConfig` for an embedding model that the provider `provider_id` serves.
+/// It is built the way a chat model of that provider is, so the call carries the provider's
+/// credential, headers and hops. `base_url` is the OpenAI-compatible base that serves `/embeddings`.
+/// `None` when the config holds no such provider.
+pub(crate) async fn resolve_provider_embedding_sampler_config(
+    cfg: &Config,
+    provider_id: &str,
+    model: &str,
+    base_url: Option<&str>,
+    client_version: Option<String>,
+) -> Option<SamplerConfig> {
+    let provider = cfg.model_providers.get(provider_id)?;
+    let key = crate::agent::model_provider_discovery::discovered_model_key(provider_id, model);
+    let block = ConfigModelOverride {
+        model: Some(model.to_owned()),
+        model_provider: Some(provider_id.to_owned()),
+        ..Default::default()
+    };
+    let entry = entry_for_provider_model(cfg, &key, provider_id, provider, &block);
+    if let Some(auth) = entry.effective_auth_provider() {
+        // The mint writes the token into the provider's own slot.
+        let _ = auth.ensure_fresh_token(None).await;
+    }
+    let credentials =
+        resolve_credentials_enforced(&entry, None, cfg.grok_com_config.api_key_auth_disabled());
+    let mut sampler = sampling_config_for_model(&entry, credentials, None, client_version, None);
+    if let Some(base_url) = base_url {
+        sampler.base_url = base_url.trim_end_matches('/').to_owned();
+    }
+    // `/embeddings` is a sibling of the chat path on the OpenAI-compatible base.
+    sampler.api_backend = ApiBackend::ChatCompletions;
+    sampler.extra_body = Default::default();
+    Some(sampler)
 }
 /// Resolve a standalone `SamplerConfig` for an auxiliary model slug (image description, session summary, ...).
 /// Resolved through the catalog so a `[model.*]` override redirects it to its own endpoint, credentials, and routing `model`.

@@ -1091,6 +1091,7 @@ mod tests {
             "laziness_detector",
             "loaded_in_vram",
             "listed_apis",
+            "listed_embedding",
             "reasoning_effort_server_default",
             "variants",
         ];

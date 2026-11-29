@@ -37,9 +37,31 @@ pub struct ApiEmbeddingProvider {
     max_attempts: usize,
     /// Ask the server for `dimensions`. Without it the server returns the model's own size.
     request_dimensions: bool,
+    /// A provider's own route: its endpoint, credential and headers. It replaces `auth`.
+    sampler: Option<Box<xai_grok_sampler::SamplerConfig>>,
 }
 
 impl ApiEmbeddingProvider {
+    /// An embedding model that a configured provider serves. `sampler` is the config a chat
+    /// model of that provider gets, so the call carries the provider's credential and headers.
+    /// No size is requested: the model returns its own.
+    pub fn from_provider_route(
+        mut sampler: xai_grok_sampler::SamplerConfig,
+        usage_sink: xai_grok_sampler::SharedUsageSink,
+    ) -> Self {
+        sampler.usage_sink = Some(usage_sink.clone());
+        let mut provider = Self::new(
+            sampler.base_url.trim_end_matches('/').to_owned(),
+            sampler.model.clone(),
+            0,
+            xai_grok_net::Auth::None,
+            usage_sink,
+        );
+        provider.request_dimensions = false;
+        provider.sampler = Some(Box::new(sampler));
+        provider
+    }
+
     /// One attempt for each batch. A caller that a turn waits on tries again at its next call
     /// and never sleeps between attempts.
     pub fn without_retries(mut self) -> Self {
@@ -63,6 +85,7 @@ impl ApiEmbeddingProvider {
             max_batch_size: 32,
             max_attempts: MAX_RETRIES,
             request_dimensions: true,
+            sampler: None,
         }
     }
 
@@ -95,6 +118,10 @@ impl ApiEmbeddingProvider {
     fn sampling_client(
         &self,
     ) -> Result<xai_grok_sampler::SamplingClient, Box<dyn std::error::Error>> {
+        if let Some(sampler) = &self.sampler {
+            return xai_grok_sampler::SamplingClient::new((**sampler).clone())
+                .map_err(|e| format!("embedding client: {e}").into());
+        }
         let mut extra_headers = indexmap::IndexMap::new();
         extra_headers.insert("X-XAI-Token-Auth".to_owned(), "xai-grok-cli".to_owned());
         let config = xai_grok_sampler::SamplerConfig {
