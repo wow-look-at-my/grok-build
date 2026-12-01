@@ -1655,6 +1655,47 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             format!("Couldn't load session usage: {error}"),
             nonce,
         ),
+        TaskResult::ProviderUsageFetched {
+            agent_id,
+            session_id,
+            usage,
+            nonce,
+        } => {
+            let Some(agent) = app.agents.get_mut(&agent_id) else {
+                return vec![];
+            };
+            if agent.session.session_id.as_ref() != Some(&session_id) {
+                return vec![];
+            }
+            if let Some(state) = usage_modal_state_mut(agent)
+                && state.fetch_nonce == nonce
+            {
+                state.provider_usage = Some(*usage);
+                state.provider_usage_loading = false;
+                state.provider_usage_error = None;
+            }
+            vec![]
+        }
+        TaskResult::ProviderUsageFailed {
+            agent_id,
+            session_id,
+            error,
+            nonce,
+        } => {
+            let Some(agent) = app.agents.get_mut(&agent_id) else {
+                return vec![];
+            };
+            if agent.session.session_id.as_ref() != Some(&session_id) {
+                return vec![];
+            }
+            if let Some(state) = usage_modal_state_mut(agent)
+                && state.fetch_nonce == nonce
+            {
+                state.provider_usage_loading = false;
+                state.provider_usage_error = Some(error);
+            }
+            vec![]
+        }
         TaskResult::FeedbackComplete {
             agent_id,
             origin,

@@ -27,6 +27,21 @@ fn next_usage_fetch_nonce() -> u64 {
     USAGE_FETCH_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
 }
 
+const SYNTHETIC_PROVIDER: &str = "synthetic";
+const SYNTHETIC_HOST: &str = "api.synthetic.new";
+
+/// The provider whose account usage replaces xAI billing on the limit tab, when the active model reports one.
+fn provider_usage_label(agent: &AgentView) -> Option<&'static str> {
+    let models = &agent.session.models;
+    let provider_is_synthetic = models
+        .current_model_provider()
+        .is_some_and(|provider| provider.eq_ignore_ascii_case(SYNTHETIC_PROVIDER));
+    let endpoint_is_synthetic = models
+        .current_model_endpoint()
+        .is_some_and(|host| host.eq_ignore_ascii_case(SYNTHETIC_HOST));
+    (provider_is_synthetic || endpoint_is_synthetic).then_some("Synthetic")
+}
+
 /// The agent's open usage modal state, if any.
 pub(super) fn usage_modal_state_mut(
     agent: &mut AgentView,
@@ -59,13 +74,17 @@ pub(super) fn open_usage_info_modal(
         return vec![];
     };
     let session_id = agent.session.session_id.clone();
+    let provider_usage_label = provider_usage_label(agent);
 
     if let Some(state) = usage_modal_state_mut(agent) {
         state.set_tab(tab);
         return vec![];
     }
 
-    let billing_reachable = usage_visible && !agent.chat_kind && redirect_url.is_none();
+    let billing_reachable = usage_visible
+        && !agent.chat_kind
+        && redirect_url.is_none()
+        && provider_usage_label.is_none();
     let nonce = next_usage_fetch_nonce();
     let mut state = UsageInfoModalState::new(
         tab,
@@ -75,6 +94,7 @@ pub(super) fn open_usage_info_modal(
             chat_kind: agent.chat_kind,
             billing_redirect_url: redirect_url,
             subscription_tier: tier,
+            provider_usage_label,
         },
     );
     state.fetch_nonce = nonce;
@@ -94,9 +114,17 @@ pub(super) fn open_usage_info_modal(
         });
         effects.push(Effect::FetchSessionUsage {
             agent_id: id,
-            session_id,
+            session_id: session_id.clone(),
             nonce,
         });
+        if provider_usage_label.is_some() {
+            state.provider_usage_loading = true;
+            effects.push(Effect::FetchProviderUsage {
+                agent_id: id,
+                session_id,
+                nonce,
+            });
+        }
     }
     // Silently refresh the cached billing mirrors the modal renders from
     if billing_reachable {
@@ -130,6 +158,7 @@ fn open_dashboard_usage_modal(
         chat_kind,
         billing_redirect_url: app.usage_billing_redirect_url.clone(),
         subscription_tier: app.subscription_tier.clone(),
+        provider_usage_label: None,
     };
     let Some(dashboard) = app.dashboard.as_mut() else {
         return vec![];
