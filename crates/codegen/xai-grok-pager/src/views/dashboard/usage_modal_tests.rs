@@ -19,6 +19,7 @@ fn session_less_modal(tab: UsageInfoTab) -> Box<UsageInfoModalState> {
             chat_kind: false,
             billing_redirect_url: None,
             subscription_tier: Some("SuperGrok".to_string()),
+            provider_usage_label: None,
         },
     ))
 }

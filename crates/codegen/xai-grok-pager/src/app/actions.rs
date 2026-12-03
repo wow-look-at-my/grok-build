@@ -2317,6 +2317,13 @@ pub enum Effect {
         /// Usage-modal fetch generation; echoed back on the task result.
         nonce: u64,
     },
+    /// Fetch the active model provider's account usage via `example.invalid/provider/usage`.
+    FetchProviderUsage {
+        agent_id: AgentId,
+        session_id: acp::SessionId,
+        /// Usage-modal fetch generation; echoed back on the task result.
+        nonce: u64,
+    },
     /// Re-fetch remote settings to check subscription gate.
     RefreshGate,
     /// Spawn a debounce sleep task for shell suggestions.
@@ -3050,6 +3057,20 @@ pub enum TaskResult {
     },
     /// `/usage` session ledger fetch failed. Drop if `session_id` no longer matches.
     SessionUsageFailed {
+        agent_id: AgentId,
+        session_id: acp::SessionId,
+        error: String,
+        nonce: u64,
+    },
+    /// The active provider's account usage fetched. Drop if `session_id` or the fetch generation no longer matches.
+    ProviderUsageFetched {
+        agent_id: AgentId,
+        session_id: acp::SessionId,
+        usage: Box<xai_grok_shell::extensions::provider_usage::ProviderUsageResponse>,
+        nonce: u64,
+    },
+    /// Provider account-usage fetch failed. Drop if `session_id` or the fetch generation no longer matches.
+    ProviderUsageFailed {
         agent_id: AgentId,
         session_id: acp::SessionId,
         error: String,

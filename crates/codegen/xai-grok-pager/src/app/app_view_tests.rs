@@ -5413,6 +5413,7 @@ fn dashboard_usage_modal_is_scroll_blocking() {
             chat_kind: false,
             billing_redirect_url: None,
             subscription_tier: None,
+            provider_usage_label: None,
         },
     )));
     app.dashboard = Some(d);
