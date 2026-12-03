@@ -23,6 +23,7 @@ use crate::views::credit_bar::CreditBalance;
 use crate::views::modal_window::{
     self as mw, ModalSizing, ModalWindowConfig, ModalWindowState, Shortcut,
 };
+use xai_grok_shell::extensions::provider_usage::ProviderUsageResponse;
 
 /// Footer shortcut ID for "copy session ID".
 pub const COPY_SESSION_ID_SHORTCUT: usize = 1;
@@ -80,6 +81,8 @@ pub struct UsageInfoContext {
     pub billing_redirect_url: Option<String>,
     /// Plan name for the allowance header (e.g. "SuperGrok").
     pub subscription_tier: Option<String>,
+    /// Provider whose account usage the limit tab shows instead of xAI billing (e.g. "Synthetic").
+    pub provider_usage_label: Option<&'static str>,
 }
 
 /// Modal state. Billing figures are NOT stored here.
@@ -106,6 +109,10 @@ pub struct UsageInfoModalState {
     pub session_usage_text: Option<String>,
     pub billing_loading: bool,
     pub billing_error: Option<String>,
+    /// Account usage for the active model provider, when that provider reports it.
+    pub provider_usage: Option<ProviderUsageResponse>,
+    pub provider_usage_loading: bool,
+    pub provider_usage_error: Option<String>,
     /// Fetch generation stamped at open; results from an earlier open (same session, modal reopened) are dropped instead of overwriting.
     pub fetch_nonce: u64,
     /// Hit rects for copyable value rows, refreshed every render.
@@ -182,6 +189,9 @@ impl UsageInfoModalState {
             session_usage_text: None,
             billing_loading: false,
             billing_error: None,
+            provider_usage: None,
+            provider_usage_loading: false,
+            provider_usage_error: None,
             fetch_nonce: Default::default(),
             session_fields: None,
             copy_hits: Vec::new(),
@@ -882,20 +892,31 @@ fn usage_limit_lines(
 ) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
 
-    if state.ctx.chat_kind {
-        // Gateway chat sessions have no Build coding credits to show.
-    } else if !state.ctx.usage_visible {
-        lines.push(muted_line(theme, "Usage limits are managed by your team."));
-    } else if let Some(url) = &state.ctx.billing_redirect_url {
-        lines.push(plain(theme, format!("Please check your usage on {url}")));
-    } else if let Some(bal) = balance {
-        lines.extend(allowance_lines(state, bal, theme));
-    } else if let Some(error) = &state.billing_error {
-        lines.push(muted_line(theme, format!("Couldn't load usage: {error}")));
-    } else if state.billing_loading {
-        lines.push(muted_line(theme, "Loading usage\u{2026}"));
-    } else {
-        lines.push(muted_line(theme, "No billing data available."));
+    let has_provider_usage = state.ctx.provider_usage_label.is_some();
+    if !has_provider_usage {
+        if state.ctx.chat_kind {
+            // Gateway chat sessions have no Build coding credits to show.
+        } else if !state.ctx.usage_visible {
+            lines.push(muted_line(theme, "Usage limits are managed by your team."));
+        } else if let Some(url) = &state.ctx.billing_redirect_url {
+            lines.push(plain(theme, format!("Please check your usage on {url}")));
+        } else if let Some(bal) = balance {
+            lines.extend(allowance_lines(state, bal, theme));
+        } else if let Some(error) = &state.billing_error {
+            lines.push(muted_line(theme, format!("Couldn't load usage: {error}")));
+        } else if state.billing_loading {
+            lines.push(muted_line(theme, "Loading usage\u{2026}"));
+        } else {
+            lines.push(muted_line(theme, "No billing data available."));
+        }
+    }
+
+    let provider_lines = provider_usage_lines(state, theme);
+    if !provider_lines.is_empty() {
+        if !lines.is_empty() {
+            lines.push(Line::default());
+        }
+        lines.extend(provider_lines);
     }
 
     if let Some(usage_text) = &state.session_usage_text {
@@ -932,25 +953,7 @@ fn allowance_lines(
     };
     lines.push(Line::styled(header, header_style(theme)));
     lines.push(Line::default());
-
-    const BAR_WIDTH: usize = 30;
-    let pct = bal.usage_pct.clamp(0.0, 100.0);
-    let filled = (((pct / 100.0) * BAR_WIDTH as f64).round() as usize).min(BAR_WIDTH);
-    lines.push(Line::from(vec![
-        Span::styled(
-            "\u{2588}".repeat(filled),
-            Style::default().fg(theme.gray_bright),
-        ),
-        Span::styled(
-            "\u{2591}".repeat(BAR_WIDTH - filled),
-            Style::default().fg(theme.gray_dim),
-        ),
-        // Floored to match the backend's truncation.
-        Span::styled(
-            format!("  {}%", bal.usage_pct.floor() as i64),
-            Style::default().fg(theme.text_primary),
-        ),
-    ]));
+    lines.push(usage_bar_line(bal.usage_pct, theme));
 
     if let Some(reset) = &bal.period_end_display {
         lines.push(muted_line(theme, format!("Resets: {reset}")));
@@ -977,6 +980,87 @@ fn allowance_lines(
         ));
     }
     lines
+}
+
+fn usage_bar_line(usage_pct: f64, theme: &Theme) -> Line<'static> {
+    const BAR_WIDTH: usize = 30;
+    let pct = usage_pct.clamp(0.0, 100.0);
+    let filled = (((pct / 100.0) * BAR_WIDTH as f64).round() as usize).min(BAR_WIDTH);
+    Line::from(vec![
+        Span::styled(
+            "\u{2588}".repeat(filled),
+            Style::default().fg(theme.gray_bright),
+        ),
+        Span::styled(
+            "\u{2591}".repeat(BAR_WIDTH - filled),
+            Style::default().fg(theme.gray_dim),
+        ),
+        // Floored to match the backend's truncation.
+        Span::styled(
+            format!("  {}%", usage_pct.floor() as i64),
+            Style::default().fg(theme.text_primary),
+        ),
+    ])
+}
+
+fn provider_usage_lines(state: &UsageInfoModalState, theme: &Theme) -> Vec<Line<'static>> {
+    let Some(label) = state.ctx.provider_usage_label else {
+        return Vec::new();
+    };
+    if let Some(error) = &state.provider_usage_error {
+        return vec![muted_line(
+            theme,
+            format!("Couldn't load {label} usage: {error}"),
+        )];
+    }
+    let Some(usage) = &state.provider_usage else {
+        if state.provider_usage_loading {
+            return vec![muted_line(theme, format!("Loading {label} usage\u{2026}"))];
+        }
+        return vec![muted_line(
+            theme,
+            format!("No {label} usage data available."),
+        )];
+    };
+
+    let mut lines = vec![
+        Line::styled(format!("{label} usage"), header_style(theme)),
+        Line::default(),
+    ];
+    let pct = if usage.limit > 0.0 {
+        usage.used / usage.limit * 100.0
+    } else {
+        0.0
+    };
+    lines.push(usage_bar_line(pct, theme));
+    lines.push(plain(
+        theme,
+        format!(
+            "Requests: {} / {}",
+            format_usage_count(usage.used),
+            format_usage_count(usage.limit)
+        ),
+    ));
+    if let Some(reset) = usage.resets_at.as_deref().and_then(reset_display) {
+        lines.push(muted_line(theme, format!("Resets: {reset}")));
+    }
+    lines
+}
+
+fn format_usage_count(value: f64) -> String {
+    if value.fract() == 0.0 {
+        format!("{}", value as i64)
+    } else {
+        format!("{value:.1}")
+    }
+}
+
+fn reset_display(stamp: &str) -> Option<String> {
+    chrono::DateTime::parse_from_rfc3339(stamp).ok().map(|dt| {
+        dt.with_timezone(&chrono::Local)
+            .format("%B %-d, %H:%M")
+            .to_string()
+    })
 }
 
 fn session_info_content(state: &UsageInfoModalState, theme: &Theme) -> TabContent {
@@ -1088,6 +1172,7 @@ mod tests {
                 chat_kind: false,
                 billing_redirect_url: None,
                 subscription_tier: Some("SuperGrok".to_string()),
+                provider_usage_label: None,
             },
         )
     }
@@ -1157,6 +1242,67 @@ mod tests {
         assert!(
             !text.iter().any(|l| l.to_lowercase().contains("top")),
             "no auto top-up surface: {text:?}"
+        );
+    }
+
+    #[test]
+    fn usage_limit_tab_shows_synthetic_provider_usage_instead_of_xai_billing() {
+        let mut state = state_with_session();
+        state.ctx.provider_usage_label = Some("Synthetic");
+        state.ctx.usage_visible = false;
+        state.provider_usage = Some(ProviderUsageResponse {
+            provider: "synthetic".to_string(),
+            limit: 135.0,
+            used: 27.5,
+            resets_at: Some("2030-05-29T07:36:00Z".to_string()),
+        });
+        let theme = Theme::current();
+        let lines = usage_limit_lines(&state, None, &theme);
+        let text: Vec<String> = lines.iter().map(|line| line.to_string()).collect();
+        assert_eq!(text.first().map(String::as_str), Some("Synthetic usage"));
+        assert!(
+            text.iter()
+                .any(|line| line.contains("Requests: 27.5 / 135")),
+            "{text:?}"
+        );
+        assert!(
+            text.iter().any(|line| line.starts_with("Resets: ")),
+            "{text:?}"
+        );
+        assert!(
+            !text
+                .iter()
+                .any(|line| line.contains("managed by your team")),
+            "provider usage replaces xAI billing: {text:?}"
+        );
+    }
+
+    #[test]
+    fn usage_limit_tab_shows_synthetic_usage_loading_and_errors() {
+        let mut state = state_with_session();
+        state.ctx.provider_usage_label = Some("Synthetic");
+        state.provider_usage_loading = true;
+        let theme = Theme::current();
+        let text: Vec<String> = usage_limit_lines(&state, None, &theme)
+            .iter()
+            .map(|line| line.to_string())
+            .collect();
+        assert!(
+            text.iter()
+                .any(|line| line.contains("Loading Synthetic usage")),
+            "{text:?}"
+        );
+
+        state.provider_usage_loading = false;
+        state.provider_usage_error = Some("HTTP 401".to_string());
+        let text: Vec<String> = usage_limit_lines(&state, None, &theme)
+            .iter()
+            .map(|line| line.to_string())
+            .collect();
+        assert!(
+            text.iter()
+                .any(|line| line.contains("Couldn't load Synthetic usage: HTTP 401")),
+            "{text:?}"
         );
     }
 

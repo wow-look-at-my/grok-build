@@ -1879,6 +1879,61 @@ fn show_usage_opens_modal_on_usage_limit_tab_with_fetches() {
 }
 
 #[test]
+fn show_usage_fetches_synthetic_provider_usage() {
+    use agent_client_protocol as acp;
+
+    let mut app = test_app_with_agent();
+    let model_id = acp::ModelId::new("syn:large:text");
+    let meta = serde_json::json!({ "provider": "synthetic" });
+    let info = acp::ModelInfo::new(model_id.clone(), "Synthetic".to_string())
+        .meta(meta.as_object().cloned());
+    {
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent
+            .session
+            .models
+            .available
+            .insert(model_id.clone(), info);
+        agent.session.models.current = Some(model_id);
+    }
+
+    let effects = dispatch(Action::ShowUsage, &mut app);
+    let state = usage_modal_state(&app);
+    assert_eq!(state.ctx.provider_usage_label, Some("Synthetic"));
+    assert!(state.provider_usage_loading);
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::FetchProviderUsage { .. })),
+        "got: {effects:?}"
+    );
+
+    let nonce = state.fetch_nonce;
+    dispatch(
+        Action::TaskComplete(TaskResult::ProviderUsageFetched {
+            agent_id: AgentId(0),
+            session_id: "test-session".into(),
+            usage: Box::new(
+                xai_grok_shell::extensions::provider_usage::ProviderUsageResponse {
+                    provider: "synthetic".to_string(),
+                    limit: 135.0,
+                    used: 27.5,
+                    resets_at: None,
+                },
+            ),
+            nonce,
+        }),
+        &mut app,
+    );
+    let state = usage_modal_state(&app);
+    assert!(!state.provider_usage_loading);
+    assert_eq!(
+        state.provider_usage.as_ref().map(|usage| usage.used),
+        Some(27.5)
+    );
+}
+
+#[test]
 fn show_context_info_retabs_open_modal_without_refetching() {
     let mut app = test_app_with_agent();
     dispatch(Action::ShowUsage, &mut app);

@@ -182,6 +182,12 @@ impl ModelState {
         provider_meta(self.available.get(current)?.meta.as_ref())
     }
 
+    /// The host and port the current model's requests go to, if the shell sent it.
+    pub fn current_model_endpoint(&self) -> Option<&str> {
+        let current = self.current.as_ref()?;
+        endpoint_meta(self.available.get(current)?.meta.as_ref())
+    }
+
     /// Whether the current model accepts image input, read from the model's `meta` (the ACP extension point, same
     /// source as `totalContextTokens`). Honors an explicit `acceptsImages` bool, else an `inputModalities` array
     /// containing `"image"`. Once the ACP server populates the key, non-vision models get suppressed.

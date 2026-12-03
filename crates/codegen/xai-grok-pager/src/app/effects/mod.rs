@@ -3960,6 +3960,30 @@ pub(crate) fn execute(
                     }
                 });
         }
+        Effect::FetchProviderUsage { agent_id, session_id, nonce } => {
+            let tx = acp_tx.clone();
+            tasks
+                .spawn(async move {
+                    match fetch_provider_usage(&session_id, &tx).await {
+                        Ok(usage) => {
+                            TaskResult::ProviderUsageFetched {
+                                agent_id,
+                                session_id,
+                                usage: Box::new(usage),
+                                nonce,
+                            }
+                        }
+                        Err(error) => {
+                            TaskResult::ProviderUsageFailed {
+                                agent_id,
+                                session_id,
+                                error,
+                                nonce,
+                            }
+                        }
+                    }
+                });
+        }
         Effect::SendFeedback {
             agent_id,
             session_id,
@@ -5401,6 +5425,28 @@ async fn fetch_session_usage(
         })?;
     Ok(parsed.usage)
 }
+/// Fetch the active provider's account usage via `example.invalid/provider/usage` (bare response, no envelope).
+async fn fetch_provider_usage(
+    session_id: &acp::SessionId,
+    tx: &AcpAgentTx,
+) -> Result<xai_grok_shell::extensions::provider_usage::ProviderUsageResponse, String> {
+    let request = acp::ExtRequest::new(
+        xai_grok_shell::extensions::provider_usage::PROVIDER_USAGE_METHOD,
+        serde_json::value::to_raw_value(
+                &serde_json::json!({
+            "sessionId": session_id.0.to_string()
+        }),
+            )
+            .expect("serialize provider/usage params")
+            .into(),
+    );
+    let resp = acp_send(request, tx).await.map_err(unsupported_or_sanitized)?;
+    serde_json::from_str(resp.0.get()).map_err(|e| {
+        tracing::debug!("provider usage deser failed: {e}");
+        "invalid provider usage response".to_string()
+    })
+}
+
 /// An agent that predates an extension answers `method_not_found`
 fn unsupported_or_sanitized(e: acp::Error) -> String {
     if i32::from(e.code) == i32::from(acp::Error::method_not_found().code) {
