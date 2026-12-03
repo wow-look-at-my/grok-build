@@ -591,7 +591,9 @@ async fn live_recall_matches_by_meaning_through_a_real_ollama() {
     let url = required_env("GROK_LIVE_OLLAMA_URL");
     let model = required_env("GROK_LIVE_OLLAMA_EMBEDDING_MODEL");
     crate::pty_e2e_smoke::memory_recall_uses_a_local_embedding_model::recall_by_meaning_with_no_embedding_config(
-        &url, &model,
+        &url,
+        &model,
+        Duration::from_secs(240),
     )
     .await;
 }
