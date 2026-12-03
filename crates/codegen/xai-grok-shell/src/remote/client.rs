@@ -869,6 +869,40 @@ pub(crate) fn parse_remote_model_value(
         })
         .unwrap_or_default();
 
+    let explicit_effort_support = obj
+        .get("supportsReasoningEffort")
+        .or_else(|| obj.get("supports_reasoning_effort"))
+        .or_else(|| meta.and_then(|m| m.get("supportsReasoningEffort")))
+        .and_then(|v| v.as_bool());
+    let listed_effort_param = obj
+        .get("supported_parameters")
+        .and_then(|v| v.as_array())
+        .is_some_and(|params| {
+            params
+                .iter()
+                .any(|p| p.as_str() == Some("reasoning_effort"))
+        });
+    let reasoning_flag_only = explicit_effort_support.is_none()
+        && !listed_effort_param
+        && capabilities
+            .and_then(|c| c.get("supports_reasoning"))
+            .and_then(|v| v.as_bool())
+            == Some(true);
+    // The row names no ladder, so offer every level. The sampler's effort
+    // fallback moves a level the upstream rejects to the nearest one it takes.
+    let (reasoning_efforts, reasoning_effort_server_default) =
+        if reasoning_flag_only && reasoning_efforts.is_empty() {
+            let ladder =
+                ["minimal", "low", "medium", "high", "xhigh", "max"].map(serde_json::Value::from);
+            let options = xai_grok_sampling_types::parse_reasoning_effort_options(
+                &ladder,
+                "capabilities.supports_reasoning",
+            );
+            (options, false)
+        } else {
+            (reasoning_efforts, reasoning_effort_server_default)
+        };
+
     Some(crate::agent::config::ModelEntryConfig {
         id,
         model,
@@ -944,18 +978,8 @@ pub(crate) fn parse_remote_model_value(
             .or_else(|| meta.and_then(|m| get_string(m, "reasoningEffort")))
             .and_then(|s| s.parse().ok()),
         // This field is from the old format with one reasoning effort. It goes away with reasoning-efforts-deprecation
-        supports_reasoning_effort: obj
-            .get("supportsReasoningEffort")
-            .or_else(|| obj.get("supports_reasoning_effort"))
-            .or_else(|| meta.and_then(|m| m.get("supportsReasoningEffort")))
-            .and_then(|v| v.as_bool())
-            .unwrap_or_else(|| {
-                obj.get("supported_parameters")
-                    .and_then(|v| v.as_array())
-                    .is_some_and(|params| {
-                        params.iter().any(|p| p.as_str() == Some("reasoning_effort"))
-                    })
-            }),
+        supports_reasoning_effort: explicit_effort_support
+            .unwrap_or(listed_effort_param || reasoning_flag_only),
         reasoning_efforts,
         reasoning_effort_server_default,
         // Each entry is read on its own so one bad entry costs only its effort, never the whole list.
