@@ -566,6 +566,24 @@ impl SamplingError {
             .contains("reasoning is mandatory")
     }
 
+    /// The provider rejected the effort level the request carried, e.g.
+    /// "reasoning_effort must be one of [minimal, low, medium]".
+    pub fn is_reasoning_effort_rejected_error(&self) -> bool {
+        let SamplingError::Api {
+            status, message, ..
+        } = self
+        else {
+            return false;
+        };
+        if *status != StatusCode::BAD_REQUEST && *status != StatusCode::UNPROCESSABLE_ENTITY {
+            return false;
+        }
+        if self.is_reasoning_mandatory_error() || self.is_unsupported_backend_error() {
+            return false;
+        }
+        message.to_ascii_lowercase().contains("effort")
+    }
+
     /// The server rejected the request because an image could not be processed. [`INVALID_IMAGE_ERROR_CODE`] is the signal.
     /// Some provider passthroughs stamp neither, keying image rejections on the [`IMAGE_CONTENT_PATH_MARKER`] content path
     /// instead. Recovery destroys request images, so unexpected statuses (422, 415,...) fail closed.
@@ -2276,6 +2294,33 @@ mod tests {
         assert!(
             !err.is_reasoning_mandatory_error(),
             "only a 400 should match, not a 5xx"
+        );
+    }
+
+    #[test]
+    fn reasoning_effort_rejection_is_detected_only_on_a_400_or_422_naming_effort() {
+        let api = |status, message: &str| SamplingError::Api {
+            status,
+            message: message.into(),
+            model_metadata: None,
+            retry_after_secs: None,
+            should_retry: None,
+            error_code: None,
+        };
+        let bad = "reasoning_effort must be one of [minimal, low, medium]";
+        assert!(api(StatusCode::BAD_REQUEST, bad).is_reasoning_effort_rejected_error());
+        assert!(api(StatusCode::UNPROCESSABLE_ENTITY, bad).is_reasoning_effort_rejected_error());
+        assert!(!api(StatusCode::INTERNAL_SERVER_ERROR, bad).is_reasoning_effort_rejected_error());
+        assert!(
+            !api(StatusCode::BAD_REQUEST, "context length exceeded")
+                .is_reasoning_effort_rejected_error()
+        );
+        assert!(
+            !api(
+                StatusCode::BAD_REQUEST,
+                "Reasoning is mandatory for this endpoint and cannot be disabled. (effort)"
+            )
+            .is_reasoning_effort_rejected_error()
         );
     }
 
