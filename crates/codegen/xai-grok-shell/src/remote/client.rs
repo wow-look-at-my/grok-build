@@ -888,18 +888,17 @@ pub(crate) fn parse_remote_model_value(
             .and_then(|c| c.get("supports_reasoning"))
             .and_then(|v| v.as_bool())
             == Some(true);
-    // The row names no ladder, so offer only "low". It is the level every
-    // upstream takes.
+    // The row names no ladder, so offer every level. The sampler's effort
+    // fallback moves a level the upstream rejects to the nearest one it takes.
     let (reasoning_efforts, reasoning_effort_server_default) =
         if reasoning_flag_only && reasoning_efforts.is_empty() {
-            let mut low = xai_grok_sampling_types::parse_reasoning_effort_options(
-                &[serde_json::Value::from("low")],
+            let ladder =
+                ["minimal", "low", "medium", "high", "xhigh", "max"].map(serde_json::Value::from);
+            let options = xai_grok_sampling_types::parse_reasoning_effort_options(
+                &ladder,
                 "capabilities.supports_reasoning",
             );
-            for option in &mut low {
-                option.default = true;
-            }
-            (low, false)
+            (options, false)
         } else {
             (reasoning_efforts, reasoning_effort_server_default)
         };

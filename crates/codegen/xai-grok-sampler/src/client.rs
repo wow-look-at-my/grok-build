@@ -2815,7 +2815,7 @@ impl SamplingClient {
         Ok(())
     }
 
-    /// Run `send` with the tool-schema fallback ([`crate::tool_schema_fallback`]).
+    /// Run `send` with the effort fallback ([`crate::effort_fallback`]) and the tool-schema fallback ([`crate::tool_schema_fallback`]).
     /// Every `conversation*` method goes through it.
     async fn with_tool_schema_fallback<T, Fut>(
         &self,
@@ -2829,7 +2829,11 @@ impl SamplingClient {
             .model
             .clone()
             .unwrap_or_else(|| self.defaults.model.clone());
-        crate::tool_schema_fallback::send(&model, request, send).await
+        let route = format!("{} {model}", self.base_url);
+        crate::effort_fallback::send(&route, request, |r| {
+            crate::tool_schema_fallback::send(&model, r, &send)
+        })
+        .await
     }
 
     /// Send a conversation request using the Chat Completions API (streaming).

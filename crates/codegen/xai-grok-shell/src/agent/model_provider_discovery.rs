@@ -1271,7 +1271,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_listed_reasoning_flag_stores_support_and_a_low_only_menu() {
+    async fn a_listed_reasoning_flag_stores_support_and_the_whole_ladder() {
         let (base, server) = start_listing_server(serde_json::json!({
             "data": [
                 { "id": "deepseek-r2", "object": "model", "capabilities": { "supports_reasoning": true } },
@@ -1293,16 +1293,15 @@ mod tests {
             .get("gateway/deepseek-r2")
             .expect("the listed model is discovered");
         assert!(model.info.supports_reasoning_effort);
-        let levels: Vec<_> = model
+        use xai_grok_sampling_types::ReasoningEffort::*;
+        let mut levels: Vec<_> = model
             .info
             .reasoning_efforts
             .iter()
-            .map(|o| (o.value, o.default))
+            .map(|o| o.value)
             .collect();
-        assert_eq!(
-            levels,
-            vec![(xai_grok_sampling_types::ReasoningEffort::Low, true)]
-        );
+        levels.sort_by_key(|l| l.strength());
+        assert_eq!(levels, vec![Minimal, Low, Medium, High, Xhigh, Max]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

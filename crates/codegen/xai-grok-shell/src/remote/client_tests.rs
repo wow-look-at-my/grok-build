@@ -611,9 +611,9 @@ fn parse_reads_reasoning_efforts_from_capabilities() {
     assert!(result.reasoning_efforts.iter().all(|o| !o.default));
     assert!(result.reasoning_effort_server_default);
 }
-/// A gateway row with only `capabilities.supports_reasoning` gets a low-only menu; a published menu replaces it.
+/// A gateway row with only `capabilities.supports_reasoning` gets a menu of every level; a published menu replaces it.
 #[test]
-fn parse_supports_reasoning_flag_offers_only_low() {
+fn parse_supports_reasoning_flag_offers_the_whole_ladder() {
     use xai_grok_sampling_types::ReasoningEffort;
     let value = serde_json::json!({
         "id": "kimi-k2",
@@ -627,7 +627,17 @@ fn parse_supports_reasoning_flag_offers_only_low() {
         .iter()
         .map(|o| (o.value, o.default))
         .collect();
-    assert_eq!(levels, vec![(ReasoningEffort::Low, true)]);
+    assert_eq!(
+        levels,
+        vec![
+            (ReasoningEffort::Minimal, false),
+            (ReasoningEffort::Low, false),
+            (ReasoningEffort::Medium, false),
+            (ReasoningEffort::High, false),
+            (ReasoningEffort::Xhigh, false),
+            (ReasoningEffort::Max, false),
+        ]
+    );
     assert!(!result.reasoning_effort_server_default);
 
     let value = serde_json::json!({
