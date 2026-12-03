@@ -254,6 +254,12 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 - A process-wide set in `tool_schema_fallback` remembers the model. Later requests start in the fallback form instead of paying the same 400 first. The fallback runs one time per request: a second rejection is the real error, and the actor treats it as fatal.
 - A provider names a bad tool by index (`tools.16.custom.input_schema`). `name_tool_indices` adds the tool's name to that path in the error text for the Messages, Chat Completions and Ollama clients. Responses is not covered, because its wire `tools` array also holds hosted tools.
 
+## Effort fallback
+
+- A 400 or 422 that names an effort (`is_reasoning_effort_rejected_error`) sends the request again at the next level (`xai-grok-sampler/src/effort_fallback.rs`): weaker levels nearest first, then stronger. `None` is never sent. Every `conversation*` method runs it, outside the tool-schema fallback.
+- Each (base URL, model) keeps the levels it rejected and took, process-wide. A rejected level is skipped on later requests. A level it took is sent with no copy kept for a resend.
+- A listing row with only `capabilities.supports_reasoning: true` offers the whole minimal..max ladder and relies on this fallback (`parse_remote_model_value`).
+
 ## API-backend autodetection
 
 - A model the provider refuses on the configured backend goes out again on the others (`xai-grok-sampler/src/backend_detect.rs`). The triggers are `is_unsupported_backend_error` ("only supported in v1/responses", Copilot's `unsupported_api_for_model`) and `is_endpoint_missing_error` (a router 404, any 405), in `xai-grok-sampling-types/src/backend_mismatch.rs`.

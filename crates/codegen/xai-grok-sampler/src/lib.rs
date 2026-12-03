@@ -25,6 +25,7 @@ pub mod commands;
 pub mod config;
 pub mod doom_loop;
 mod doom_loop_recovery;
+mod effort_fallback;
 pub mod events;
 pub mod handle;
 pub mod metrics;

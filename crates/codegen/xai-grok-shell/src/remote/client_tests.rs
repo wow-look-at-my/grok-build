@@ -611,6 +611,70 @@ fn parse_reads_reasoning_efforts_from_capabilities() {
     assert!(result.reasoning_efforts.iter().all(|o| !o.default));
     assert!(result.reasoning_effort_server_default);
 }
+/// A gateway row with only `capabilities.supports_reasoning` gets a menu of every level; a published menu replaces it.
+#[test]
+fn parse_supports_reasoning_flag_offers_the_whole_ladder() {
+    use xai_grok_sampling_types::ReasoningEffort;
+    let value = serde_json::json!({
+        "id": "kimi-k2",
+        "object": "model",
+        "capabilities": { "supports_reasoning": true }
+    });
+    let result = parse_remote_model_value(&value, "https://default.url").unwrap();
+    assert!(result.supports_reasoning_effort);
+    let levels: Vec<_> = result
+        .reasoning_efforts
+        .iter()
+        .map(|o| (o.value, o.default))
+        .collect();
+    assert_eq!(
+        levels,
+        vec![
+            (ReasoningEffort::Minimal, false),
+            (ReasoningEffort::Low, false),
+            (ReasoningEffort::Medium, false),
+            (ReasoningEffort::High, false),
+            (ReasoningEffort::Xhigh, false),
+            (ReasoningEffort::Max, false),
+        ]
+    );
+    assert!(!result.reasoning_effort_server_default);
+
+    let value = serde_json::json!({
+        "id": "kimi-k2",
+        "object": "model",
+        "capabilities": {
+            "supports_reasoning": true,
+            "reasoning_effort": ["low", "high", "max"],
+            "default_reasoning_effort": "high"
+        }
+    });
+    let result = parse_remote_model_value(&value, "https://default.url").unwrap();
+    assert!(result.supports_reasoning_effort);
+    let levels: Vec<_> = result
+        .reasoning_efforts
+        .iter()
+        .map(|o| (o.value, o.default))
+        .collect();
+    assert_eq!(
+        levels,
+        vec![
+            (ReasoningEffort::Low, false),
+            (ReasoningEffort::High, true),
+            (ReasoningEffort::Max, false),
+        ]
+    );
+    assert!(!result.reasoning_effort_server_default);
+
+    let value = serde_json::json!({
+        "id": "kimi-k2",
+        "supportsReasoningEffort": false,
+        "capabilities": { "supports_reasoning": true }
+    });
+    let result = parse_remote_model_value(&value, "https://default.url").unwrap();
+    assert!(!result.supports_reasoning_effort);
+    assert!(result.reasoning_efforts.is_empty());
+}
 #[test]
 fn parse_reads_meta_fallback_fields() {
     let value = serde_json::json!({

@@ -1271,6 +1271,40 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_listed_reasoning_flag_stores_support_and_the_whole_ladder() {
+        let (base, server) = start_listing_server(serde_json::json!({
+            "data": [
+                { "id": "deepseek-r2", "object": "model", "capabilities": { "supports_reasoning": true } },
+            ]
+        }))
+        .await;
+        let cfg = config_from(&format!(
+            r#"
+            [model_providers.gateway]
+            base_url = "{base}/v1"
+            api_key = "sk-provider"
+            "#
+        ));
+
+        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await);
+        server.abort();
+
+        let model = discovered
+            .get("gateway/deepseek-r2")
+            .expect("the listed model is discovered");
+        assert!(model.info.supports_reasoning_effort);
+        use xai_grok_sampling_types::ReasoningEffort::*;
+        let mut levels: Vec<_> = model
+            .info
+            .reasoning_efforts
+            .iter()
+            .map(|o| o.value)
+            .collect();
+        levels.sort_by_key(|l| l.strength());
+        assert_eq!(levels, vec![Minimal, Low, Medium, High, Xhigh, Max]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_hosted_listing_loses_its_vendor_prefix_and_its_blurb() {
         let (base, server) = start_listing_server(serde_json::json!({
             "data": [{
