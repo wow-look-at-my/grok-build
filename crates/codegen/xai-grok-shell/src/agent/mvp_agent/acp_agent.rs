@@ -2117,6 +2117,9 @@ impl acp::Agent for MvpAgent {
             }
             "example.invalid/session/repair" => crate::extensions::repair::handle(self, &args).await,
             "example.invalid/session/usage" => crate::extensions::usage::handle(self, &args).await,
+            "example.invalid/provider/usage" => {
+                crate::extensions::provider_usage::handle(self, &args).await
+            }
             crate::extensions::memory::MEMORY_FLUSH_METHOD
             | crate::extensions::memory::MEMORY_DREAM_METHOD
             | crate::extensions::memory::MEMORY_REWRITE_METHOD
