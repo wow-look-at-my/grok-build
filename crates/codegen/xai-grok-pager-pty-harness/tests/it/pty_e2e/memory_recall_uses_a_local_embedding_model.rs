@@ -211,9 +211,7 @@ pub(crate) async fn recall_by_meaning_with_no_embedding_config(
     harness
         .wait_for_text(REPLY_MARK, left())
         .expect("the reply is on screen");
-    harness
-        .wait_for_turn_idle(left())
-        .expect("idle session");
+    harness.wait_for_turn_idle(left()).expect("idle session");
 
     // `/memory` names the model once the runtime's listing was read.
     let recall_line = format!("Recall: words and meaning \u{00B7} {model} \u{00B7} {runtime_url}");
