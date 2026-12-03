@@ -1792,6 +1792,94 @@ fn a_bounded_claim_leaves_the_rest_for_the_next_pass() {
 }
 
 #[test]
+fn a_source_topic_that_does_not_exist_does_not_refuse_the_plan() {
+    let fixture = Fixture::new();
+    let evidence = fixture.add_observation("one", 1, "First durable fact", 10);
+    std::fs::write(fixture.workspace.join("topics/kept.md"), "# Kept").unwrap();
+    let lease = fixture.claim("dream", 20, 60);
+    let missing = || PathBuf::from("topics/missing.md");
+    let write = |path: &str| (PathBuf::from(path), Some(format!("# {path}")));
+
+    // Each plan names `topics/missing.md` as a source. Its destinations are written,
+    // also one that exists. No removal of the missing file is planned.
+    let cases = [
+        (
+            TopicOperation::Rename {
+                from: missing(),
+                to: PathBuf::from("topics/kept.md"),
+                content: "# topics/kept.md".to_owned(),
+                evidence: vec![evidence.clone()],
+            },
+            vec![write("topics/kept.md")],
+        ),
+        (
+            TopicOperation::Merge {
+                sources: vec![missing(), PathBuf::from("topics/kept.md")],
+                destination: PathBuf::from("topics/kept.md"),
+                content: "# topics/kept.md".to_owned(),
+                evidence: vec![evidence.clone()],
+            },
+            vec![write("topics/kept.md")],
+        ),
+        (
+            TopicOperation::Merge {
+                sources: vec![missing(), PathBuf::from("topics/kept.md")],
+                destination: PathBuf::from("topics/new.md"),
+                content: "# topics/new.md".to_owned(),
+                evidence: vec![evidence.clone()],
+            },
+            vec![
+                (PathBuf::from("topics/kept.md"), None),
+                write("topics/new.md"),
+            ],
+        ),
+        (
+            TopicOperation::Split {
+                source: missing(),
+                destinations: vec![
+                    (PathBuf::from("topics/a.md"), "# topics/a.md".to_owned()),
+                    (PathBuf::from("topics/b.md"), "# topics/b.md".to_owned()),
+                ],
+                evidence: vec![evidence.clone()],
+            },
+            vec![write("topics/a.md"), write("topics/b.md")],
+        ),
+    ];
+    for (operation, expected) in cases {
+        let changes = fixture
+            .dream
+            .prepare_changes(&lease, std::slice::from_ref(&operation))
+            .unwrap_or_else(|error| panic!("{operation:?}: {error}"));
+        assert_eq!(
+            changes.into_iter().collect::<Vec<_>>(),
+            expected,
+            "{operation:?}"
+        );
+    }
+
+    // A delete of the missing file beside a real change is dropped, and the plan commits.
+    let operations = [
+        TopicOperation::Delete {
+            path: missing(),
+            evidence: vec![evidence.clone()],
+        },
+        TopicOperation::Update {
+            path: PathBuf::from("topics/kept.md"),
+            content: "# Kept\nFirst durable fact.".to_owned(),
+            evidence: vec![evidence],
+        },
+    ];
+    fixture.dream.check_plan(&lease, &operations).unwrap();
+    fixture.dream.commit(&lease, &operations, 21).unwrap();
+    assert!(
+        std::fs::read_to_string(fixture.workspace.join("topics/kept.md"))
+            .unwrap()
+            .contains("First durable fact")
+    );
+    assert!(!fixture.workspace.join("topics/missing.md").exists());
+}
+
+#[test]
 fn check_plan_names_the_defect_and_keeps_the_lease() {
     let fixture = Fixture::new();
     let first = fixture.add_observation("one", 1, "First durable fact", 10);

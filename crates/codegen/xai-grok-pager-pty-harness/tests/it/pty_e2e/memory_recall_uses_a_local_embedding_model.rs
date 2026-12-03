@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const REPLY_MARK: &str = "LOCALEMBEDMARK";
 pub(crate) const EMBEDDING_MODEL: &str = "nomic-embed-text:latest";
 const TOPIC_LINE: &str = "The keeper trims the lamp wick nightly.";
+/// Every wait of the mock session shares this.
+const MOCK_BUDGET: Duration = Duration::from_secs(50);
 
 /// A loopback Ollama: one chat model, one embedding model, and
 /// `/v1/embeddings`.
@@ -153,7 +155,8 @@ fn histories(grok_home: &Path) -> String {
 #[ignore = "PTY e2e; run with cargo test -p xai-grok-pager-pty-harness --test it -- --ignored"]
 async fn recall_matches_by_meaning_through_a_local_runtime_with_no_embedding_config() {
     let runtime = LocalRuntime::start();
-    recall_by_meaning_with_no_embedding_config(&runtime.base_url, EMBEDDING_MODEL).await;
+    recall_by_meaning_with_no_embedding_config(&runtime.base_url, EMBEDDING_MODEL, MOCK_BUDGET)
+        .await;
     assert!(
         runtime.embedding_calls.load(Ordering::SeqCst) > 0,
         "the local runtime must serve the embedding calls"
@@ -161,7 +164,13 @@ async fn recall_matches_by_meaning_through_a_local_runtime_with_no_embedding_con
 }
 
 /// The session of the test above, against the Ollama at `runtime_url` that serves `model`.
-pub(crate) async fn recall_by_meaning_with_no_embedding_config(runtime_url: &str, model: &str) {
+pub(crate) async fn recall_by_meaning_with_no_embedding_config(
+    runtime_url: &str,
+    model: &str,
+    budget: Duration,
+) {
+    let deadline = std::time::Instant::now() + budget;
+    let left = || deadline.saturating_duration_since(std::time::Instant::now());
     let content = ContentController::start().await.expect("start content");
     content.set_response(format!("{REPLY_MARK} noted."));
     let grok_home = content.home().join(".grok");
@@ -191,7 +200,7 @@ pub(crate) async fn recall_by_meaning_with_no_embedding_config(runtime_url: &str
     )
     .expect("spawn pager");
     harness
-        .wait_for_text(WELCOME_SCREEN_SENTINEL, WELCOME_TIMEOUT)
+        .wait_for_text(WELCOME_SCREEN_SENTINEL, left())
         .expect("welcome text");
 
     // The first prompt starts the session. It is about nothing stored.
@@ -199,20 +208,18 @@ pub(crate) async fn recall_by_meaning_with_no_embedding_config(runtime_url: &str
         .inject_keys(format!("{PROMPT}\r").as_bytes())
         .expect("submit prompt");
     harness
-        .wait_for_text(REPLY_MARK, Duration::from_secs(30))
+        .wait_for_text(REPLY_MARK, left())
         .expect("the reply is on screen");
-    harness
-        .wait_for_turn_idle(Duration::from_secs(30))
-        .expect("idle session");
+    harness.wait_for_turn_idle(left()).expect("idle session");
 
     // `/memory` names the model once the runtime's listing was read.
     let recall_line = format!("Recall: words and meaning \u{00B7} {model} \u{00B7} {runtime_url}");
     let mut shown = false;
     let mut browser = String::new();
-    for _ in 0..20 {
+    while !left().is_zero() {
         harness.inject_keys(b"/memory\r").expect("submit /memory");
         shown = harness
-            .wait_for_text(&recall_line, Duration::from_secs(3))
+            .wait_for_text(&recall_line, left().min(Duration::from_secs(3)))
             .is_ok();
         browser = harness.screen_contents();
         harness.inject_keys(keys::ESC).expect("close /memory");
@@ -232,7 +239,7 @@ pub(crate) async fn recall_by_meaning_with_no_embedding_config(runtime_url: &str
         .inject_keys(b"Tell me about a beacon that guides ships.\r")
         .expect("submit the beacon prompt");
     harness
-        .wait_until("the topic is recalled", Duration::from_secs(60), |_| {
+        .wait_until("the topic is recalled", left(), |_| {
             let history = histories(&grok_home);
             history.contains("<memory-recall>") && history.contains(TOPIC_LINE)
         })

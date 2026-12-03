@@ -1359,6 +1359,8 @@ impl V2ConsolidationStore {
             .map(|observation| observation.relative_path.clone())
             .collect();
         let mut changes = BTreeMap::new();
+        // A source topic that is not on disk has nothing to remove.
+        let mut missing = None;
         for operation in operations {
             validate_evidence(operation.evidence(), &claimed)?;
             match operation {
@@ -1370,16 +1372,22 @@ impl V2ConsolidationStore {
                     insert_change(&mut changes, path, Some(normalize_topic_content(content)?))?;
                 }
                 TopicOperation::Delete { path, .. } => {
-                    self.require_existing_topic(path)?;
-                    insert_change(&mut changes, path, None)?;
+                    if self.topic_exists(path)? {
+                        insert_change(&mut changes, path, None)?;
+                    } else {
+                        missing.get_or_insert(path);
+                    }
                 }
                 TopicOperation::Rename {
                     from, to, content, ..
                 } => {
-                    self.require_existing_topic(from)?;
-                    self.validate_destination(to, std::slice::from_ref(from))?;
-                    if from != to {
-                        insert_change(&mut changes, from, None)?;
+                    if self.topic_exists(from)? {
+                        self.validate_destination(to, std::slice::from_ref(from))?;
+                        if from != to {
+                            insert_change(&mut changes, from, None)?;
+                        }
+                    } else {
+                        self.validate_topic_path(to)?;
                     }
                     insert_change(&mut changes, to, Some(normalize_topic_content(content)?))?;
                 }
@@ -1394,9 +1402,18 @@ impl V2ConsolidationStore {
                             "merge requires at least two source topics".to_owned(),
                         ));
                     }
-                    self.validate_destination(destination, sources)?;
+                    let mut existing = Vec::new();
                     for source in sources {
-                        self.require_existing_topic(source)?;
+                        if self.topic_exists(source)? {
+                            existing.push(source);
+                        }
+                    }
+                    if existing.is_empty() {
+                        self.validate_topic_path(destination)?;
+                    } else {
+                        self.validate_destination(destination, sources)?;
+                    }
+                    for source in existing {
                         if source != destination {
                             insert_change(&mut changes, source, None)?;
                         }
@@ -1412,16 +1429,20 @@ impl V2ConsolidationStore {
                     destinations,
                     ..
                 } => {
-                    self.require_existing_topic(source)?;
+                    let source_exists = self.topic_exists(source)?;
                     if destinations.len() < 2 {
                         return Err(V2ConsolidationError::Invalid(
                             "split requires at least two destination topics".to_owned(),
                         ));
                     }
                     for (path, _) in destinations {
-                        self.validate_destination(path, std::slice::from_ref(source))?;
+                        if source_exists {
+                            self.validate_destination(path, std::slice::from_ref(source))?;
+                        } else {
+                            self.validate_topic_path(path)?;
+                        }
                     }
-                    if !destinations.iter().any(|(path, _)| path == source) {
+                    if source_exists && !destinations.iter().any(|(path, _)| path == source) {
                         insert_change(&mut changes, source, None)?;
                     }
                     for (path, content) in destinations {
@@ -1430,19 +1451,18 @@ impl V2ConsolidationStore {
                 }
             }
         }
+        if let (true, Some(path)) = (changes.is_empty(), missing) {
+            return Err(V2ConsolidationError::Conflict(format!(
+                "topic does not exist: {}",
+                path.display()
+            )));
+        }
         Ok(changes)
     }
 
-    fn require_existing_topic(&self, relative: &Path) -> Result<()> {
+    fn topic_exists(&self, relative: &Path) -> Result<bool> {
         self.validate_topic_path(relative)?;
-        if self.scope_dir.join(relative).is_file() {
-            Ok(())
-        } else {
-            Err(V2ConsolidationError::Conflict(format!(
-                "topic does not exist: {}",
-                relative.display()
-            )))
-        }
+        Ok(self.scope_dir.join(relative).is_file())
     }
 
     fn validate_destination(&self, relative: &Path, rewritten_sources: &[PathBuf]) -> Result<()> {

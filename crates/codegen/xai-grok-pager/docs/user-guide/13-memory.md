@@ -388,7 +388,9 @@ To edit memory from the shell, open the files in your editor directly -- for exa
 | `base_url` | unset | For an endpoint that is no configured provider: an OpenAI-style base URL. `model` then goes there as written. |
 | `api_key_env` | unset | Name of the environment variable that holds the key for `base_url`. |
 
-`/settings` → **Memory** has `memory.v2.recall_enabled` and the embedding model. The model row opens a picker. It lists every embedding model that your configured providers serve, with the provider and the endpoint of each. There is no endpoint, key or size to type: the provider you already use for chat gives the first two. The model gives the third. A picked model applies at the next prompt, in every running session. The recall switch applies after a restart.
+`/settings` → **Memory** has `memory.v2.recall_enabled` and the embedding model. The model row opens a picker. It lists every embedding model that your configured providers serve, with the provider and the endpoint of each. There is no endpoint, key or size to type: the provider you already use for chat gives the first two. The model gives the third. A picked model applies at the next prompt, in every running session.
+
+The recall switch applies after a restart.
 
 A provider can serve a model that its listing leaves out. Type the model name in the picker: it then offers that name on each configured provider.
 

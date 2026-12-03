@@ -18,6 +18,7 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 - A plan the store refuses does not end the pass. `plan_v2_dream_with_repairs` sends the plan back to the model with the reason from `V2ConsolidationStore::check_plan`, up to `V2_DREAM_PLAN_REPAIR_ROUNDS` times. Without that, the next Dream gave the model the same input and got the same refusal. The lease covers every round (`V2_DREAM_LEASE_DURATION`).
 - One pass claims at most `V2_DREAM_MAX_CLAIM` observations (`claim_at_most`). The claim leaves the trigger set while more pends, so the pass loop in `run_v2_dream_with_cancel` runs again after a commit. A failed pass leaves its notes pending. With no bound, each later pass was larger than the one that failed.
 - `create` and `update` both write one whole topic. The store takes each for the other. One claimed path in `evidence` is enough: a incorrect path beside it is ignored.
+- A source topic that is not on disk refuses no plan. When no source exists, a destination that exists is overwritten, as `update` does. Only a plan with no change left is refused.
 - `MemoryDreamCompleted.detail` carries the cause of a pass that wrote nothing. The pager prints it in the "did not finish" line.
 - A forced Dream (`memory/dream`) runs both scopes. `combine_scope_outcomes` reports the first failure, and a scope with no work never hides the other.
 
