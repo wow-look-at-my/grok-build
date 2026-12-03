@@ -34,6 +34,14 @@ fail-fast = false
 filter = 'test(compress_camera_sized_photo_succeeds)'
 slow-timeout = { period = "300s", terminate-after = 1 }
 
+# The memory-recall PTY session waits on its own deadlines: a reply, an idle
+# turn, a `/memory` probe loop and a last 60s wait for the recall. Their sum
+# outlasts the 60s cap, so the cap kills a slow run before the test can say
+# which wait stalled. It gets a deadline that outlasts its own checks.
+[[profile.ci.overrides]]
+filter = 'test(recall_matches_by_meaning_through_a_local_runtime_with_no_embedding_config)'
+slow-timeout = { period = "240s", terminate-after = 1 }
+
 # The PTY tests launch the pager binary (PAGER_BINARY), so the CI archive carries it.
 [profile.ci.archive]
 include = [
