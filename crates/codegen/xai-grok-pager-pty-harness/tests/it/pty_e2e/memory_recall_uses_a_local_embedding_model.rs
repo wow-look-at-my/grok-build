@@ -10,8 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const REPLY_MARK: &str = "LOCALEMBEDMARK";
 pub(crate) const EMBEDDING_MODEL: &str = "nomic-embed-text:latest";
 const TOPIC_LINE: &str = "The keeper trims the lamp wick nightly.";
-/// Every wait of the mock session shares this. It is under the 60s cap of nextest,
-/// so a slow run fails on the wait that stalled.
+/// Every wait of the mock session shares this.
 const MOCK_BUDGET: Duration = Duration::from_secs(50);
 
 /// A loopback Ollama: one chat model, one embedding model, and
