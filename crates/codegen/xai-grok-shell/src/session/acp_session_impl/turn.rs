@@ -2085,8 +2085,9 @@ impl SessionActor {
             std::sync::atomic::Ordering::Relaxed,
             std::sync::atomic::Ordering::Relaxed,
         );
-        let agent_ref = self.agent.borrow();
-        let completion_req = match agent_ref.completion_requirement() {
+        // Clone, so no agent borrow lives across the turn's awaits: a config reload mid-turn takes the agent mutably.
+        let completion_req = self.agent.borrow().completion_requirement().cloned();
+        let completion_req = match completion_req {
             Some(req) => req,
             None => {
                 return self

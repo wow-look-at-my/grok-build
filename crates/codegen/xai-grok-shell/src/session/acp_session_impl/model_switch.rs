@@ -24,26 +24,53 @@ impl SessionActor {
     /// Handle [`SessionCommand::ReloadCompactionFeatures`]. The live agent and
     /// the rebuild spec both take the flags, so a later agent rebuild keeps them.
     pub(crate) fn handle_reload_compaction_features(
-        &self,
+        self: &Arc<Self>,
         two_pass: bool,
         compact_on_model_switch: bool,
     ) {
-        let mut agent = self.agent.borrow_mut();
         // An agent that keeps its own short self-summary never runs two-pass.
         let two_pass = two_pass
-            && !crate::session::is_cursor_user_template(&agent.definition().user_message_template);
-        let apply = |policy: &mut xai_grok_agent::CompactionPolicy| {
+            && !crate::session::is_cursor_user_template(
+                &self.agent.borrow().definition().user_message_template,
+            );
+        self.rebuild_spec.compaction_policy.update(|policy| {
             policy.two_pass_enabled = two_pass;
             policy.compact_on_model_switch = compact_on_model_switch;
-        };
-        apply(agent.compaction_policy_mut());
-        self.rebuild_spec.compaction_policy.update(apply);
+        });
         tracing::info!(
             session_id = %self.session_info.id.0,
             two_pass,
             compact_on_model_switch,
             "compaction features reloaded from config"
         );
+        if self.try_apply_compaction_features() {
+            return;
+        }
+        // A task on this thread holds the agent across an await. Retry until it lets go.
+        tracing::warn!(
+            session_id = %self.session_info.id.0,
+            "the agent is in use: the live agent takes the reloaded compaction features when it is free"
+        );
+        let session = Arc::clone(self);
+        xai_spawn::spawn_local(async move {
+            while !session.try_apply_compaction_features() {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        });
+    }
+
+    /// Copy the rebuild slot's compaction features onto the live agent. The slot
+    /// holds the newest reload, so a late retry never applies stale flags.
+    /// Returns false when the agent is borrowed.
+    fn try_apply_compaction_features(&self) -> bool {
+        let Ok(mut agent) = self.agent.try_borrow_mut() else {
+            return false;
+        };
+        let latest = self.rebuild_spec.compaction_policy.get();
+        let policy = agent.compaction_policy_mut();
+        policy.two_pass_enabled = latest.two_pass_enabled;
+        policy.compact_on_model_switch = latest.compact_on_model_switch;
+        true
     }
 
     /// Handle [`SessionCommand::ReloadContextWindow`]: a config edit to a
