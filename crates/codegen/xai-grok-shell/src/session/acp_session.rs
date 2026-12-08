@@ -2080,6 +2080,9 @@ mod session_thread_tests;
 #[path = "acp_session_tests/status_line_payload_tests.rs"]
 mod status_line_payload_tests;
 #[cfg(test)]
+#[path = "acp_session_tests/turn/subagent_auto_compact_tests.rs"]
+mod subagent_auto_compact_tests;
+#[cfg(test)]
 #[path = "acp_session_tests/todo_capture_e2e_tests.rs"]
 mod todo_capture_e2e_tests;
 #[cfg(test)]
