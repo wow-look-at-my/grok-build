@@ -1476,6 +1476,49 @@ async fn the_compact_on_model_switch_setting_compacts_after_every_switch() {
         })
         .await;
 }
+/// A reload that arrives while a turn holds the agent does not panic. The live
+/// agent takes the newest flags once the borrow ends.
+#[tokio::test(flavor = "current_thread")]
+async fn a_config_reload_while_the_agent_is_borrowed_applies_when_it_is_free() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _gateway_rx) = mpsc::unbounded_channel();
+            let (persistence_tx, _persistence_rx) = mpsc::unbounded_channel();
+            let actor =
+                Arc::new(create_test_actor(10_000, 200_000, 85, gateway_tx, persistence_tx).await);
+            actor.handle_reload_compaction_features(true, true);
+            assert!(actor.two_pass_active());
+
+            let held = actor.agent.borrow();
+            actor.handle_reload_compaction_features(false, true);
+            actor.handle_reload_compaction_features(false, false);
+            assert!(
+                held.compaction_policy().two_pass_enabled,
+                "the borrowed agent must not change under its reader"
+            );
+            let spec_policy = actor.rebuild_spec.compaction_policy.get();
+            assert!(!spec_policy.two_pass_enabled && !spec_policy.compact_on_model_switch);
+            drop(held);
+
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while actor.two_pass_active() {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the deferred reload must reach the live agent");
+            assert!(
+                !actor
+                    .agent
+                    .borrow()
+                    .compaction_policy()
+                    .compact_on_model_switch,
+                "the deferred reload must apply the newest flags"
+            );
+        })
+        .await;
+}
 /// A config reload turns both compaction flags on in a running session, with no restart.
 /// A later agent rebuild keeps the reloaded flags.
 #[tokio::test(flavor = "current_thread")]
