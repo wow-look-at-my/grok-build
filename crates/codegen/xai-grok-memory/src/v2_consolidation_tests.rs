@@ -2095,3 +2095,60 @@ fn a_write_that_drops_most_of_a_topic_is_refused() {
         "a refused plan must leave the topic as it was"
     );
 }
+
+#[test]
+fn a_merge_is_measured_against_all_its_sources() {
+    let fixture = Fixture::new();
+    let first = fixture.add_observation("one", 1, "First fact", 10);
+    let lease = fixture.claim("dream", 20, 60);
+    let topic = |title: &str, fact: &str| format!("# {title}\n\n{}", fact.repeat(30));
+    let build = topic("Build", "- The build runs from the repository root.\n");
+    let tests = topic("Tests", "- The tests run one process for each test.\n");
+    let release = topic("Release", "- The release is cut from the default branch.\n");
+    let create = |path: &str, content: &str| TopicOperation::Create {
+        path: PathBuf::from(path),
+        content: content.to_owned(),
+        evidence: vec![first.clone()],
+    };
+    fixture
+        .dream
+        .commit(
+            &lease,
+            &[
+                create("topics/build.md", &build),
+                create("topics/tests.md", &tests),
+                create("topics/release.md", &release),
+            ],
+            21,
+        )
+        .unwrap();
+
+    let second = fixture.add_observation("one", 2, "Second fact", 30);
+    let lease = fixture.claim("dream", 40, 60);
+    let merge = |content: String| {
+        [TopicOperation::Merge {
+            sources: vec![
+                PathBuf::from("topics/build.md"),
+                PathBuf::from("topics/tests.md"),
+                PathBuf::from("topics/release.md"),
+            ],
+            destination: PathBuf::from("topics/workflow.md"),
+            content,
+            evidence: vec![second.clone()],
+        }]
+    };
+    // A third of one source is over a quarter of it, and under a quarter of all of them.
+    let kept = "- The build runs from the repository root.\n".repeat(10);
+    let error = fixture
+        .dream
+        .check_plan(&lease, &merge(format!("# Workflow\n\n{kept}")))
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("topics/tests.md"),
+        "the error must name the sources: {error}"
+    );
+    fixture
+        .dream
+        .check_plan(&lease, &merge(format!("{build}\n{tests}\n{release}")))
+        .unwrap();
+}

@@ -1459,37 +1459,37 @@ impl V2ConsolidationStore {
     }
 
     /// Refuses a write that keeps under a quarter of the topic text it replaces. Every write
-    /// is a whole topic, so a short one drops the facts it does not repeat. The largest
-    /// replaced topic is the measure: a merge of topics that overlap is smaller than their sum.
+    /// is a whole topic, so a short one drops the facts it does not repeat. A merge is measured
+    /// against all its sources together: topics that overlap still leave more than a quarter.
     fn reject_lost_content(
         &self,
         written: &Path,
         replaced: &[&PathBuf],
         written_bytes: usize,
     ) -> Result<()> {
-        let mut largest: Option<(&PathBuf, u64)> = None;
+        let replaced: BTreeSet<&PathBuf> = replaced.iter().copied().collect();
+        let mut replaced_bytes = 0u64;
+        let mut replaced_names = Vec::new();
         for path in replaced {
             let Ok(metadata) = std::fs::metadata(self.scope_dir.join(path)) else {
                 continue;
             };
-            if metadata.is_file() && largest.is_none_or(|(_, bytes)| metadata.len() > bytes) {
-                largest = Some((path, metadata.len()));
+            if metadata.is_file() {
+                replaced_bytes = replaced_bytes.saturating_add(metadata.len());
+                replaced_names.push(path.display().to_string());
             }
         }
-        let Some((path, bytes)) = largest else {
-            return Ok(());
-        };
-        if bytes < LOST_CONTENT_MIN_TOPIC_BYTES
-            || (written_bytes as u64).saturating_mul(LOST_CONTENT_RATIO) >= bytes
+        if replaced_bytes < LOST_CONTENT_MIN_TOPIC_BYTES
+            || (written_bytes as u64).saturating_mul(LOST_CONTENT_RATIO) >= replaced_bytes
         {
             return Ok(());
         }
         Err(V2ConsolidationError::Invalid(format!(
-            "the text for {} is {written_bytes} bytes and replaces {} of {bytes} bytes. A topic \
-             write replaces the whole file: repeat every fact that still holds. To remove a \
-             topic use delete",
+            "the text for {} is {written_bytes} bytes and replaces {replaced_bytes} bytes of {}. \
+             A topic write replaces the whole file: repeat every fact that still holds. To \
+             remove a topic use delete",
             written.display(),
-            path.display()
+            replaced_names.join(", ")
         )))
     }
 

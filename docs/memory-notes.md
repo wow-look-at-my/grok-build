@@ -7,7 +7,10 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 - A capture job runs after every completed or stopped prompt turn (`enqueue_v2_turn_capture` in `acp_session_impl/memory_capture.rs`). The extractor has no tools. Its only write is the host's `V2CaptureStore::commit`.
 - `EXTRACTION_SYSTEM_PROMPT` names what to keep, because the user never asks for a memory: where things are, user preferences, corrections, project facts. It refuses a limit that the user set for one request ("do not run it now"), because a later session reads a stored limit as a standing rule. The refusal covers a limit written as a clause of another fact. A change to it needs a new `PROMPT_VERSION` (`session/memory/v2_capture.rs`).
 - Each writer of memory carries the refusal: capture, the Dream prompt (`V2_DREAM_SYSTEM_PROMPT`), and the main agent. The `<memory>` section of `xai-grok-agent/templates/prompt.md` lets the agent write a topic itself with its ordinary write tool, only when the user asks. That write skips capture and Dream, so their rules never see it. An agent told to write any useful fact stored the limit in a topic in a few of the live runs.
-- The request carries `recorded_memory_index`, the manifests of both scopes. The extractor skips a fact that the index lists.
+- The request carries `recorded_memory_index`, the manifests of both scopes. The extractor skips a fact that the index lists. The index is rendered with `V2ManifestBudget::stored_facts()`: pending observations first, then every topic. An index that leaves out a pending note lets the extractor record the same fact on the next turn.
+- The request carries `standing_instructions`, the headings of the loaded instruction files (`standing_instruction_headings`). The extractor does not record a rule that a heading names. Those files load in every session, so a stored copy only repeats them and goes stale.
+- `V2CaptureStore::without_recorded` runs before each commit, in both scopes. It drops an observation whose statement and body repeat a pending note word for word. A changed word is a new fact, because a correction differs from the fact it corrects by one word.
+- Capture and Dream call the model that the `memory_flush` slot names (`memory_model_client` in `memory_control.rs`). An unset slot keeps the session model.
 - Each observation has a `scope`. `parse_scoped_model_outcome` splits them. A `global` one holds in every repository and goes to the global scope. An absent scope is the workspace.
 - `commit_global_observations` runs BEFORE the workspace commit, under the range of the workspace job. A crash between the two leaves the workspace job to run again. The finished global job then takes nothing more. The other order loses the global observations.
 
@@ -18,9 +21,20 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 - A plan the store refuses does not end the pass. `plan_v2_dream_with_repairs` sends the plan back to the model with the reason from `V2ConsolidationStore::check_plan`, up to `V2_DREAM_PLAN_REPAIR_ROUNDS` times. Without that, the next Dream gave the model the same input and got the same refusal. The lease covers every round (`V2_DREAM_LEASE_DURATION`).
 - One pass claims at most `V2_DREAM_MAX_CLAIM` observations (`claim_at_most`). The claim leaves the trigger set while more pends, so the pass loop in `run_v2_dream_with_cancel` runs again after a commit. A failed pass leaves its notes pending. With no bound, each later pass was larger than the one that failed.
 - `create` and `update` both write one whole topic. The store takes each for the other. One claimed path in `evidence` is enough: a incorrect path beside it is ignored.
+- `no_change` writes no topic. A plan of only `no_change` operations archives the claim. Without it, a claim that added nothing forced a rewrite of a topic with its own text. A model answered that with a stand-in for the text.
+- The store refuses topic text that is a stand-in (`stand_in_line`): a template token, or a line that says text was left out. It also refuses a write that keeps under a quarter of the topic it replaces (`reject_lost_content`). Both reasons go back to the model through the repair rounds.
+- A scope over `V2_DREAM_TIDY_TOPIC_COUNT` topics gets a `tidy_request` in each pass (`dream_prompt`). It asks for merges and deletes beside the new notes. No pass runs for tidying alone: a scope in use always has notes.
+- `sweep_other_workspace_inboxes` runs at session start, after this session's own scopes. It runs Dream on other workspaces that hold overdue notes, a bounded number per start. A workspace otherwise gets a Dream only from a session that runs in it. The result of a swept workspace goes to the log, not to the client, which reports this session's own memory.
+- Batch Dream consolidates the scope of its `V2DreamTarget`. Its model calls go through `memory_billed_client`.
 - A source topic that is not on disk refuses no plan. When no source exists, a destination that exists is overwritten, as `update` does. Only a plan with no change left is refused.
 - `MemoryDreamCompleted.detail` carries the cause of a pass that wrote nothing. The pager prints it in the "did not finish" line.
 - A forced Dream (`memory/dream`) runs both scopes. `combine_scope_outcomes` reports the first failure, and a scope with no work never hides the other.
+
+## Index
+
+- `MEMORY.md` and the injected index never drop a topic while its file name fits (`render_two_tier` in `xai-grok-memory/src/v2.rs`). The most-read topics get a line with title and description. By file name under `## More topics`, the rest are listed.
+- Pending observations take the room the topics leave, newest first. A closing line counts the ones that do not fit.
+- `memory.v2.compact_index_enabled` drops descriptions and pending observations from that index.
 
 ## Recall
 

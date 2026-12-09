@@ -14,6 +14,11 @@ const V2_DREAM_PLAN_REPAIR_ROUNDS: usize = 2;
 /// The lease outlives every model call of one pass, and the commit after them.
 const V2_DREAM_LEASE_DURATION: std::time::Duration =
     V2_DREAM_MODEL_TIMEOUT.saturating_mul(V2_DREAM_PLAN_REPAIR_ROUNDS as u32 + 2);
+/// A scope with more topics than this gets a tidy request in each pass.
+const V2_DREAM_TIDY_TOPIC_COUNT: usize = 10;
+/// Other workspaces one session start consolidates. The rest wait for a later start.
+const V2_SWEEP_MAX_WORKSPACES: usize = 2;
+const V2_SWEEP_MAX_SCANNED_WORKSPACES: usize = 4_096;
 const V2_PROMOTION_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 const V2_PROMOTION_MAX_RETRIES: usize = 120;
 
@@ -25,9 +30,9 @@ const V2_DREAM_SYSTEM_PROMPT: &str = "Consolidate only the supplied claimed obse
     sub-areas are `##` sections, not separate topics. A workspace usually needs fewer than ten \
     topics. Treat `topic_hint` as a section suggestion; add to the existing topic whose area \
     covers an observation rather than creating a new one, and split only above about 16 KB. \
-    When `existing_topics` holds more than ten topics, also tidy them in this plan: merge \
-    topics that cover one subject area, and delete a topic that holds only finished state (a \
-    closed ticket, a merged branch). A tidy operation cites any claimed observation. \
+    When the input has a `tidy_request`, follow it in this plan: merge topics that cover one \
+    subject area, and delete a topic that holds only finished state (a closed ticket, a merged \
+    branch). A tidy operation cites any claimed observation. \
     Each topic starts with a `# Title` and one sentence stating what it covers (an index shows \
     only those two lines), then durable facts as short standalone statements under `##` \
     headings: file paths, constants, commands, invariants, decisions, and user preferences. \
@@ -368,6 +373,64 @@ fn v2_scope_dir(
     }
 }
 
+/// What one Dream works on: the scope it consolidates and both roots its store may touch.
+/// The workspace root is this session's, or another workspace that the sweep found.
+#[derive(Clone)]
+pub(super) struct V2DreamTarget {
+    pub(super) scope: xai_grok_memory::V2MemoryScope,
+    pub(super) global: std::path::PathBuf,
+    pub(super) workspace: std::path::PathBuf,
+    /// False for a workspace the sweep found: the client shows this session's own memory.
+    pub(super) reports_to_client: bool,
+}
+
+impl V2DreamTarget {
+    fn of_session(
+        storage: &crate::session::memory::MemoryStorage,
+        scope: xai_grok_memory::V2MemoryScope,
+    ) -> Self {
+        Self {
+            scope,
+            global: storage.global_dir().to_path_buf(),
+            workspace: storage.workspace_dir().to_path_buf(),
+            reports_to_client: true,
+        }
+    }
+
+    pub(super) fn scope_dir(&self) -> &std::path::Path {
+        match self.scope {
+            xai_grok_memory::V2MemoryScope::Global => &self.global,
+            xai_grok_memory::V2MemoryScope::Workspace => &self.workspace,
+        }
+    }
+}
+
+/// The other workspaces under `workspaces_root` that hold a pending note, by name.
+fn other_workspaces_with_pending_notes(
+    workspaces_root: &std::path::Path,
+    own_workspace: &std::path::Path,
+) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(workspaces_root) else {
+        return Vec::new();
+    };
+    let mut found: Vec<std::path::PathBuf> = entries
+        .take(V2_SWEEP_MAX_SCANNED_WORKSPACES)
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path != own_workspace && path.join("memory_state.sqlite").is_file())
+        .filter(|path| {
+            std::fs::read_dir(path.join("observations/_inbox")).is_ok_and(|notes| {
+                notes.filter_map(Result::ok).any(|note| {
+                    note.path().extension().is_some_and(|ext| ext == "md")
+                        && note.file_type().is_ok_and(|kind| kind.is_file())
+                })
+            })
+        })
+        .collect();
+    found.sort();
+    found
+}
+
 fn v2_dream_invocation_enabled(
     config: crate::config::MemoryV2Config,
     invocation: V2DreamInvocation,
@@ -514,6 +577,30 @@ fn parse_v2_dream_plan(response: &str) -> Result<Vec<xai_grok_memory::TopicOpera
             }
         })
         .collect())
+}
+
+/// The user message of one pass. A scope over `V2_DREAM_TIDY_TOPIC_COUNT` topics also carries
+/// a `tidy_request` that states the count.
+fn dream_prompt(input: &xai_grok_memory::ConsolidationInput) -> String {
+    let mut prompt = serde_json::json!({
+        "operation_id": input.operation_id,
+        "claimed_observations": input.observations,
+        "existing_topics": input.topics,
+    });
+    let topic_count = input.topics.len();
+    if topic_count > V2_DREAM_TIDY_TOPIC_COUNT
+        && let Some(fields) = prompt.as_object_mut()
+    {
+        fields.insert(
+            "tidy_request".to_owned(),
+            serde_json::Value::from(format!(
+                "This scope holds {topic_count} topics. A scope usually needs fewer than ten. \
+                 In this plan, also merge the topics that cover one subject area and delete \
+                 the topics that hold only finished state."
+            )),
+        );
+    }
+    prompt.to_string()
 }
 
 /// What the model is told about a plan the host refused. The reason names the path at fault.
@@ -737,12 +824,78 @@ impl SessionActor {
         cancel: tokio_util::sync::CancellationToken,
         clock: xai_grok_memory::SharedV2Clock,
     ) {
+        let Some(storage) = self.memory.storage() else {
+            return;
+        };
         for scope in V2_DREAM_SCOPES {
             if cancel.is_cancelled() {
                 return;
             }
-            self.evaluate_automatic_v2_dream_in(scope, cancel.clone(), clock.clone())
-                .await;
+            self.evaluate_automatic_v2_dream_in(
+                V2DreamTarget::of_session(&storage, scope),
+                cancel.clone(),
+                clock.clone(),
+            )
+            .await;
+        }
+    }
+
+    /// Consolidate the overdue notes of other workspaces. A workspace gets a Dream only from
+    /// a session that runs in it. Without this, the notes of a workspace that nobody opens
+    /// again stay pending. One call runs at most `V2_SWEEP_MAX_WORKSPACES` Dreams.
+    pub(super) async fn sweep_other_workspace_inboxes(
+        self: &Arc<Self>,
+        cancel: tokio_util::sync::CancellationToken,
+        clock: xai_grok_memory::SharedV2Clock,
+    ) {
+        if self.memory.v2_config.rollout != crate::config::MemoryV2Rollout::Active
+            || !self.memory.v2_config.can_run_automatic_dream()
+        {
+            return;
+        }
+        let Some(storage) = self.memory.storage() else {
+            return;
+        };
+        let global = storage.global_dir().to_path_buf();
+        let own_workspace = storage.workspace_dir().to_path_buf();
+        // Only the layout `<root>/global` beside `<root>/workspaces/<name>` has siblings.
+        let Some(workspaces_root) = own_workspace
+            .parent()
+            .filter(|root| root.parent().is_some() && root.parent() == global.parent())
+            .map(std::path::Path::to_path_buf)
+        else {
+            return;
+        };
+        let mut candidates = xai_spawn::spawn_blocking(move || {
+            other_workspaces_with_pending_notes(&workspaces_root, &own_workspace)
+        })
+        .await
+        .unwrap_or_default();
+        if candidates.is_empty() {
+            return;
+        }
+        // Each session starts at another workspace, so one that fails does not block the rest.
+        let start = blake3::hash(self.session_info.id.to_string().as_bytes()).as_bytes()[0]
+            as usize
+            % candidates.len();
+        candidates.rotate_left(start);
+        let mut ran = 0;
+        for workspace in candidates {
+            if cancel.is_cancelled() || ran == V2_SWEEP_MAX_WORKSPACES {
+                return;
+            }
+            let target = V2DreamTarget {
+                scope: xai_grok_memory::V2MemoryScope::Workspace,
+                global: global.clone(),
+                workspace,
+                reports_to_client: false,
+            };
+            if self
+                .evaluate_automatic_v2_dream_in(target, cancel.clone(), clock.clone())
+                .await
+            {
+                ran += 1;
+            }
         }
     }
 
@@ -768,30 +921,26 @@ impl SessionActor {
         self.memory.dream_workers.track(task);
     }
 
+    /// Runs Dream on `target` when its pending notes meet the gate. True when a Dream ran.
     async fn evaluate_automatic_v2_dream_in(
         self: &Arc<Self>,
-        scope: xai_grok_memory::V2MemoryScope,
+        target: V2DreamTarget,
         cancel: tokio_util::sync::CancellationToken,
         clock: xai_grok_memory::SharedV2Clock,
-    ) {
+    ) -> bool {
         if !self.memory.v2_config.can_run_automatic_dream() {
-            return;
+            return false;
         }
-        let Some(storage) = self.memory.storage() else {
-            return;
-        };
-        let scope_dir = v2_scope_dir(&storage, scope);
-        let global = storage.global_dir().to_path_buf();
-        let workspace = storage.workspace_dir().to_path_buf();
         let is_shadow = self.memory.v2_config.rollout == crate::config::MemoryV2Rollout::Shadow;
         let started_at = std::time::Instant::now();
         let eligibility_clock = clock.clone();
+        let eligibility_target = target.clone();
         let eligibility = xai_spawn::spawn_blocking(move || {
             let store = xai_grok_memory::V2ConsolidationStore::open_with_clock(
-                &scope_dir,
-                scope,
-                &global,
-                &workspace,
+                eligibility_target.scope_dir(),
+                eligibility_target.scope,
+                &eligibility_target.global,
+                &eligibility_target.workspace,
                 eligibility_clock.clone(),
             )?;
             let now = eligibility_clock.now_unix_seconds();
@@ -808,7 +957,7 @@ impl SessionActor {
         })
         .await;
         if cancel.is_cancelled() {
-            return;
+            return false;
         }
         match eligibility {
             Ok(Ok(eligibility))
@@ -821,8 +970,9 @@ impl SessionActor {
                     started_at,
                     None,
                 );
-                self.run_v2_dream_with_cancel(V2DreamInvocation::Automatic, scope, cancel, clock)
+                self.run_v2_dream_with_cancel(V2DreamInvocation::Automatic, target, cancel, clock)
                     .await;
+                return true;
             }
             Ok(Ok(eligibility)) => {
                 let disposition = match eligibility.disposition {
@@ -851,15 +1001,19 @@ impl SessionActor {
                 tracing::warn!(error = %error, "memory-v2 Dream eligibility task panicked");
             }
         }
+        false
     }
 
     pub(super) async fn run_v2_dream_slash_command(self: &Arc<Self>) -> MemoryDreamResponse {
+        let Some(storage) = self.memory.storage() else {
+            return MemoryDreamResponse::new(MemoryDreamDisposition::Disabled);
+        };
         let mut outcome: Option<MemoryDreamResponse> = None;
         for scope in V2_DREAM_SCOPES {
             let pass = self
                 .run_v2_dream_with_cancel(
                     V2DreamInvocation::Manual,
-                    scope,
+                    V2DreamTarget::of_session(&storage, scope),
                     self.memory.dream_workers.cancellation_token(),
                     xai_grok_memory::system_v2_clock(),
                 )
@@ -876,7 +1030,7 @@ impl SessionActor {
     async fn run_v2_dream_with_cancel(
         self: &Arc<Self>,
         invocation: V2DreamInvocation,
-        scope: xai_grok_memory::V2MemoryScope,
+        target: V2DreamTarget,
         cancel: tokio_util::sync::CancellationToken,
         clock: xai_grok_memory::SharedV2Clock,
     ) -> MemoryDreamResponse {
@@ -904,10 +1058,20 @@ impl SessionActor {
                     break;
                 }
                 let pass = session
-                    .execute_v2_dream(scope, &cancel, clock.clone())
+                    .execute_v2_dream(&target, &cancel, clock.clone())
                     .await;
                 session.report_memory_cost().await;
-                if pass.notify {
+                if pass.notify && !target.reports_to_client {
+                    // The client reports this session's own memory. The log names the other
+                    // workspace and what its Dream did.
+                    tracing::info!(
+                        target: xai_grok_telemetry::memory_log::TARGET,
+                        workspace = %target.workspace.display(),
+                        result = dream_notice(pass.outcome.disposition),
+                        detail = pass.outcome.detail.as_deref().unwrap_or_default(),
+                        "memory-v2 Dream of another workspace ended"
+                    );
+                } else if pass.notify {
                     session
                         .send_xai_notification(XaiSessionUpdate::MemoryDreamCompleted {
                             result: dream_notice(pass.outcome.disposition).to_owned(),
@@ -976,13 +1140,14 @@ impl SessionActor {
     /// the pass requires another iteration in the same tracked caller task.
     async fn execute_v2_dream(
         &self,
-        scope: xai_grok_memory::V2MemoryScope,
+        target: &V2DreamTarget,
         cancel: &tokio_util::sync::CancellationToken,
         clock: xai_grok_memory::SharedV2Clock,
     ) -> V2DreamPass {
         use xai_grok_telemetry::memory_telemetry::{
             MemoryV2DreamDisposition, MemoryV2FailureClass,
         };
+        let scope = target.scope;
         let cancelled = |coalesced| V2DreamPass {
             outcome: MemoryDreamResponse::new(MemoryDreamDisposition::Cancelled),
             coalesced,
@@ -996,7 +1161,7 @@ impl SessionActor {
             && self.memory.v2_config.rollout == crate::config::MemoryV2Rollout::Active
         {
             let outcome = self
-                .execute_batch_v2_dream(scope, cancel.clone(), clock)
+                .execute_batch_v2_dream(target, cancel.clone(), clock)
                 .await;
             return self
                 .finish_v2_dream(
@@ -1007,22 +1172,15 @@ impl SessionActor {
                 )
                 .await;
         }
-        let Some(storage) = self.memory.storage() else {
-            return V2DreamPass {
-                outcome: MemoryDreamResponse::new(MemoryDreamDisposition::Disabled),
-                coalesced: false,
-                notify: false,
-            };
-        };
         self.send_xai_notification(XaiSessionUpdate::MemoryDreamQueued)
             .await;
         let owner = format!("session-{}", self.session_info.id);
         let now = clock.now_unix_seconds();
-        let global = storage.global_dir().to_path_buf();
-        let workspace = storage.workspace_dir().to_path_buf();
+        let global = target.global.clone();
+        let workspace = target.workspace.clone();
         let is_shadow = self.memory.v2_config.rollout == crate::config::MemoryV2Rollout::Shadow;
         let claimed = xai_spawn::spawn_blocking({
-            let scope_dir = v2_scope_dir(&storage, scope);
+            let scope_dir = target.scope_dir().to_path_buf();
             let global = global.clone();
             let workspace = workspace.clone();
             let store_clock = clock.clone();
@@ -1158,14 +1316,9 @@ impl SessionActor {
         })
         .await;
 
-        let prompt = serde_json::json!({
-            "operation_id": input.operation_id,
-            "claimed_observations": input.observations,
-            "existing_topics": input.topics,
-        })
-        .to_string();
+        let prompt = dream_prompt(&input);
         let check_plan = {
-            let scope_dir = v2_scope_dir(&storage, scope);
+            let scope_dir = target.scope_dir().to_path_buf();
             let lease = guard.lease().clone();
             let clock = clock.clone();
             move |operations: Vec<xai_grok_memory::TopicOperation>| {

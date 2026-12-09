@@ -26,13 +26,10 @@ const MODEL_RETRY_MAX_DELAY: Duration = Duration::from_secs(30);
 impl SessionActor {
     pub(super) async fn execute_batch_v2_dream(
         &self,
-        scope: xai_grok_memory::V2MemoryScope,
+        target: &super::v2_memory_dream::V2DreamTarget,
         cancel: tokio_util::sync::CancellationToken,
         clock: SharedV2Clock,
     ) -> MemoryDreamResponse {
-        let Some(storage) = self.memory.storage() else {
-            return MemoryDreamResponse::new(MemoryDreamDisposition::Disabled);
-        };
         let started_at = Instant::now();
         self.send_xai_notification(SessionUpdate::MemoryDreamQueued)
             .await;
@@ -65,9 +62,9 @@ impl SessionActor {
             .map_or(MAX_REQUEST_BYTES, |bytes| bytes.min(MAX_REQUEST_BYTES));
         let controls = self.memory.v2_config;
         let options = BatchDreamOptions {
-            scope,
-            global_dir: storage.global_dir().to_path_buf(),
-            workspace_dir: storage.workspace_dir().to_path_buf(),
+            scope: target.scope,
+            global_dir: target.global.clone(),
+            workspace_dir: target.workspace.clone(),
             owner: format!("session-{}", self.session_info.id),
             clock,
             max_run_time: Duration::from_secs(controls.batch_dream_max_run_secs),

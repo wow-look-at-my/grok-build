@@ -635,8 +635,8 @@ impl V2CaptureStore {
     /// `outcome` without the observations that a pending note of this scope
     /// already states, and without a repeat inside the outcome. Only the same
     /// words count as the same fact: a correction differs from the fact it
-    /// corrects by a word. A `job` wrote does not count, because a retry of
-    /// the job writes it again.
+    /// corrects by a word. The files of `job` itself do not count, because a
+    /// retry of the job writes them again.
     pub fn without_recorded(
         &self,
         job: &CaptureJob,

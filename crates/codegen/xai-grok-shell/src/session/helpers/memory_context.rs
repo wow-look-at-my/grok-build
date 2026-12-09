@@ -228,6 +228,17 @@ mod tests {
         );
         let on_disk = std::fs::read_to_string(storage.workspace_dir().join("MEMORY.md")).unwrap();
         assert!(crowded.content.contains(&on_disk));
+
+        // The described index keeps every topic too: by name where a described line does not fit.
+        let described = format_v2_memory_context(&storage, false).unwrap();
+        assert!(described.content.contains("**Topic 0** — Body."));
+        assert!(described.content.contains("\n## More topics\n"));
+        for index in 0..300 {
+            assert!(
+                described.content.contains(&format!("topic-{index:03}")),
+                "topic {index} is missing from the index"
+            );
+        }
     }
 
     #[test]
