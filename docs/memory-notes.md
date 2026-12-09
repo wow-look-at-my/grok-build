@@ -6,6 +6,7 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 
 - Memory has no switch. `MemoryConfig::resolve` reads no key, environment variable or remote setting that turns memory off or changes when it runs. The pager has no flag for it, and `/memory` has no key for it. `no_config_key_turns_memory_off_or_changes_how_it_runs` is the guard.
 - `[memory_v2] capture_status_enabled` is the only v2 key. It shows capture notices and changes nothing else.
+- A config file that still holds a former switch gets that key reported with the other unrecognized keys (`a_former_memory_switch_is_reported_as_unused`).
 - A session has no memory when its working directory is a temporary directory (`MemoryStorage::is_ephemeral`), or when the store failed to open. `/memory` says which.
 
 ## Capture
