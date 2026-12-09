@@ -170,11 +170,11 @@ Open a preview of the current saved plan. Aliases: `/show-plan`, `/plan-view`.
 
 ## Memory
 
-Memory saves after every turn and consolidates by itself, so no command is needed for either. `/memory` is available when a memory store is configured for the session, including when `memory.enabled` set to `false` turned memory off. You can browse saved notes and turn memory on for the session from inside the modal. It is hidden only when no memory store is configured, or when `--no-memory` / `GROK_MEMORY=0` turned memory off for the whole process. `/remember` is always available.
+Memory saves after every turn and consolidates by itself, so no command is needed for either. `/memory` is available when the session has a memory store. `/remember` is always available.
 
 ### `/memory`
 
-Browse, view, and manage saved memories. Alias: `/mem`. Inside the modal, `t` turns memory on or off for the session. `x` deletes the selected note, and `s` shows content-free queue, lease, retention, and pinned-rollout diagnostics. The `t` toggle is session-scoped: it does not edit `config.json`, and new sessions follow the config again. It cannot override `--no-memory` or `GROK_MEMORY=0`.
+Browse, view, and manage saved memories. Alias: `/mem`. Inside the modal, `x` deletes the selected note, and `s` shows content-free queue, lease, retention, and pinned-rollout diagnostics. Memory has no off switch.
 
 ```
 /memory
