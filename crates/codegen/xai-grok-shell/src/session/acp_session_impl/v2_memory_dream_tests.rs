@@ -77,24 +77,36 @@ const ALL_OPERATIONS_PLAN: &str = r##"{
     {"op":"rename","from":"topics/a.md","to":"topics/b.md","content":"# B","evidence":["observations/_inbox/1.md"]},
     {"op":"merge","sources":["topics/b.md","topics/c.md"],"destination":"topics/d.md","content":"# D","evidence":["observations/_inbox/1.md"]},
     {"op":"split","source":"topics/d.md","destinations":[{"path":"topics/e.md","content":"# E"},{"path":"topics/f.md","content":"# F"}],"evidence":["observations/_inbox/1.md"]},
-    {"op":"delete","path":"topics/f.md","evidence":["observations/_inbox/1.md"]}
+    {"op":"delete","path":"topics/f.md","evidence":["observations/_inbox/1.md"]},
+    {"op":"no_change","evidence":["observations/_inbox/2.md"]}
   ]
 }"##;
 
 #[test]
 fn parses_restricted_v2_dream_operations() {
     let plan = parse_v2_dream_plan(&format!("```json\n{ALL_OPERATIONS_PLAN}\n```")).unwrap();
-    assert_eq!(plan.len(), 6);
+    assert_eq!(plan.len(), 7);
     assert!(matches!(
         plan.first(),
         Some(xai_grok_memory::TopicOperation::Create { path, .. })
             if path == std::path::Path::new("topics/a.md")
     ));
     assert!(matches!(
-        plan.last(),
+        plan.get(5),
         Some(xai_grok_memory::TopicOperation::Delete { path, .. })
             if path == std::path::Path::new("topics/f.md")
     ));
+    assert!(matches!(
+        plan.last(),
+        Some(xai_grok_memory::TopicOperation::NoChange { evidence })
+            if evidence == &[std::path::PathBuf::from("observations/_inbox/2.md")]
+    ));
+}
+
+#[test]
+fn the_prompt_and_the_repair_message_name_the_no_change_operation() {
+    assert!(V2_DREAM_SYSTEM_PROMPT.contains("no_change: op, evidence."));
+    assert!(super::dream_plan_repair_message("reason").contains("`no_change`"));
 }
 
 #[test]

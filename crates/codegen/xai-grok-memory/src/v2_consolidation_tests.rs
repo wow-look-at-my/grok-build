@@ -1676,15 +1676,17 @@ fn structural_operations_do_not_overwrite_unrelated_destinations() {
 fn topic_content_size_limit_is_enforced() {
     let at_limit = "x".repeat(MAX_TOPIC_BYTES);
     assert_eq!(
-        normalize_topic_content(&at_limit).unwrap().len(),
+        normalize_topic_content(Path::new("topics/t.md"), &at_limit)
+            .unwrap()
+            .len(),
         MAX_TOPIC_BYTES
     );
     assert!(matches!(
-        normalize_topic_content(&format!("{at_limit}x")),
+        normalize_topic_content(Path::new("topics/t.md"), &format!("{at_limit}x")),
         Err(V2ConsolidationError::Invalid(_))
     ));
     assert!(matches!(
-        normalize_topic_content("  \n"),
+        normalize_topic_content(Path::new("topics/t.md"), "  \n"),
         Err(V2ConsolidationError::Invalid(_))
     ));
 }
@@ -1694,7 +1696,7 @@ fn legacy_provenance_comments_are_stripped_from_topic_content() {
     let content = "# Topic\nSummary.\n\n<!-- memory-v2 provenance: operation=old; evidence=a.md -->\n\
                    <!-- memory-v2 provenance: operation=older; evidence=b.md -->\n";
     assert_eq!(
-        normalize_topic_content(content).unwrap(),
+        normalize_topic_content(Path::new("topics/t.md"), content).unwrap(),
         "# Topic\nSummary."
     );
 }
@@ -1910,4 +1912,186 @@ fn check_plan_names_the_defect_and_keeps_the_lease() {
             21,
         )
         .unwrap();
+}
+
+#[test]
+fn a_no_change_plan_archives_the_claim_and_writes_no_topic() {
+    let fixture = Fixture::new();
+    let observation = fixture.add_observation("one", 1, "A fact the topics already hold", 10);
+    let lease = fixture.claim("dream", 20, 60);
+    let plan = [TopicOperation::NoChange {
+        evidence: vec![observation.clone()],
+    }];
+
+    fixture.dream.check_plan(&lease, &plan).unwrap();
+    let result = fixture.dream.commit(&lease, &plan, 21).unwrap();
+
+    assert_eq!(result.status, ConsolidationStatus::Committed);
+    assert!(result.affected_topics.is_empty());
+    assert!(!fixture.workspace.join(&observation).exists());
+    let archived = fixture
+        .workspace
+        .join("archive")
+        .join(&lease.operation_id)
+        .join(observation.file_name().unwrap());
+    assert!(archived.is_file(), "the claim must be archived");
+    assert_eq!(
+        std::fs::read_dir(fixture.workspace.join("topics"))
+            .unwrap()
+            .count(),
+        0
+    );
+    assert!(
+        fixture
+            .dream
+            .claim(&DreamClaimRequest {
+                owner: "dream".to_owned(),
+                now: 30,
+                duration: Duration::from_secs(60),
+            })
+            .unwrap()
+            .is_none(),
+        "nothing may stay pending after a no-change plan"
+    );
+}
+
+#[test]
+fn a_no_change_operation_must_cite_a_claimed_observation() {
+    let fixture = Fixture::new();
+    fixture.add_observation("one", 1, "A fact", 10);
+    let lease = fixture.claim("dream", 20, 60);
+    let plan = [TopicOperation::NoChange {
+        evidence: vec![PathBuf::from("observations/_inbox/other.md")],
+    }];
+    assert!(matches!(
+        fixture.dream.check_plan(&lease, &plan),
+        Err(V2ConsolidationError::Invalid(_))
+    ));
+}
+
+#[test]
+fn an_interrupted_no_change_plan_is_resumed() {
+    let fixture = Fixture::new();
+    let observation = fixture.add_observation("one", 1, "A fact the topics already hold", 10);
+    let lease = fixture.claim("dream", 20, 60);
+    install_reject_archive_trigger(&fixture);
+    let plan = [TopicOperation::NoChange {
+        evidence: vec![observation.clone()],
+    }];
+    assert!(fixture.dream.commit(&lease, &plan, 21).is_err());
+    fixture
+        .dream
+        .fail_retryable(&lease, 21, "archive failed")
+        .unwrap();
+    drop_reject_archive_trigger(&fixture);
+
+    let retry = fixture.claim("dream", 22, 60);
+    assert_eq!(retry.operation_id, lease.operation_id);
+    let resumed = fixture.dream.resume_planned(&retry, 23).unwrap();
+    assert!(resumed.is_some(), "the durable no-change plan must replay");
+    assert!(!fixture.workspace.join(observation).exists());
+}
+
+#[test]
+fn text_that_stands_in_for_a_topic_is_refused() {
+    let path = Path::new("topics/t.md");
+    for stand_in in [
+        "<content>",
+        "...",
+        "TBD",
+        "# Build\n\n<content>\n",
+        "# Build\n\n## Commands\n\n(unchanged)\n",
+        "# Build\n\nRun the build from the root.\n\n[rest of the topic unchanged]\n",
+        "# Build\n\nRun the build from the root.\n\n... existing content omitted ...\n",
+    ] {
+        let error = normalize_topic_content(path, stand_in).unwrap_err();
+        assert!(
+            matches!(error, V2ConsolidationError::Invalid(_)),
+            "{stand_in:?} must be refused"
+        );
+        assert!(
+            error.to_string().contains("topics/t.md"),
+            "the error must name the topic: {error}"
+        );
+    }
+    for real in [
+        "# Build\n\nRun the build from the root.",
+        "# Templates\n\nThe template tag is written as:\n\n<content>\n\nIt is replaced at render.",
+        "# Logs\n\n```\n...\n(output omitted)\n```\n\nThe log is cut at the first error.",
+        "# Notes\n\n(The parser is unchanged between the two releases, so one fixture serves both.)",
+    ] {
+        normalize_topic_content(path, real)
+            .unwrap_or_else(|error| panic!("{real:?} must be accepted: {error}"));
+    }
+}
+
+#[test]
+fn a_write_that_drops_most_of_a_topic_is_refused() {
+    let fixture = Fixture::new();
+    let first = fixture.add_observation("one", 1, "First fact", 10);
+    let lease = fixture.claim("dream", 20, 60);
+    let fact = "- The build runs from the repository root with the release profile.\n";
+    let large = format!("# Build\n\n{}", fact.repeat(40));
+    fixture
+        .dream
+        .commit(
+            &lease,
+            &[TopicOperation::Create {
+                path: PathBuf::from("topics/build.md"),
+                content: large.clone(),
+                evidence: vec![first],
+            }],
+            21,
+        )
+        .unwrap();
+
+    let second = fixture.add_observation("one", 2, "Second fact", 30);
+    let lease = fixture.claim("dream", 40, 60);
+    let update = |content: String| {
+        [TopicOperation::Update {
+            path: PathBuf::from("topics/build.md"),
+            content,
+            evidence: vec![second.clone()],
+        }]
+    };
+    let error = fixture
+        .dream
+        .check_plan(&lease, &update("# Build\n\n- Second fact.".to_owned()))
+        .unwrap_err();
+    assert!(matches!(error, V2ConsolidationError::Invalid(_)));
+    assert!(
+        error.to_string().contains("topics/build.md"),
+        "the error must name the topic: {error}"
+    );
+    let renamed = [TopicOperation::Rename {
+        from: PathBuf::from("topics/build.md"),
+        to: PathBuf::from("topics/builds.md"),
+        content: "# Builds\n\n- Second fact.".to_owned(),
+        evidence: vec![second.clone()],
+    }];
+    assert!(fixture.dream.check_plan(&lease, &renamed).is_err());
+
+    // A rewrite that keeps most of the text, and a delete, both pass.
+    fixture
+        .dream
+        .check_plan(
+            &lease,
+            &update(format!("# Build\n\n{}- Second fact.", fact.repeat(20))),
+        )
+        .unwrap();
+    fixture
+        .dream
+        .check_plan(
+            &lease,
+            &[TopicOperation::Delete {
+                path: PathBuf::from("topics/build.md"),
+                evidence: vec![second.clone()],
+            }],
+        )
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(fixture.workspace.join("topics/build.md")).unwrap(),
+        large.trim_end(),
+        "a refused plan must leave the topic as it was"
+    );
 }

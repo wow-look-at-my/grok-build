@@ -1842,9 +1842,8 @@ fn normalize_topic_content(path: &Path, content: &str) -> Result<String> {
     Ok(content.to_owned())
 }
 
-/// The first line that stands in for topic text instead of being it: a
-/// template token such as `<content>`, or a text was left out. `None` when
-/// the content is real text.
+/// The first line that stands in for topic text: a template token, or a line that says text
+/// was left out. `None` when the content is real text.
 fn stand_in_line(content: &str) -> Option<&str> {
     let mut in_fence = false;
     let mut has_text = false;

@@ -25,6 +25,9 @@ const V2_DREAM_SYSTEM_PROMPT: &str = "Consolidate only the supplied claimed obse
     sub-areas are `##` sections, not separate topics. A workspace usually needs fewer than ten \
     topics. Treat `topic_hint` as a section suggestion; add to the existing topic whose area \
     covers an observation rather than creating a new one, and split only above about 16 KB. \
+    When `existing_topics` holds more than ten topics, also tidy them in this plan: merge \
+    topics that cover one subject area, and delete a topic that holds only finished state (a \
+    closed ticket, a merged branch). A tidy operation cites any claimed observation. \
     Each topic starts with a `# Title` and one sentence stating what it covers (an index shows \
     only those two lines), then durable facts as short standalone statements under `##` \
     headings: file paths, constants, commands, invariants, decisions, and user preferences. \
@@ -34,12 +37,18 @@ const V2_DREAM_SYSTEM_PROMPT: &str = "Consolidate only the supplied claimed obse
     also as a clause inside another fact. \
     Return one JSON object with an `operations` array. \
     Every operation must have an `op` field identifying its type: create, update, delete, \
-    rename, merge, or split. Use exactly the fields listed for each type; do not add other fields. \
+    rename, merge, split, or no_change. Use exactly the fields listed for each type; do not add \
+    other fields. \
     create and update: op, path, content, evidence. delete: op, path, evidence. \
     rename: op, from, to, content, evidence. merge: op, sources, destination, content, evidence. \
-    split: op, source, destinations, evidence. evidence and sources are arrays of path strings. \
+    split: op, source, destinations, evidence. no_change: op, evidence. \
+    evidence and sources are arrays of path strings. \
     destinations is an array of objects containing exactly path and content. All other fields \
-    are strings. Example: {\"operations\":[{\"op\":\"create\",\"path\":\"topics/preferences.md\",\
+    are strings. A `content` field is the whole text of its topic: the host replaces the file \
+    with it. Write every fact that still holds in full, and never write a marker in place of \
+    text that stays. Use no_change for the claimed observations that add nothing: a fact a \
+    topic already states, or one that is not worth keeping. Never rewrite a topic only to cite \
+    an observation. Example: {\"operations\":[{\"op\":\"create\",\"path\":\"topics/preferences.md\",\
     \"content\":\"# Reply preferences\\nHow the user wants answers written.\\n\\n## Style\\n\
     - Prefer concise answers.\",\"evidence\":[\"observations/_inbox/example.md\"]}]}. \
     The example is illustrative; use only facts and exact evidence paths supplied in the input. \
@@ -140,6 +149,9 @@ enum V2DreamPlanOperation {
         destinations: Vec<V2DreamDestination>,
         evidence: Vec<String>,
     },
+    NoChange {
+        evidence: Vec<String>,
+    },
 }
 
 #[derive(serde::Deserialize)]
@@ -195,6 +207,7 @@ fn dream_plan_schema() -> serde_json::Value {
                         operation("rename", &[("from", string.clone()), ("to", string.clone()), ("content", string.clone())]),
                         operation("merge", &[("sources", strings.clone()), ("destination", string.clone()), ("content", string.clone())]),
                         operation("split", &[("source", string.clone()), ("destinations", serde_json::json!({ "type": "array", "items": destination }))]),
+                        operation("no_change", &[]),
                     ]
                 }
             }
@@ -494,6 +507,11 @@ fn parse_v2_dream_plan(response: &str) -> Result<Vec<xai_grok_memory::TopicOpera
                     .collect(),
                 evidence: paths(evidence),
             },
+            V2DreamPlanOperation::NoChange { evidence } => {
+                xai_grok_memory::TopicOperation::NoChange {
+                    evidence: paths(evidence),
+                }
+            }
         })
         .collect())
 }
@@ -504,8 +522,8 @@ fn dream_plan_repair_message(reason: &str) -> String {
         "The host rejected that plan and wrote nothing. Reason: {reason}. Return the whole \
          corrected JSON object and nothing else. Name a topic that exists only by its exact path \
          in `existing_topics`. Cite only exact paths from `claimed_observations`. Put each topic \
-         path in one operation only. When nothing new needs a change, `update` the topic that \
-         best covers the observations with its content and cite them."
+         path in one operation only. A `content` field holds the whole text of its topic. When \
+         nothing needs a change, return one `no_change` operation that cites the observations."
     )
 }
 
