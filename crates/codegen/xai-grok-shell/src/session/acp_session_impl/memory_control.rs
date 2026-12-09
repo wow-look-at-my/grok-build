@@ -45,7 +45,7 @@ pub(crate) struct V2MemoryInitFailure {
 /// policy that ordinary file tools route memory paths through, and (optionally) the one-time
 /// carry-over of curated legacy `MEMORY.md` files.
 ///
-/// Spawn calls this one time for a session. Every step is idempotent.
+/// Spawn calls this time for a session. Every step is idempotent.
 pub(crate) async fn initialize_v2_memory(
     storage: &MemoryStorage,
     carry_over_legacy: bool,
