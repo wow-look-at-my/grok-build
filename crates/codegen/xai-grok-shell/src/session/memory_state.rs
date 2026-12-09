@@ -315,7 +315,6 @@ pub(crate) struct SessionMemory {
     /// `<memory>` section is stale. Applied before the next turn is promoted.
     pub prompt_sync_pending: AtomicBool,
     /// Memory storage handle for writing flush output (None when memory disabled).
-    /// A failed init clears it through `&Arc<SessionActor>`, hence the `RefCell`.
     pub storage: RefCell<Option<crate::session::memory::MemoryStorage>>,
     /// Whether to write a session summary to memory on session end.
     pub save_on_end: bool,
@@ -350,7 +349,6 @@ pub(crate) struct SessionMemory {
     pub flush_success_count: AtomicU64,
     pub flush_error_count: AtomicU64,
     /// Counts model-initiated `memory_search` tool calls.
-    /// A failed init clears it through `&Arc<SessionActor>`, hence the `RefCell`.
     pub search_counter: RefCell<Option<Arc<AtomicU64>>>,
     /// Counts first-turn memory context injections.
     pub injection_count: AtomicU64,
