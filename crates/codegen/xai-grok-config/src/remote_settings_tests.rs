@@ -470,14 +470,14 @@ fn remote_settings_initial_injection_deserialize_present() {
 }
 #[test]
 fn remote_settings_initial_injection_deserialize_absent() {
-    let json = r#"{"memory_enabled": true}"#;
+    let json = r#"{"future_remote_field": 1}"#;
     let settings: RemoteSettings = serde_json::from_str(json).unwrap();
     assert_eq!(settings.memory_initial_injection_enabled, None);
     assert_eq!(settings.memory_initial_injection_min_score, None);
 }
 #[test]
 fn remote_settings_inference_idle_timeout_absent() {
-    let json = r#"{"memory_enabled": true}"#;
+    let json = r#"{"future_remote_field": 1}"#;
     let settings: RemoteSettings = serde_json::from_str(json).unwrap();
     assert_eq!(settings.inference_idle_timeout_secs, None);
 }

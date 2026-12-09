@@ -73,7 +73,7 @@ impl xai_tool_runtime::Tool for MemorySearchImpl {
             .cloned()
         else {
             return Ok(ToolOutput::Text(
-                "Memory is not enabled. Use --experimental-memory to enable.".into(),
+                "This session has no memory storage.".into(),
             ));
         };
         let max_results = input

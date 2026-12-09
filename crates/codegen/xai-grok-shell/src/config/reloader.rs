@@ -570,7 +570,6 @@ mod tests {
             scope,
             None,
             tx,
-            None,
         );
 
         reloader.reload_auth().unwrap();
@@ -600,7 +599,6 @@ mod tests {
             scope,
             None,
             tx,
-            None,
         );
 
         reloader.reload_auth().unwrap();
@@ -631,7 +629,6 @@ mod tests {
             "https://test.example.com".to_string(),
             None,
             tx,
-            None,
         );
 
         reloader.reload_auth().unwrap();
@@ -653,7 +650,6 @@ mod tests {
             "https://test.example.com".to_string(),
             None,
             tx,
-            None,
         );
 
         let result = reloader.reload_auth();
@@ -678,7 +674,6 @@ mod tests {
             "https://test.example.com".to_string(),
             None,
             tx,
-            None,
         );
 
         let result = reloader.reload_auth();
@@ -703,7 +698,6 @@ mod tests {
             "https://test.example.com".to_string(),
             None,
             tx,
-            None,
         );
 
         let (event_tx, event_rx) = mpsc::unbounded_channel();
@@ -742,7 +736,6 @@ mod tests {
             "https://test.example.com".to_string(),
             None,
             tx,
-            None,
         );
 
         let (event_tx, event_rx) = mpsc::unbounded_channel();

@@ -45,8 +45,7 @@ pub(crate) struct V2MemoryInitFailure {
 /// policy that ordinary file tools route memory paths through, and (optionally) the one-time
 /// carry-over of curated legacy `MEMORY.md` files.
 ///
-/// Spawn and the `/memory` toggle both call this so that enabling memory mid-session installs
-/// exactly what a session that started with memory on gets. Every step is idempotent.
+/// Spawn calls this one time for a session. Every step is idempotent.
 pub(crate) async fn initialize_v2_memory(
     storage: &MemoryStorage,
     carry_over_legacy: bool,
@@ -182,8 +181,7 @@ impl SessionActor {
     /// Errors when the store cannot be listed; callers must not render that as an empty store.
     pub(crate) fn memory_listing(&self) -> Result<MemoryListing, String> {
         let disabled_reason = self.memory.disabled_reason();
-        // Disabled sessions list the configured store: the notes still exist on disk, and the
-        // modal hides them behind the disabled notice until `t` turns memory back on.
+        // A session with no memory lists the configured store: the notes still exist on disk.
         let live = self.memory.storage.borrow();
         let files = match live.as_ref().or(self.memory.configured_storage.as_ref()) {
             Some(storage) => {
@@ -352,8 +350,7 @@ impl SessionActor {
     /// After a prompt swap on the agent: drop the stale prefire cache, persist the prompt
     /// artifacts, and align the conversation head. The head swap is atomic in the chat-state
     /// actor and serializes with turn pushes, so it is safe even if a turn started meanwhile.
-    /// An injected manifest block on the head is kept only while memory is on; turning memory
-    /// off must also take the remembered notes out of context, as resume does.
+    /// An injected manifest block on the head is kept only while the session has memory.
     async fn publish_agent_prompt(&self) {
         self.abort_and_clear_prefire().await;
         let (system_prompt, persisted_context, memory_v2_enabled) = {

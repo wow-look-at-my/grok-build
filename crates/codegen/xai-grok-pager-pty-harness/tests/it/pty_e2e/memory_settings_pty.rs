@@ -8,7 +8,8 @@ use crate::pty_e2e_smoke::memory_recall_uses_a_local_embedding_model::{
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// The rows the Memory screen must never show. A provider gives the endpoint and the key.
 /// The model gives the vector size.
-const REMOVED_ROWS: [&str; 3] = [
+const REMOVED_ROWS: [&str; 4] = [
+    "Memory recall",
     "Embedding key variable",
     "Embedding endpoint",
     "Embedding size",
@@ -30,7 +31,7 @@ fn open_memory_sheet(harness: &mut PtyHarness) {
     harness
         .wait_for_text_absent("/ to search", TIMEOUT)
         .expect("search focused");
-    harness.inject_keys(b"memory recall").expect("type search");
+    harness.inject_keys(b"memory").expect("type search");
     harness
         .wait_until("search leaves the Memory row", TIMEOUT, |harness| {
             let screen = harness.screen_contents();
@@ -128,14 +129,7 @@ async fn memory_settings_pick_a_listed_embedding_model_and_show_it_after_a_resta
         assert!(!sheet.contains(row), "`{row}` must not be a row\n{sheet}");
     }
 
-    harness.inject_keys(b" ").expect("turn recall off");
-    wait_saved(&mut harness, &content, "recall is saved as off", |config| {
-        config["memory"]["v2"]["recall_enabled"] == false
-    });
-
     // Enter on the model row opens a picker of the listed models, with no text field.
-    harness.inject_keys(b"j").expect("next row");
-    harness.update(Duration::from_millis(200));
     harness.inject_keys(keys::ENTER).expect("open the picker");
     harness
         .wait_until("the picker lists the models", TIMEOUT, |harness| {
@@ -176,13 +170,5 @@ async fn memory_settings_pick_a_listed_embedding_model_and_show_it_after_a_resta
     harness
         .wait_for_text(&picked, TIMEOUT)
         .unwrap_or_else(|_| panic!("the sheet shows `{picked}`\n{}", harness.screen_contents()));
-    harness
-        .wait_until("recall reads off", TIMEOUT, |harness| {
-            harness.screen_contents().lines().any(|line| {
-                line.contains("Memory recall") && line.split_whitespace().any(|word| word == "off")
-            })
-        })
-        .unwrap_or_else(|_| panic!("recall reads off\n{}", harness.screen_contents()));
-
     harness.quit().expect("clean quit");
 }
