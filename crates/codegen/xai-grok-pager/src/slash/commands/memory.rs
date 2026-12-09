@@ -24,8 +24,7 @@ impl SlashCommand for MemoryCommand {
             CommandResult::Action(Action::OpenMemoryModal)
         } else {
             CommandResult::Error(
-                "/memory takes no arguments. Open it, then press t to turn memory on or off and s for status."
-                    .to_string(),
+                "/memory takes no arguments. Open it, then press s for status.".to_string(),
             )
         }
     }

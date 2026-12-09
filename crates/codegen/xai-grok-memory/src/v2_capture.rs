@@ -7,7 +7,7 @@
 //! committed before indexing and indexed-cursor advancement, so reconciliation
 //! can deterministically replay that second crash window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -630,6 +630,77 @@ impl V2CaptureStore {
             files: prepared.files.into_iter().map(|file| file.path).collect(),
             was_already_committed: false,
         })
+    }
+
+    /// `outcome` without the observations that a pending note of this scope
+    /// already states, and without a repeat inside the outcome. Only the same
+    /// words count as the same fact: a correction differs from the fact it
+    /// corrects by a word. The files of `job` itself do not count, because a
+    /// retry of the job writes them again.
+    pub fn without_recorded(
+        &self,
+        job: &CaptureJob,
+        outcome: CaptureOutcomeDraft,
+    ) -> Result<CaptureOutcomeDraft> {
+        let CaptureOutcomeDraft::Observations(observations) = outcome else {
+            return Ok(CaptureOutcomeDraft::Noop);
+        };
+        let mut recorded = self.pending_fact_keys(job)?;
+        let kept: Vec<_> = observations
+            .into_iter()
+            .filter(|observation| {
+                recorded.insert(fact_key(
+                    &observation.statement,
+                    observation.body.as_deref().unwrap_or_default(),
+                ))
+            })
+            .collect();
+        Ok(if kept.is_empty() {
+            CaptureOutcomeDraft::Noop
+        } else {
+            CaptureOutcomeDraft::Observations(kept)
+        })
+    }
+
+    fn pending_fact_keys(&self, job: &CaptureJob) -> Result<BTreeSet<String>> {
+        let inbox = self.scope_dir.join("observations/_inbox");
+        let safe_session = pinned_safe_session(&self.open_state()?, &job.session_id)?;
+        let own_prefix = format!(
+            "{safe_session}__t{:06}-{:06}__",
+            job.range.from_turn, job.range.through_turn
+        );
+        let entries = match read_dir_bounded(&inbox, MAX_INBOX_ENTRIES) {
+            Ok(entries) => entries,
+            Err(V2CaptureError::RecoveryDirectoryLimit { limit, .. }) => {
+                tracing::warn!(
+                    inbox = %inbox.display(),
+                    limit,
+                    "memory-v2 capture: the inbox is too large to compare; a repeated \
+                     observation is kept"
+                );
+                return Ok(BTreeSet::new());
+            }
+            Err(V2CaptureError::Io { source, .. })
+                if source.kind() == std::io::ErrorKind::NotFound =>
+            {
+                return Ok(BTreeSet::new());
+            }
+            Err(error) => return Err(error),
+        };
+        let mut keys = BTreeSet::new();
+        for entry in entries {
+            if !entry.is_file || !entry.name.ends_with(".md") || entry.name.starts_with(&own_prefix)
+            {
+                continue;
+            }
+            let Ok(bytes) = read_regular_bounded(&entry.path) else {
+                continue;
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            let (statement, body) = note_statement_and_body(&text);
+            keys.insert(fact_key(statement, body));
+        }
+        Ok(keys)
     }
 
     /// Return a valid running lease to retryable work.
@@ -1657,6 +1728,33 @@ fn render_observation(
 
 fn content_hash(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
+}
+
+/// The `# statement` line of an inbox note and the text under it, without the frontmatter.
+fn note_statement_and_body(text: &str) -> (&str, &str) {
+    let text = text
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .map_or(text, |(_, rest)| rest)
+        .trim_start();
+    let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+    match first.strip_prefix("# ") {
+        Some(statement) => (statement, rest),
+        None => ("", text),
+    }
+}
+
+/// What notes share when they state one fact in the same words: the statement and the
+/// body as lowercase words. Case, spacing and punctuation do not count.
+fn fact_key(statement: &str, body: &str) -> String {
+    let words = |text: &str| {
+        text.split(|character: char| !character.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    format!("{}\n{}", words(statement), words(body))
 }
 
 fn read_job(connection: &rusqlite::Connection, job_id: &str) -> Result<CaptureJob> {

@@ -70,7 +70,6 @@ pub(crate) fn start_config_reload(
         auth_scope,
         None,
         update_tx,
-        agent_config.memory_enabled_override,
     );
     xai_spawn::spawn(reloader.run(events_rx, cancel));
     (Some(watcher), update_rx)

@@ -1307,9 +1307,8 @@ impl SessionActor {
     ) -> slash_commands::CommandAvailability {
         slash_commands::CommandAvailability {
             feedback: self.feedback_manager.is_enabled(),
-            memory_configured: !self.memory.process_disabled
-                && (self.memory.backend_params.is_some()
-                    || self.memory.configured_storage.is_some()),
+            memory_configured: self.memory.backend_params.is_some()
+                || self.memory.configured_storage.is_some(),
             scheduler: tool_names.iter().any(|n| {
                 n == xai_grok_tools::implementations::grok_build::SCHEDULER_CREATE_TOOL_NAME
             }),

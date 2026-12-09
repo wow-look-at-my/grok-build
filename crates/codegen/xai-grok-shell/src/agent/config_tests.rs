@@ -318,7 +318,6 @@ fn resolve_runtime_fields_propagates_disable_zdr_incompatible_tools() {
             cli_subagents: None,
             cli_web_search_model: None,
             cli_session_summary_model: None,
-            memory_enabled_override: None,
             disable_web_search: false,
             todo_gate: false,
             laziness_debug_log: None,
@@ -338,18 +337,17 @@ fn resolve_runtime_fields_propagates_disable_zdr_incompatible_tools() {
 #[test]
 fn re_resolve_runtime_fields_refreshes_typed_memory_from_raw_config() {
     let initial: toml::Value = toml::from_str(
-            "[memory]\nenabled = true\n[memory.search]\nmax_results = 6\n[memory_v2]\nenabled = false\ncapture_status_enabled = false",
-        )
-        .unwrap();
+        "[memory.embedding]\nmodel = \"a\"\n[memory_v2]\ncapture_status_enabled = false",
+    )
+    .unwrap();
     let updated: toml::Value = toml::from_str(
-            "[memory]\nenabled = true\n[memory.search]\nmax_results = 12\n[memory_v2]\nenabled = true\ncapture_status_enabled = true",
-        )
-        .unwrap();
+        "[memory.embedding]\nmodel = \"b\"\n[memory_v2]\ncapture_status_enabled = true",
+    )
+    .unwrap();
     let mut cfg = Config::new_from_toml_cfg(&initial).unwrap();
-    cfg.memory_enabled_override = Some(true);
     cfg.re_resolve_runtime_fields(&updated);
     let memory = cfg.memory_config.unwrap();
-    assert_eq!(memory.search.max_results, 12);
+    assert_eq!(memory.embedding.model.as_deref(), Some("b"));
     assert_eq!(memory.mode, crate::config::MemoryMode::V2);
     assert!(memory.v2.capture_status_enabled);
 }
@@ -373,7 +371,6 @@ fn resolve_runtime_fields_propagates_disable_web_search() {
             cli_subagents: None,
             cli_web_search_model: None,
             cli_session_summary_model: None,
-            memory_enabled_override: None,
             disable_web_search,
             todo_gate: false,
             laziness_debug_log: None,
@@ -6681,6 +6678,24 @@ fn config_warns_on_section_typo() {
     );
     assert!(unused.iter().any(|k| k == "endpoint"), "got: {unused:?}");
 }
+/// Memory has no switch. A key that was one is reported, so its owner learns it does nothing.
+#[test]
+fn a_former_memory_switch_is_reported_as_unused() {
+    let unused = unused_keys_from_toml(
+        "[memory]\nenabled = false\n[memory.dream]\nenabled = false\n\
+         [memory_v2]\nenabled = false\nrecall_enabled = false\n\
+         [compaction.memory_flush]\nenabled = false",
+    );
+    for key in [
+        "memory.enabled",
+        "memory.dream",
+        "memory_v2.enabled",
+        "memory_v2.recall_enabled",
+        "compaction.memory_flush",
+    ] {
+        assert!(unused.iter().any(|k| k == key), "`{key}` in {unused:?}");
+    }
+}
 #[test]
 fn known_non_serde_config_paths_are_not_reported_unused() {
     let unused = unused_keys_from_toml(
@@ -6812,7 +6827,8 @@ fn config_accepts_all_known_sections() {
             [subagents]
             enabled = true
             [memory]
-            enabled = true
+            [memory.embedding]
+            model = "embed"
             [compaction]
             [compaction.pruning]
             enabled = true
@@ -7632,7 +7648,6 @@ fn resolve_runtime_fields_compat_asymmetric_sources() {
         cli_subagents: None,
         cli_web_search_model: None,
         cli_session_summary_model: None,
-        memory_enabled_override: None,
         disable_web_search: false,
         todo_gate: false,
         laziness_debug_log: None,
@@ -7655,7 +7670,6 @@ fn resolve_runtime_fields_interactive_defaults() {
         cli_subagents: None,
         cli_web_search_model: None,
         cli_session_summary_model: None,
-        memory_enabled_override: None,
         disable_web_search: false,
         todo_gate: false,
         laziness_debug_log: None,
@@ -7689,7 +7703,6 @@ fn resolve_runtime_fields_headless_defaults() {
         cli_subagents: None,
         cli_web_search_model: None,
         cli_session_summary_model: None,
-        memory_enabled_override: None,
         disable_web_search: false,
         todo_gate: false,
         laziness_debug_log: None,
@@ -7719,7 +7732,6 @@ fn resolve_runtime_fields_managed_gateway_tools_from_remote() {
         cli_subagents: None,
         cli_web_search_model: None,
         cli_session_summary_model: None,
-        memory_enabled_override: None,
         disable_web_search: false,
         todo_gate: false,
         laziness_debug_log: None,
@@ -7740,7 +7752,6 @@ fn resolve_runtime_fields_subagents_from_config() {
         cli_subagents: None,
         cli_web_search_model: None,
         cli_session_summary_model: None,
-        memory_enabled_override: None,
         disable_web_search: false,
         todo_gate: false,
         laziness_debug_log: None,
@@ -7761,7 +7772,6 @@ fn resolve_runtime_fields_cli_subagents_override() {
         cli_subagents: Some(true),
         cli_web_search_model: None,
         cli_session_summary_model: None,
-        memory_enabled_override: None,
         disable_web_search: false,
         todo_gate: false,
         laziness_debug_log: None,
@@ -7782,7 +7792,6 @@ fn resolve_runtime_fields_cli_no_subagents_disables_over_config() {
         cli_subagents: Some(false),
         cli_web_search_model: None,
         cli_session_summary_model: None,
-        memory_enabled_override: None,
         disable_web_search: false,
         todo_gate: false,
         laziness_debug_log: None,
@@ -7804,7 +7813,6 @@ fn resolve_runtime_fields_partial_subagents_table_stays_enabled() {
         cli_subagents: None,
         cli_web_search_model: None,
         cli_session_summary_model: None,
-        memory_enabled_override: None,
         disable_web_search: false,
         todo_gate: false,
         laziness_debug_log: None,
@@ -7827,7 +7835,6 @@ fn resolve_runtime_fields_gitignore_from_env() {
         cli_subagents: None,
         cli_web_search_model: None,
         cli_session_summary_model: None,
-        memory_enabled_override: None,
         disable_web_search: false,
         todo_gate: false,
         laziness_debug_log: None,
@@ -7849,7 +7856,6 @@ fn resolve_runtime_fields_model_overrides_from_cli() {
         cli_subagents: None,
         cli_web_search_model: Some("custom-ws"),
         cli_session_summary_model: Some("custom-ss"),
-        memory_enabled_override: None,
         disable_web_search: false,
         todo_gate: false,
         laziness_debug_log: None,
@@ -7875,7 +7881,6 @@ fn resolve_runtime_fields_path_hints_from_remote() {
         cli_subagents: None,
         cli_web_search_model: None,
         cli_session_summary_model: None,
-        memory_enabled_override: None,
         disable_web_search: false,
         todo_gate: false,
         laziness_debug_log: None,
@@ -7896,7 +7901,6 @@ fn resolve_runtime_fields_idempotent() {
         cli_subagents: None,
         cli_web_search_model: None,
         cli_session_summary_model: None,
-        memory_enabled_override: None,
         disable_web_search: false,
         todo_gate: false,
         laziness_debug_log: None,

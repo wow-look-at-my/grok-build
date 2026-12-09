@@ -2124,7 +2124,6 @@ impl acp::Agent for MvpAgent {
             | crate::extensions::memory::MEMORY_DREAM_METHOD
             | crate::extensions::memory::MEMORY_REWRITE_METHOD
             | crate::extensions::memory::MEMORY_LIST_METHOD
-            | crate::extensions::memory::MEMORY_TOGGLE_METHOD
             | crate::extensions::memory::MEMORY_FORGET_METHOD => {
                 crate::extensions::memory::handle(self, &args).await
             }

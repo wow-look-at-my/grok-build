@@ -22,6 +22,8 @@ const MAX_MANIFEST_ENTRIES: usize = 512;
 /// Share of the budget titled entries may use before the slug tail starts.
 const SLUG_TAIL_TITLED_SHARE: (usize, usize) = (3, 4);
 const OMITTED_TOPICS_NOTE_RESERVE_BYTES: usize = 128;
+const OMITTED_OBSERVATIONS_NOTE_RESERVE_BYTES: usize = 64;
+const STORED_FACTS_DESCRIPTION_BYTES: usize = 160;
 pub(crate) const MAX_DESCRIPTION_BYTES: usize = 512;
 const MAX_SOURCE_BYTES: u64 = 64 * 1024;
 /// Maximum size accepted for a user-authored remember observation.
@@ -98,16 +100,19 @@ pub struct V2ManifestBudget {
     /// without a bigger budget. Topics that still do not fit are counted in a
     /// closing line.
     pub slug_tail: bool,
+    /// With `slug_tail`: pending observations take up to half the budget before any topic.
+    pub observations_first: bool,
 }
 
 impl Default for V2ManifestBudget {
     fn default() -> Self {
         Self {
             max_bytes: 8 * 1024,
-            max_entries: 64,
+            max_entries: MAX_MANIFEST_ENTRIES,
             max_description_bytes: MAX_DESCRIPTION_BYTES,
             include_observations: true,
-            slug_tail: false,
+            slug_tail: true,
+            observations_first: false,
         }
     }
 }
@@ -135,6 +140,20 @@ impl V2ManifestBudget {
             max_description_bytes: 0,
             include_observations: false,
             slug_tail: true,
+            observations_first: false,
+        }
+    }
+
+    /// What a scope holds, for a writer that must not record a stored fact
+    /// again: every pending observation it can fit, then every topic.
+    pub fn stored_facts() -> Self {
+        Self {
+            max_bytes: MAX_MANIFEST_BYTES,
+            max_entries: MAX_MANIFEST_ENTRIES,
+            max_description_bytes: STORED_FACTS_DESCRIPTION_BYTES,
+            include_observations: true,
+            slug_tail: true,
+            observations_first: true,
         }
     }
 }
@@ -476,14 +495,12 @@ pub fn render_manifest_from_source(
         max_bytes: budget.max_bytes.min(MAX_MANIFEST_BYTES),
         max_entries: budget.max_entries.min(MAX_MANIFEST_ENTRIES),
         max_description_bytes: budget.max_description_bytes.min(MAX_DESCRIPTION_BYTES),
-        include_observations: budget.include_observations,
-        slug_tail: budget.slug_tail,
+        ..budget
     };
-    let entry_max_bytes = if budget.slug_tail {
-        budget.max_bytes * SLUG_TAIL_TITLED_SHARE.0 / SLUG_TAIL_TITLED_SHARE.1
-    } else {
-        budget.max_bytes
-    };
+    let header = manifest_header(scope, scope_dir);
+    if budget.slug_tail {
+        return render_two_tier(source, &header, budget);
+    }
     let discovered_entries = if budget.include_observations {
         source
             .discovered_topics
@@ -496,29 +513,12 @@ pub fn render_manifest_from_source(
         .iter()
         .filter(|entry| budget.include_observations || entry.kind == ManifestEntryKind::Topic)
         .collect();
-    if budget.slug_tail {
-        // Most-read topics claim the titled tier; unread topics tie and keep
-        // the source's alphabetical order. Rank before the entry cap so a
-        // well-read topic late in the alphabet is never cut.
-        selected_entries.sort_by(|left, right| {
-            left.kind.cmp(&right.kind).then_with(|| match left.kind {
-                ManifestEntryKind::Topic => compare_topics_by_use(
-                    (&left.relative_path, left.read_count),
-                    (&right.relative_path, right.read_count),
-                ),
-                // Observations keep the source's newest-first order.
-                ManifestEntryKind::Observation => std::cmp::Ordering::Equal,
-            })
-        });
-    }
     selected_entries.truncate(budget.max_entries);
-    let header = manifest_header(scope, scope_dir);
     let mut content = truncate_str(&header, budget.max_bytes).to_owned();
     let was_header_limited = content.len() < header.len();
     let mut current_kind = None;
     let mut included_entries = 0;
     let mut was_byte_limited = was_header_limited;
-    let mut untitled_topics = Vec::new();
     if !was_header_limited {
         for entry in selected_entries {
             let mut addition = String::new();
@@ -528,22 +528,8 @@ pub fn render_manifest_from_source(
                     ManifestEntryKind::Observation => "\n## Pending observations\n",
                 });
             }
-            addition.push_str("\n- **");
-            addition.push_str(&entry.title);
-            addition.push_str("**");
-            let description = truncate_str(&entry.description, budget.max_description_bytes);
-            if entry.kind == ManifestEntryKind::Topic && !description.is_empty() {
-                addition.push_str(" — ");
-                addition.push_str(description);
-            }
-            addition.push_str(" (`");
-            addition.push_str(&entry.relative_path);
-            addition.push_str("`)\n");
-            if content.len().saturating_add(addition.len()) > entry_max_bytes {
-                if budget.slug_tail {
-                    untitled_topics.push(entry);
-                    continue;
-                }
+            addition.push_str(&entry_line(entry, budget.max_description_bytes));
+            if content.len().saturating_add(addition.len()) > budget.max_bytes {
                 was_byte_limited = true;
                 // Observations are newest first, so once one does not fit the
                 // remaining, older ones are dropped rather than back-filled.
@@ -559,25 +545,132 @@ pub fn render_manifest_from_source(
     }
 
     if discovered_entries == 0 {
-        let what = if budget.include_observations {
-            "memory files"
-        } else {
-            "topics"
-        };
-        let empty = format!("{header}\nNo {what} have been recorded yet.\n");
-        content = truncate_str(&empty, budget.max_bytes).to_owned();
-        was_byte_limited = content.len() < empty.len();
+        (content, was_byte_limited) = empty_manifest(&header, budget);
     }
 
-    if budget.slug_tail && !untitled_topics.is_empty() {
+    let was_entry_limited = discovered_entries > included_entries;
+
+    V2Manifest {
+        content,
+        discovered_entries,
+        included_entries,
+        is_truncated: was_entry_limited || was_byte_limited,
+    }
+}
+
+/// One `- **Title** — description (`path`)` line. Only a topic shows its description.
+fn entry_line(entry: &ManifestEntry, max_description_bytes: usize) -> String {
+    let mut line = format!("\n- **{}**", entry.title);
+    let description = truncate_str(&entry.description, max_description_bytes);
+    if entry.kind == ManifestEntryKind::Topic && !description.is_empty() {
+        line.push_str(" — ");
+        line.push_str(description);
+    }
+    line.push_str(" (`");
+    line.push_str(&entry.relative_path);
+    line.push_str("`)\n");
+    line
+}
+
+/// The manifest of a scope with nothing to list, and whether the budget cut it.
+fn empty_manifest(header: &str, budget: V2ManifestBudget) -> (String, bool) {
+    let what = if budget.include_observations {
+        "memory files"
+    } else {
+        "topics"
+    };
+    let empty = format!("{header}\nNo {what} have been recorded yet.\n");
+    let content = truncate_str(&empty, budget.max_bytes).to_owned();
+    let was_cut = content.len() < empty.len();
+    (content, was_cut)
+}
+
+/// The `slug_tail` render. No topic is dropped while its file name fits: a topic
+/// that gets no titled line is listed by name.
+fn render_two_tier(
+    source: &V2ManifestSource,
+    header: &str,
+    budget: V2ManifestBudget,
+) -> V2Manifest {
+    let observations: Vec<&ManifestEntry> = source
+        .entries
+        .iter()
+        .filter(|entry| budget.include_observations && entry.kind == ManifestEntryKind::Observation)
+        .collect();
+    let discovered_observations = if budget.include_observations {
+        source.discovered_observations
+    } else {
+        0
+    };
+    let discovered_entries = source
+        .discovered_topics
+        .saturating_add(discovered_observations);
+    if discovered_entries == 0 {
+        let (content, is_truncated) = empty_manifest(header, budget);
+        return V2Manifest {
+            content,
+            discovered_entries,
+            included_entries: 0,
+            is_truncated,
+        };
+    }
+    let mut content = truncate_str(header, budget.max_bytes).to_owned();
+    if content.len() < header.len() {
+        return V2Manifest {
+            content,
+            discovered_entries,
+            included_entries: 0,
+            is_truncated: true,
+        };
+    }
+
+    let (first_block, mut included_observations) = if budget.observations_first {
+        observation_block(
+            &observations,
+            discovered_observations,
+            (budget.max_bytes / 2).min(budget.max_bytes - content.len()),
+        )
+    } else {
+        (String::new(), 0)
+    };
+    let topic_max_bytes = budget.max_bytes - first_block.len();
+
+    // Most-read topics claim the titled tier; unread topics tie and keep the
+    // source's alphabetical order.
+    let mut topics: Vec<&ManifestEntry> = source
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == ManifestEntryKind::Topic)
+        .collect();
+    topics.sort_by(|left, right| {
+        compare_topics_by_use(
+            (&left.relative_path, left.read_count),
+            (&right.relative_path, right.read_count),
+        )
+    });
+    topics.truncate(budget.max_entries);
+    let titled_max_bytes = topic_max_bytes * SLUG_TAIL_TITLED_SHARE.0 / SLUG_TAIL_TITLED_SHARE.1;
+    let mut included_topics = 0;
+    let mut untitled_topics = Vec::new();
+    for entry in topics {
+        let mut addition = String::new();
+        if included_topics == 0 {
+            addition.push_str("\n## Topics\n");
+        }
+        addition.push_str(&entry_line(entry, budget.max_description_bytes));
+        if content.len().saturating_add(addition.len()) > titled_max_bytes {
+            untitled_topics.push(entry);
+            continue;
+        }
+        content.push_str(&addition);
+        included_topics += 1;
+    }
+
+    if !untitled_topics.is_empty() {
         // Reserve room so the closing count line always fits after the tail.
-        let tail_max_bytes = budget
-            .max_bytes
-            .saturating_sub(OMITTED_TOPICS_NOTE_RESERVE_BYTES);
+        let tail_max_bytes = topic_max_bytes.saturating_sub(OMITTED_TOPICS_NOTE_RESERVE_BYTES);
         let tail_prefix = "\n## More topics\n\nBy file name under `topics/`:";
-        // Select tail members in rank order so a well-read topic is never cut
-        // in favour of an unread one; the selected slugs are then shown by
-        // name because the tail is scanned, not ranked.
+        // Select tail members in rank order so a well-read topic is never cut in favour of an unread one. The selected slugs are then shown by name.
         let mut selected_slugs: Vec<&str> = Vec::new();
         let mut tail_len = content.len() + tail_prefix.len() + 1;
         for entry in &untitled_topics {
@@ -589,12 +682,11 @@ pub fn render_manifest_from_source(
                 .unwrap_or(&entry.relative_path);
             let separator_len = if selected_slugs.is_empty() { 1 } else { 2 };
             if tail_len + separator_len + slug.len() > tail_max_bytes {
-                was_byte_limited = true;
                 break;
             }
             tail_len += separator_len + slug.len();
             selected_slugs.push(slug);
-            included_entries += 1;
+            included_topics += 1;
         }
         selected_slugs.sort_unstable();
         let mut tail = String::from(tail_prefix);
@@ -608,23 +700,76 @@ pub fn render_manifest_from_source(
             tail.push('\n');
             content.push_str(&tail);
         }
-        let omitted = discovered_entries.saturating_sub(included_entries);
-        if omitted > 0 {
-            let note = format!("\n{omitted} more topics are not listed.\n");
-            if content.len().saturating_add(note.len()) <= budget.max_bytes {
-                content.push_str(&note);
-            }
+    }
+    let omitted_topics = source.discovered_topics.saturating_sub(included_topics);
+    if omitted_topics > 0 {
+        let note = format!("\n{omitted_topics} more topics are not listed.\n");
+        if content.len().saturating_add(note.len()) <= topic_max_bytes {
+            content.push_str(&note);
         }
     }
 
-    let was_entry_limited = discovered_entries > included_entries;
+    if budget.observations_first {
+        content.push_str(&first_block);
+    } else {
+        let (block, included) = observation_block(
+            &observations,
+            discovered_observations,
+            budget.max_bytes - content.len(),
+        );
+        content.push_str(&block);
+        included_observations = included;
+    }
 
+    let included_entries = included_topics + included_observations;
     V2Manifest {
         content,
         discovered_entries,
         included_entries,
-        is_truncated: was_entry_limited || was_byte_limited,
+        is_truncated: discovered_entries > included_entries,
     }
+}
+
+/// The pending-observation section in at most `max_bytes`, and how many notes it
+/// lists. The notes are newest first, so the ones that do not fit are the oldest:
+/// a closing line counts them.
+fn observation_block(
+    observations: &[&ManifestEntry],
+    discovered: usize,
+    max_bytes: usize,
+) -> (String, usize) {
+    let entries_max_bytes = if discovered > 0 {
+        max_bytes.saturating_sub(OMITTED_OBSERVATIONS_NOTE_RESERVE_BYTES)
+    } else {
+        max_bytes
+    };
+    let mut block = String::new();
+    let mut included = 0;
+    for entry in observations {
+        let mut addition = String::new();
+        if included == 0 {
+            addition.push_str("\n## Pending observations\n");
+        }
+        addition.push_str(&entry_line(entry, 0));
+        let room = if included + 1 == discovered {
+            max_bytes
+        } else {
+            entries_max_bytes
+        };
+        if block.len().saturating_add(addition.len()) > room {
+            break;
+        }
+        block.push_str(&addition);
+        included += 1;
+    }
+    let omitted = discovered.saturating_sub(included);
+    if omitted > 0 {
+        let note = format!("\n{omitted} older pending observations are not listed.\n");
+        if block.len().saturating_add(note.len()) <= max_bytes {
+            block.push_str(&note);
+        }
+    }
+    (block, included)
 }
 
 fn manifest_header(scope: V2MemoryScope, scope_dir: &Path) -> String {

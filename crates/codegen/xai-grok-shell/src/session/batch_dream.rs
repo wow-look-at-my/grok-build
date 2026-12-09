@@ -73,6 +73,8 @@ pub struct ModelReply {
 /// Paths and bounds for one run; callers check memory enablement first.
 #[derive(Clone)]
 pub struct BatchDreamOptions {
+    /// The scope this run consolidates.
+    pub scope: V2MemoryScope,
     pub global_dir: PathBuf,
     pub workspace_dir: PathBuf,
     pub owner: String,
@@ -82,6 +84,15 @@ pub struct BatchDreamOptions {
     pub max_batch_note_bytes: usize,
     /// Largest serialized request, derived from the model's context window.
     pub max_request_bytes: usize,
+}
+
+impl BatchDreamOptions {
+    fn scope_dir(&self) -> &std::path::Path {
+        match self.scope {
+            V2MemoryScope::Global => &self.global_dir,
+            V2MemoryScope::Workspace => &self.workspace_dir,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,8 +220,8 @@ struct LeaseGuard {
 impl LeaseGuard {
     fn release_sync(options: &BatchDreamOptions, lease: &BatchLease) {
         let released = BatchDreamStore::open(
-            &options.workspace_dir,
-            V2MemoryScope::Workspace,
+            options.scope_dir(),
+            options.scope,
             &options.global_dir,
             &options.workspace_dir,
         )
@@ -279,8 +290,8 @@ where
         let options = options.clone();
         move || {
             let store = BatchDreamStore::open(
-                &options.workspace_dir,
-                V2MemoryScope::Workspace,
+                options.scope_dir(),
+                options.scope,
                 &options.global_dir,
                 &options.workspace_dir,
             )?

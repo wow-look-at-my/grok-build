@@ -26,16 +26,18 @@ const MODEL_RETRY_MAX_DELAY: Duration = Duration::from_secs(30);
 impl SessionActor {
     pub(super) async fn execute_batch_v2_dream(
         &self,
+        target: &super::v2_memory_dream::V2DreamTarget,
         cancel: tokio_util::sync::CancellationToken,
         clock: SharedV2Clock,
     ) -> MemoryDreamResponse {
-        let Some(storage) = self.memory.storage() else {
-            return MemoryDreamResponse::new(MemoryDreamDisposition::Disabled);
-        };
         let started_at = Instant::now();
         self.send_xai_notification(SessionUpdate::MemoryDreamQueued)
             .await;
-        let sampling_client = match self.prepare_chat_completion(false).await {
+        let super::memory_control::MemoryModelClient {
+            client: sampling_client,
+            model,
+            context_window,
+        } = match self.memory_model_client().await {
             Ok(client) => client,
             Err(error) => {
                 tracing::warn!(target: xai_grok_telemetry::memory_log::TARGET, error = %error, "batch Dream authentication failed");
@@ -47,13 +49,10 @@ impl SessionActor {
                 return MemoryDreamResponse::new(MemoryDreamDisposition::Failed);
             }
         };
-        let sampling_config = self.chat_state_handle.get_sampling_config().await;
-        let context_window: u64 = sampling_config
-            .as_ref()
-            .map_or(0, |config| config.context_window.get());
-        let model = sampling_config
-            .map(|config| config.model)
-            .unwrap_or_default();
+        let sampling_client = self.memory_billed_client(
+            sampling_client,
+            &self.memory.token_totals.dream_cost_usd_ticks,
+        );
         let (model, reasoning_effort) =
             resolve_memory_model_and_effort(&self.models_manager, model);
         // About four bytes per token; keep half the window for reasoning and output.
@@ -63,8 +62,9 @@ impl SessionActor {
             .map_or(MAX_REQUEST_BYTES, |bytes| bytes.min(MAX_REQUEST_BYTES));
         let controls = self.memory.v2_config;
         let options = BatchDreamOptions {
-            global_dir: storage.global_dir().to_path_buf(),
-            workspace_dir: storage.workspace_dir().to_path_buf(),
+            scope: target.scope,
+            global_dir: target.global.clone(),
+            workspace_dir: target.workspace.clone(),
             owner: format!("session-{}", self.session_info.id),
             clock,
             max_run_time: Duration::from_secs(controls.batch_dream_max_run_secs),

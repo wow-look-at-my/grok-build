@@ -77,24 +77,36 @@ const ALL_OPERATIONS_PLAN: &str = r##"{
     {"op":"rename","from":"topics/a.md","to":"topics/b.md","content":"# B","evidence":["observations/_inbox/1.md"]},
     {"op":"merge","sources":["topics/b.md","topics/c.md"],"destination":"topics/d.md","content":"# D","evidence":["observations/_inbox/1.md"]},
     {"op":"split","source":"topics/d.md","destinations":[{"path":"topics/e.md","content":"# E"},{"path":"topics/f.md","content":"# F"}],"evidence":["observations/_inbox/1.md"]},
-    {"op":"delete","path":"topics/f.md","evidence":["observations/_inbox/1.md"]}
+    {"op":"delete","path":"topics/f.md","evidence":["observations/_inbox/1.md"]},
+    {"op":"no_change","evidence":["observations/_inbox/2.md"]}
   ]
 }"##;
 
 #[test]
 fn parses_restricted_v2_dream_operations() {
     let plan = parse_v2_dream_plan(&format!("```json\n{ALL_OPERATIONS_PLAN}\n```")).unwrap();
-    assert_eq!(plan.len(), 6);
+    assert_eq!(plan.len(), 7);
     assert!(matches!(
         plan.first(),
         Some(xai_grok_memory::TopicOperation::Create { path, .. })
             if path == std::path::Path::new("topics/a.md")
     ));
     assert!(matches!(
-        plan.last(),
+        plan.get(5),
         Some(xai_grok_memory::TopicOperation::Delete { path, .. })
             if path == std::path::Path::new("topics/f.md")
     ));
+    assert!(matches!(
+        plan.last(),
+        Some(xai_grok_memory::TopicOperation::NoChange { evidence })
+            if evidence == &[std::path::PathBuf::from("observations/_inbox/2.md")]
+    ));
+}
+
+#[test]
+fn the_prompt_and_the_repair_message_name_the_no_change_operation() {
+    assert!(V2_DREAM_SYSTEM_PROMPT.contains("no_change: op, evidence."));
+    assert!(super::dream_plan_repair_message("reason").contains("`no_change`"));
 }
 
 #[test]
@@ -483,4 +495,85 @@ async fn a_valid_first_plan_makes_one_model_call() {
     let (result, calls) = run_repairs(&[VALID_PLAN]).await;
     assert!(result.is_ok());
     assert_eq!(calls.len(), 1);
+}
+
+#[test]
+fn the_sweep_finds_only_other_initialized_workspaces_that_hold_a_note() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let root = temp.path().join("workspaces");
+    let workspace = |name: &str, has_state: bool, notes: &[&str]| {
+        let dir = root.join(name);
+        std::fs::create_dir_all(dir.join("observations/_inbox")).unwrap();
+        if has_state {
+            std::fs::write(dir.join("memory_state.sqlite"), b"").unwrap();
+        }
+        for note in notes {
+            std::fs::write(dir.join("observations/_inbox").join(note), "# Note").unwrap();
+        }
+        dir
+    };
+    let own = workspace("own", true, &["a.md"]);
+    let pending_b = workspace("b-pending", true, &["a.md", "b.md"]);
+    let pending_a = workspace("a-pending", true, &["a.md"]);
+    workspace("drained", true, &[]);
+    workspace("not-markdown", true, &["a.tmp"]);
+    workspace("uninitialized", false, &["a.md"]);
+
+    assert_eq!(
+        super::other_workspaces_with_pending_notes(&root, &own),
+        vec![pending_a, pending_b]
+    );
+    assert!(
+        super::other_workspaces_with_pending_notes(&temp.path().join("absent"), &own).is_empty()
+    );
+}
+
+#[test]
+fn a_scope_with_too_many_topics_gets_a_tidy_request_that_states_the_count() {
+    let input = |topics: usize| xai_grok_memory::ConsolidationInput {
+        operation_id: "dream_test".to_owned(),
+        observations: vec![("observations/_inbox/1.md".into(), "# A fact".to_owned())],
+        topics: (0..topics)
+            .map(|index| (format!("topics/t{index}.md").into(), "# T".to_owned()))
+            .collect(),
+    };
+    let prompt = |topics: usize| -> serde_json::Value {
+        serde_json::from_str(&super::dream_prompt(&input(topics))).unwrap()
+    };
+
+    let at_limit = prompt(super::V2_DREAM_TIDY_TOPIC_COUNT);
+    assert!(at_limit.get("tidy_request").is_none());
+    assert_eq!(
+        at_limit
+            .get("existing_topics")
+            .and_then(|topics| topics.as_array())
+            .map(Vec::len),
+        Some(super::V2_DREAM_TIDY_TOPIC_COUNT)
+    );
+
+    let over = prompt(super::V2_DREAM_TIDY_TOPIC_COUNT + 4);
+    let request = over.get("tidy_request").and_then(|v| v.as_str()).unwrap();
+    assert!(
+        request.contains(&format!("{} topics", super::V2_DREAM_TIDY_TOPIC_COUNT + 4)),
+        "{request}"
+    );
+    assert!(V2_DREAM_SYSTEM_PROMPT.contains("`tidy_request`"));
+}
+
+#[test]
+fn a_dream_target_names_the_directory_of_its_scope() {
+    let target = |scope| super::V2DreamTarget {
+        scope,
+        global: "/memory/global".into(),
+        workspace: "/memory/workspaces/other".into(),
+        reports_to_client: false,
+    };
+    assert_eq!(
+        target(xai_grok_memory::V2MemoryScope::Global).scope_dir(),
+        std::path::Path::new("/memory/global")
+    );
+    assert_eq!(
+        target(xai_grok_memory::V2MemoryScope::Workspace).scope_dir(),
+        std::path::Path::new("/memory/workspaces/other")
+    );
 }

@@ -9,7 +9,7 @@ Grok reads settings from config files, environment variables, and CLI flags. Thi
 Settings resolve highest-priority first:
 
 1. **CLI flags** (e.g. `--yolo`, `--model`, `--sandbox`)
-2. **Environment variables** (e.g. `XAI_API_KEY`, `GROK_MEMORY`)
+2. **Environment variables** (e.g. `XAI_API_KEY`, `GROK_SUBAGENTS`)
 3. **`requirements.toml` / MDM** (org-enforced. Clamps every config layer below, including the overlay)
 4. **`GROK_CONFIG` / `GROK_CONFIG_PATH` overlay** (above `config.json` and managed, below `requirements.toml` / MDM)
 5. **config.json** (`~/.grok/config.json`)
@@ -256,7 +256,7 @@ Every slot also has a picker in the settings modal, under **Models**, or shares 
 
 Each slot takes an environment variable too, which wins over the config file. The name is the slot in upper case under `GROK_MODEL_`, so `goal_skeptic` reads `GROK_MODEL_GOAL_SKEPTIC`. The exception is `prompt_suggestion`, whose variable keeps its older name `GROK_PROMPT_SUGGESTIONS_MODEL`.
 
-Two older, narrower keys still win over their slot where you set them: `agents.auto_mode.classifier_model` over `permission_classifier`, and `memory.flush_model` over `memory_flush`.
+An older, narrower key still wins over its slot where you set it: `agents.auto_mode.classifier_model` over `permission_classifier`.
 
 A slot naming a model your account cannot reach logs a warning and falls back to the session model, rather than failing the call.
 
@@ -415,32 +415,7 @@ MCP servers can also be set per-project in `.grok/config.json`. Every other sect
 
 ### Memory
 
-Persist knowledge across sessions. Memory is on by default and uses the v2 pipeline. An explicit `memory.enabled` set to `false` turns it off even when a managed remote setting enables it. Notes recorded by earlier versions are carried over automatically. See [13-memory.md](13-memory.md).
-
-```json
-{
-  "memory": {
-    "embedding": {
-      "dimensions": 1024
-    },
-    "enabled": true,
-    "initial_injection": {
-      "enabled": true,
-      "min_score": 0.9
-    },
-    "search": {
-      "max_results": 6,
-      "min_score": 0.7
-    },
-    "session": {
-      "save_on_end": true
-    },
-    "watcher": {
-      "enabled": true
-    }
-  }
-}
-```
+Persist knowledge across sessions. Memory is always on and needs no setup: no key turns it off. The only choice is the embedding model that recall matches meaning with, in `/settings` → **Memory**. Notes recorded by earlier versions are carried over automatically. See [13-memory.md](13-memory.md).
 
 ### Subagents
 
@@ -1029,7 +1004,6 @@ A `models.definitions.<id>.pricing` object you write always wins over the catalo
 
 | Variable | Description |
 |----------|-------------|
-| `GROK_MEMORY` | Enable (`1`) or disable (`0`) cross-session memory |
 | `GROK_SUBAGENTS` | Enable (`1`) or disable (`0`) subagents |
 | `GROK_WORKFLOWS` | Enable (`1`) or disable (`0`) background workflows |
 | `GROK_WEB_FETCH` | Enable (`1`) or disable (`0`) the web_fetch tool |
@@ -1073,7 +1047,7 @@ A `models.definitions.<id>.pricing` object you write always wins over the catalo
 | `~/.grok/pager.schema.json` | JSON Schema of `pager.json`, written at startup |
 | `~/.grok/auth.json` | Authentication credentials (auto-managed) |
 | `~/.grok/sessions/` | Persisted sessions (organized by working directory) |
-| `~/.grok/memory/` | Cross-session memory files and index |
+| `~/.grok/memory-v2/` | Cross-session memory files |
 | `~/.grok/skills/` | User-scoped skill definitions |
 | `~/.grok/plugins/` | User-scoped plugins |
 | `~/.grok/agents/` | User-scoped agent definitions |

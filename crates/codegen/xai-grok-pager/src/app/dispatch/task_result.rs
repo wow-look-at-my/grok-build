@@ -1228,22 +1228,6 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             }
             vec![]
         }
-        TaskResult::MemoryToggleResult { agent_id, result } => {
-            if let Some(agent) = app.agents.get_mut(&agent_id) {
-                if let Some(crate::views::modal::ActiveModal::MemoryBrowser { state }) =
-                    agent.active_modal.as_mut()
-                {
-                    state.apply_toggle_result(result);
-                } else {
-                    let text = match result {
-                        Ok(response) => response.message,
-                        Err(error) => error,
-                    };
-                    agent.scrollback.push_block(RenderBlock::system(text));
-                }
-            }
-            vec![]
-        }
         TaskResult::MemoryForgetResult {
             agent_id,
             path,

@@ -247,15 +247,179 @@ fn compact_manifest_lists_titles_then_slugs_then_counts_the_rest() {
         manifest.content
     );
 
-    let full = render_scope_manifest(
+    let single_tier = render_scope_manifest(
         temp.path(),
         V2MemoryScope::Workspace,
-        V2ManifestBudget::default(),
+        V2ManifestBudget {
+            slug_tail: false,
+            ..V2ManifestBudget::default()
+        },
     )
     .unwrap();
-    assert!(full.is_truncated);
-    assert!(!full.content.contains("More topics"));
-    assert!(!full.content.contains("more topics are not listed"));
+    assert!(single_tier.is_truncated);
+    assert!(!single_tier.content.contains("More topics"));
+    assert!(!single_tier.content.contains("more topics are not listed"));
+}
+
+fn write_note(scope: &std::path::Path, name: &str, statement: &str, age_secs: u64) {
+    let path = scope.join("observations/_inbox").join(name);
+    std::fs::write(&path, format!("# {statement}\n\nEvidence.")).unwrap();
+    let modified = std::time::SystemTime::UNIX_EPOCH
+        + std::time::Duration::from_secs(1_700_000_000 - age_secs);
+    std::fs::File::open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+}
+
+fn write_described_topics(scope: &std::path::Path, count: usize) {
+    for index in 0..count {
+        std::fs::write(
+            scope.join("topics").join(format!("topic-{index:04}.md")),
+            format!("# Topic number {index}\n\n{}", "zq".repeat(200)),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn default_manifest_lists_by_name_each_topic_that_gets_no_titled_line() {
+    let temp = TempDir::new().unwrap();
+    let scope = temp.path();
+    std::fs::create_dir_all(scope.join("topics")).unwrap();
+    std::fs::create_dir_all(scope.join("observations/_inbox")).unwrap();
+    write_described_topics(scope, 60);
+    write_note(scope, "note-a.md", "A pending note", 10);
+
+    let manifest =
+        render_scope_manifest(scope, V2MemoryScope::Workspace, V2ManifestBudget::default())
+            .unwrap();
+
+    assert!(manifest.content.len() <= V2ManifestBudget::default().max_bytes);
+    assert_eq!(manifest.discovered_entries, 61);
+    assert_eq!(manifest.included_entries, 61, "{}", manifest.content);
+    assert!(!manifest.is_truncated);
+    // The first topics keep a described line. The rest are listed by name.
+    assert!(manifest.content.contains("**Topic number 0** — zqzq"));
+    let tail = manifest.content.split("## More topics").nth(1).unwrap();
+    assert!(tail.contains("topic-0059"));
+    for index in 0..60 {
+        assert!(
+            manifest.content.contains(&format!("topic-{index:04}")),
+            "topic {index} is missing"
+        );
+    }
+    assert!(
+        manifest
+            .content
+            .contains("**A pending note** (`observations/_inbox/note-a.md`)")
+    );
+}
+
+#[test]
+fn a_small_default_manifest_has_no_name_tail() {
+    let temp = TempDir::new().unwrap();
+    let scope = temp.path();
+    std::fs::create_dir_all(scope.join("topics")).unwrap();
+    std::fs::create_dir_all(scope.join("observations/_inbox")).unwrap();
+    write_described_topics(scope, 3);
+    write_note(scope, "note-a.md", "A pending note", 10);
+
+    let two_tier =
+        render_scope_manifest(scope, V2MemoryScope::Workspace, V2ManifestBudget::default())
+            .unwrap();
+    let single_tier = render_scope_manifest(
+        scope,
+        V2MemoryScope::Workspace,
+        V2ManifestBudget {
+            slug_tail: false,
+            ..V2ManifestBudget::default()
+        },
+    )
+    .unwrap();
+
+    assert_eq!(two_tier, single_tier);
+    assert!(!two_tier.content.contains("More topics"));
+}
+
+#[test]
+fn stored_facts_manifest_keeps_every_pending_note_and_every_topic() {
+    let temp = TempDir::new().unwrap();
+    let scope = temp.path();
+    std::fs::create_dir_all(scope.join("topics")).unwrap();
+    std::fs::create_dir_all(scope.join("observations/_inbox")).unwrap();
+    write_described_topics(scope, 120);
+    for index in 0..20 {
+        write_note(
+            scope,
+            &format!("note-{index:02}.md"),
+            &format!("Pending fact number {index}"),
+            index,
+        );
+    }
+
+    let budget = V2ManifestBudget::stored_facts();
+    let manifest = render_scope_manifest(scope, V2MemoryScope::Workspace, budget).unwrap();
+
+    assert!(manifest.content.len() <= budget.max_bytes);
+    assert_eq!(manifest.included_entries, 140, "{}", manifest.content);
+    assert!(!manifest.is_truncated);
+    for index in 0..20 {
+        assert!(
+            manifest
+                .content
+                .contains(&format!("**Pending fact number {index}**")),
+            "note {index} is missing"
+        );
+    }
+    for index in 0..120 {
+        assert!(
+            manifest.content.contains(&format!("topic-{index:04}")),
+            "topic {index} is missing"
+        );
+    }
+    // The default budget cannot hold every note beside these topics.
+    let default =
+        render_scope_manifest(scope, V2MemoryScope::Workspace, V2ManifestBudget::default())
+            .unwrap();
+    assert!(default.is_truncated);
+    assert!(
+        default
+            .content
+            .contains("older pending observations are not listed.")
+    );
+}
+
+#[test]
+fn stored_facts_manifest_counts_the_notes_it_cannot_list() {
+    let temp = TempDir::new().unwrap();
+    let scope = temp.path();
+    std::fs::create_dir_all(scope.join("observations/_inbox")).unwrap();
+    for index in 0..400 {
+        write_note(
+            scope,
+            &format!("note-{index:03}.md"),
+            &format!("Pending fact number {index} {}", "zq".repeat(40)),
+            index,
+        );
+    }
+
+    let budget = V2ManifestBudget::stored_facts();
+    let manifest = render_scope_manifest(scope, V2MemoryScope::Workspace, budget).unwrap();
+
+    assert!(manifest.content.len() <= budget.max_bytes);
+    assert!(manifest.is_truncated);
+    // The newest notes are listed. The oldest are counted.
+    assert!(manifest.content.contains("**Pending fact number 0 "));
+    assert!(!manifest.content.contains("**Pending fact number 399 "));
+    let omitted = 400 - manifest.included_entries;
+    assert!(
+        manifest.content.ends_with(&format!(
+            "\n{omitted} older pending observations are not listed.\n"
+        )),
+        "{}",
+        &manifest.content[manifest.content.len().saturating_sub(200)..]
+    );
 }
 
 #[test]
@@ -416,11 +580,14 @@ fn compact_manifest_ranks_read_topics_first_and_keeps_the_tail_alphabetical() {
     assert_eq!(tail_slugs, sorted_tail);
     assert!(tail.contains("more topics are not listed."));
 
-    // The full render ignores the ledger and stays alphabetical.
+    // The single-tier render ignores the ledger and stays alphabetical.
     let full = render_scope_manifest(
         &scope,
         V2MemoryScope::Workspace,
-        V2ManifestBudget::default(),
+        V2ManifestBudget {
+            slug_tail: false,
+            ..V2ManifestBudget::default()
+        },
     )
     .unwrap();
     let full_first = full.content.find("(`topics/topic-0000.md`)").unwrap();
@@ -495,6 +662,7 @@ fn oversized_entry_does_not_starve_later_manifest_entries() {
             max_bytes: 400,
             max_entries: 2,
             max_description_bytes: 32,
+            slug_tail: false,
             ..V2ManifestBudget::default()
         },
     )
@@ -504,6 +672,26 @@ fn oversized_entry_does_not_starve_later_manifest_entries() {
     assert!(!manifest.content.contains("topics/00-oversized.md"));
     assert_eq!(manifest.included_entries, 1);
     assert!(manifest.is_truncated);
+
+    // The two-tier render lists the oversized topic by name.
+    let two_tier = render_scope_manifest(
+        temp.path(),
+        V2MemoryScope::Workspace,
+        V2ManifestBudget {
+            max_bytes: 600,
+            max_description_bytes: 32,
+            ..V2ManifestBudget::default()
+        },
+    )
+    .unwrap();
+    assert!(two_tier.content.contains("(`topics/01-small.md`)"));
+    assert!(
+        two_tier
+            .content
+            .contains("By file name under `topics/`: 00-oversized\n")
+    );
+    assert_eq!(two_tier.included_entries, 2);
+    assert!(!two_tier.is_truncated);
 }
 
 #[test]

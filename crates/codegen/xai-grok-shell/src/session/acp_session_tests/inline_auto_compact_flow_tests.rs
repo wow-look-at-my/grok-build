@@ -125,8 +125,6 @@ async fn create_test_actor(
             configured_mode: None,
             v2_config: Default::default(),
             configured_storage: None,
-            process_disabled: false,
-            config_opt_out: false,
             unavailable: None,
             v2_legacy_carryover: false,
             prompt_sync_pending: std::sync::atomic::AtomicBool::new(false),
@@ -588,8 +586,6 @@ async fn create_test_actor_with_memory(
                 .as_ref()
                 .map_or_else(Default::default, |mc| mc.v2),
             configured_storage: None,
-            process_disabled: false,
-            config_opt_out: false,
             unavailable: None,
             v2_legacy_carryover: false,
             prompt_sync_pending: std::sync::atomic::AtomicBool::new(false),

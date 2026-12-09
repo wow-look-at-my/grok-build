@@ -228,6 +228,23 @@ mod tests {
         );
         let on_disk = std::fs::read_to_string(storage.workspace_dir().join("MEMORY.md")).unwrap();
         assert!(crowded.content.contains(&on_disk));
+
+        // The described index names a topic that gets no described line, and counts the rest.
+        let described = format_v2_memory_context(&storage, false).unwrap();
+        assert!(described.content.contains("**Topic 0** — Body."));
+        assert!(described.content.contains("\n## More topics\n"));
+        let named = (0..300)
+            .filter(|index| described.content.contains(&format!("topic-{index:03}")))
+            .count();
+        assert!(named > 200, "only {named} topics are named");
+        let omitted = 300 - named;
+        assert_eq!(
+            described
+                .content
+                .contains(&format!("\n{omitted} more topics are not listed.\n")),
+            omitted > 0,
+            "{omitted} topics are neither named nor counted"
+        );
     }
 
     #[test]

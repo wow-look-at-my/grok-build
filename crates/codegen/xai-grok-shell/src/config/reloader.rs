@@ -66,7 +66,6 @@ pub(crate) struct ConfigReloader {
     auth_scope: String,
     remote_settings: Option<crate::util::config::RemoteSettings>,
     config_update_tx: mpsc::UnboundedSender<ConfigUpdate>,
-    memory_enabled_override: Option<bool>,
 }
 
 impl ConfigReloader {
@@ -77,7 +76,6 @@ impl ConfigReloader {
         auth_scope: String,
         remote_settings: Option<crate::util::config::RemoteSettings>,
         config_update_tx: mpsc::UnboundedSender<ConfigUpdate>,
-        memory_enabled_override: Option<bool>,
     ) -> Self {
         let last_effective_config =
             crate::config::load_effective_config().unwrap_or_else(|_| initial_config.clone());
@@ -90,7 +88,6 @@ impl ConfigReloader {
             auth_scope,
             remote_settings,
             config_update_tx,
-            memory_enabled_override,
         }
     }
 
@@ -291,7 +288,6 @@ impl ConfigReloader {
             Ok(new_effective) => match changed_memory_config(
                 &self.last_effective_config,
                 &new_effective,
-                self.memory_enabled_override,
                 self.remote_settings.as_ref(),
             ) {
                 Ok(new_mem) => {
@@ -440,13 +436,12 @@ fn compaction_feature_inputs(config: &toml::Value) -> [Option<&toml::Value>; 2] 
 fn changed_memory_config(
     old_effective: &toml::Value,
     new_effective: &toml::Value,
-    memory_enabled_override: Option<bool>,
     remote_settings: Option<&crate::util::config::RemoteSettings>,
 ) -> Result<Option<crate::config::MemoryConfig>, String> {
     let old_config = crate::agent::config::Config::new_from_toml_cfg(old_effective)?;
     let new_config = crate::agent::config::Config::new_from_toml_cfg(new_effective)?;
-    let old_mem = old_config.resolve_memory(memory_enabled_override, remote_settings);
-    let new_mem = new_config.resolve_memory(memory_enabled_override, remote_settings);
+    let old_mem = old_config.resolve_memory(remote_settings);
+    let new_mem = new_config.resolve_memory(remote_settings);
     Ok((old_mem != new_mem).then_some(new_mem))
 }
 
@@ -575,7 +570,6 @@ mod tests {
             scope,
             None,
             tx,
-            None,
         );
 
         reloader.reload_auth().unwrap();
@@ -605,7 +599,6 @@ mod tests {
             scope,
             None,
             tx,
-            None,
         );
 
         reloader.reload_auth().unwrap();
@@ -636,7 +629,6 @@ mod tests {
             "https://test.example.com".to_string(),
             None,
             tx,
-            None,
         );
 
         reloader.reload_auth().unwrap();
@@ -658,7 +650,6 @@ mod tests {
             "https://test.example.com".to_string(),
             None,
             tx,
-            None,
         );
 
         let result = reloader.reload_auth();
@@ -683,7 +674,6 @@ mod tests {
             "https://test.example.com".to_string(),
             None,
             tx,
-            None,
         );
 
         let result = reloader.reload_auth();
@@ -708,7 +698,6 @@ mod tests {
             "https://test.example.com".to_string(),
             None,
             tx,
-            None,
         );
 
         let (event_tx, event_rx) = mpsc::unbounded_channel();
@@ -747,7 +736,6 @@ mod tests {
             "https://test.example.com".to_string(),
             None,
             tx,
-            None,
         );
 
         let (event_tx, event_rx) = mpsc::unbounded_channel();
@@ -869,25 +857,25 @@ ignore = ["/tmp"]
     }
 
     #[test]
-    fn memory_config_diff_detects_search_param_change() {
-        let a: toml::Value = toml::from_str("[memory.search]\nmax_results = 6").unwrap();
-        let b: toml::Value = toml::from_str("[memory.search]\nmax_results = 10").unwrap();
+    fn memory_config_diff_detects_an_embedding_model_change() {
+        let a: toml::Value = toml::from_str("[memory.embedding]\nmodel = \"a\"").unwrap();
+        let b: toml::Value = toml::from_str("[memory.embedding]\nmodel = \"b\"").unwrap();
 
         let old = crate::agent::config::Config::new_from_toml_cfg(&a)
             .unwrap()
-            .resolve_memory(None, None);
+            .resolve_memory(None);
         let new = crate::agent::config::Config::new_from_toml_cfg(&b)
             .unwrap()
-            .resolve_memory(None, None);
-        assert_ne!(old, new, "should detect search param change");
+            .resolve_memory(None);
+        assert_ne!(old, new, "should detect the model change");
     }
 
     #[test]
     fn memory_config_diff_rejects_invalid_typed_memory_without_advancing() {
-        let old: toml::Value = toml::from_str("[memory.search]\nmax_results = 6").unwrap();
+        let old: toml::Value = toml::from_str("[memory.embedding]\ndimensions = 6").unwrap();
         let invalid: toml::Value =
-            toml::from_str("[memory.search]\nmax_results = \"many\"").unwrap();
-        assert!(changed_memory_config(&old, &invalid, None, None).is_err());
+            toml::from_str("[memory.embedding]\ndimensions = \"many\"").unwrap();
+        assert!(changed_memory_config(&old, &invalid, None).is_err());
     }
 
     #[test]

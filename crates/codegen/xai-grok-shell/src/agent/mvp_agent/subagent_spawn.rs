@@ -289,13 +289,7 @@ impl MvpAgent {
             memory_mode: memory_config
                 .as_ref()
                 .map(|config| config.mode)
-                .unwrap_or_else(|| {
-                    if self.cfg.borrow().memory_v2.enabled == Some(false) {
-                        crate::config::MemoryMode::Legacy
-                    } else {
-                        crate::config::MemoryMode::V2
-                    }
-                }),
+                .unwrap_or(crate::config::MemoryMode::V2),
             web_search_sampling_config: self.prepare_web_search_sampling_config(&parent_base_url),
             web_fetch_config: self.prepare_web_fetch_config(),
             image_gen_config: self.prepare_image_gen_config(),

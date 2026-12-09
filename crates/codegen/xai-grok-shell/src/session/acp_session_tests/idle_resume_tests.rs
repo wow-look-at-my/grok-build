@@ -199,8 +199,6 @@ async fn test_e2e_idle_resume_refreshes_model_metadata() {
                     configured_mode: None,
                     v2_config: Default::default(),
                     configured_storage: None,
-                    process_disabled: false,
-                    config_opt_out: false,
                     unavailable: None,
                     v2_legacy_carryover: false,
                     prompt_sync_pending: std::sync::atomic::AtomicBool::new(false),

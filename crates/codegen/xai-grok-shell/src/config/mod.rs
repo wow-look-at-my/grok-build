@@ -4,14 +4,11 @@ use crate::bundle;
 use serde::Deserialize;
 use std::sync::atomic::{AtomicU8, Ordering};
 pub use xai_grok_config_types::{
-    DEFAULT_RECENCY_DECAY, MemoryConfig, MemoryDreamConfig, MemoryDreamSettings,
-    MemoryEmbeddingConfig, MemoryEmbeddingSettings, MemoryFlushConfig, MemoryFlushSettings,
-    MemoryGcConfig, MemoryGcSettings, MemoryIndexConfig, MemoryIndexSettings,
-    MemoryInitialInjectionConfig, MemoryInitialInjectionSettings, MemoryMode, MemorySearchConfig,
-    MemorySearchSettings, MemorySessionConfig, MemorySessionSettings, MemorySettings,
-    MemoryV2Config, MemoryV2Rollout, MemoryV2Settings, MemoryWatcherConfig, MemoryWatcherSettings,
-    MmrConfig, MmrSettings, PruningConfig, PruningSettings, TemporalDecayConfig,
-    TemporalDecaySettings,
+    DEFAULT_RECENCY_DECAY, MemoryConfig, MemoryDreamConfig, MemoryEmbeddingConfig,
+    MemoryEmbeddingSettings, MemoryFlushConfig, MemoryGcConfig, MemoryIndexConfig,
+    MemoryInitialInjectionConfig, MemoryMode, MemorySearchConfig, MemorySessionConfig,
+    MemorySettings, MemoryV2Config, MemoryV2Rollout, MemoryV2Settings, MemoryWatcherConfig,
+    MmrConfig, PruningConfig, PruningSettings, TemporalDecayConfig,
 };
 /// Read the memory mode selected by the current effective config.
 ///
@@ -42,7 +39,7 @@ fn resolve_standalone_memory_mode(
     config: &toml::Value,
     remote: Option<&crate::util::config::RemoteSettings>,
 ) -> MemoryMode {
-    MemoryConfig::resolve(false, false, config, remote).mode
+    MemoryConfig::resolve(config, remote).mode
 }
 /// Configuration for subagent (task tool) support.
 /// Parsed from the `agents.subagents` object of `~/.grok/config.json` or `.grok/config.json`.
@@ -1261,7 +1258,6 @@ fn apply_requirements_inner(
     );
     parsed.enforce_service_toggles(
         &mut xai_grok_config::ServiceTogglePins {
-            memory_enabled: &mut config.memory.enabled,
             subagents_enabled: &mut config.subagents.enabled,
             managed_mcps_enabled: &mut config.managed_mcps.enabled,
         },

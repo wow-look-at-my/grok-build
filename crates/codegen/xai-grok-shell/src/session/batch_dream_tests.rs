@@ -48,6 +48,7 @@ impl Fixture {
 
     fn options(&self) -> BatchDreamOptions {
         BatchDreamOptions {
+            scope: V2MemoryScope::Workspace,
             global_dir: self.global.clone(),
             workspace_dir: self.workspace.clone(),
             owner: "test".to_owned(),
@@ -313,4 +314,35 @@ async fn repeated_cut_off_replies_release_the_batch() {
     assert_eq!(1, f.inbox());
     let first_cut = text(script.request(1).items.get(3).unwrap());
     assert!(first_cut.contains("[cut off]"), "{first_cut}");
+}
+
+#[tokio::test]
+async fn a_global_run_consolidates_the_global_inbox_and_leaves_the_workspace() {
+    let f = Fixture::new(&[], &["a workspace note"]);
+    let global_note = f.global.join("observations/_inbox/note-0.md");
+    std::fs::write(&global_note, "the user prefers short replies").unwrap();
+    let script = Script::new(vec![json!({"plan": {
+        "edits": [{"kind": "create", "id": "E1", "path": "topics/preferences.md",
+            "content": "# Preferences\nHow the user wants replies.\n## Style\n- Short replies.\n"}],
+        "outcomes": [{"outcome": "applied", "note": "N1", "edits": ["E1"]}]
+    }})]);
+
+    let report = run_batch_dream(
+        BatchDreamOptions {
+            scope: V2MemoryScope::Global,
+            ..f.options()
+        },
+        tokio_util::sync::CancellationToken::new(),
+        script.sampler(),
+    )
+    .await;
+
+    assert_eq!(
+        (BatchDreamStop::Drained, 1, 1),
+        (report.stop, report.notes_applied, report.topics_changed)
+    );
+    assert!(f.global.join("topics/preferences.md").is_file());
+    assert!(!global_note.exists());
+    assert!(!f.workspace.join("topics/preferences.md").exists());
+    assert_eq!(1, f.inbox(), "the workspace note must stay pending");
 }

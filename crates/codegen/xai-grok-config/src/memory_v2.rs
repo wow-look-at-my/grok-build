@@ -1,9 +1,9 @@
-//! The memory-v2 rollout stage and raw `[memory_v2]` settings, shared by the local config table and
-//! the remote settings object.
+//! The memory-v2 pipeline stage and the raw `[memory_v2]` table.
 
 use serde::{Deserialize, Serialize};
 
-/// Session-pinned memory-v2 rollout stage.
+/// The stage a memory-v2 pipeline runs at. Every session runs `Active`. The stores and their
+/// tests run a pipeline at the other stages.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -42,53 +42,13 @@ impl MemoryV2Rollout {
     pub fn commits_topics(self) -> bool {
         self == Self::Active
     }
-
-    pub fn restrict(self, other: Self) -> Self {
-        fn rank(value: MemoryV2Rollout) -> u8 {
-            match value {
-                MemoryV2Rollout::Off => 0,
-                MemoryV2Rollout::RecordOnly => 1,
-                MemoryV2Rollout::Shadow => 2,
-                MemoryV2Rollout::Active => 3,
-            }
-        }
-        if rank(self) <= rank(other) {
-            self
-        } else {
-            other
-        }
-    }
 }
 
-/// Raw top-level `[memory_v2]` enablement, rollout, kill-switch, and retention
-/// settings.
+/// Raw top-level `[memory_v2]` table. Memory has no switch, so it holds one display key.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct MemoryV2Settings {
-    /// Selects the memory-v2 implementation. Absent means on. False falls
-    /// through to legacy memory enablement.
-    pub enabled: Option<bool>,
     /// Emit capture lifecycle notifications to the user interface. Intended
     /// only for debugging; telemetry and tracing are always recorded.
     pub capture_status_enabled: Option<bool>,
-    pub rollout: Option<MemoryV2Rollout>,
-    pub capture_enabled: Option<bool>,
-    pub automatic_dream_enabled: Option<bool>,
-    pub manual_dream_enabled: Option<bool>,
-    /// Search stored memory with each prompt the user sends and show the model the notes that match it.
-    pub recall_enabled: Option<bool>,
-    /// Local value wins over remote `memory_v2.batch_dream_enabled`; unset on both sides means off.
-    /// The Dream kill switches still apply.
-    pub batch_dream_enabled: Option<bool>,
-    pub batch_dream_max_run_secs: Option<u64>,
-    pub batch_dream_max_calls_per_batch: Option<usize>,
-    pub batch_dream_max_batch_note_bytes: Option<usize>,
-    /// Inject a titles-only topic index into the system prompt; pending
-    /// observations and topic descriptions are left out so more topics fit the
-    /// same byte budget. Local value wins over remote
-    /// `memory_v2.compact_index_enabled`; unset on both sides means off.
-    pub compact_index_enabled: Option<bool>,
-    pub file_writes_enabled: Option<bool>,
-    pub archived_retention_days: Option<u64>,
-    pub job_retention_days: Option<u64>,
 }

@@ -592,7 +592,7 @@ impl MvpAgent {
     fn sync_memory_config_from_agent_config(&self) {
         let memory_config = {
             let cfg = self.cfg.borrow();
-            cfg.resolve_memory(cfg.memory_enabled_override, cfg.remote_settings.as_ref())
+            cfg.resolve_memory(cfg.remote_settings.as_ref())
         };
         self.publish_memory_config(memory_config);
     }

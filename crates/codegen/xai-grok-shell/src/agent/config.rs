@@ -277,8 +277,6 @@ pub struct RuntimeResolutionContext<'a> {
     pub cli_subagents: Option<bool>,
     pub cli_web_search_model: Option<&'a str>,
     pub cli_session_summary_model: Option<&'a str>,
-    /// CLI memory override set by a legacy compatibility flag.
-    pub memory_enabled_override: Option<bool>,
     /// CLI `--disable-web-search` flag. ORed with config.toml value.
     pub disable_web_search: bool,
     /// CLI `--todo-gate` flag. Session-scoped, not persisted.
@@ -374,7 +372,6 @@ pub struct FeedbackUserConfig {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct CompactionConfig {
-    pub memory_flush: Option<crate::config::MemoryFlushSettings>,
     pub pruning: Option<crate::config::PruningSettings>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -873,9 +870,6 @@ pub struct Config {
     pub default_yolo_mode: bool,
     /// Start sessions in auto permission mode (classifier) when no per-session override.
     pub default_auto_mode: bool,
-    /// CLI memory override preserved across config and remote-setting refreshes.
-    #[serde(skip)]
-    pub memory_enabled_override: Option<bool>,
     /// Original CLI subagents tri-state (`--no-subagents` is `Some(false)`), preserved for re-resolution when remote settings are refreshed on /new.
     #[serde(skip)]
     pub cli_subagents: Option<bool>,
@@ -1220,7 +1214,6 @@ impl Default for Config {
             disable_zdr_incompatible_tools: false,
             zdr_video_output_s3: None,
             path_not_found_hints: false,
-            memory_enabled_override: None,
             cli_subagents: None,
             memory_config: None,
             managed_mcps_enabled: true,
@@ -1788,8 +1781,7 @@ impl Config {
         self.session_summary_model = models.session_summary;
         self.image_description_model = models.image_description;
         self.prompt_suggest_model_pin = models.prompt_suggestion;
-        self.memory_enabled_override = ctx.memory_enabled_override;
-        let mem = self.resolve_memory(ctx.memory_enabled_override, ctx.remote_settings);
+        let mem = self.resolve_memory(ctx.remote_settings);
         self.memory_config = Some(mem);
         self.disable_web_search = self.disable_web_search || ctx.disable_web_search;
         self.todo_gate = ctx.todo_gate;
@@ -1808,19 +1800,12 @@ impl Config {
     /// The memory resolution every backend applies.
     pub fn resolve_memory(
         &self,
-        memory_enabled_override: Option<bool>,
         remote: Option<&crate::util::config::RemoteSettings>,
     ) -> crate::config::MemoryConfig {
-        let default_flush = crate::config::MemoryFlushSettings::default();
         let default_pruning = crate::config::PruningSettings::default();
         crate::config::MemoryConfig::resolve_settings(
-            memory_enabled_override,
             &self.memory,
             &self.memory_v2,
-            self.compaction
-                .memory_flush
-                .as_ref()
-                .unwrap_or(&default_flush),
             self.compaction.pruning.as_ref().unwrap_or(&default_pruning),
             remote,
         )
@@ -1850,7 +1835,6 @@ impl Config {
             cli_subagents: self.cli_subagents,
             cli_web_search_model: cli_web_search_model.as_deref(),
             cli_session_summary_model: cli_session_summary_model.as_deref(),
-            memory_enabled_override: self.memory_enabled_override,
             disable_web_search: self.disable_web_search,
             todo_gate: self.todo_gate,
             laziness_debug_log: laziness_debug_log.as_deref(),

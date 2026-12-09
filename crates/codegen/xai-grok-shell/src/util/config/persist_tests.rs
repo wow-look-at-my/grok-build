@@ -2155,24 +2155,26 @@ fn apply_memory_setting_writes_each_key_at_its_internal_path() {
         MemorySetting, MemorySettingValue as V, apply_memory_setting,
     };
     let mut root = TomlMap::new();
-    let writes = [
-        (MemorySetting::RecallEnabled, V::Bool(false)),
-        (
-            MemorySetting::EmbeddingModel,
-            V::Text("ollama/nomic-embed-text".into()),
-        ),
-    ];
-    for (setting, value) in &writes {
-        apply_memory_setting(&mut root, *setting, value).unwrap();
-    }
-    assert_eq!(root["memory_v2"]["recall_enabled"].as_bool(), Some(false));
+    apply_memory_setting(
+        &mut root,
+        MemorySetting::EmbeddingModel,
+        &V::Text("ollama/nomic-embed-text".into()),
+    )
+    .unwrap();
     let embedding = &root["memory"]["embedding"];
     assert_eq!(embedding["model"].as_str(), Some("ollama/nomic-embed-text"));
 
     for setting in MemorySetting::ALL {
         assert_eq!(MemorySetting::from_key(setting.key()), Some(setting));
     }
-    assert_eq!(MemorySetting::from_key("memory.enabled"), None);
+    // Memory has no switch to write.
+    for key in [
+        "memory.enabled",
+        "memory.v2.recall_enabled",
+        "memory.v2.enabled",
+    ] {
+        assert_eq!(MemorySetting::from_key(key), None, "`{key}`");
+    }
 }
 
 #[test]
@@ -2181,7 +2183,7 @@ fn apply_memory_setting_empty_values_remove_the_key_and_prune_empty_tables() {
         MemorySetting, MemorySettingValue as V, apply_memory_setting,
     };
     let mut root: TomlMap<String, TomlValue> = toml::from_str(
-        "[memory]\nenabled = true\n[memory.embedding]\nmodel = \"m\"\ndimensions = 256\n[memory_v2]\nrecall_enabled = false\n",
+        "[memory]\n[memory.search]\nmax_results = 9\n[memory.embedding]\nmodel = \"m\"\ndimensions = 256\n",
     )
     .unwrap();
     apply_memory_setting(
@@ -2194,21 +2196,14 @@ fn apply_memory_setting_empty_values_remove_the_key_and_prune_empty_tables() {
         !root["memory"].as_table().unwrap().contains_key("embedding"),
         "an emptied embedding table must go, with the size of the old model"
     );
-    assert_eq!(root["memory"]["enabled"].as_bool(), Some(true));
-
-    apply_memory_setting(&mut root, MemorySetting::RecallEnabled, &V::Bool(true)).unwrap();
-    assert_eq!(root["memory_v2"]["recall_enabled"].as_bool(), Some(true));
-
-    let err = apply_memory_setting(
-        &mut root,
-        MemorySetting::RecallEnabled,
-        &V::Text("yes".into()),
-    )
-    .unwrap_err();
-    assert!(
-        err.to_string().contains("memory.v2.recall_enabled"),
-        "{err}"
+    assert_eq!(
+        root["memory"]["search"]["max_results"].as_integer(),
+        Some(9)
     );
+
+    let err =
+        apply_memory_setting(&mut root, MemorySetting::EmbeddingModel, &V::Bool(true)).unwrap_err();
+    assert!(err.to_string().contains("memory.embedding.model"), "{err}");
 }
 
 /// A picked model names its provider. The hand-written endpoint keys of the
@@ -2263,24 +2258,20 @@ fn memory_settings_saved_to_config_json_are_what_the_memory_config_reads() {
     let path = directory.path().join("config.json");
     std::fs::write(
         &path,
-        r#"{ "memory": { "enabled": true, "v2": { "enabled": true } }, "ui": { "theme": "dark" } }"#,
+        r#"{ "memory": { "search": { "max_results": 9 } }, "ui": { "theme": "dark" } }"#,
     )
     .unwrap();
-    for (setting, value) in [
-        (MemorySetting::RecallEnabled, V::Bool(false)),
-        (
-            MemorySetting::EmbeddingModel,
-            V::Text("ollama/nomic-embed-text".into()),
-        ),
-    ] {
-        write_memory_setting(&path, setting, &value, atomic_write_follow_bound).unwrap();
-    }
+    write_memory_setting(
+        &path,
+        MemorySetting::EmbeddingModel,
+        &V::Text("ollama/nomic-embed-text".into()),
+        atomic_write_follow_bound,
+    )
+    .unwrap();
 
     let text = std::fs::read_to_string(&path).unwrap();
     let saved: serde_json::Value = serde_json::from_str(&text).expect("config.json stays JSON");
-    assert_eq!(saved["memory"]["v2"]["recall_enabled"], false);
-    assert_eq!(saved["memory"]["v2"]["enabled"], true);
-    assert_eq!(saved["memory"]["enabled"], true);
+    assert_eq!(saved["memory"]["search"]["max_results"], 9);
     assert_eq!(
         saved["memory"]["embedding"]["model"],
         "ollama/nomic-embed-text"
@@ -2289,13 +2280,12 @@ fn memory_settings_saved_to_config_json_are_what_the_memory_config_reads() {
 
     let tree = parse_existing_config(&path, &text).unwrap();
     let mirror = read_memory_settings(&tree);
-    assert_eq!(mirror.recall_enabled, Some(false));
     assert_eq!(
         mirror.embedding_model.as_deref(),
         Some("ollama/nomic-embed-text")
     );
-    let config = crate::config::MemoryConfig::resolve_with_override(None, &tree, None);
-    assert!(!config.v2.recall_enabled);
+    let config = crate::config::MemoryConfig::resolve(&tree, None);
+    assert!(config.v2.can_recall());
     assert_eq!(
         config.embedding.model.as_deref(),
         Some("ollama/nomic-embed-text")
@@ -2329,7 +2319,6 @@ fn read_memory_settings_reads_back_what_apply_memory_setting_wrote() {
         read_memory_settings(&TomlValue::Table(root.clone())),
         MemorySettingsMirror::default()
     );
-    apply_memory_setting(&mut root, MemorySetting::RecallEnabled, &V::Bool(false)).unwrap();
     apply_memory_setting(
         &mut root,
         MemorySetting::EmbeddingModel,
@@ -2339,7 +2328,6 @@ fn read_memory_settings_reads_back_what_apply_memory_setting_wrote() {
     assert_eq!(
         read_memory_settings(&TomlValue::Table(root)),
         MemorySettingsMirror {
-            recall_enabled: Some(false),
             embedding_model: Some("e".into()),
             embedding_base_url: None,
         }

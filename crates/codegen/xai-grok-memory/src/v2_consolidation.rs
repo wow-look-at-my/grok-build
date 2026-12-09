@@ -29,6 +29,11 @@ const MAX_TOPIC_OPERATIONS: usize = 128;
 const MAX_TOPIC_PATH_BYTES: usize = 240;
 pub const MAX_EVIDENCE_PER_OPERATION: usize = 64;
 const MAX_FAILURE_BYTES: usize = 512;
+/// A smaller topic is short enough that a rewrite shrinks it for a good reason.
+const LOST_CONTENT_MIN_TOPIC_BYTES: u64 = 512;
+/// A write under this fraction of the replaced topic is refused.
+const LOST_CONTENT_RATIO: u64 = 4;
+const MAX_OMISSION_NOTE_BYTES: usize = 64;
 /// Upper bound on unresumable durable plans one claim will abandon before it
 /// falls back to a fresh deterministic claim; the rest are handled next time.
 const MAX_DURABLE_PLAN_PROBES: usize = 64;
@@ -130,6 +135,8 @@ pub enum TopicOperation {
         destinations: Vec<(PathBuf, String)>,
         evidence: Vec<PathBuf>,
     },
+    /// The cited observations add nothing to the topics. A plan of only these archives the claim and writes no topic.
+    NoChange { evidence: Vec<PathBuf> },
 }
 
 impl TopicOperation {
@@ -140,7 +147,8 @@ impl TopicOperation {
             | Self::Delete { evidence, .. }
             | Self::Rename { evidence, .. }
             | Self::Merge { evidence, .. }
-            | Self::Split { evidence, .. } => evidence,
+            | Self::Split { evidence, .. }
+            | Self::NoChange { evidence } => evidence,
         }
     }
 }
@@ -863,11 +871,6 @@ impl V2ConsolidationStore {
     ) -> Result<ConsolidationResult> {
         validate_timestamp(now)?;
         let changes = self.prepare_changes(lease, operations)?;
-        if changes.is_empty() {
-            return Err(V2ConsolidationError::Invalid(
-                "consolidation plan must contain at least one topic change".to_owned(),
-            ));
-        }
         let affected_topics = changes.keys().cloned().collect();
         let mut connection = self.open_state()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -965,25 +968,12 @@ impl V2ConsolidationStore {
             )));
         }
         let changes = self.prepare_changes(lease, operations)?;
-        if changes.is_empty() {
-            return Err(V2ConsolidationError::Invalid(
-                "consolidation plan must contain at least one topic change".to_owned(),
-            ));
-        }
         let plan_hash = hash_changes(&changes);
         {
             let mut connection = self.open_state()?;
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_lease_tx(&transaction, lease, now)?;
-            // An empty plan must never reach the durable boundary: once
-            // persisted it would be replayed by every later reclaim and fail
-            // the same way each time.
-            if changes.is_empty() {
-                return Err(V2ConsolidationError::Invalid(
-                    "consolidation plan must contain at least one topic change".to_owned(),
-                ));
-            }
             if let Some(existing) = transaction
                 .query_row(
                     "SELECT plan_hash FROM consolidation_operations WHERE operation_id = ?1",
@@ -1037,12 +1027,7 @@ impl V2ConsolidationStore {
                 "plan exceeds the {MAX_TOPIC_OPERATIONS}-operation limit"
             )));
         }
-        if self.prepare_changes(lease, operations)?.is_empty() {
-            return Err(V2ConsolidationError::Invalid(
-                "consolidation plan must contain at least one topic change".to_owned(),
-            ));
-        }
-        Ok(())
+        self.prepare_changes(lease, operations).map(|_| ())
     }
 
     /// Resume a deterministic plan persisted by an interrupted worker.
@@ -1151,12 +1136,8 @@ impl V2ConsolidationStore {
         let mut connection = self.open_state()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         validate_lease_tx(&transaction, lease, now)?;
+        // A durable plan with no topic change only archives its claim.
         let changes = read_durable_changes(&transaction, &lease.operation_id)?;
-        if changes.is_empty() {
-            return Err(V2ConsolidationError::Invalid(
-                "consolidation plan must contain at least one topic change".to_owned(),
-            ));
-        }
         for (relative, content) in &changes {
             let path = self.scope_dir.join(relative);
             match content {
@@ -1361,15 +1342,19 @@ impl V2ConsolidationStore {
         let mut changes = BTreeMap::new();
         // A source topic that is not on disk has nothing to remove.
         let mut missing = None;
+        let mut has_no_change = false;
         for operation in operations {
             validate_evidence(operation.evidence(), &claimed)?;
             match operation {
+                TopicOperation::NoChange { .. } => has_no_change = true,
                 // Each writes one whole topic. A plan that names the wrong one of those
                 // still says which file gets which text.
                 TopicOperation::Create { path, content, .. }
                 | TopicOperation::Update { path, content, .. } => {
                     self.validate_topic_path(path)?;
-                    insert_change(&mut changes, path, Some(normalize_topic_content(content)?))?;
+                    let content = normalize_topic_content(path, content)?;
+                    self.reject_lost_content(path, &[path], content.len())?;
+                    insert_change(&mut changes, path, Some(content))?;
                 }
                 TopicOperation::Delete { path, .. } => {
                     if self.topic_exists(path)? {
@@ -1389,7 +1374,9 @@ impl V2ConsolidationStore {
                     } else {
                         self.validate_topic_path(to)?;
                     }
-                    insert_change(&mut changes, to, Some(normalize_topic_content(content)?))?;
+                    let content = normalize_topic_content(to, content)?;
+                    self.reject_lost_content(to, &[from, to], content.len())?;
+                    insert_change(&mut changes, to, Some(content))?;
                 }
                 TopicOperation::Merge {
                     sources,
@@ -1413,16 +1400,16 @@ impl V2ConsolidationStore {
                     } else {
                         self.validate_destination(destination, sources)?;
                     }
+                    let content = normalize_topic_content(destination, content)?;
+                    let mut replaced = existing.clone();
+                    replaced.push(destination);
+                    self.reject_lost_content(destination, &replaced, content.len())?;
                     for source in existing {
                         if source != destination {
                             insert_change(&mut changes, source, None)?;
                         }
                     }
-                    insert_change(
-                        &mut changes,
-                        destination,
-                        Some(normalize_topic_content(content)?),
-                    )?;
+                    insert_change(&mut changes, destination, Some(content))?;
                 }
                 TopicOperation::Split {
                     source,
@@ -1445,9 +1432,13 @@ impl V2ConsolidationStore {
                     if source_exists && !destinations.iter().any(|(path, _)| path == source) {
                         insert_change(&mut changes, source, None)?;
                     }
+                    let mut written = 0;
                     for (path, content) in destinations {
-                        insert_change(&mut changes, path, Some(normalize_topic_content(content)?))?;
+                        let content = normalize_topic_content(path, content)?;
+                        written += content.len();
+                        insert_change(&mut changes, path, Some(content))?;
                     }
+                    self.reject_lost_content(source, &[source], written)?;
                 }
             }
         }
@@ -1457,7 +1448,49 @@ impl V2ConsolidationStore {
                 path.display()
             )));
         }
+        if changes.is_empty() && !has_no_change {
+            return Err(V2ConsolidationError::Invalid(
+                "consolidation plan must contain at least one topic change or a no_change \
+                 operation"
+                    .to_owned(),
+            ));
+        }
         Ok(changes)
+    }
+
+    /// Refuses a write that keeps under a quarter of the topic text it replaces. Every write
+    /// is a whole topic, so a short one drops the facts it does not repeat. A merge is measured
+    /// against all its sources together: topics that overlap still leave more than a quarter.
+    fn reject_lost_content(
+        &self,
+        written: &Path,
+        replaced: &[&PathBuf],
+        written_bytes: usize,
+    ) -> Result<()> {
+        let replaced: BTreeSet<&PathBuf> = replaced.iter().copied().collect();
+        let mut replaced_bytes = 0u64;
+        let mut replaced_names = Vec::new();
+        for path in replaced {
+            let Ok(metadata) = std::fs::metadata(self.scope_dir.join(path)) else {
+                continue;
+            };
+            if metadata.is_file() {
+                replaced_bytes = replaced_bytes.saturating_add(metadata.len());
+                replaced_names.push(path.display().to_string());
+            }
+        }
+        if replaced_bytes < LOST_CONTENT_MIN_TOPIC_BYTES
+            || (written_bytes as u64).saturating_mul(LOST_CONTENT_RATIO) >= replaced_bytes
+        {
+            return Ok(());
+        }
+        Err(V2ConsolidationError::Invalid(format!(
+            "the text for {} is {written_bytes} bytes and replaces {replaced_bytes} bytes of {}. \
+             A topic write replaces the whole file: repeat every fact that still holds. To \
+             remove a topic use delete",
+            written.display(),
+            replaced_names.join(", ")
+        )))
     }
 
     fn topic_exists(&self, relative: &Path) -> Result<bool> {
@@ -1757,7 +1790,7 @@ fn insert_change(
 ) -> Result<()> {
     if changes.insert(path.to_path_buf(), content).is_some() {
         return Err(V2ConsolidationError::Conflict(format!(
-            "plan mutates {} more than once",
+            "plan mutates {} more than once; put every change to one topic in one operation",
             path.display()
         )));
     }
@@ -1791,7 +1824,7 @@ fn sanitize_failure(error: &str) -> String {
     normalized[..end].trim_end().to_owned()
 }
 
-fn normalize_topic_content(content: &str) -> Result<String> {
+fn normalize_topic_content(path: &Path, content: &str) -> Result<String> {
     let content = strip_legacy_provenance(content);
     let content = content.trim_end();
     if content.is_empty() || content.len() > MAX_TOPIC_BYTES {
@@ -1799,7 +1832,106 @@ fn normalize_topic_content(content: &str) -> Result<String> {
             "topic content must contain 1..={MAX_TOPIC_BYTES} bytes"
         )));
     }
+    if let Some(line) = stand_in_line(content) {
+        return Err(V2ConsolidationError::Invalid(format!(
+            "the text for {} holds {line:?}, which stands in for text that is not there. Send \
+             the whole topic text",
+            path.display()
+        )));
+    }
     Ok(content.to_owned())
+}
+
+/// The first line that stands in for topic text: a template token, or a line that says text
+/// was left out. `None` when the content is real text.
+fn stand_in_line(content: &str) -> Option<&str> {
+    let mut in_fence = false;
+    let mut has_text = false;
+    let mut first_token = None;
+    for line in content.lines().map(str::trim) {
+        if line.starts_with("```") || line.starts_with("~~~") {
+            in_fence = !in_fence;
+            has_text = true;
+            continue;
+        }
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if in_fence {
+            has_text = true;
+        } else if is_omission_note(line) {
+            return Some(line);
+        } else if is_template_token(line) {
+            first_token.get_or_insert(line);
+        } else {
+            has_text = true;
+        }
+    }
+    // A token beside real text can be that text: a line that documents a placeholder.
+    if has_text { None } else { first_token }
+}
+
+/// `line` without the markup around it and without one pair of brackets.
+fn unwrapped(line: &str) -> &str {
+    let line = line.trim_matches(|character: char| {
+        character.is_whitespace() || matches!(character, '`' | '*' | '_' | '"' | '\'')
+    });
+    for (open, close) in [('<', '>'), ('[', ']'), ('(', ')'), ('{', '}')] {
+        if let Some(inner) = line
+            .strip_prefix(open)
+            .and_then(|rest| rest.strip_suffix(close))
+            && !inner.contains([open, close])
+        {
+            return inner.trim();
+        }
+    }
+    line
+}
+
+/// A whole line that is one template token.
+fn is_template_token(line: &str) -> bool {
+    const TOKENS: [&str; 12] = [
+        "content",
+        "existing content",
+        "topic content",
+        "unchanged",
+        "no change",
+        "no changes",
+        "same as before",
+        "same as above",
+        "omitted",
+        "placeholder",
+        "tbd",
+        "todo",
+    ];
+    let inner = unwrapped(line);
+    if !inner.chars().any(char::is_alphanumeric) {
+        return true;
+    }
+    let inner = inner.trim_end_matches('.').to_ascii_lowercase();
+    TOKENS.contains(&inner.as_str())
+}
+
+/// A short bracketed or dotted line that says text was left out: `[rest unchanged]`.
+fn is_omission_note(line: &str) -> bool {
+    const PHRASES: [&str; 7] = [
+        "unchanged",
+        "omitted",
+        "as before",
+        "same as above",
+        "existing content",
+        "content here",
+        "elided",
+    ];
+    if line.len() > MAX_OMISSION_NOTE_BYTES {
+        return false;
+    }
+    let is_bracketed = line.starts_with(['<', '[', '(', '{']) && unwrapped(line).len() < line.len();
+    if !(is_bracketed || line.starts_with("...") || line.starts_with('…')) {
+        return false;
+    }
+    let lower = line.to_ascii_lowercase();
+    PHRASES.iter().any(|phrase| lower.contains(phrase))
 }
 
 fn strip_legacy_provenance(content: &str) -> String {
