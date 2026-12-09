@@ -311,11 +311,11 @@ pub(crate) struct SessionMemory {
     /// Whether enabling v2 carries curated legacy `MEMORY.md` files into the v2 scopes.
     /// Resolved at spawn from the root override and the maintenance rollout gate.
     pub v2_legacy_carryover: bool,
-    /// A `/memory` toggle changed v2 state while a turn was running, so the system prompt's
+    /// Memory state changed while a turn was running, so the system prompt's
     /// `<memory>` section is stale. Applied before the next turn is promoted.
     pub prompt_sync_pending: AtomicBool,
     /// Memory storage handle for writing flush output (None when memory disabled).
-    /// Wrapped in `RefCell` to allow `/memory on|off` toggle from `&Arc<SessionActor>`.
+    /// A failed init clears it through `&Arc<SessionActor>`, hence the `RefCell`.
     pub storage: RefCell<Option<crate::session::memory::MemoryStorage>>,
     /// Whether to write a session summary to memory on session end.
     pub save_on_end: bool,
@@ -350,7 +350,7 @@ pub(crate) struct SessionMemory {
     pub flush_success_count: AtomicU64,
     pub flush_error_count: AtomicU64,
     /// Counts model-initiated `memory_search` tool calls.
-    /// Wrapped in `RefCell` to allow `/memory on|off` toggle from `&Arc<SessionActor>`.
+    /// A failed init clears it through `&Arc<SessionActor>`, hence the `RefCell`.
     pub search_counter: RefCell<Option<Arc<AtomicU64>>>,
     /// Counts first-turn memory context injections.
     pub injection_count: AtomicU64,

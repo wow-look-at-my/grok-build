@@ -1517,7 +1517,6 @@ mod tests {
             scope,
             None,
             tx,
-            None,
         );
         reloader.reload_auth().unwrap();
         let ConfigUpdate::Auth(minted) = rx

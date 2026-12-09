@@ -25,11 +25,10 @@
 //!           └── YYYY-MM-DD-{slug}-{sid8}.md  # Session logs
 //! ```
 //!
-//! ## Feature Flag
+//! ## Availability
 //!
-//! Resolve enablement through `MemoryConfig::resolve_settings`.
-//! `GROK_MEMORY`, `[memory] enabled`, and `[memory_v2] enabled` all participate.
-//! When disabled, this crate is not initialized by the host.
+//! Memory is always on. `MemoryConfig::resolve_settings` resolves how it runs.
+//! The host does not initialize this crate for a session that has no storage.
 
 #![allow(clippy::string_slice)]
 #![deny(clippy::indexing_slicing)]
