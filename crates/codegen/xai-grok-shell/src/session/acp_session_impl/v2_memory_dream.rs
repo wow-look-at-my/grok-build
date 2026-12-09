@@ -995,7 +995,9 @@ impl SessionActor {
         if self.memory.v2_config.batch_dream_enabled
             && self.memory.v2_config.rollout == crate::config::MemoryV2Rollout::Active
         {
-            let outcome = self.execute_batch_v2_dream(cancel.clone(), clock).await;
+            let outcome = self
+                .execute_batch_v2_dream(scope, cancel.clone(), clock)
+                .await;
             return self
                 .finish_v2_dream(
                     outcome.disposition,
@@ -1397,24 +1399,22 @@ impl SessionActor {
         V2DreamModelFailure,
     > {
         use xai_grok_telemetry::memory_telemetry::MemoryV2FailureClass;
-        let sampling_client =
-            self.prepare_chat_completion(false)
-                .await
-                .map_err(|error| V2DreamModelFailure {
-                    class: MemoryV2FailureClass::Model,
-                    detail: error.to_string(),
-                    usage: xai_grok_telemetry::memory_telemetry::MemoryV2ModelUsage::default(),
-                })?;
+        let super::memory_control::MemoryModelClient {
+            client: sampling_client,
+            model,
+            ..
+        } = self
+            .memory_model_client()
+            .await
+            .map_err(|error| V2DreamModelFailure {
+                class: MemoryV2FailureClass::Model,
+                detail: error.to_string(),
+                usage: xai_grok_telemetry::memory_telemetry::MemoryV2ModelUsage::default(),
+            })?;
         let sampling_client = self.memory_billed_client(
             sampling_client,
             &self.memory.token_totals.dream_cost_usd_ticks,
         );
-        let model = self
-            .chat_state_handle
-            .get_sampling_config()
-            .await
-            .map(|config| config.model)
-            .unwrap_or_default();
         let (model, reasoning_effort) =
             super::memory_capture::resolve_memory_model_and_effort(&self.models_manager, model);
         let request = ConversationRequest {

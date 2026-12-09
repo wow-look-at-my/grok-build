@@ -1160,13 +1160,17 @@ impl SessionActor {
                 "capture worker cancelled".to_owned(),
             ));
         };
-        let sampling_client = tokio::select! {
+        let super::memory_control::MemoryModelClient {
+            client: sampling_client,
+            model,
+            ..
+        } = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(CaptureExtractionFailure::retryable(
                 MemoryV2FailureClass::Convergence,
                 "capture worker cancelled".to_owned(),
             )),
-            result = session_snapshot.prepare_chat_completion(false) => result
+            result = session_snapshot.memory_model_client() => result
                 .map_err(|error| CaptureExtractionFailure::retryable(
                     MemoryV2FailureClass::Model,
                     format!("extractor setup failed: {error}"),
@@ -1178,16 +1182,6 @@ impl SessionActor {
         );
         let models_manager = session_snapshot.models_manager.clone();
         drop(session_snapshot);
-        let model = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err(CaptureExtractionFailure::retryable(
-                MemoryV2FailureClass::Convergence,
-                "capture worker cancelled".to_owned(),
-            )),
-            config = chat_state_handle.get_sampling_config() => config
-                .map(|config| config.model)
-                .unwrap_or_default(),
-        };
         let (model, reasoning_effort) = resolve_memory_model_and_effort(&models_manager, model);
         let recorded_memory_index = match memory_storage {
             Some(storage) => xai_spawn::spawn_blocking(move || recorded_memory_index(&storage))

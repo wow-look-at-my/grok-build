@@ -107,6 +107,17 @@ pub(crate) async fn initialize_v2_memory(
     Ok(MemoryV2AccessResource(policy))
 }
 
+/// The harness model slot that capture and consolidation read.
+const MEMORY_MODEL_SLOT: &str = "memory_flush";
+
+/// What a memory model call sends on.
+pub(super) struct MemoryModelClient {
+    pub(super) client: xai_grok_sampler::SamplingClient,
+    pub(super) model: String,
+    /// Zero when the window is not known.
+    pub(super) context_window: u64,
+}
+
 impl SessionActor {
     /// `client`, with every call it sends also added to one memory cost total.
     /// The session ledger still gets each call one time.
@@ -119,6 +130,29 @@ impl SessionActor {
             self.usage_sink(),
             Arc::clone(spent_usd_ticks),
         ))
+    }
+
+    /// The client and the model of a memory model call: capture and consolidation. The
+    /// `memory_flush` slot names them. An unset slot keeps the session's client and model.
+    pub(super) async fn memory_model_client(
+        &self,
+    ) -> Result<MemoryModelClient, agent_client_protocol::Error> {
+        if let Some((client, config)) = self.resolve_slot_sampler(MEMORY_MODEL_SLOT).await {
+            return Ok(MemoryModelClient {
+                client,
+                model: config.model,
+                context_window: config.context_window,
+            });
+        }
+        let client = self.prepare_chat_completion(false).await?;
+        let config = self.chat_state_handle.get_sampling_config().await;
+        Ok(MemoryModelClient {
+            client,
+            context_window: config
+                .as_ref()
+                .map_or(0, |config| config.context_window.get()),
+            model: config.map(|config| config.model).unwrap_or_default(),
+        })
     }
 
     /// Tell the client what memory spent so far and the session total that holds it.
