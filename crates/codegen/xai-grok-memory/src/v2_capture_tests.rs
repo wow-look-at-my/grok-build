@@ -1834,3 +1834,99 @@ fn v2_sources_are_evergreen_while_legacy_sessions_still_decay() {
         "workspace"
     );
 }
+
+fn kept_statements(outcome: &CaptureOutcomeDraft) -> Vec<&str> {
+    match outcome {
+        CaptureOutcomeDraft::Noop => Vec::new(),
+        CaptureOutcomeDraft::Observations(observations) => observations
+            .iter()
+            .map(|observation| observation.statement.as_str())
+            .collect(),
+    }
+}
+
+#[test]
+fn an_observation_that_a_pending_note_states_is_not_recorded_again() {
+    let (_temp, store) = setup();
+    store.enqueue("session", range(1, 1)).unwrap();
+    let first = claim(&store, "worker", 10);
+    store
+        .commit(
+            &first,
+            &observations("The config lives in etc/app.toml"),
+            11,
+        )
+        .unwrap();
+
+    store.enqueue("session", range(2, 2)).unwrap();
+    let second = claim(&store, "worker", 20);
+    let outcome = store
+        .without_recorded(
+            &second.job,
+            CaptureOutcomeDraft::Observations(vec![
+                // Case, spacing and punctuation do not make a new fact.
+                observation("the config  lives in `etc/app.toml`."),
+                observation("The config lives in etc/other.toml"),
+                observation("The config lives in etc/other.toml"),
+            ]),
+        )
+        .unwrap();
+    assert_eq!(
+        kept_statements(&outcome),
+        ["The config lives in etc/other.toml"]
+    );
+
+    let only_repeats = store
+        .without_recorded(
+            &second.job,
+            observations("The config lives in etc/app.toml"),
+        )
+        .unwrap();
+    assert_eq!(only_repeats, CaptureOutcomeDraft::Noop);
+    store.commit(&second, &only_repeats, 21).unwrap();
+}
+
+#[test]
+fn a_changed_body_or_statement_is_a_new_fact() {
+    let (_temp, store) = setup();
+    store.enqueue("session", range(1, 1)).unwrap();
+    let first = claim(&store, "worker", 10);
+    store
+        .commit(
+            &first,
+            &observations("The build uses the debug profile"),
+            11,
+        )
+        .unwrap();
+
+    store.enqueue("session", range(2, 2)).unwrap();
+    let second = claim(&store, "worker", 20);
+    let mut new_body = observation("The build uses the debug profile");
+    new_body.body = Some("Run it with the release flag off.".to_owned());
+    let outcome = store
+        .without_recorded(
+            &second.job,
+            CaptureOutcomeDraft::Observations(vec![
+                observation("The build uses the release profile"),
+                new_body,
+            ]),
+        )
+        .unwrap();
+    assert_eq!(kept_statements(&outcome).len(), 2);
+}
+
+#[test]
+fn a_retried_job_keeps_what_its_own_earlier_files_state() {
+    let (temp, store) = setup();
+    store.enqueue("session", range(1, 1)).unwrap();
+    let lease = claim(&store, "worker", 10);
+    let outcome = observations("The config lives in etc/app.toml");
+    // A crash after the file write and before the outcome row leaves the file in the inbox.
+    let prepared = prepare(&store, &lease.job, &outcome);
+    for file in &prepared.files {
+        std::fs::write(temp.path().join("scope").join(&file.path), &file.bytes).unwrap();
+    }
+
+    let retried = store.without_recorded(&lease.job, outcome.clone()).unwrap();
+    assert_eq!(retried, outcome);
+}

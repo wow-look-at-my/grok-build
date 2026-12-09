@@ -1475,19 +1475,6 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
             }
             vec![]
         }
-        Action::MemoryToggle { enabled } => {
-            if let ActiveView::Agent(id) = app.active_view
-                && let Some(agent) = app.agents.get(&id)
-                && let Some(session_id) = agent.session.session_id.clone()
-            {
-                return vec![Effect::MemoryToggle {
-                    agent_id: id,
-                    session_id,
-                    enabled,
-                }];
-            }
-            vec![]
-        }
         Action::MemoryCopy { text } => {
             let delivery = crate::clipboard::copy_text_or_file(&text);
             with_active_agent(app, |agent| {

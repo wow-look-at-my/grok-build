@@ -90,8 +90,6 @@ pub struct HeadlessOptions {
     pub background_wait_timeout: Duration,
     /// After the prompt (or instead of one when resuming), run `example.invalid/memory/flush`.
     pub memory_flush: bool,
-    /// CLI `--experimental-memory` / `--no-memory` override for the headless agent.
-    pub memory_enabled_override: Option<bool>,
 }
 struct HeadlessEmitter {
     format: OutputFormat,
@@ -845,7 +843,6 @@ pub async fn run_single_turn(
         cli_subagents: None,
         cli_web_search_model: None,
         cli_session_summary_model: None,
-        memory_enabled_override: options.memory_enabled_override,
         disable_web_search: options.disable_web_search,
         todo_gate: false,
         laziness_debug_log: None,

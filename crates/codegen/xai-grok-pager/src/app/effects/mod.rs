@@ -2814,44 +2814,6 @@ pub(crate) fn execute(
                     }
                 });
         }
-        Effect::MemoryToggle { agent_id, session_id, enabled } => {
-            use xai_grok_shell::extensions::memory::{
-                MEMORY_TOGGLE_METHOD, MemoryToggleRequest, MemoryToggleResponse,
-            };
-            let tx = acp_tx.clone();
-            tasks
-                .spawn(async move {
-                    let req_body = MemoryToggleRequest {
-                        session_id: session_id.0.to_string(),
-                        enabled,
-                    };
-                    let req = acp::ExtRequest::new(
-                        MEMORY_TOGGLE_METHOD,
-                        serde_json::value::to_raw_value(&req_body)
-                            .expect("serialize memory/toggle params")
-                            .into(),
-                    );
-                    let result = match acp_send(req, &tx).await {
-                        Ok(resp) => {
-                            serde_json::from_str::<MemoryToggleResponse>(resp.0.get())
-                                .map_err(|_| "Couldn't read the shell's reply.".to_string())
-                        }
-                        Err(e) => {
-                            Err(
-                                sanitize_user_error(
-                                    &format!(
-                        "Couldn't change memory state: {e}"
-                    ),
-                                ),
-                            )
-                        }
-                    };
-                    TaskResult::MemoryToggleResult {
-                        agent_id,
-                        result,
-                    }
-                });
-        }
         Effect::MemoryForget { agent_id, session_id, path, expected_content_hash } => {
             use xai_grok_shell::extensions::memory::{
                 MEMORY_FORGET_METHOD, MemoryForgetRequest, MemoryForgetResponse,

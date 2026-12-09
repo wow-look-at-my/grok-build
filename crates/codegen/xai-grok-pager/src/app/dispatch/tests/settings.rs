@@ -1726,10 +1726,6 @@ fn move_setting_away_from_default(app: &mut AppView, key: crate::settings::Setti
         "toolset.ask_user_question.timeout_enabled" => {
             let _ = dispatch(Action::SetAskUserQuestionTimeoutEnabled(false), app);
         }
-        "memory.v2.recall_enabled" => {
-            let value = crate::settings::SettingValue::Bool(false);
-            let _ = dispatch(Action::SetMemorySetting { key, value }, app);
-        }
         "memory.embedding.model" => {
             let value = crate::settings::SettingValue::String("ollama/nomic-embed-text".into());
             let _ = dispatch(Action::SetMemorySetting { key, value }, app);

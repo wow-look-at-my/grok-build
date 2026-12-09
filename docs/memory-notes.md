@@ -2,12 +2,22 @@
 
 Memory-v2 needs no command. It has none for saving or consolidating. There is no `/flush` and no `/dream`: the shell's builtin table and the pager's registry hold neither. The `memory/flush` and `memory/dream` extension methods stay for an ACP client that wants to wait for a capture or force a Dream.
 
+## Always on
+
+- Memory has no switch. `MemoryConfig::resolve` reads no key, environment variable or remote setting that turns memory off or changes when it runs. The pager has no flag for it, and `/memory` has no key for it. `no_config_key_turns_memory_off_or_changes_how_it_runs` is the guard.
+- `[memory_v2] capture_status_enabled` is the only v2 key. It shows capture notices and changes nothing else.
+- A config file that still holds a former switch gets that key reported with the other unrecognized keys (`a_former_memory_switch_is_reported_as_unused`).
+- A session has no memory when its working directory is a temporary directory (`MemoryStorage::is_ephemeral`), or when the store failed to open. `/memory` says which.
+
 ## Capture
 
 - A capture job runs after every completed or stopped prompt turn (`enqueue_v2_turn_capture` in `acp_session_impl/memory_capture.rs`). The extractor has no tools. Its only write is the host's `V2CaptureStore::commit`.
 - `EXTRACTION_SYSTEM_PROMPT` names what to keep, because the user never asks for a memory: where things are, user preferences, corrections, project facts. It refuses a limit that the user set for one request ("do not run it now"), because a later session reads a stored limit as a standing rule. The refusal covers a limit written as a clause of another fact. A change to it needs a new `PROMPT_VERSION` (`session/memory/v2_capture.rs`).
 - Each writer of memory carries the refusal: capture, the Dream prompt (`V2_DREAM_SYSTEM_PROMPT`), and the main agent. The `<memory>` section of `xai-grok-agent/templates/prompt.md` lets the agent write a topic itself with its ordinary write tool, only when the user asks. That write skips capture and Dream, so their rules never see it. An agent told to write any useful fact stored the limit in a topic in a few of the live runs.
-- The request carries `recorded_memory_index`, the manifests of both scopes. The extractor skips a fact that the index lists.
+- The request carries `recorded_memory_index`, the manifests of both scopes. The extractor skips a fact that the index lists. The index is rendered with `V2ManifestBudget::stored_facts()`: pending observations first, then every topic. An index that leaves out a pending note lets the extractor record the same fact on the next turn.
+- The request carries `standing_instructions`, the headings of the loaded instruction files (`standing_instruction_headings`). The extractor does not record a rule that a heading names. Those files load in every session, so a stored copy only repeats them and goes stale.
+- `V2CaptureStore::without_recorded` runs before each commit, in both scopes. It drops an observation whose statement and body repeat a pending note word for word. A changed word is a new fact, because a correction differs from the fact it corrects by one word.
+- Capture and Dream call the model that the `memory_flush` slot names (`memory_model_client` in `memory_control.rs`). An unset slot keeps the session model.
 - Each observation has a `scope`. `parse_scoped_model_outcome` splits them. A `global` one holds in every repository and goes to the global scope. An absent scope is the workspace.
 - `commit_global_observations` runs BEFORE the workspace commit, under the range of the workspace job. A crash between the two leaves the workspace job to run again. The finished global job then takes nothing more. The other order loses the global observations.
 
@@ -18,9 +28,19 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 - A plan the store refuses does not end the pass. `plan_v2_dream_with_repairs` sends the plan back to the model with the reason from `V2ConsolidationStore::check_plan`, up to `V2_DREAM_PLAN_REPAIR_ROUNDS` times. Without that, the next Dream gave the model the same input and got the same refusal. The lease covers every round (`V2_DREAM_LEASE_DURATION`).
 - One pass claims at most `V2_DREAM_MAX_CLAIM` observations (`claim_at_most`). The claim leaves the trigger set while more pends, so the pass loop in `run_v2_dream_with_cancel` runs again after a commit. A failed pass leaves its notes pending. With no bound, each later pass was larger than the one that failed.
 - `create` and `update` both write one whole topic. The store takes each for the other. One claimed path in `evidence` is enough: a incorrect path beside it is ignored.
+- `no_change` writes no topic. A plan of only `no_change` operations archives the claim. Without it, a claim that added nothing forced a rewrite of a topic with its own text. A model answered that with a stand-in for the text.
+- The store refuses topic text that is a stand-in (`stand_in_line`): a template token, or a line that says text was left out. It also refuses a write that keeps under a quarter of the topic it replaces (`reject_lost_content`). Both reasons go back to the model through the repair rounds.
+- A scope over `V2_DREAM_TIDY_TOPIC_COUNT` topics gets a `tidy_request` in each pass (`dream_prompt`). It asks for merges and deletes beside the new notes. No pass runs for tidying alone: a scope in use always has notes.
+- `sweep_other_workspace_inboxes` runs at session start, after this session's own scopes. It runs Dream on other workspaces that hold overdue notes, a bounded number per start. A workspace otherwise gets a Dream only from a session that runs in it. The result of a swept workspace goes to the log, not to the client, which reports this session's own memory.
+- Batch Dream consolidates the scope of its `V2DreamTarget`. Its model calls go through `memory_billed_client`.
 - A source topic that is not on disk refuses no plan. When no source exists, a destination that exists is overwritten, as `update` does. Only a plan with no change left is refused.
 - `MemoryDreamCompleted.detail` carries the cause of a pass that wrote nothing. The pager prints it in the "did not finish" line.
 - A forced Dream (`memory/dream`) runs both scopes. `combine_scope_outcomes` reports the first failure, and a scope with no work never hides the other.
+
+## Index
+
+- `MEMORY.md` and the injected index never drop a topic while its file name fits (`render_two_tier` in `xai-grok-memory/src/v2.rs`). The most-read topics get a line with title and description. By file name under `## More topics`, the rest are listed.
+- Pending observations take the room the topics leave, newest first. A closing line counts the ones that do not fit.
 
 ## Recall
 
@@ -31,6 +51,7 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 - A subagent runs no recall. Its prompt is a brief its parent wrote.
 - A file is returned one time for a conversation, one chunk for each recall. The reminder names the file, so its other chunks need no reminder. A recall returns at most `max_hits` files.
 - A hit goes to the model as a `<memory-recall>` reminder and to the client as `MemoryRecalled`. Each line carries `ref <key>`. `seen_recall_keys` reads those keys back from the live conversation. That is the whole "one time for each conversation" rule. A compaction, a rewind, a fork or a resume needs no extra state.
+- Only the first reminder of a live conversation carries the whole preamble (`format_recall_reminder`). A later one opens with one sentence that still says the notes are history. A conversation with no key in it counts as new, so the first reminder after a compaction carries the whole preamble again.
 - `RecallState::reset` runs where `context_injected` is cleared. A conversation shorter than the cursor also resets it.
 - The engine is `xai_grok_memory::V2Recall` (`v2_recall.rs`). It reads `topics/` and `observations/_inbox/` of both scopes into memory and reads a file again only when its size or modification time changes. It never reads a path that `excluded_manifest_paths` hides.
 - Word matching needs no database. A chunk qualifies on the summed inverse document frequency of the query terms it holds, so a word that every chunk has adds nothing. Observation bookkeeping keys (session id, model name) are not searchable text.
@@ -41,14 +62,12 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 - `[memory.embedding].model` holds `<provider id>/<slug>`. `pick_embedding_route` (`memory_state.rs`) resolves it at each recall. `resolve_provider_embedding_sampler_config` builds the call, the way a chat model of that provider is. So it carries the provider's key, headers and hops, and no key of another endpoint.
 - With no model in the config, recall takes the first listed one. Discovery puts the models of a local runtime first, because they cost nothing. The lookup runs at each recall, so a session that started before the listing still gets the model.
 - A config file can still name an endpoint by hand: `base_url`, with `api_key_env` for its key. The model then goes there as written (`embedding_endpoint` in `spawn.rs`), and the chat model's key never does. No settings row edits these keys.
-- The legacy backend (`memory.v2.enabled = false`) does not use the provider route. It sends `model` as written to `base_url`, or to the chat endpoint.
 - No request carries `dimensions` unless the config file sets a size (`request_dimensions`). Memory-v2 stores each vector at the size the model returns. Only the legacy index, which has one fixed vector size, still asks for its size.
 - Missing texts go out in requests of `embed_batch_size`, the baseline first, and each request stores its vectors. A failed or late request keeps the ones before it. No new request starts after `embed_time_budget`. No chunk is judged while a baseline note has no vector.
 - `EmbeddingFailures` (`memory_state.rs`) decides when `MemoryRecallDegraded` goes out, one time for a session. After failed recalls in a row, or at once for a provider with no credential. A local model misses one deadline while it loads. The pager prints the notice. Recall keeps its word matches.
 - No listing is made for recall: a runtime that is no configured provider is never asked.
 - The memory listing carries `recall_embedding`, the model in use. The memory browser draws it. An automatic choice is on screen.
 - Vectors are optional. A cached vector is deleted when its chunk leaves the corpus. With `[memory.embedding].model` set, chunk vectors are cached in the `recall_embeddings` table of the scope's `index.sqlite`, keyed by text hash and model. A provider failure or a slow call returns the word matches and logs one error for the session. It never fails the turn.
-- `[memory_v2] recall_enabled = false` turns recall off.
 
 ## Cost
 
@@ -59,13 +78,13 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 
 ## Settings
 
-- `/settings` → Memory is a group row (`MEMORY_CHILDREN` in the pager's `settings/defs.rs`). It has a couple of rows. No row asks for an endpoint, a key variable or a vector size.
+- `/settings` → Memory is a group row (`MEMORY_CHILDREN` in the pager's `settings/defs.rs`). Its only row is the embedding model. No row turns memory off, and no row asks for an endpoint, a key variable or a vector size.
 - The model row is a picker (`DynamicEnumSource::EmbeddingModels`). Its choices are the embedding models the shell lists, after an automatic choice that names the model it resolves to. The list rides the `_meta` of each model state (`EMBEDDING_MODELS_META_KEY`, `ModelsManager::with_embedding_models`), so it reaches the pager with the chat catalog and changes with it.
 - One action carries every row: `Action::SetMemorySetting { key, value }`. The shell's `MemorySetting` maps a key to its internal table path, and `apply_memory_setting` writes it. The automatic choice removes the key.
 - A picked model names its provider. An endpoint key that the config file names by hand sends it elsewhere, so the model write clears each one (`EMBEDDING_ROUTE_KEYS` in `settings_writes.rs`). A model that only the config file names keeps a row in the picker, and an unchanged pick writes nothing.
 - A typed name that no listing carries gets one picker row for each provider (`typed_embedding_model_choices`). The shell sends those providers in the same catalog (`EmbeddingCatalog::providers`). So a model that a listing leaves out still goes to an endpoint that is already configured.
-- The agent reads the memory config at startup (`set_memory_config`). A change to the recall switch needs a restart, and its toast says so.
-- The embedding model needs none. The config watcher's `ConfigUpdate::Memory` reaches `ModelsManager::set_configured_embedding` (`apply_reload` in `agent/config_reload.rs`). Each session reads that choice at its next recall, over the one it started with.
+- The agent reads the memory config at startup (`set_memory_config`).
+- A new embedding model needs no restart. The config watcher's `ConfigUpdate::Memory` reaches `ModelsManager::set_configured_embedding` (`apply_reload` in `agent/config_reload.rs`). Each session reads that choice at its next recall, over the one it started with.
 - The memory browser draws `recall_status_line` above the cost line: word matching alone, or the embedding model with its endpoint. It reads the options the pager started with (`AppView::memory_recall_line`), because the agent runs with those. A row edited since then does not change it.
 
 ## Tests

@@ -28,7 +28,6 @@ pub async fn handle(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
         MEMORY_DREAM_METHOD => handle_dream(agent, args).await,
         MEMORY_REWRITE_METHOD => handle_rewrite(agent, args).await,
         MEMORY_LIST_METHOD => handle_list(agent, args).await,
-        MEMORY_TOGGLE_METHOD => handle_toggle(agent, args).await,
         MEMORY_FORGET_METHOD => handle_forget(agent, args).await,
         _ => Err(acp::Error::method_not_found()),
     }
@@ -38,7 +37,6 @@ pub const MEMORY_FLUSH_METHOD: &str = "example.invalid/memory/flush";
 pub const MEMORY_DREAM_METHOD: &str = "example.invalid/memory/dream";
 pub const MEMORY_REWRITE_METHOD: &str = "example.invalid/memory/rewrite";
 pub const MEMORY_LIST_METHOD: &str = "example.invalid/memory/list";
-pub const MEMORY_TOGGLE_METHOD: &str = "example.invalid/memory/toggle";
 pub const MEMORY_FORGET_METHOD: &str = "example.invalid/memory/forget";
 
 /// How a forced Dream (`memory/dream`) ended.
@@ -320,27 +318,6 @@ pub struct MemoryRecallEmbedding {
     pub endpoint: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MemoryToggleRequest {
-    pub session_id: String,
-    pub enabled: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MemoryToggleResponse {
-    /// Outcome for the user (also covers "already on" and refusals).
-    pub message: String,
-    /// Authoritative state after the toggle; refusals leave it unchanged.
-    pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub disabled_reason: Option<MemoryDisabledReason>,
-    /// Files after the toggle, so an open modal can refresh without a second round trip.
-    /// `None` when the store could not be listed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub listing: Option<MemoryListing>,
-}
-
 fn resident_session(agent: &MvpAgent, session_id: String) -> Result<SessionHandle, acp::Error> {
     agent
         .resident_handle(&acp::SessionId::new(session_id.clone()))
@@ -361,20 +338,6 @@ async fn handle_list(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
         .map_err(|_| acp::Error::internal_error().data("session failed to respond"))?
         .map_err(|e| acp::Error::internal_error().data(e))?;
     to_raw_response(&listing)
-}
-
-async fn handle_toggle(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
-    let req: MemoryToggleRequest = parse_params(args)?;
-    let session = resident_session(agent, req.session_id)?;
-    let (tx, rx) = oneshot::channel();
-    let _ = session.cmd_tx.send(SessionCommand::MemoryToggle {
-        enabled: req.enabled,
-        respond_to: tx,
-    });
-    let response = rx
-        .await
-        .map_err(|_| acp::Error::internal_error().data("session failed to respond"))?;
-    to_raw_response(&response)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

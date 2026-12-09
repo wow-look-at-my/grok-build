@@ -322,7 +322,6 @@ pub(super) fn memory_setting_value(
     use xai_grok_shell::util::config::MemorySetting;
     let text = |value: &Option<String>| SettingValue::String(value.clone().unwrap_or_default());
     Some(match MemorySetting::from_key(key)? {
-        MemorySetting::RecallEnabled => SettingValue::Bool(mirror.recall_enabled.unwrap_or(true)),
         MemorySetting::EmbeddingModel => text(&mirror.embedding_model),
     })
 }
@@ -342,9 +341,6 @@ pub(super) fn set_memory_setting_inner(
     };
     let mirror = &mut app.memory_settings;
     match (MemorySetting::from_key(key), value) {
-        (Some(MemorySetting::RecallEnabled), SettingValue::Bool(b)) => {
-            mirror.recall_enabled = Some(*b);
-        }
         (Some(MemorySetting::EmbeddingModel), SettingValue::String(s)) => {
             let model = text(s);
             // The write of a new model removes the endpoint that the file named by hand.

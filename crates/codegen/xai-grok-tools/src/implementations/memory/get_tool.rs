@@ -86,7 +86,7 @@ impl xai_tool_runtime::Tool for MemoryGetImpl {
             .cloned()
         else {
             return Ok(ToolOutput::Text(
-                "Memory is not enabled. Use --experimental-memory to enable.".into(),
+                "This session has no memory storage.".into(),
             ));
         };
         let memory = memory.clone();

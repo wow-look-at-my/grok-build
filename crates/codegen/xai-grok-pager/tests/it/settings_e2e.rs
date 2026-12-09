@@ -86,7 +86,6 @@ const ALL_SETTINGS_EXERCISED: &[&str] = &[
     "output_rate_floor",
     // The Memory group and the rows of its sub-sheet.
     "memory",
-    "memory.v2.recall_enabled",
     "memory.embedding.model",
 ];
 
@@ -903,9 +902,9 @@ fn a_typed_embedding_model_is_saved_on_the_provider_that_is_picked() {
     }
 }
 
-/// The Memory group: Enter opens the sub-sheet on the recall toggle. Space flips
-/// it through the generic memory setter. The model child opens a picker of the
-/// embedding models the providers list, and no row asks for an endpoint, a key or a size.
+/// The Memory group: Enter opens the sub-sheet on the model row. That row opens a picker of the
+/// embedding models the providers list. No row turns memory off, and no row asks for an
+/// endpoint, a key or a size.
 #[test]
 fn enter_on_memory_group_opens_sub_sheet_and_edits_children() {
     let mut s = make_state();
@@ -918,23 +917,8 @@ fn enter_on_memory_group_opens_sub_sheet_and_edits_children() {
         SettingsModalMode::PickingGroup { child_idx: 0, .. }
     ));
 
-    // The first child: recall. Default ON, so Space toggles it off in place.
-    let out = handle_settings_key(&mut s, &press(KeyCode::Char(' ')));
-    match out {
-        SettingsKeyOutcome::Action(Action::SetMemorySetting { key, value }) => {
-            assert_eq!(key, "memory.v2.recall_enabled");
-            assert_eq!(value, SettingValue::Bool(false));
-        }
-        other => panic!("Space on recall must dispatch SetMemorySetting, got {other:?}"),
-    }
-    assert!(matches!(
-        s.mode(),
-        SettingsModalMode::PickingGroup { child_idx: 0, .. }
-    ));
-
-    // The next child is the embedding model: Enter opens a picker, never a text editor.
+    // The only child is the embedding model: Enter opens a picker, never a text editor.
     s.pager_snapshot.embedding = embedding_catalog();
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Char('j')));
     let out = handle_settings_key(&mut s, &press(KeyCode::Enter));
     assert!(matches!(out, SettingsKeyOutcome::Changed));
     assert!(
@@ -971,10 +955,7 @@ fn enter_on_memory_group_opens_sub_sheet_and_edits_children() {
     else {
         panic!("memory must be a group");
     };
-    assert_eq!(
-        *children,
-        ["memory.v2.recall_enabled", "memory.embedding.model"]
-    );
+    assert_eq!(*children, ["memory.embedding.model"]);
     for label in [
         "Embedding key variable",
         "Embedding endpoint",
@@ -988,9 +969,9 @@ fn enter_on_memory_group_opens_sub_sheet_and_edits_children() {
 }
 
 /// Mouse parity for Memory: clicking the group row's value column opens the
-/// sub-sheet, and clicking the recall child toggles it in one click.
+/// sub-sheet, and clicking the model child opens its picker.
 #[test]
-fn mouse_click_on_memory_group_opens_sub_sheet_and_toggles_child() {
+fn mouse_click_on_memory_group_opens_sub_sheet_and_the_model_picker() {
     let mut s = make_state();
     synth_rects(&mut s);
     let group_row = row_idx_for(&s, "memory") as u16;
@@ -1008,8 +989,8 @@ fn mouse_click_on_memory_group_opens_sub_sheet_and_toggles_child() {
         s.mode(),
     );
 
-    // Synthesize child hit-rects (the renderer doesn't run in tests) and click
-    // the recall child, which toggles off in one click.
+    // Synthesize child hit-rects (the renderer doesn't run in tests) and click the model child, which opens the picker.
+    s.pager_snapshot.embedding = embedding_catalog();
     s.picker_choice_rects = (0..5)
         .map(|i| Rect {
             x: 0,
@@ -1024,13 +1005,18 @@ fn mouse_click_on_memory_group_opens_sub_sheet_and_toggles_child() {
         1,
         0,
     );
-    match out {
-        SettingsKeyOutcome::Action(Action::SetMemorySetting { key, value }) => {
-            assert_eq!(key, "memory.v2.recall_enabled");
-            assert_eq!(value, SettingValue::Bool(false));
-        }
-        other => panic!("click on the recall child must toggle it off, got {other:?}"),
-    }
+    assert!(matches!(out, SettingsKeyOutcome::Changed));
+    assert!(
+        matches!(
+            s.mode(),
+            SettingsModalMode::PickingEnum {
+                key: "memory.embedding.model",
+                ..
+            }
+        ),
+        "click on the model child must open the model picker, got {:?}",
+        s.mode(),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2273,7 +2259,6 @@ fn registry_kind_membership_through_pr_14() {
             "two_pass_compaction",
             "compact_on_model_switch",
             "session_recap",
-            "memory.v2.recall_enabled",
             "show_tips",
             "voice_keybind_enabled",
             // Per-tip contextual-hint children (hidden from the top-level list, toggled inside the group sub-sheet) are still Bool settings
@@ -2464,7 +2449,6 @@ fn defaults_round_trip_through_registry() {
             "compact_on_model_switch" => SettingValue::Bool(false),
             "session_recap" => SettingValue::Bool(true),
             // A session reads the memory rows when it starts.
-            "memory.v2.recall_enabled" => SettingValue::Bool(true),
             "memory.embedding.model" => SettingValue::String(String::new()),
             "keep_text_selection" => SettingValue::Enum("flash"),
             "theme" => SettingValue::Enum("groknight"),

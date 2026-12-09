@@ -869,7 +869,6 @@ pub async fn set_show_tips(value: bool) -> Result<()> {
 /// A memory option that the settings modal edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemorySetting {
-    RecallEnabled,
     /// The embedding model, as `<provider id>/<slug>`. Its provider gives the endpoint and the key.
     EmbeddingModel,
 }
@@ -878,13 +877,11 @@ pub enum MemorySetting {
 const EMBEDDING_ROUTE_KEYS: [&str; 3] = ["base_url", "api_key_env", "dimensions"];
 
 impl MemorySetting {
-    pub const ALL: [MemorySetting; 2] =
-        [MemorySetting::RecallEnabled, MemorySetting::EmbeddingModel];
+    pub const ALL: [MemorySetting; 1] = [MemorySetting::EmbeddingModel];
 
     /// The settings key, which is the JSON config path.
     pub fn key(self) -> &'static str {
         match self {
-            MemorySetting::RecallEnabled => "memory.v2.recall_enabled",
             MemorySetting::EmbeddingModel => "memory.embedding.model",
         }
     }
@@ -896,7 +893,6 @@ impl MemorySetting {
     /// The internal table path of the key, and the key name in the last table.
     fn location(self) -> (&'static [&'static str], &'static str) {
         match self {
-            MemorySetting::RecallEnabled => (&["memory_v2"], "recall_enabled"),
             MemorySetting::EmbeddingModel => (&["memory", "embedding"], "model"),
         }
     }
@@ -912,7 +908,6 @@ pub enum MemorySettingValue {
 /// The memory options as the config holds them. `None` means the key is absent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemorySettingsMirror {
-    pub recall_enabled: Option<bool>,
     pub embedding_model: Option<String>,
     /// An endpoint that the config file names by hand. The settings modal shows it and never edits it.
     pub embedding_base_url: Option<String>,
@@ -930,10 +925,6 @@ pub fn read_memory_settings(root: &toml::Value) -> MemorySettingsMirror {
             .map(str::to_owned)
     };
     MemorySettingsMirror {
-        recall_enabled: root
-            .get("memory_v2")
-            .and_then(|table| table.get("recall_enabled"))
-            .and_then(toml::Value::as_bool),
         embedding_model: text("model"),
         embedding_base_url: text("base_url"),
     }
@@ -971,9 +962,6 @@ pub(crate) fn apply_memory_setting(
     value: &MemorySettingValue,
 ) -> Result<()> {
     let new_value = match (setting, value) {
-        (MemorySetting::RecallEnabled, MemorySettingValue::Bool(enabled)) => {
-            Some(toml::Value::Boolean(*enabled))
-        }
         (MemorySetting::EmbeddingModel, MemorySettingValue::Text(text)) => {
             let text = text.trim();
             (!text.is_empty()).then(|| toml::Value::String(text.to_owned()))

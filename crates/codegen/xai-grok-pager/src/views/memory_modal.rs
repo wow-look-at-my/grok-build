@@ -41,7 +41,7 @@ use crate::views::modal_window::{
     self, ModalContentArea, ModalSizing, ModalWindowConfig, ModalWindowState, Shortcut,
 };
 use xai_grok_shell::extensions::memory::{
-    MEMORY_FORGET_MAX_FILE_BYTES, MemoryForgetResponse, MemoryListing, MemoryToggleResponse,
+    MEMORY_FORGET_MAX_FILE_BYTES, MemoryForgetResponse, MemoryListing,
 };
 use xai_grok_shell::extensions::notification::{MemoryCostTotals, MemoryDisabledReason};
 
@@ -75,39 +75,9 @@ fn empty_state_markdown(capture_enabled: bool, dream_enabled: bool) -> String {
     text
 }
 
+/// What the modal says for a session with no memory. No setting is a cause: memory has no switch.
 fn disabled_state_markdown(reason: Option<MemoryDisabledReason>) -> &'static str {
     match reason {
-        None | Some(MemoryDisabledReason::SessionToggle) => {
-            "\
-**Memory is off for this session.** Press **t** to turn it back on.
-
-While off, Grok isn't reading or saving notes; anything already remembered is kept on disk. \
-Memory carries conventions, decisions, and project facts between sessions so you don't have \
-to repeat yourself."
-        }
-        Some(MemoryDisabledReason::ConfigOptOut) => {
-            "\
-**Memory is off** (`memory.enabled` is `false` in `config.json`). Press **t** to turn it on for \
-this session.
-
-The toggle lasts for this session only; new sessions follow `config.json`. Set `memory.enabled` \
-to `true` there (or remove the member) to keep memory on. Anything already remembered is kept on disk."
-        }
-        Some(MemoryDisabledReason::ProcessDisabled) => {
-            "\
-**Memory is off for this process.** Start a new session without `--no-memory` or \
-`GROK_MEMORY=0` to use it.
-
-Memory was turned off when Grok Build started, so it can't be turned on here. Anything already \
-remembered is kept on disk."
-        }
-        Some(MemoryDisabledReason::RolloutRestricted) => {
-            "\
-**Memory is unavailable in this session.** Start a new session to pick up your current settings.
-
-This session's memory settings were pinned when it started, and they disable memory, so it \
-can't be turned on here. Press **s** for details."
-        }
         Some(MemoryDisabledReason::EphemeralWorkspace) => {
             "\
 **Memory is unavailable in a temporary directory.** Start Grok Build in a project directory to use it.
@@ -121,18 +91,12 @@ Memory belongs to a workspace, and a temporary directory is not one Grok Build c
 Memory storage could not be initialized when this session started. The log has the error \
 (search for `MEMORY_INIT`). Anything already remembered is kept on disk."
         }
-        Some(MemoryDisabledReason::NotConfigured) => {
+        None | Some(MemoryDisabledReason::NotConfigured | MemoryDisabledReason::Unknown) => {
             "\
-**Memory isn't configured.** Press **s** for details.
+**This session has no memory storage.** Start a new session to retry.
 
-No memory storage is set up for this session, so there is nothing to browse or turn on."
-        }
-        Some(MemoryDisabledReason::Unknown) => {
-            "\
-**Memory is off for this session.** Press **s** for details.
-
-This session reports a reason this version of Grok Build doesn't recognize; press **t** to try \
-turning it back on."
+Memory is always on, so this is a fault, not a setting. The log has the cause (search for \
+`MEMORY_INIT`). Anything already remembered is kept on disk."
         }
     }
 }
@@ -260,8 +224,6 @@ pub struct MemoryModalState {
     preview_hash: Option<String>,
     /// Delete awaiting the shell's answer; blocks a second `x` meanwhile.
     pending_delete: Option<PathBuf>,
-    /// Flags to restore if an in-flight `t` toggle fails; `Some` also blocks a second `t`.
-    pending_toggle: Option<(bool, Option<MemoryDisabledReason>)>,
     pub status: Option<MemoryStatusLine>,
     /// What memory spent in this run, from the session's tracker when the modal opened.
     memory_cost: Option<MemoryCostTotals>,
@@ -316,7 +278,6 @@ impl MemoryModalState {
             dream_enabled: true,
             preview_hash: None,
             pending_delete: None,
-            pending_toggle: None,
             status: None,
             memory_cost: None,
             recall_line: None,
@@ -396,51 +357,6 @@ impl MemoryModalState {
         self.advance_past_headers();
         self.clamp_selected();
         self.load_preview();
-    }
-
-    /// Apply the shell's answer to a `t` toggle: resync from its listing, or revert the optimistic
-    /// flip and surface the failure.
-    pub fn apply_toggle_result(&mut self, result: Result<MemoryToggleResponse, String>) {
-        let previous = self.pending_toggle.take();
-        match result {
-            Ok(response) => {
-                // The reply's flags are authoritative: a refusal leaves memory where it was.
-                self.memory_enabled = response.enabled;
-                self.disabled_reason = response.disabled_reason.filter(|_| !response.enabled);
-                if let Some(listing) = response.listing {
-                    self.apply_listing(listing);
-                }
-                let requested = previous.map(|(was_enabled, _)| !was_enabled);
-                self.status = Some(MemoryStatusLine {
-                    text: response.message,
-                    is_error: requested.is_some_and(|r| r != response.enabled),
-                    ticks_remaining: None,
-                });
-            }
-            Err(message) => {
-                if let Some((enabled, reason)) = previous {
-                    self.memory_enabled = enabled;
-                    self.disabled_reason = reason;
-                }
-                self.status = Some(MemoryStatusLine {
-                    text: message,
-                    is_error: true,
-                    ticks_remaining: None,
-                });
-            }
-        }
-    }
-
-    /// Memory is off but `t` can turn it back on in this session.
-    /// `None` (shell predates the field) is assumed toggleable; `Unknown` fails closed.
-    pub fn can_enable(&self) -> bool {
-        !self.memory_enabled
-            && matches!(
-                self.disabled_reason,
-                None | Some(
-                    MemoryDisabledReason::SessionToggle | MemoryDisabledReason::ConfigOptOut
-                )
-            )
     }
 
     /// At least one entry is a note rather than a store-generated index.
@@ -1082,9 +998,6 @@ fn memory_cost_line(totals: MemoryCostTotals) -> Option<String> {
 pub(crate) fn recall_status_line(
     settings: &xai_grok_shell::util::config::MemorySettingsMirror,
 ) -> String {
-    if settings.recall_enabled == Some(false) {
-        return "Recall: off. Turn it on in /settings \u{2192} Memory.".to_owned();
-    }
     match settings.embedding_model.as_deref() {
         Some(model) => {
             let endpoint = settings
@@ -1862,8 +1775,8 @@ fn handle_browse(state: &mut MemoryModalState, key: &KeyEvent) -> InputOutcome {
         state.fullscreen = !state.fullscreen;
         return InputOutcome::Action(Action::PersistMemoryFullscreen(state.fullscreen));
     }
-    // A notice hides the list; only the toggle may act on it (nav/copy/delete would hit hidden entries).
-    if state.shows_notice() && key.code != KeyCode::Char('t') {
+    // A notice hides the list: nav, copy and delete would act on entries nobody sees.
+    if state.shows_notice() {
         return InputOutcome::Unchanged;
     }
     match key.code {
@@ -1944,17 +1857,6 @@ fn handle_browse(state: &mut MemoryModalState, key: &KeyEvent) -> InputOutcome {
             state.mode = MemoryModalMode::PreviewFocused;
             InputOutcome::Changed
         }
-        KeyCode::Char('t') if key.modifiers.is_empty() => {
-            if state.pending_toggle.is_some() || !(state.memory_enabled || state.can_enable()) {
-                return InputOutcome::Unchanged;
-            }
-            // Optimistic flip; the reply's listing resyncs, or `apply_toggle_result` reverts.
-            state.pending_toggle = Some((state.memory_enabled, state.disabled_reason));
-            let enabled = !state.memory_enabled;
-            state.memory_enabled = enabled;
-            state.disabled_reason = (!enabled).then_some(MemoryDisabledReason::SessionToggle);
-            InputOutcome::Action(Action::MemoryToggle { enabled })
-        }
         // `i` aliases `/`.
         KeyCode::Char('/') | KeyCode::Char('i') if key.modifiers.is_empty() => {
             state.mode = MemoryModalMode::FilterFocused;
@@ -1985,21 +1887,8 @@ fn build_shortcuts(state: &MemoryModalState) -> Vec<Shortcut<'static>> {
         "^F fullscreen"
     };
     match &state.mode {
-        MemoryModalMode::Browse if !state.memory_enabled => {
-            let mut shortcuts = Vec::new();
-            if state.can_enable() {
-                shortcuts.push(plain("t turn on"));
-            }
-            shortcuts.push(plain(fullscreen_label));
-            shortcuts.push(plain("Esc close"));
-            shortcuts
-        }
-        MemoryModalMode::Browse if !state.has_notes() => {
-            vec![
-                plain("t turn off"),
-                plain(fullscreen_label),
-                plain("Esc close"),
-            ]
+        MemoryModalMode::Browse if state.shows_notice() => {
+            vec![plain(fullscreen_label), plain("Esc close")]
         }
         MemoryModalMode::PreviewFocused => vec![
             plain("\u{2191}/\u{2193} scroll"),
@@ -2025,11 +1914,7 @@ fn build_shortcuts(state: &MemoryModalState) -> Vec<Shortcut<'static>> {
             if state.can_delete_selected() {
                 shortcuts.push(plain("x delete"));
             }
-            shortcuts.extend([
-                plain("t turn off"),
-                plain(fullscreen_label),
-                plain("Esc close"),
-            ]);
+            shortcuts.extend([plain(fullscreen_label), plain("Esc close")]);
             shortcuts
         }
         MemoryModalMode::FilterFocused => vec![
@@ -2902,14 +2787,6 @@ mod tests {
             recall_status_line(&picked),
             "Recall: words and meaning \u{00B7} gateway/embed-large \u{00B7} its provider"
         );
-        let off = MemorySettingsMirror {
-            recall_enabled: Some(false),
-            ..local
-        };
-        assert_eq!(
-            recall_status_line(&off),
-            "Recall: off. Turn it on in /settings \u{2192} Memory."
-        );
     }
 
     #[test]
@@ -3016,7 +2893,7 @@ mod tests {
         assert!(text.contains("saved automatically"), "{text}");
         assert!(!text.contains("No file selected"), "{text}");
         let labels: Vec<&str> = build_shortcuts(&state).iter().map(|s| s.label).collect();
-        assert_eq!(labels, vec!["t turn off", "^F fullscreen", "Esc close"]);
+        assert_eq!(labels, vec!["^F fullscreen", "Esc close"]);
 
         // Capture and Dream can be pinned off; the copy must not promise them.
         let mut restricted = MemoryModalState::new(build_entries(vec![manifest("global")]))
@@ -3060,204 +2937,48 @@ mod tests {
     }
 
     #[test]
-    fn disabled_state_renders_turn_on_call_to_action() {
-        let mut state = MemoryModalState::new(Vec::new())
-            .with_enabled(false, Some(MemoryDisabledReason::SessionToggle));
-        let text = render_full(&mut state);
-        assert!(text.contains("Memory is off for this session"), "{text}");
-        assert!(text.contains("Press t to turn it back on"), "{text}");
-        let labels: Vec<&str> = build_shortcuts(&state).iter().map(|s| s.label).collect();
-        assert_eq!(labels, vec!["t turn on", "^F fullscreen", "Esc close"]);
-    }
-
-    #[test]
-    fn config_opt_out_state_offers_session_toggle_and_names_the_config() {
-        let mut state = MemoryModalState::new(Vec::new())
-            .with_enabled(false, Some(MemoryDisabledReason::ConfigOptOut));
-        let text = render_full(&mut state);
-        assert!(
-            text.contains("memory.enabled is false in config.json"),
-            "{text}"
-        );
-        assert!(text.contains("this session only"), "{text}");
-        assert!(state.can_enable());
-        let labels: Vec<&str> = build_shortcuts(&state).iter().map(|s| s.label).collect();
-        assert_eq!(labels, vec!["t turn on", "^F fullscreen", "Esc close"]);
-        assert!(matches!(
-            handle_memory_key(&mut state, &plain_key('t')),
-            InputOutcome::Action(Action::MemoryToggle { enabled: true })
-        ));
-    }
-
-    #[test]
-    fn process_disabled_state_offers_no_toggle() {
-        let mut state = MemoryModalState::new(Vec::new())
-            .with_enabled(false, Some(MemoryDisabledReason::ProcessDisabled));
-        let text = render_full(&mut state);
-        assert!(text.contains("Memory is off for this process"), "{text}");
-        assert!(text.contains("--no-memory"), "{text}");
-        assert!(!state.can_enable());
-        let labels: Vec<&str> = build_shortcuts(&state).iter().map(|s| s.label).collect();
-        assert_eq!(labels, vec!["^F fullscreen", "Esc close"]);
-        assert!(matches!(
-            handle_memory_key(&mut state, &plain_key('t')),
-            InputOutcome::Unchanged
-        ));
-    }
-
-    #[test]
-    fn rollout_restricted_state_offers_no_toggle() {
-        let mut state = MemoryModalState::new(Vec::new())
-            .with_enabled(false, Some(MemoryDisabledReason::RolloutRestricted));
-        let text = render_full(&mut state);
-        assert!(
-            text.contains("Memory is unavailable in this session"),
-            "{text}"
-        );
-        let labels: Vec<&str> = build_shortcuts(&state).iter().map(|s| s.label).collect();
-        assert_eq!(labels, vec!["^F fullscreen", "Esc close"]);
-        assert!(matches!(
-            handle_memory_key(&mut state, &plain_key('t')),
-            InputOutcome::Unchanged
-        ));
-
-        // A reason from a newer shell fails closed: no toggle offered.
-        let unknown = MemoryModalState::new(Vec::new())
-            .with_enabled(false, Some(MemoryDisabledReason::Unknown));
-        assert!(!unknown.can_enable());
-    }
-
-    #[test]
-    fn t_from_disabled_modal_toggles_and_resyncs_from_reply() {
-        use xai_grok_shell::extensions::notification::MemoryFileInfo;
-        let mut state = MemoryModalState::new(Vec::new())
-            .with_enabled(false, Some(MemoryDisabledReason::SessionToggle));
-        assert!(matches!(
-            handle_memory_key(&mut state, &plain_key('t')),
-            InputOutcome::Action(Action::MemoryToggle { enabled: true })
-        ));
-        assert!(state.memory_enabled);
-
-        // The reply's listing replaces the empty list without closing the modal, and drops any
-        // delete confirmation armed against the old list.
-        state.mode = MemoryModalMode::ConfirmingDelete { idx: 0 };
-        state.apply_toggle_result(Ok(MemoryToggleResponse {
-            message: "Memory enabled for this session.".into(),
-            enabled: true,
-            disabled_reason: None,
-            listing: Some(MemoryListing {
-                files: vec![MemoryFileInfo {
-                    path: "/store/global/topics/rust.md".into(),
-                    source: "global".into(),
-                    size_bytes: 12,
-                    modified_epoch_secs: None,
-                    generated: false,
-                    title: None,
-                }],
-                enabled: true,
-                disabled_reason: None,
-                capture_enabled: true,
-                dream_enabled: true,
-                recall_embedding: None,
-            }),
-        }));
-        assert!(!state.shows_notice());
-        assert_eq!(state.mode, MemoryModalMode::Browse);
-        assert_eq!(
-            state.selected_entry().map(|e| e.label.as_str()),
-            Some("rust.md")
-        );
-        assert_eq!(
-            state.status.as_ref().map(|s| s.text.as_str()),
-            Some("Memory enabled for this session.")
-        );
-
-        // A refusal (Ok, state unchanged) with no listing still corrects the optimistic flip and
-        // renders as an error, since the result differs from what was requested.
-        assert!(matches!(
-            handle_memory_key(&mut state, &plain_key('t')),
-            InputOutcome::Action(Action::MemoryToggle { enabled: false })
-        ));
-        state.apply_toggle_result(Ok(MemoryToggleResponse {
-            message: "Memory is already enabled.".into(),
-            enabled: true,
-            disabled_reason: None,
-            listing: None,
-        }));
-        assert!(state.memory_enabled);
-        assert!(state.status.as_ref().is_some_and(|s| s.is_error));
-        assert!(!state.shows_notice());
-
-        // A second `t` is ignored while the first is in flight; a failure reverts the optimistic flip.
-        assert!(matches!(
-            handle_memory_key(&mut state, &plain_key('t')),
-            InputOutcome::Action(Action::MemoryToggle { enabled: false })
-        ));
-        assert!(!state.memory_enabled);
-        assert!(matches!(
-            handle_memory_key(&mut state, &plain_key('t')),
-            InputOutcome::Unchanged
-        ));
-        state.apply_toggle_result(Err("Couldn't change memory state.".into()));
-        assert!(state.memory_enabled);
-        assert!(state.status.as_ref().is_some_and(|s| s.is_error));
-        assert!(!state.shows_notice());
-    }
-
-    #[test]
-    fn t_round_trip_with_entries_stays_open() {
+    fn the_modal_has_no_key_that_turns_memory_off() {
         let mut state = MemoryModalState::new(build_test_entries());
-        let off = handle_memory_key(&mut state, &plain_key('t'));
+        let labels: Vec<&str> = build_shortcuts(&state).iter().map(|s| s.label).collect();
+        assert!(
+            labels.iter().all(|label| !label.contains("turn")),
+            "{labels:?}"
+        );
         assert!(matches!(
-            off,
-            InputOutcome::Action(Action::MemoryToggle { enabled: false })
+            handle_memory_key(&mut state, &plain_key('t')),
+            InputOutcome::Unchanged
         ));
-        assert!(!state.memory_enabled);
-        assert!(state.shows_notice());
+        assert!(state.memory_enabled);
+        assert!(!state.shows_notice());
+    }
 
-        // The hidden list must not accept hotkeys: `x` on a session entry would otherwise arm delete.
-        state.selected = 3;
-        for c in ['x', 'y', 'j', '/'] {
+    #[test]
+    fn a_session_with_no_memory_says_why_and_offers_no_switch() {
+        for (reason, expected) in [
+            (
+                Some(MemoryDisabledReason::EphemeralWorkspace),
+                "temporary directory",
+            ),
+            (Some(MemoryDisabledReason::InitFailed), "failed to start"),
+            (
+                Some(MemoryDisabledReason::NotConfigured),
+                "no memory storage",
+            ),
+            (Some(MemoryDisabledReason::Unknown), "no memory storage"),
+            (None, "no memory storage"),
+        ] {
+            let mut state = MemoryModalState::new(Vec::new()).with_enabled(false, reason);
+            let text = render_full(&mut state);
+            assert!(text.contains(expected), "{reason:?}: {text}");
+            assert!(!text.contains("turn it"), "{reason:?}: {text}");
+            let labels: Vec<&str> = build_shortcuts(&state).iter().map(|s| s.label).collect();
+            assert_eq!(labels, vec!["^F fullscreen", "Esc close"], "{reason:?}");
             assert!(matches!(
-                handle_memory_key(&mut state, &plain_key(c)),
+                handle_memory_key(&mut state, &plain_key('t')),
                 InputOutcome::Unchanged
             ));
+            assert!(!state.memory_enabled, "{reason:?}");
         }
-        assert_eq!(state.mode, MemoryModalMode::Browse);
-        assert!(matches!(
-            handle_memory_mouse(&mut state, MouseEventKind::ScrollDown, 1, 1),
-            InputOutcome::Unchanged
-        ));
-
-        // Off replies still list the files, so turning back on reveals them without a refetch.
-        state.apply_toggle_result(Ok(MemoryToggleResponse {
-            message: "Memory disabled for this session.".into(),
-            enabled: false,
-            disabled_reason: Some(MemoryDisabledReason::SessionToggle),
-            listing: Some(MemoryListing {
-                files: vec![xai_grok_shell::extensions::notification::MemoryFileInfo {
-                    path: "/store/global/topics/rust.md".into(),
-                    source: "global".into(),
-                    size_bytes: 12,
-                    modified_epoch_secs: None,
-                    generated: false,
-                    title: None,
-                }],
-                enabled: false,
-                disabled_reason: Some(MemoryDisabledReason::SessionToggle),
-                capture_enabled: true,
-                dream_enabled: true,
-                recall_embedding: None,
-            }),
-        }));
-        assert!(state.shows_notice());
-        let on = handle_memory_key(&mut state, &plain_key('t'));
-        assert!(matches!(
-            on,
-            InputOutcome::Action(Action::MemoryToggle { enabled: true })
-        ));
-        assert!(state.memory_enabled);
-        assert!(!state.shows_notice());
     }
 
     #[test]

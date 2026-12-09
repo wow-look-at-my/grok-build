@@ -130,7 +130,6 @@ mixpanel_token = \"mix-secret\"
     let mut auto_update = Some(true);
     let mut use_leader = Some(false);
     let mut show_tips = Some(true);
-    let mut memory_enabled = Some(true);
     let mut subagents_enabled = false;
     let mut managed_mcps_enabled = true;
     let mut mixpanel_enabled = false;
@@ -154,7 +153,6 @@ mixpanel_token = \"mix-secret\"
     parsed.enforce_cli_toggles(&mut auto_update, &mut use_leader, &mut show_tips, &mut push);
     parsed.enforce_service_toggles(
         &mut ServiceTogglePins {
-            memory_enabled: &mut memory_enabled,
             subagents_enabled: &mut subagents_enabled,
             managed_mcps_enabled: &mut managed_mcps_enabled,
         },
@@ -188,7 +186,6 @@ mixpanel_token = \"mix-secret\"
         ("cli.auto_update", "false"),
         ("cli.use_leader", "true"),
         ("cli.show_tips", "false"),
-        ("memory.enabled", "false"),
         ("subagents.enabled", "true"),
         ("managed_mcps.enabled", "false"),
         ("models.web_search", "https://search.example"),
@@ -214,7 +211,6 @@ mixpanel_token = \"mix-secret\"
             ("cli.auto_update", Some(false)),
             ("cli.use_leader", Some(true)),
             ("cli.show_tips", Some(false)),
-            ("memory.enabled", Some(false)),
             ("subagents.enabled", Some(true)),
             ("managed_mcps.enabled", Some(false)),
             ("telemetry.mixpanel_enabled", Some(true)),
@@ -223,7 +219,6 @@ mixpanel_token = \"mix-secret\"
             ("cli.auto_update", auto_update),
             ("cli.use_leader", use_leader),
             ("cli.show_tips", show_tips),
-            ("memory.enabled", memory_enabled),
             ("subagents.enabled", Some(subagents_enabled)),
             ("managed_mcps.enabled", Some(managed_mcps_enabled)),
             ("telemetry.mixpanel_enabled", Some(mixpanel_enabled)),

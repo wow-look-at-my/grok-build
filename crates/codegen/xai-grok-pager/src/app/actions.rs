@@ -848,10 +848,6 @@ pub enum Action {
     DoctorFixCancelled(DoctorFixTarget),
     /// Persist the memory modal fullscreen preference to config.json.
     PersistMemoryFullscreen(bool),
-    /// Turn memory on or off for the active session (`t` in the `/memory` modal).
-    MemoryToggle {
-        enabled: bool,
-    },
     /// Copy text from the `/memory` modal; the outcome is shown in the modal's status line.
     MemoryCopy {
         text: String,
@@ -1924,12 +1920,6 @@ pub enum Effect {
         agent_id: AgentId,
         session_id: acp::SessionId,
     },
-    /// Turn memory on or off (example.invalid/memory/toggle).
-    MemoryToggle {
-        agent_id: AgentId,
-        session_id: acp::SessionId,
-        enabled: bool,
-    },
     /// Delete one memory note from the `/memory` modal (example.invalid/memory/forget).
     MemoryForget {
         agent_id: AgentId,
@@ -2878,11 +2868,6 @@ pub enum TaskResult {
     MemoryListLoaded {
         agent_id: AgentId,
         result: Result<xai_grok_shell::extensions::memory::MemoryListing, String>,
-    },
-    /// Shell answered a memory on/off request.
-    MemoryToggleResult {
-        agent_id: AgentId,
-        result: Result<xai_grok_shell::extensions::memory::MemoryToggleResponse, String>,
     },
     /// Shell answered a `/memory` modal delete request.
     MemoryForgetResult {

@@ -1064,10 +1064,6 @@ pub(super) fn action_for_bool(key: SettingKey, new: bool) -> Option<Action> {
         "toolset.ask_user_question.timeout_enabled" => {
             Some(Action::SetAskUserQuestionTimeoutEnabled(new))
         }
-        "memory.v2.recall_enabled" => Some(Action::SetMemorySetting {
-            key,
-            value: crate::settings::SettingValue::Bool(new),
-        }),
         "subagent_model_inheritance" => Some(Action::SetSubagentModelInheritance(new)),
         "two_pass_compaction" => Some(Action::SetTwoPassCompaction(new)),
         "compact_on_model_switch" => Some(Action::SetCompactOnModelSwitch(new)),
