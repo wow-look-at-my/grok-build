@@ -6,7 +6,7 @@ Memory lets Grok recall facts, decisions, and patterns from earlier sessions. Gr
 
 ## What Is Memory?
 
-Without memory, each Grok session starts fresh: the model knows nothing about previous sessions. When you enable memory, Grok can:
+Without memory, each Grok session starts fresh: the model knows nothing about previous sessions. With memory, Grok can:
 
 - Recall project conventions you explained before.
 - Reuse debugging steps that worked.
@@ -34,7 +34,7 @@ You do not tell Grok to remember. You do not run a command to save.
 
 Recall matches on words by default, and a word match counts only when your prompt names what the note is about. This covers its title, a heading or its keywords. Set `memory.embedding.model` to an embedding model to add meaning-based matches. Recall then also finds a note that shares no word with what you typed. It adjusts to the model you chose, so no similarity threshold needs tuning.
 
-There is no command for saving or consolidating: both run by themselves. To turn recall off, set `memory.v2.recall_enabled` to `false`.
+There is no command for saving or consolidating: both run by themselves.
 
 ### What memory costs
 
@@ -52,77 +52,19 @@ paths, model output, or free-form errors.
 
 ---
 
-## Turning Memory Off
+## Memory Is Always On
 
-Memory needs no setup. To turn it off in every session:
+Memory needs no setup and has no off switch. No config key, environment variable, command-line flag or key in `/memory` turns it off, and no setting changes when it captures, consolidates or recalls.
 
-```json
-{
-  "memory": {
-    "enabled": false
-  }
-}
-```
+The only choice is the embedding model. Recall works without it.
 
-To use the pipeline instead of v2:
-
-```json
-{
-  "memory": {
-    "enabled": true,
-    "v2": {
-      "enabled": false
-    }
-  }
-}
-```
-
-### Force-Disable
-
-To disable memory for the process even when config or remote settings enable it:
-
-```bash
-export GROK_MEMORY=0
-```
-
-### Mid-Session Toggle
-
-Toggle memory on or off during a session without restarting: open `/memory`
-and press `t`.
-
-The toggle is session-scoped -- it does not persist to `config.json`. It works in both directions. A session that started with `memory.enabled` set to `true` can turn memory off. A session that started with `memory.enabled` set to `false` can turn it on. New sessions follow `config.json` again. Toggling off removes access to memory tools and the memory instructions in the system prompt but keeps existing files on disk.
-
-The toggle cannot override the process-wide force-disable (`--no-memory` or `GROK_MEMORY=0`); those hide `/memory` for the whole session.
-
-### Priority Order
-
-1. A process-wide force-disable (`--no-memory` compatibility flag or
-   `GROK_MEMORY=0`) turns memory off.
-2. An explicit `memory.enabled` set to `false` in the effective config turns memory off, including anything enabled by managed remote settings. The `/memory` `t` toggle can still turn it on for the current session.
-3. Otherwise memory is on, in v2 mode. `memory.v2.enabled` set to `false` selects the legacy pipeline, which then needs `GROK_MEMORY=1`, `memory.enabled` set to `true`, or a managed remote setting.
-
-Staged-rollout and kill-switch controls for operators are documented in the
-internal hardening notes, not here.
+A session started in a temporary directory has no memory storage. `/memory` says so when you open it.
 
 ---
 
 ## How Memory Is Stored
 
-With `memory.v2.enabled` set to `false` and legacy memory on, files live under `~/.grok/memory/` (`MEMORY.md` plus hashed workspace directories).
-
----
-
-## Automatic Saves
-
-When a session ends, Grok saves a structured metadata summary to that session's daily log. The summary contains:
-
-- Message counts (user, assistant, and tool results).
-- Topics: the first few substantive user prompts from the session, up to five.
-- The session date and time (UTC).
-
-Grok builds the summary from conversation metadata without an LLM call, without added latency. Grok skips the save for trivial sessions -- those with fewer than three substantive prompts, or fewer than 50 bytes of user text.
-
-The summary does not record tool usage, file paths, or shell commands. The session ID forms part of the log filename. To turn automatic saves off, set `session.save_on_end = false`. Decisions, patterns, and reasoning are captured after every turn, with no command.
+Files live under `~/.grok/memory-v2/`. `global/` holds global memory. `workspaces/` holds one directory for each repository.
 
 ---
 
@@ -197,7 +139,6 @@ The modal uses a split-pane layout: the file list on the left, a read-only conte
 | `Enter` | Read the selected note: the preview takes keyboard focus (arrows, `PgUp`/`PgDn`, `Home`/`End` scroll it) |
 | `y` | Copy the selected file's path to the clipboard |
 | `x` | Delete the selected note (press `x` again to confirm) |
-| `t` | Toggle memory on or off |
 | `Ctrl+F` | Toggle fullscreen |
 | `Esc` | Close the modal, or leave filter or preview focus |
 
@@ -226,113 +167,6 @@ Background saves (capture, consolidation, and session-end) run silently. A faile
 ## Consolidation
 
 Consolidation (Dream) folds captured notes into a deduplicated set of topics, which reduces noise and improves search quality over time. It runs by itself. There is no command for it.
-
-### Auto-Dream
-
-By default, Grok checks the consolidation gates at launch and periodically during a session. It runs Dream once enough time passes and enough sessions collect:
-
-```json
-{
-  "memory": {
-    "dream": {
-      "check_interval_secs": 3600,
-      "enabled": true,
-      "min_hours": 24,
-      "min_sessions": 5
-    }
-  }
-}
-```
-
----
-
-## How Memory Affects Prompts
-
-### First-Turn Injection
-
-On the first turn of each session, Grok automatically searches memory for content relevant to the current project and injects it as context. This means Grok starts with knowledge from previous sessions without a reminder.
-
-First-turn injection can be configured:
-
-```json
-{
-  "memory": {
-    "initial_injection": {
-      "enabled": true,
-      "min_score": 0.9
-    }
-  }
-}
-```
-
-### After Compaction
-
-Memory is also searched after auto-compaction to recover relevant context that may have been discarded.
-
----
-
-## Memory Search
-
-Grok searches memory automatically, but you can also trigger searches manually in the chat:
-
-```
-Search memory for "auth middleware patterns"
-Read my workspace MEMORY.md
-```
-
-The model has access to two memory tools:
-- `memory_search` -- Search across all memory
-- `memory_get` -- Read a specific memory file by path
-
-### Search Scoring
-
-The default embedding model is unset, so memory starts in full-text-only mode. If you configure an embedding model, search combines vector similarity (weight `0.7`) with BM25 text similarity (weight `0.3`). Results are filtered by a minimum score threshold (default: `0.7`).
-
-### Source Weights
-
-Each memory source has a weight multiplier applied to its score. All sources default to `1.0`. You can adjust any of them under `memory.search.source_weights`:
-
-| Source | Weight | Description |
-|--------|--------|-------------|
-| `workspace` | 1.0 | Project-specific memory |
-| `session` | 1.0 | Session logs |
-| `global` | 1.0 | Cross-project memory |
-
-### Temporal Decay
-
-Session memories decay over time so recent sessions are prioritized:
-
-```json
-{
-  "memory": {
-    "search": {
-      "temporal_decay": {
-        "enabled": true,
-        "half_life_days": 30.0
-      }
-    }
-  }
-}
-```
-
-Only session chunks decay. Global and workspace memories are exempt since they contain curated long-term knowledge.
-
-### MMR (Maximal Marginal Relevance)
-
-MMR re-ranking penalizes redundant results to improve diversity:
-
-```json
-{
-  "memory": {
-    "search": {
-      "mmr": {
-        "enabled": true,
-        "lambda": 0.7
-      }
-    }
-  }
-}
-```
 
 ---
 
@@ -363,21 +197,6 @@ To edit memory from the shell, open the files in your editor directly -- for exa
 
 ## Configuration Reference
 
-### Core Settings (`memory`)
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `enabled` | on (v2) | Memory switch. `false` turns memory off |
-| `session.save_on_end` | `true` | Write metadata summary on session end |
-| `watcher.enabled` | `true` | Watch `~/.grok/memory/` for external edits and reindex |
-
-### Index Settings (`memory.index`)
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `max_chunk_chars` | `1600` | Maximum chunk size in characters |
-| `chunk_overlap_chars` | `320` | Character overlap between chunks |
-
 ### Embedding Settings (`memory.embedding`)
 
 | Key | Default | Description |
@@ -388,9 +207,7 @@ To edit memory from the shell, open the files in your editor directly -- for exa
 | `base_url` | unset | For an endpoint that is no configured provider: an OpenAI-style base URL. `model` then goes there as written. |
 | `api_key_env` | unset | Name of the environment variable that holds the key for `base_url`. |
 
-`/settings` → **Memory** has `memory.v2.recall_enabled` and the embedding model. The model row opens a picker. It lists every embedding model that your configured providers serve, with the provider and the endpoint of each. There is no endpoint, key or size to type: the provider you already use for chat gives the first two. The model gives the third. A picked model applies at the next prompt, in every running session.
-
-The recall switch applies after a restart.
+`/settings` → **Memory** has one row, the embedding model. The row opens a picker. It lists every embedding model that your configured providers serve, with the provider and the endpoint of each. There is no endpoint, key or size to type: the provider you already use for chat gives the first two. The model gives the third. A picked model applies at the next prompt, in every running session.
 
 A provider can serve a model that its listing leaves out. Type the model name in the picker: it then offers that name on each configured provider.
 
@@ -426,45 +243,6 @@ An embedding call carries the key of the provider that serves the model, and no 
 
 A local model can be slow on its first call while it loads. Recall stores the vectors it gets, so a slow start costs a few turns of word-only matching and no repeated work. When the embedding lookup fails on multiple recalls in a row, the session says so one time on screen and recall keeps matching on words.
 
-### Search Settings (`memory.search`)
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `max_results` | `6` | Maximum search results |
-| `min_score` | `0.7` | Minimum relevance score |
-| `vector_weight` | `0.7` | Weight for vector similarity |
-| `text_weight` | `0.3` | Weight for BM25 text similarity |
-
-### Initial Injection Settings (`memory.initial_injection`)
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `enabled` | `true` | Enable first-turn memory injection |
-| `min_score` | `0.9` | Score threshold for first-turn results |
-
-### Dream Settings (`memory.dream`)
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `enabled` | `true` | Enable automatic Dream consolidation |
-| `min_hours` | `24` | Minimum hours between consolidations |
-| `min_sessions` | `5` | Minimum sessions since the last consolidation |
-| `stale_lock_secs` | `3600` | Seconds before a stale consolidation lock is reclaimed |
-| `check_interval_secs` | `3600` | Periodic Dream-gate check interval in seconds. Set `0` to disable periodic checks. |
-
-### Flush Settings (`session.compaction.memory_flush`)
-
-You configure flush under `session.compaction`, not `memory`, because it is a compaction behavior.
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `enabled` | `true` | Enable the pre-compaction memory flush |
-| `soft_threshold_tokens` | `4000` | Token headroom before the compact threshold that triggers a flush |
-| `max_flush_write_chars` | `8000` | Maximum characters the flush may write to memory |
-| `flush_model` | unset | Model for the flush turn. When unset or `""`, Grok uses the session's primary model. |
-| `idle_timeout_secs` | `300` | Idle seconds before a background flush. Set `0` to disable idle flushes. |
-| `semantic_dedup_threshold` | unset | Cosine-similarity threshold for de-duplicating flushed content. When unset, defaults to `0.92`. |
-
 ### Pruning Settings (`session.compaction.pruning`)
 
 You configure pruning under `session.compaction`, not `memory`, because it is a compaction behavior.
@@ -480,52 +258,7 @@ You configure pruning under `session.compaction`, not `memory`, because it is a 
 
 ---
 
-## Memory Staleness
-
-When a session memory is old, Grok attaches a staleness note to it in search results. Older results get a stronger reminder to verify the current state before you rely on them. These notes help you spot stored facts that might no longer be accurate. Global and workspace memories never receive staleness notes, because they hold curated long-term knowledge.
-
----
-
-## File Watcher
-
-By default, Grok watches `~/.grok/memory/` for external file changes. If you edit memory files directly (e.g., in your editor), the changes are picked up automatically on the next memory search:
-
-- Created or modified files are reindexed.
-- Deleted files have their stale chunks removed from the index.
-
-```json
-{
-  "memory": {
-    "watcher": {
-      "enabled": true
-    }
-  }
-}
-```
-
----
-
 ## Troubleshooting
-
-### Memory Not Working
-
-1. Verify memory is enabled: check `grok inspect` output.
-2. Check `GROK_MEMORY` or `memory.enabled` in the effective config.
-3. Check for `GROK_MEMORY=0` or a deprecated compatibility flag overriding config.
-
-### Memory Not Appearing in Sessions
-
-Memory is injected on the first turn. If you started a session before enabling memory, start a new session with `/new`.
-
-### Viewing Memory Files
-
-Use `/memory` in the TUI to browse all memory files with a preview. You can also access them directly:
-
-```bash
-ls ~/.grok/memory/
-cat ~/.grok/memory/MEMORY.md
-$EDITOR ~/.grok/memory/MEMORY.md
-```
 
 ### Debug Logging
 

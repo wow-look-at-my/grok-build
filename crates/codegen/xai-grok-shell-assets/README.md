@@ -459,11 +459,9 @@ grok [OPTIONS]
 | `--sandbox <PROFILE>`      | OS-level filesystem/network guardrails (see [Sandbox](#sandbox))       |
 | `--light`                  | Use light theme (macOS Basic) instead of dark                          |
 | `--single-turn`            | Exit after first response (requires `--prompt`)                        |
-| `--no-memory`              | Force-disable cross-session memory (overrides all other settings)      |
 | `--subagents`              | Enable subagent/task tool support (see [Subagents](#subagents))        |
 | `--disable-web-search`     | Remove web search tool from the agent toolset                          |
 | `--agent-profile <PATH>`   | Load a custom agent definition file (see [Agent Profiles](#agent-profiles)) |
-| `--experimental-memory`    | Enable cross-session memory persistence (see [Memory](#memory))        |
 | `--allow <RULE>`           | Permission allow rule with glob patterns (repeatable). See [Permission Rules](#permission-rules-allow--deny). |
 | `--deny <RULE>`            | Permission deny rule with glob patterns (repeatable). See [Permission Rules](#permission-rules-allow--deny). |
 
@@ -513,7 +511,7 @@ Type `/` in the input to access commands:
 | `/compact [context]`               |           | Compact conversation history                             |
 | `/always-approve [on\|off]`        | `/yolo`   | Toggle auto-approve mode                                 |
 | `/multiline`                       | `/ml`     | Toggle multiline input mode                              |
-| `/memory [workspace\|global] <text>` |         | Append text to a memory file (requires `--experimental-memory`) |
+| `/memory`                          |           | Browse the stored memory notes                           |
 | `/flush`                           |           | Save current session knowledge to memory now             |
 | `/skills [name]`                   |           | List skills or inject a skill into context               |
 | `/plugins [list\|reload\|trust]`   | `/plugin` | Manage plugins (list, reload, trust)                     |
@@ -2261,115 +2259,15 @@ See the [MCP Server Registry](https://github.com/modelcontextprotocol/servers) f
 
 ## Memory
 
-> **Experimental:** requires `--experimental-memory` (or `GROK_MEMORY=1` / `memory.enabled` set to `true` in config).
+Cross-session memory lets Grok reuse facts, decisions and preferences from earlier sessions. It is always on and needs no setup. No flag, environment variable or config key turns it off.
 
-Cross-session memory lets Grok remember facts, decisions, code patterns, and debugging workflows across separate sessions in the same project.
+- **Capture.** After every turn, a background call records what a later session needs.
+- **Consolidation.** A background pass folds the captured notes into topic files.
+- **Recall.** Each prompt is matched against the stored notes, and the notes that match are shown to the model.
 
-### How it works
+Files live under `~/.grok/memory-v2/`: `global/` for facts that hold in every project, and `workspaces/<name>/` for each repository. Clones and worktrees of the same repository share a workspace.
 
-Memory is stored as Markdown files under `~/.grok/memory/`:
-- **Global** (`~/.grok/memory/MEMORY.md`) — facts that apply across all your projects
-- **Workspace** (`~/.grok/memory/<project-slug>-<hash8>/MEMORY.md`) — project-specific conventions and context
-- **Session logs** (`~/.grok/memory/<project-slug>-<hash8>/sessions/`) — per-session summaries
-
-Workspace directories are suffixed with a short hash for uniqueness (e.g. `xai-a3f7b2c9/`). The hash is derived from the git remote URL so all clones and worktrees of the same repository share the same memory directory.
-
-An SQLite index enables fast hybrid search (FTS5 keyword + optional vector KNN) across all memory files.
-
-### Enabling memory
-
-```bash
-# Per-session flag
-grok --experimental-memory
-
-# Environment variable (persists for the shell session)
-export GROK_MEMORY=1
-grok
-
-# Config file (persists permanently)
-# ~/.grok/config.json: set memory.enabled to true
-#   "memory": { "enabled": true }
-```
-
-### What gets saved automatically
-
-At the end of each session, Grok saves a **structured metadata summary** to the daily session log:
-- Message counts (user / assistant / tool)
-- Topics — the first few real user prompts from the session
-- Tool-usage breakdown (e.g., `read_file: 4, search_replace: 3`)
-- File paths that were read or edited
-- Date and session ID
-
-Shell commands are intentionally **not** recorded in automatic saves — command strings frequently embed secrets (tokens, API keys, DSNs) and auto-save runs silently. For command history, use `/flush`, which is user-initiated and produces an LLM-generated summary rather than raw verbatim output.
-
-This summary is searchable in future sessions but does **not** capture full content or reasoning.
-
-### Capturing rich knowledge with `/flush`
-
-For richer capture — decisions, patterns, debugging workflows, API discoveries — use `/flush` in the TUI. This triggers an LLM-generated summary of the current session's most important content. This writes it to a dated session log under `~/.grok/memory/<project-slug>-<hash8>/sessions/`, where it is indexed and searchable in future sessions.
-
-Use `/flush` when you want to preserve important context before compaction or at any point during a productive session.
-
-```
-/flush
-```
-
-### Appending to memory manually
-
-You can append facts directly from the TUI without leaving the session:
-
-```
-/memory workspace Use Rust for all backend services.
-/memory global Prefer 2-space indentation in TypeScript.
-/memory global Preferred editor: VS Code with Vim keybindings.
-```
-
-Omit `workspace` or `global` and it defaults to workspace scope.
-
-### Searching memory
-
-Grok searches memory automatically on the first turn of each session and after compaction. The first-turn injection can be disabled or given its own score threshold under `[memory.initial_injection]`. You can also invoke `memory_search` and `memory_get` directly via the model prompt:
-
-```
-Search memory for "auth middleware patterns"
-Read my workspace MEMORY.md
-```
-
-### CLI commands
-
-```bash
-# Open workspace MEMORY.md in $EDITOR / $VISUAL
-grok memory edit
-
-# Open global MEMORY.md
-grok memory edit --global
-
-# Show memory statistics: file count, chunk count, and index size
-grok memory stats
-```
-
-### Configuration reference
-
-Key options under `[memory]` in `~/.grok/config.json`:
-
-| Key | Default | Description |
-|-----|---------|-------------|
-| `enabled` | `false` | Enable memory (can also be set via CLI flag or env var) |
-| `session.save_on_end` | `true` | Write the lightweight metadata summary on session end |
-| `watcher.enabled` | `true` | Watch `~/.grok/memory/` for external edits and reindex on search |
-| `search.max_results` | `6` | Default number of memory results to return |
-| `search.min_score` | `0.35` | Minimum relevance score threshold for explicit memory search and recovery paths |
-| `initial_injection.enabled` | `true` | Enable automatic first-turn memory injection |
-| `initial_injection.min_score` | `0.0` | Override score threshold for first-turn injection (`0.0` preserves historical no-filter behavior) |
-| `embedding.model` | *(unset)* | Embedding model for vector search; unset disables embeddings |
-| `embedding.dimensions` | `1024` | Embedding vector dimensions |
-
-### Observability
-
-When first-turn memory injection runs, Grok emits the `grok-shell-memory_injection` telemetry event. It includes:
-- whether the greeting fallback query path was used
-- result counts and top score
-- the configured first-turn threshold via `configured_min_score`
+`/memory` browses the stored notes. The only choice is the embedding model that recall matches meaning with, in `/settings` → **Memory**. The user guide page `13-memory.md` has the details.
 
 ---
 
@@ -2516,8 +2414,6 @@ Grok includes these tools by default:
 | `task`           | Launch subagent sessions (requires `--subagents`)              |
 | `kill_task`      | Terminate a running background task or subagent                |
 | `get_task_output` | Get output and status from a background task or subagent      |
-| `memory_search`  | Search cross-session memory (requires `--experimental-memory`) |
-| `memory_get`     | Read a memory file by path                                     |
 | `search_tool`    | Discover available integration tools (MCP)                     |
 | `use_tool`       | Call an integration tool discovered via `search_tool`           |
 | `lsp`            | Code intelligence via language servers (requires `lsp_tools`)  |
@@ -2636,7 +2532,7 @@ The agent persists all session updates automatically. Clients can reconnect and 
 | `~/.grok/config.json` | Configuration file                                  |
 | `~/.grok/sessions/`   | Persisted sessions (organized by working directory) |
 | `~/.grok/auth.json`   | Authentication credentials (auto-managed)           |
-| `~/.grok/memory/`     | Cross-session memory files and index                |
+| `~/.grok/memory-v2/`  | Cross-session memory files                          |
 | `~/.grok/skills/`     | User-scoped skill definitions                       |
 | `~/.grok/plugins/`    | User-scoped plugins                                 |
 | `~/.grok/agents/`     | User-scoped agent definitions                       |
@@ -2668,7 +2564,6 @@ The agent persists all session updates automatically. Clients can reconnect and 
 | `GROK_OIDC_CLIENT_ID`           | OIDC client ID (alternative to config file). See [OIDC](#oidc-customer-sso)                              |
 | `GROK_HOME`                     | Override config directory (default: `~/.grok`)                                                           |
 | `GROK_SUBAGENTS`                | Enable (`1`) or disable (`0`) subagent/task tool support                                                 |
-| `GROK_MEMORY`                   | Enable (`1`) or disable (`0`) cross-session memory                                                       |
 | `GROK_AGENT`                    | Custom agent definition path or name (see [Agent Profiles](#agent-profiles))                             |
 | `GROK_WEB_FETCH`                | Enable (`1`) or disable (`0`) the `web_fetch` tool                                                       |
 | `GROK_WEB_FETCH_PROXY`          | Egress proxy URL for `web_fetch` requests (overridden by `[toolset.web_fetch] proxy_endpoint`)           |

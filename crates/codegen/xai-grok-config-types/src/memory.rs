@@ -35,18 +35,11 @@ impl MemoryMode {
     }
 }
 
-/// Raw `[memory]` settings. Absence is preserved for per-field fallback.
+/// Raw `[memory]` settings. The embedding model is the only choice memory has.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct MemorySettings {
-    pub index: Option<MemoryIndexSettings>,
     pub embedding: Option<MemoryEmbeddingSettings>,
-    pub search: Option<MemorySearchSettings>,
-    pub initial_injection: Option<MemoryInitialInjectionSettings>,
-    pub session: Option<MemorySessionSettings>,
-    pub watcher: Option<MemoryWatcherSettings>,
-    pub gc: Option<MemoryGcSettings>,
-    pub dream: Option<MemoryDreamSettings>,
 }
 
 /// Concrete memory-v2 controls pinned when a session is spawned.
@@ -126,13 +119,6 @@ impl MemoryV2Config {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
-pub struct MemoryIndexSettings {
-    pub max_chunk_chars: Option<usize>,
-    pub chunk_overlap_chars: Option<usize>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
 pub struct MemoryEmbeddingSettings {
     pub provider: Option<String>,
     pub model: Option<String>,
@@ -141,82 +127,6 @@ pub struct MemoryEmbeddingSettings {
     pub base_url: Option<String>,
     /// Name of the environment variable that holds the key for `base_url`.
     pub api_key_env: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct MemorySearchSettings {
-    pub max_results: Option<usize>,
-    pub min_score: Option<f32>,
-    pub vector_weight: Option<f32>,
-    pub text_weight: Option<f32>,
-    pub recency_decay: Option<f32>,
-    pub temporal_decay: Option<TemporalDecaySettings>,
-    pub mmr: Option<MmrSettings>,
-    pub source_weights: Option<std::collections::HashMap<String, f32>>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct TemporalDecaySettings {
-    pub enabled: Option<bool>,
-    pub half_life_days: Option<f64>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct MmrSettings {
-    pub enabled: Option<bool>,
-    #[serde(default, deserialize_with = "deserialize_clamped_unit_option")]
-    pub lambda: Option<f64>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct MemoryInitialInjectionSettings {
-    pub enabled: Option<bool>,
-    pub min_score: Option<f32>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct MemorySessionSettings {
-    pub save_on_end: Option<bool>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct MemoryWatcherSettings {
-    pub enabled: Option<bool>,
-    pub stale_claim_secs: Option<i64>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct MemoryGcSettings {
-    pub max_age_days: Option<u64>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct MemoryDreamSettings {
-    pub enabled: Option<bool>,
-    pub min_hours: Option<u64>,
-    pub min_sessions: Option<u64>,
-    pub stale_lock_secs: Option<u64>,
-    pub check_interval_secs: Option<u64>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(default)]
-pub struct MemoryFlushSettings {
-    pub enabled: Option<bool>,
-    pub soft_threshold_tokens: Option<u64>,
-    pub flush_model: Option<String>,
-    pub max_flush_write_chars: Option<usize>,
-    pub idle_timeout_secs: Option<u64>,
-    #[serde(default, deserialize_with = "deserialize_clamped_unit_option")]
-    pub semantic_dedup_threshold: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -629,48 +539,27 @@ impl MemoryConfig {
             .and_then(|value| value.clone().try_into().ok())
             .unwrap_or_default();
         let compaction = config.get("compaction");
-        let flush = compaction
-            .and_then(|value| value.get("memory_flush"))
-            .and_then(|value| value.clone().try_into().ok())
-            .unwrap_or_default();
         let pruning = compaction
             .and_then(|value| value.get("pruning"))
             .and_then(|value| value.clone().try_into().ok())
             .unwrap_or_default();
-        Self::resolve_settings(&memory, &memory_v2, &flush, &pruning, remote)
+        Self::resolve_settings(&memory, &memory_v2, &pruning, remote)
     }
 
     /// Resolve typed effective-TOML settings against remote values and code defaults.
     pub fn resolve_settings(
         memory: &MemorySettings,
         memory_v2: &MemoryV2Settings,
-        flush: &MemoryFlushSettings,
         pruning: &PruningSettings,
         remote: Option<&crate::RemoteSettings>,
     ) -> Self {
         let defaults = Self::default();
-        let index = memory.index.as_ref();
         let embedding = memory.embedding.as_ref();
-        let search = memory.search.as_ref();
-        let temporal_decay = search.and_then(|settings| settings.temporal_decay.as_ref());
-        let mmr = search.and_then(|settings| settings.mmr.as_ref());
-        let initial_injection = memory.initial_injection.as_ref();
-        let session = memory.session.as_ref();
-        let watcher = memory.watcher.as_ref();
-        let gc = memory.gc.as_ref();
-        let dream = memory.dream.as_ref();
         // Memory is always on and always the v2 pipeline. No key, flag or variable changes that.
         Self {
             enabled: true,
             mode: MemoryMode::V2,
-            index: MemoryIndexConfig {
-                max_chunk_chars: index
-                    .and_then(|settings| settings.max_chunk_chars)
-                    .unwrap_or(defaults.index.max_chunk_chars),
-                chunk_overlap_chars: index
-                    .and_then(|settings| settings.chunk_overlap_chars)
-                    .unwrap_or(defaults.index.chunk_overlap_chars),
-            },
+            index: defaults.index,
             embedding: MemoryEmbeddingConfig {
                 provider: embedding
                     .and_then(|settings| settings.provider.clone())
@@ -704,157 +593,19 @@ impl MemoryConfig {
                     || remote
                         .is_some_and(|settings| settings.memory_embedding_dimensions.is_some()),
             },
-            search: MemorySearchConfig {
-                max_results: search
-                    .and_then(|settings| settings.max_results)
-                    .or_else(|| {
-                        remote
-                            .and_then(|settings| settings.memory_search_max_results)
-                            .map(|value| value as usize)
-                    })
-                    .unwrap_or(defaults.search.max_results),
-                min_score: search
-                    .and_then(|settings| settings.min_score)
-                    .or_else(|| remote.and_then(|settings| settings.memory_search_min_score))
-                    .unwrap_or(defaults.search.min_score),
-                vector_weight: search
-                    .and_then(|settings| settings.vector_weight)
-                    .unwrap_or(defaults.search.vector_weight),
-                text_weight: search
-                    .and_then(|settings| settings.text_weight)
-                    .unwrap_or(defaults.search.text_weight),
-                recency_decay: search
-                    .and_then(|settings| settings.recency_decay)
-                    .unwrap_or(defaults.search.recency_decay),
-                temporal_decay: TemporalDecayConfig {
-                    enabled: temporal_decay
-                        .and_then(|settings| settings.enabled)
-                        .or_else(|| {
-                            remote.and_then(|settings| settings.memory_temporal_decay_enabled)
-                        })
-                        .unwrap_or(defaults.search.temporal_decay.enabled),
-                    half_life_days: temporal_decay
-                        .and_then(|settings| settings.half_life_days)
-                        .or_else(|| {
-                            remote
-                                .and_then(|settings| settings.memory_temporal_decay_half_life_days)
-                        })
-                        .unwrap_or(defaults.search.temporal_decay.half_life_days),
-                },
-                mmr: MmrConfig {
-                    enabled: mmr
-                        .and_then(|settings| settings.enabled)
-                        .or_else(|| remote.and_then(|settings| settings.memory_mmr_enabled))
-                        .unwrap_or(defaults.search.mmr.enabled),
-                    lambda: mmr
-                        .and_then(|settings| settings.lambda)
-                        .or_else(|| remote.and_then(|settings| settings.memory_mmr_lambda))
-                        .unwrap_or(defaults.search.mmr.lambda)
-                        .clamp(0.0, 1.0),
-                },
-                source_weights: search
-                    .and_then(|settings| settings.source_weights.clone())
-                    .unwrap_or(defaults.search.source_weights),
-            },
-            initial_injection: MemoryInitialInjectionConfig {
-                enabled: initial_injection
-                    .and_then(|settings| settings.enabled)
-                    .or_else(|| {
-                        remote.and_then(|settings| settings.memory_initial_injection_enabled)
-                    })
-                    .unwrap_or(defaults.initial_injection.enabled),
-                min_score: initial_injection
-                    .and_then(|settings| settings.min_score)
-                    .or_else(|| {
-                        remote.and_then(|settings| settings.memory_initial_injection_min_score)
-                    })
-                    .or(defaults.initial_injection.min_score),
-            },
-            session: MemorySessionConfig {
-                save_on_end: session
-                    .and_then(|settings| settings.save_on_end)
-                    .unwrap_or(defaults.session.save_on_end),
-            },
-            watcher: MemoryWatcherConfig {
-                enabled: watcher
-                    .and_then(|settings| settings.enabled)
-                    .or_else(|| remote.and_then(|settings| settings.memory_watcher_enabled))
-                    .unwrap_or(defaults.watcher.enabled),
-                stale_claim_secs: watcher
-                    .and_then(|settings| settings.stale_claim_secs)
-                    .unwrap_or(defaults.watcher.stale_claim_secs),
-            },
-            gc: MemoryGcConfig {
-                max_age_days: gc
-                    .and_then(|settings| settings.max_age_days)
-                    .unwrap_or(defaults.gc.max_age_days),
-            },
-            dream: MemoryDreamConfig {
-                enabled: dream
-                    .and_then(|settings| settings.enabled)
-                    .or_else(|| remote.and_then(|settings| settings.dream_enabled))
-                    .unwrap_or(defaults.dream.enabled),
-                min_hours: dream
-                    .and_then(|settings| settings.min_hours)
-                    .or_else(|| remote.and_then(|settings| settings.dream_min_hours))
-                    .unwrap_or(defaults.dream.min_hours),
-                min_sessions: dream
-                    .and_then(|settings| settings.min_sessions)
-                    .or_else(|| remote.and_then(|settings| settings.dream_min_sessions))
-                    .unwrap_or(defaults.dream.min_sessions),
-                stale_lock_secs: dream
-                    .and_then(|settings| settings.stale_lock_secs)
-                    .unwrap_or(defaults.dream.stale_lock_secs),
-                check_interval_secs: match dream.and_then(|settings| settings.check_interval_secs) {
-                    Some(0) => None,
-                    Some(seconds) => Some(seconds),
-                    None => match remote.and_then(|settings| settings.dream_check_interval_secs) {
-                        Some(0) => None,
-                        Some(seconds) => Some(seconds),
-                        None => defaults.dream.check_interval_secs,
-                    },
-                },
-            },
+            search: defaults.search,
+            initial_injection: defaults.initial_injection,
+            session: defaults.session,
+            watcher: defaults.watcher,
+            gc: defaults.gc,
+            dream: defaults.dream,
             v2: MemoryV2Config {
                 capture_status_enabled: memory_v2
                     .capture_status_enabled
                     .unwrap_or(defaults.v2.capture_status_enabled),
                 ..defaults.v2
             },
-            flush: MemoryFlushConfig {
-                enabled: flush
-                    .enabled
-                    .or_else(|| remote.and_then(|settings| settings.flush_enabled))
-                    .unwrap_or(defaults.flush.enabled),
-                soft_threshold_tokens: flush
-                    .soft_threshold_tokens
-                    .or_else(|| remote.and_then(|settings| settings.flush_soft_threshold_tokens))
-                    .unwrap_or(defaults.flush.soft_threshold_tokens),
-                flush_model: match flush.flush_model.as_deref() {
-                    Some("") | None => None,
-                    Some(model) => Some(model.to_owned()),
-                },
-                max_flush_write_chars: flush
-                    .max_flush_write_chars
-                    .unwrap_or(defaults.flush.max_flush_write_chars),
-                idle_timeout_secs: match flush.idle_timeout_secs {
-                    Some(0) => None,
-                    Some(seconds) => Some(seconds),
-                    None => match remote.and_then(|settings| settings.flush_idle_timeout_secs) {
-                        Some(0) => None,
-                        Some(seconds) => Some(seconds),
-                        None => defaults.flush.idle_timeout_secs,
-                    },
-                },
-                semantic_dedup_threshold: flush
-                    .semantic_dedup_threshold
-                    .or_else(|| {
-                        remote
-                            .and_then(|settings| settings.flush_semantic_dedup_threshold)
-                            .map(|value| value.clamp(0.0, 1.0))
-                    })
-                    .or(defaults.flush.semantic_dedup_threshold),
-            },
+            flush: defaults.flush,
             pruning: PruningConfig {
                 enabled: pruning
                     .enabled
@@ -952,6 +703,24 @@ batch_dream_enabled = true
 compact_index_enabled = true
 archived_retention_days = 0
 job_retention_days = 0
+
+[memory.dream]
+enabled = false
+
+[memory.initial_injection]
+enabled = false
+
+[memory.session]
+save_on_end = false
+
+[memory.watcher]
+enabled = false
+
+[memory.search]
+max_results = 1
+
+[compaction.memory_flush]
+enabled = false
 "#;
 
     #[test]
@@ -969,7 +738,9 @@ job_retention_days = 0
         let remote: crate::RemoteSettings = serde_json::from_str(
             r#"{"memory_enabled": false,
                 "memory_v2": {"enabled": false, "rollout": "off", "capture_enabled": false,
-                    "recall_enabled": false, "automatic_dream_enabled": false}}"#,
+                    "recall_enabled": false, "automatic_dream_enabled": false},
+                "dream_enabled": false, "flush_enabled": false,
+                "memory_initial_injection_enabled": false, "memory_search_max_results": 1}"#,
         )
         .unwrap();
         let resolved =

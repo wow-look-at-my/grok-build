@@ -2,6 +2,12 @@
 
 Memory-v2 needs no command. It has none for saving or consolidating. There is no `/flush` and no `/dream`: the shell's builtin table and the pager's registry hold neither. The `memory/flush` and `memory/dream` extension methods stay for an ACP client that wants to wait for a capture or force a Dream.
 
+## Always on
+
+- Memory has no switch. `MemoryConfig::resolve` reads no key, environment variable or remote setting that turns memory off or changes when it runs. The pager has no flag for it, and `/memory` has no key for it. `no_config_key_turns_memory_off_or_changes_how_it_runs` is the guard.
+- `[memory_v2] capture_status_enabled` is the only v2 key. It shows capture notices and changes nothing else.
+- A session has no memory when its working directory is a temporary directory (`MemoryStorage::is_ephemeral`), or when the store failed to open. `/memory` says which.
+
 ## Capture
 
 - A capture job runs after every completed or stopped prompt turn (`enqueue_v2_turn_capture` in `acp_session_impl/memory_capture.rs`). The extractor has no tools. Its only write is the host's `V2CaptureStore::commit`.
@@ -34,7 +40,6 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 
 - `MEMORY.md` and the injected index never drop a topic while its file name fits (`render_two_tier` in `xai-grok-memory/src/v2.rs`). The most-read topics get a line with title and description. By file name under `## More topics`, the rest are listed.
 - Pending observations take the room the topics leave, newest first. A closing line counts the ones that do not fit.
-- `memory.v2.compact_index_enabled` drops descriptions and pending observations from that index.
 
 ## Recall
 
@@ -56,14 +61,12 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 - `[memory.embedding].model` holds `<provider id>/<slug>`. `pick_embedding_route` (`memory_state.rs`) resolves it at each recall. `resolve_provider_embedding_sampler_config` builds the call, the way a chat model of that provider is. So it carries the provider's key, headers and hops, and no key of another endpoint.
 - With no model in the config, recall takes the first listed one. Discovery puts the models of a local runtime first, because they cost nothing. The lookup runs at each recall, so a session that started before the listing still gets the model.
 - A config file can still name an endpoint by hand: `base_url`, with `api_key_env` for its key. The model then goes there as written (`embedding_endpoint` in `spawn.rs`), and the chat model's key never does. No settings row edits these keys.
-- The legacy backend (`memory.v2.enabled = false`) does not use the provider route. It sends `model` as written to `base_url`, or to the chat endpoint.
 - No request carries `dimensions` unless the config file sets a size (`request_dimensions`). Memory-v2 stores each vector at the size the model returns. Only the legacy index, which has one fixed vector size, still asks for its size.
 - Missing texts go out in requests of `embed_batch_size`, the baseline first, and each request stores its vectors. A failed or late request keeps the ones before it. No new request starts after `embed_time_budget`. No chunk is judged while a baseline note has no vector.
 - `EmbeddingFailures` (`memory_state.rs`) decides when `MemoryRecallDegraded` goes out, one time for a session. After failed recalls in a row, or at once for a provider with no credential. A local model misses one deadline while it loads. The pager prints the notice. Recall keeps its word matches.
 - No listing is made for recall: a runtime that is no configured provider is never asked.
 - The memory listing carries `recall_embedding`, the model in use. The memory browser draws it. An automatic choice is on screen.
 - Vectors are optional. A cached vector is deleted when its chunk leaves the corpus. With `[memory.embedding].model` set, chunk vectors are cached in the `recall_embeddings` table of the scope's `index.sqlite`, keyed by text hash and model. A provider failure or a slow call returns the word matches and logs one error for the session. It never fails the turn.
-- `[memory_v2] recall_enabled = false` turns recall off.
 
 ## Cost
 
@@ -74,13 +77,13 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 
 ## Settings
 
-- `/settings` → Memory is a group row (`MEMORY_CHILDREN` in the pager's `settings/defs.rs`). It has a couple of rows. No row asks for an endpoint, a key variable or a vector size.
+- `/settings` → Memory is a group row (`MEMORY_CHILDREN` in the pager's `settings/defs.rs`). Its only row is the embedding model. No row turns memory off, and no row asks for an endpoint, a key variable or a vector size.
 - The model row is a picker (`DynamicEnumSource::EmbeddingModels`). Its choices are the embedding models the shell lists, after an automatic choice that names the model it resolves to. The list rides the `_meta` of each model state (`EMBEDDING_MODELS_META_KEY`, `ModelsManager::with_embedding_models`), so it reaches the pager with the chat catalog and changes with it.
 - One action carries every row: `Action::SetMemorySetting { key, value }`. The shell's `MemorySetting` maps a key to its internal table path, and `apply_memory_setting` writes it. The automatic choice removes the key.
 - A picked model names its provider. An endpoint key that the config file names by hand sends it elsewhere, so the model write clears each one (`EMBEDDING_ROUTE_KEYS` in `settings_writes.rs`). A model that only the config file names keeps a row in the picker, and an unchanged pick writes nothing.
 - A typed name that no listing carries gets one picker row for each provider (`typed_embedding_model_choices`). The shell sends those providers in the same catalog (`EmbeddingCatalog::providers`). So a model that a listing leaves out still goes to an endpoint that is already configured.
-- The agent reads the memory config at startup (`set_memory_config`). A change to the recall switch needs a restart, and its toast says so.
-- The embedding model needs none. The config watcher's `ConfigUpdate::Memory` reaches `ModelsManager::set_configured_embedding` (`apply_reload` in `agent/config_reload.rs`). Each session reads that choice at its next recall, over the one it started with.
+- The agent reads the memory config at startup (`set_memory_config`).
+- A new embedding model needs no restart. The config watcher's `ConfigUpdate::Memory` reaches `ModelsManager::set_configured_embedding` (`apply_reload` in `agent/config_reload.rs`). Each session reads that choice at its next recall, over the one it started with.
 - The memory browser draws `recall_status_line` above the cost line: word matching alone, or the embedding model with its endpoint. It reads the options the pager started with (`AppView::memory_recall_line`), because the agent runs with those. A row edited since then does not change it.
 
 ## Tests
