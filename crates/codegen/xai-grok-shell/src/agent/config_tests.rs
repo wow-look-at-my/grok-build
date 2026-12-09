@@ -6678,6 +6678,24 @@ fn config_warns_on_section_typo() {
     );
     assert!(unused.iter().any(|k| k == "endpoint"), "got: {unused:?}");
 }
+/// Memory has no switch. A key that was one is reported, so its owner learns it does nothing.
+#[test]
+fn a_former_memory_switch_is_reported_as_unused() {
+    let unused = unused_keys_from_toml(
+        "[memory]\nenabled = false\n[memory.dream]\nenabled = false\n\
+         [memory_v2]\nenabled = false\nrecall_enabled = false\n\
+         [compaction.memory_flush]\nenabled = false",
+    );
+    for key in [
+        "memory.enabled",
+        "memory.dream",
+        "memory_v2.enabled",
+        "memory_v2.recall_enabled",
+        "compaction.memory_flush",
+    ] {
+        assert!(unused.iter().any(|k| k == key), "`{key}` in {unused:?}");
+    }
+}
 #[test]
 fn known_non_serde_config_paths_are_not_reported_unused() {
     let unused = unused_keys_from_toml(
@@ -6809,7 +6827,8 @@ fn config_accepts_all_known_sections() {
             [subagents]
             enabled = true
             [memory]
-            enabled = true
+            [memory.embedding]
+            model = "embed"
             [compaction]
             [compaction.pruning]
             enabled = true
