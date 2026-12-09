@@ -4,14 +4,11 @@ use crate::bundle;
 use serde::Deserialize;
 use std::sync::atomic::{AtomicU8, Ordering};
 pub use xai_grok_config_types::{
-    DEFAULT_RECENCY_DECAY, MemoryConfig, MemoryDreamConfig, MemoryDreamSettings,
-    MemoryEmbeddingConfig, MemoryEmbeddingSettings, MemoryFlushConfig, MemoryFlushSettings,
-    MemoryGcConfig, MemoryGcSettings, MemoryIndexConfig, MemoryIndexSettings,
-    MemoryInitialInjectionConfig, MemoryInitialInjectionSettings, MemoryMode, MemorySearchConfig,
-    MemorySearchSettings, MemorySessionConfig, MemorySessionSettings, MemorySettings,
-    MemoryV2Config, MemoryV2Rollout, MemoryV2Settings, MemoryWatcherConfig, MemoryWatcherSettings,
-    MmrConfig, MmrSettings, PruningConfig, PruningSettings, TemporalDecayConfig,
-    TemporalDecaySettings,
+    DEFAULT_RECENCY_DECAY, MemoryConfig, MemoryDreamConfig, MemoryEmbeddingConfig,
+    MemoryEmbeddingSettings, MemoryFlushConfig, MemoryGcConfig, MemoryIndexConfig,
+    MemoryInitialInjectionConfig, MemoryMode, MemorySearchConfig, MemorySessionConfig,
+    MemorySettings, MemoryV2Config, MemoryV2Rollout, MemoryV2Settings, MemoryWatcherConfig,
+    MmrConfig, PruningConfig, PruningSettings, TemporalDecayConfig,
 };
 /// Read the memory mode selected by the current effective config.
 ///

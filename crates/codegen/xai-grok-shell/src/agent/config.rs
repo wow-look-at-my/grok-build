@@ -372,7 +372,6 @@ pub struct FeedbackUserConfig {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct CompactionConfig {
-    pub memory_flush: Option<crate::config::MemoryFlushSettings>,
     pub pruning: Option<crate::config::PruningSettings>,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1803,15 +1802,10 @@ impl Config {
         &self,
         remote: Option<&crate::util::config::RemoteSettings>,
     ) -> crate::config::MemoryConfig {
-        let default_flush = crate::config::MemoryFlushSettings::default();
         let default_pruning = crate::config::PruningSettings::default();
         crate::config::MemoryConfig::resolve_settings(
             &self.memory,
             &self.memory_v2,
-            self.compaction
-                .memory_flush
-                .as_ref()
-                .unwrap_or(&default_flush),
             self.compaction.pruning.as_ref().unwrap_or(&default_pruning),
             remote,
         )

@@ -159,42 +159,19 @@ fn public_memory_config_deserializes_with_skipped_defaults() {
     assert!(!config.flat_memory_root);
 }
 #[test]
-fn memory_config_deserializes_through_config() {
-    let raw: toml::Value = toml::from_str(
-            "[memory]\nenabled = true\n[memory.search]\nmax_results = 9\nunknown_future = 'ignored'",
-        )
-        .unwrap();
-    let config = crate::agent::config::Config::new_from_toml_cfg(&raw).unwrap();
-    assert_eq!(
-            config
-                .memory
-                .search
-                .as_ref()
-                .and_then(|search| search.max_results),
-            Some(9)
-        );
-    let invalid: toml::Value = toml::from_str("[memory.search]\nmax_results = 'many'")
-        .unwrap();
-    assert!(crate::agent::config::Config::new_from_toml_cfg(&invalid).is_err());
-}
-#[test]
-fn memory_config_toml_sentinels_beat_remote_values() {
+fn an_empty_embedding_model_beats_the_remote_one() {
     without_grok_memory(|| {
         let raw: toml::Value = toml::from_str(
-                "[memory.embedding]\nmodel = ''\n[memory.dream]\ncheck_interval_secs = 0\n[compaction.memory_flush]\nidle_timeout_secs = 0",
+                "[memory.embedding]\nmodel = ''",
             )
             .unwrap();
         let config = crate::agent::config::Config::new_from_toml_cfg(&raw).unwrap();
         let remote = crate::util::config::RemoteSettings {
             memory_embedding_model: Some("remote-model".to_owned()),
-            dream_check_interval_secs: Some(900),
-            flush_idle_timeout_secs: Some(120),
             ..Default::default()
         };
         let memory = config.resolve_memory(Some(&remote));
         assert_eq!(memory.embedding.model, None);
-        assert_eq!(memory.dream.check_interval_secs, None);
-        assert_eq!(memory.flush.idle_timeout_secs, None);
     });
 }
 #[test]
@@ -284,127 +261,6 @@ fn memory_config_defaults_are_correct() {
         assert_eq!(mem.dream.check_interval_secs, Some(3600));
     });
 }
-/// `debounce_ms` was a dead field on `MemoryWatcherConfig` that was never read by any watcher or search path.
-/// Verify that existing TOML config files that contain `debounce_ms` still parse without error (serde ignores unknown fields by default).
-#[test]
-fn memory_config_watcher_debounce_ms_in_toml_is_silently_ignored() {
-    without_grok_memory(|| {
-        let toml_str = "[memory.watcher]\nenabled = true\ndebounce_ms = 2000\n";
-        let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let mem = MemoryConfig::resolve(&config, None);
-        assert!(mem.watcher.enabled);
-        assert_eq!(mem.watcher.stale_claim_secs, 60);
-    });
-}
-#[test]
-fn memory_config_full_toml_parsing() {
-    without_grok_memory(|| {
-        let toml_str = r#"
-[memory]
-enabled = true
-
-[memory.index]
-max_chunk_chars = 2000
-chunk_overlap_chars = 400
-
-[memory.embedding]
-provider = "local"
-model = "all-MiniLM-L6-v2"
-dimensions = 384
-
-[memory.search]
-max_results = 10
-min_score = 0.5
-vector_weight = 0.6
-text_weight = 0.4
-recency_decay = 0.9
-
-[memory.initial_injection]
-enabled = false
-min_score = 0.8
-
-[memory.search.temporal_decay]
-enabled = true
-half_life_days = 14.0
-
-[memory.search.source_weights]
-workspace = 1.0
-session = 0.8
-global = 0.5
-
-[memory.session]
-save_on_end = false
-
-[compaction.memory_flush]
-enabled = false
-soft_threshold_tokens = 8000
-flush_model = "grok-4"
-max_flush_write_chars = 16000
-idle_timeout_secs = 300
-semantic_dedup_threshold = 0.85
-
-[compaction.pruning]
-enabled = false
-keep_last_n_turns = 5
-soft_trim_threshold = 8000
-soft_trim_head = 3000
-soft_trim_tail = 3000
-hard_clear_age_turns = 20
-"#;
-        let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let mem = MemoryConfig::resolve(&config, None);
-        assert!(mem.enabled);
-        assert_eq!(mem.index.max_chunk_chars, 2000);
-        assert_eq!(mem.index.chunk_overlap_chars, 400);
-        assert_eq!(mem.embedding.provider, "local");
-        assert_eq!(
-                mem.embedding.model.as_deref(),
-                Some("all-MiniLM-L6-v2")
-            );
-        assert_eq!(mem.embedding.dimensions, 384);
-        assert_eq!(mem.search.max_results, 10);
-        assert!((mem.search.min_score - 0.5).abs() < f32::EPSILON);
-        assert!(!mem.initial_injection.enabled);
-        assert_eq!(mem.initial_injection.min_score, Some(0.8));
-        assert!(mem.search.temporal_decay.enabled);
-        assert!((mem.search.temporal_decay.half_life_days - 14.0).abs() < f64::EPSILON);
-        let Some(&global) = mem.search.source_weights.get("global") else {
-            panic!("missing source weight global");
-        };
-        assert!((global - 0.5).abs() < f32::EPSILON);
-        assert!(!mem.session.save_on_end);
-        assert!(!mem.flush.enabled);
-        assert_eq!(mem.flush.soft_threshold_tokens, 8000);
-        assert_eq!(mem.flush.flush_model.as_deref(), Some("grok-4"));
-        assert_eq!(mem.flush.max_flush_write_chars, 16000);
-        assert_eq!(mem.flush.idle_timeout_secs, Some(300));
-        assert_eq!(mem.flush.semantic_dedup_threshold, Some(0.85));
-        assert!(!mem.pruning.enabled);
-        assert_eq!(mem.pruning.keep_last_n_turns, 5);
-        assert_eq!(mem.pruning.hard_clear_age_turns, 20);
-    });
-}
-#[test]
-fn memory_config_partial_toml_uses_defaults_for_missing() {
-    without_grok_memory(|| {
-        let toml_str = r#"
-[memory]
-enabled = true
-
-[memory.index]
-max_chunk_chars = 3200
-"#;
-        let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let mem = MemoryConfig::resolve(&config, None);
-        assert!(mem.enabled);
-        assert_eq!(mem.index.max_chunk_chars, 3200);
-        assert_eq!(mem.index.chunk_overlap_chars, 320);
-        assert_eq!(mem.embedding.dimensions, 1024);
-        assert_eq!(mem.search.max_results, 6);
-        assert!(mem.flush.enabled);
-        assert!(mem.pruning.enabled);
-    });
-}
 #[test]
 fn memory_config_remote_settings_pruning() {
     without_grok_memory(|| {
@@ -417,64 +273,6 @@ fn memory_config_remote_settings_pruning() {
         let mem = MemoryConfig::resolve(&config, Some(&remote));
         assert!(mem.pruning.enabled);
         assert_eq!(mem.pruning.keep_last_n_turns, 5);
-    });
-}
-#[test]
-fn partial_embedding_injection_and_watcher_use_remote_for_missing_fields() {
-    without_grok_memory(|| {
-        let config: toml::Value = toml::from_str(
-                "[memory.embedding]\ndimensions = 384\n[memory.initial_injection]\nenabled = false\n[memory.watcher]\nstale_claim_secs = 75",
-            )
-            .unwrap();
-        let remote = crate::util::config::RemoteSettings {
-            memory_embedding_model: Some("remote-model".to_owned()),
-            memory_embedding_dimensions: Some(768),
-            memory_initial_injection_enabled: Some(true),
-            memory_initial_injection_min_score: Some(0.77),
-            memory_watcher_enabled: Some(false),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(&config, Some(&remote));
-        assert_eq!(mem.embedding.model.as_deref(), Some("remote-model"));
-        assert_eq!(mem.embedding.dimensions, 384);
-        assert!(!mem.initial_injection.enabled);
-        assert_eq!(mem.initial_injection.min_score, Some(0.77));
-        assert!(!mem.watcher.enabled);
-        assert_eq!(mem.watcher.stale_claim_secs, 75);
-    });
-}
-#[test]
-fn memory_config_local_initial_injection_overrides_remote() {
-    without_grok_memory(|| {
-        let toml_str = r#"
-[memory.initial_injection]
-enabled = true
-min_score = 0.25
-"#;
-        let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let remote = crate::util::config::RemoteSettings {
-            memory_initial_injection_enabled: Some(false),
-            memory_initial_injection_min_score: Some(0.77),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(&config, Some(&remote));
-        assert!(mem.initial_injection.enabled);
-        assert_eq!(mem.initial_injection.min_score, Some(0.25));
-    });
-}
-#[test]
-fn memory_config_partial_search_uses_remote_for_missing_field() {
-    without_grok_memory(|| {
-        let config: toml::Value = toml::from_str("[memory.search]\nmax_results = 20")
-            .unwrap();
-        let remote = crate::util::config::RemoteSettings {
-            memory_search_max_results: Some(5),
-            memory_search_min_score: Some(0.82),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(&config, Some(&remote));
-        assert_eq!(mem.search.max_results, 20);
-        assert!((mem.search.min_score - 0.82).abs() < f32::EPSILON);
     });
 }
 #[test]
@@ -491,69 +289,6 @@ fn memory_config_remote_none_is_noop() {
                 mem_with_empty.search.max_results
             );
         assert_eq!(mem_without.enabled, mem_with_empty.enabled);
-    });
-}
-#[test]
-fn flush_semantic_dedup_threshold_from_remote_when_no_local_flush() {
-    without_grok_memory(|| {
-        let config = toml::Value::Table(toml::map::Map::new());
-        let remote = crate::util::config::RemoteSettings {
-            flush_semantic_dedup_threshold: Some(0.85),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(&config, Some(&remote));
-        assert_eq!(
-                mem.flush.semantic_dedup_threshold,
-                Some(0.85),
-                "remote threshold should apply when no local flush config"
-            );
-    });
-}
-#[test]
-fn flush_semantic_dedup_threshold_clamped_from_remote() {
-    without_grok_memory(|| {
-        let config = toml::Value::Table(toml::map::Map::new());
-        let remote = crate::util::config::RemoteSettings {
-            flush_semantic_dedup_threshold: Some(1.5),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(&config, Some(&remote));
-        assert_eq!(
-                mem.flush.semantic_dedup_threshold,
-                Some(1.0),
-                "remote threshold above 1.0 should be clamped"
-            );
-        let remote_neg = crate::util::config::RemoteSettings {
-            flush_semantic_dedup_threshold: Some(-0.5),
-            ..Default::default()
-        };
-        let mem_neg = MemoryConfig::resolve(&config, Some(&remote_neg));
-        assert_eq!(
-                mem_neg.flush.semantic_dedup_threshold,
-                Some(0.0),
-                "remote threshold below 0.0 should be clamped"
-            );
-    });
-}
-#[test]
-fn partial_flush_and_pruning_use_remote_for_missing_fields() {
-    without_grok_memory(|| {
-        let config: toml::Value = toml::from_str(
-                "[compaction.memory_flush]\nsemantic_dedup_threshold = 0.88\n[compaction.pruning]\nkeep_last_n_turns = 7",
-            )
-            .unwrap();
-        let remote = crate::util::config::RemoteSettings {
-            flush_enabled: Some(false),
-            flush_semantic_dedup_threshold: Some(0.70),
-            pruning_enabled: Some(false),
-            pruning_keep_last_n_turns: Some(2),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(&config, Some(&remote));
-        assert!(!mem.flush.enabled);
-        assert_eq!(mem.flush.semantic_dedup_threshold, Some(0.88));
-        assert!(!mem.pruning.enabled);
-        assert_eq!(mem.pruning.keep_last_n_turns, 7);
     });
 }
 #[test]
@@ -577,68 +312,6 @@ fn memory_dream_config_defaults() {
         assert_eq!(mem.dream.min_sessions, 5);
         assert_eq!(mem.dream.stale_lock_secs, 3600);
         assert_eq!(mem.dream.check_interval_secs, Some(3600));
-    });
-}
-#[test]
-fn memory_dream_config_toml_parsing() {
-    without_grok_memory(|| {
-        let toml_str = r#"
-[memory.dream]
-enabled = true
-min_hours = 12
-min_sessions = 3
-stale_lock_secs = 1800
-check_interval_secs = 600
-"#;
-        let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let mem = MemoryConfig::resolve(&config, None);
-        assert!(mem.dream.enabled);
-        assert_eq!(mem.dream.min_hours, 12);
-        assert_eq!(mem.dream.min_sessions, 3);
-        assert_eq!(mem.dream.stale_lock_secs, 1800);
-        assert_eq!(mem.dream.check_interval_secs, Some(600));
-    });
-}
-#[test]
-fn memory_dream_config_remote_override_when_toml_absent() {
-    without_grok_memory(|| {
-        let config = toml::Value::Table(toml::map::Map::new());
-        let remote = crate::util::config::RemoteSettings {
-            dream_enabled: Some(true),
-            dream_min_hours: Some(48),
-            dream_min_sessions: Some(10),
-            dream_check_interval_secs: Some(900),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(&config, Some(&remote));
-        assert!(mem.dream.enabled);
-        assert_eq!(mem.dream.min_hours, 48);
-        assert_eq!(mem.dream.min_sessions, 10);
-        assert_eq!(mem.dream.stale_lock_secs, 3600);
-        assert_eq!(mem.dream.check_interval_secs, Some(900));
-    });
-}
-#[test]
-fn memory_dream_config_partial_toml_uses_remote_for_missing_fields() {
-    without_grok_memory(|| {
-        let toml_str = r#"
-[memory.dream]
-enabled = false
-min_hours = 6
-"#;
-        let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let remote = crate::util::config::RemoteSettings {
-            dream_enabled: Some(true),
-            dream_min_hours: Some(48),
-            dream_min_sessions: Some(10),
-            dream_check_interval_secs: Some(300),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(&config, Some(&remote));
-        assert!(!mem.dream.enabled, "local TOML should win over remote");
-        assert_eq!(mem.dream.min_hours, 6);
-        assert_eq!(mem.dream.min_sessions, 10);
-        assert_eq!(mem.dream.check_interval_secs, Some(300));
     });
 }
 #[test]
@@ -784,111 +457,6 @@ fn effective_half_life_disabled_legacy_recency_out_of_range_ignored() {
                 "recency_decay={bad_value} should not convert"
             );
     }
-}
-#[test]
-fn mmr_lambda_clamped_above_one() {
-    without_grok_memory(|| {
-        let toml_str = r#"
-[memory]
-enabled = true
-
-[memory.search.mmr]
-enabled = true
-lambda = 2.0
-"#;
-        let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let mem = MemoryConfig::resolve(&config, None);
-        assert!(mem.search.mmr.enabled);
-        assert!(
-                (mem.search.mmr.lambda - 1.0).abs() < f64::EPSILON,
-                "lambda=2.0 should clamp to 1.0, got {}",
-                mem.search.mmr.lambda
-            );
-    });
-}
-#[test]
-fn mmr_lambda_clamped_below_zero() {
-    without_grok_memory(|| {
-        let toml_str = r#"
-[memory]
-enabled = true
-
-[memory.search.mmr]
-enabled = true
-lambda = -0.5
-"#;
-        let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let mem = MemoryConfig::resolve(&config, None);
-        assert!(mem.search.mmr.enabled);
-        assert!(
-                mem.search.mmr.lambda.abs() < f64::EPSILON,
-                "lambda=-0.5 should clamp to 0.0, got {}",
-                mem.search.mmr.lambda
-            );
-    });
-}
-#[test]
-fn memory_config_remote_temporal_decay() {
-    without_grok_memory(|| {
-        let config = toml::Value::Table(toml::map::Map::new());
-        let remote = crate::util::config::RemoteSettings {
-            memory_temporal_decay_enabled: Some(false),
-            memory_temporal_decay_half_life_days: Some(14.0),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(&config, Some(&remote));
-        assert!(!mem.search.temporal_decay.enabled);
-        assert!((mem.search.temporal_decay.half_life_days - 14.0).abs() < f64::EPSILON);
-    });
-}
-#[test]
-fn memory_config_remote_mmr() {
-    without_grok_memory(|| {
-        let config = toml::Value::Table(toml::map::Map::new());
-        let remote = crate::util::config::RemoteSettings {
-            memory_mmr_enabled: Some(true),
-            memory_mmr_lambda: Some(0.5),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(&config, Some(&remote));
-        assert!(mem.search.mmr.enabled);
-        assert!((mem.search.mmr.lambda - 0.5).abs() < f64::EPSILON);
-    });
-}
-#[test]
-fn memory_config_remote_mmr_lambda_clamped() {
-    without_grok_memory(|| {
-        let config = toml::Value::Table(toml::map::Map::new());
-        let remote = crate::util::config::RemoteSettings {
-            memory_mmr_lambda: Some(5.0),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(&config, Some(&remote));
-        assert!(
-                (mem.search.mmr.lambda - 1.0).abs() < f64::EPSILON,
-                "remote mmr_lambda=5.0 should be clamped to 1.0"
-            );
-    });
-}
-#[test]
-fn memory_config_partial_search_uses_remote_temporal_decay_and_mmr() {
-    without_grok_memory(|| {
-        let toml_str = r#"
-[memory.search]
-max_results = 8
-"#;
-        let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let remote = crate::util::config::RemoteSettings {
-            memory_temporal_decay_enabled: Some(false),
-            memory_mmr_enabled: Some(true),
-            memory_mmr_lambda: Some(0.3),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(&config, Some(&remote));
-        assert!(!mem.search.temporal_decay.enabled);
-        assert!(mem.search.mmr.enabled);
-        assert!((mem.search.mmr.lambda - 0.3).abs() < f64::EPSILON);
-    });
 }
 /// Mutex to serialize tests that touch the GROK_SUBAGENTS env var.
 static SUBAGENTS_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

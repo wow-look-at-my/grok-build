@@ -256,7 +256,7 @@ Every slot also has a picker in the settings modal, under **Models**, or shares 
 
 Each slot takes an environment variable too, which wins over the config file. The name is the slot in upper case under `GROK_MODEL_`, so `goal_skeptic` reads `GROK_MODEL_GOAL_SKEPTIC`. The exception is `prompt_suggestion`, whose variable keeps its older name `GROK_PROMPT_SUGGESTIONS_MODEL`.
 
-Two older, narrower keys still win over their slot where you set them: `agents.auto_mode.classifier_model` over `permission_classifier`, and `memory.flush_model` over `memory_flush`.
+An older, narrower key still wins over its slot where you set it: `agents.auto_mode.classifier_model` over `permission_classifier`.
 
 A slot naming a model your account cannot reach logs a warning and falls back to the session model, rather than failing the call.
 

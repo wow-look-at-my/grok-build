@@ -857,9 +857,9 @@ ignore = ["/tmp"]
     }
 
     #[test]
-    fn memory_config_diff_detects_search_param_change() {
-        let a: toml::Value = toml::from_str("[memory.search]\nmax_results = 6").unwrap();
-        let b: toml::Value = toml::from_str("[memory.search]\nmax_results = 10").unwrap();
+    fn memory_config_diff_detects_an_embedding_model_change() {
+        let a: toml::Value = toml::from_str("[memory.embedding]\nmodel = \"a\"").unwrap();
+        let b: toml::Value = toml::from_str("[memory.embedding]\nmodel = \"b\"").unwrap();
 
         let old = crate::agent::config::Config::new_from_toml_cfg(&a)
             .unwrap()
@@ -867,14 +867,14 @@ ignore = ["/tmp"]
         let new = crate::agent::config::Config::new_from_toml_cfg(&b)
             .unwrap()
             .resolve_memory(None);
-        assert_ne!(old, new, "should detect search param change");
+        assert_ne!(old, new, "should detect the model change");
     }
 
     #[test]
     fn memory_config_diff_rejects_invalid_typed_memory_without_advancing() {
-        let old: toml::Value = toml::from_str("[memory.search]\nmax_results = 6").unwrap();
+        let old: toml::Value = toml::from_str("[memory.embedding]\ndimensions = 6").unwrap();
         let invalid: toml::Value =
-            toml::from_str("[memory.search]\nmax_results = \"many\"").unwrap();
+            toml::from_str("[memory.embedding]\ndimensions = \"many\"").unwrap();
         assert!(changed_memory_config(&old, &invalid, None).is_err());
     }
 

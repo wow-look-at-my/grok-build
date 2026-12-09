@@ -337,17 +337,17 @@ fn resolve_runtime_fields_propagates_disable_zdr_incompatible_tools() {
 #[test]
 fn re_resolve_runtime_fields_refreshes_typed_memory_from_raw_config() {
     let initial: toml::Value = toml::from_str(
-            "[memory]\nenabled = true\n[memory.search]\nmax_results = 6\n[memory_v2]\nenabled = false\ncapture_status_enabled = false",
+            "[memory.embedding]\nmodel = \"a\"\n[memory_v2]\ncapture_status_enabled = false",
         )
         .unwrap();
     let updated: toml::Value = toml::from_str(
-            "[memory]\nenabled = true\n[memory.search]\nmax_results = 12\n[memory_v2]\nenabled = true\ncapture_status_enabled = true",
+            "[memory.embedding]\nmodel = \"b\"\n[memory_v2]\ncapture_status_enabled = true",
         )
         .unwrap();
     let mut cfg = Config::new_from_toml_cfg(&initial).unwrap();
     cfg.re_resolve_runtime_fields(&updated);
     let memory = cfg.memory_config.unwrap();
-    assert_eq!(memory.search.max_results, 12);
+    assert_eq!(memory.embedding.model.as_deref(), Some("b"));
     assert_eq!(memory.mode, crate::config::MemoryMode::V2);
     assert!(memory.v2.capture_status_enabled);
 }
