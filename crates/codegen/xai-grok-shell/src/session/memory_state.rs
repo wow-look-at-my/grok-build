@@ -306,12 +306,7 @@ pub(crate) struct SessionMemory {
     /// Storage layout resolved at spawn. Retained while disabled so re-enabling
     /// restores the pinned mode and any configured root override.
     pub configured_storage: Option<crate::session::memory::MemoryStorage>,
-    /// `--no-memory` / `GROK_MEMORY=0`: memory stays off for the whole process.
-    pub process_disabled: bool,
-    /// The effective TOML started this session with `[memory] enabled = false`.
-    /// The `/memory` toggle can still enable memory for the session.
-    pub config_opt_out: bool,
-    /// Spawn could not provide memory storage, and why. The `/memory` toggle cannot fix it.
+    /// Spawn could not provide memory storage, and why.
     pub unavailable: Option<crate::extensions::notification::MemoryDisabledReason>,
     /// Whether enabling v2 carries curated legacy `MEMORY.md` files into the v2 scopes.
     /// Resolved at spawn from the root override and the maintenance rollout gate.
@@ -436,8 +431,8 @@ impl SessionMemory {
         self.can_expose_v2() && self.v2_config.can_recall()
     }
 
-    /// Why memory is off, or `None` while it is on. `/memory on` refuses unless this is
-    /// `SessionToggle` or `ConfigOptOut`; the `/memory` modal offers its turn-on hint under the same rule.
+    /// Why this session has no memory, or `None` while it has. No setting turns memory off:
+    /// the reasons are a workspace memory does not track and a storage that failed to start.
     pub(crate) fn disabled_reason(
         &self,
     ) -> Option<crate::extensions::notification::MemoryDisabledReason> {
@@ -445,22 +440,10 @@ impl SessionMemory {
         if self.is_enabled() {
             return None;
         }
-        let v2_restricted = self.mode() == Some(crate::config::MemoryMode::V2)
-            && (self.v2_config.rollout == crate::config::MemoryV2Rollout::Off
-                || !self.v2_config.file_writes_enabled);
-        Some(if self.process_disabled {
-            MemoryDisabledReason::ProcessDisabled
-        } else if let Some(reason) = self.unavailable {
-            reason
-        } else if v2_restricted {
-            MemoryDisabledReason::RolloutRestricted
-        } else if self.configured_storage.is_none() {
-            MemoryDisabledReason::NotConfigured
-        } else if self.config_opt_out {
-            MemoryDisabledReason::ConfigOptOut
-        } else {
-            MemoryDisabledReason::SessionToggle
-        })
+        Some(
+            self.unavailable
+                .unwrap_or(MemoryDisabledReason::NotConfigured),
+        )
     }
 
     /// Clone the storage out of the `RefCell`, dropping the borrow immediately.

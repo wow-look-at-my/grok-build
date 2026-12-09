@@ -1473,18 +1473,11 @@ fn default_true() -> bool {
     true
 }
 
-/// Why memory is off for the session, so the `/memory` modal can say whether the user can turn it back on.
+/// Why a session has no memory, so the `/memory` modal can say it. No setting is among the
+/// reasons: memory has no switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryDisabledReason {
-    /// Turned off with `/memory off`; `/memory on` re-enables it.
-    SessionToggle,
-    /// `[memory] enabled = false` in the effective TOML; `/memory on` enables it for this session only.
-    ConfigOptOut,
-    /// `--no-memory` or `GROK_MEMORY=0` turned memory off for the whole process; it cannot be enabled until a new session.
-    ProcessDisabled,
-    /// The session's pinned rollout controls disable memory; it cannot be enabled until a new session.
-    RolloutRestricted,
     /// No memory storage is configured for this session.
     NotConfigured,
     /// The workspace is a temporary directory, which memory v2 does not track.

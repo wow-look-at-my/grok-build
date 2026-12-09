@@ -56,7 +56,7 @@ pub(crate) const OUTPUT_RATE_FLOOR_CHILDREN: &[&str] = &[
 ];
 
 /// The rows of the "Memory" sub-screen: recall and its embedding model.
-pub(crate) const MEMORY_CHILDREN: &[&str] = &["memory.v2.recall_enabled", "memory.embedding.model"];
+pub(crate) const MEMORY_CHILDREN: &[&str] = &["memory.embedding.model"];
 
 // ---------------------------------------------------------------------------
 // Theme choice catalogs.
@@ -1613,17 +1613,7 @@ pub(crate) fn default_settings_with_subagent_rows(
             },
             restart_required: false,
         },
-        // SHELL-owned memory options. The agent reads them at startup.
-        SettingMeta {
-            key: "memory.v2.recall_enabled",
-            category: SettingCategory::Agent,
-            owner: SettingOwner::Shell,
-            label: "Memory recall",
-            description: "Search stored memory with each prompt you send and show the model the notes that match it.",
-            keywords: &["memory", "recall", "notes", "search", "prompt"],
-            kind: SettingKind::Bool { default: true },
-            restart_required: true,
-        },
+        // The memory row. Memory has no switch: this picks a model, and Automatic works.
         SettingMeta {
             key: "memory.embedding.model",
             category: SettingCategory::Agent,
@@ -1656,7 +1646,7 @@ pub(crate) fn default_settings_with_subagent_rows(
             category: SettingCategory::Agent,
             owner: SettingOwner::Shell,
             label: "Memory",
-            description: "Memory recall and the embedding model it uses.",
+            description: "The embedding model that recall matches meaning with.",
             keywords: &[
                 "memory",
                 "recall",

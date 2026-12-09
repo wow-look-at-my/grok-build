@@ -1298,7 +1298,6 @@ async fn run_agent_command(
         cli_subagents: None,
         cli_web_search_model: None,
         cli_session_summary_model: None,
-        memory_enabled_override: None,
         disable_web_search,
         todo_gate: false,
         laziness_debug_log: None,
@@ -2096,8 +2095,6 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
                 );
                 let config = xai_grok_shell::config::load_effective_config()?;
                 let mode = xai_grok_shell::config::MemoryConfig::resolve(
-                    args.experimental_memory,
-                    args.no_memory,
                     &config,
                     remote_settings.as_ref(),
                 )
@@ -2184,7 +2181,6 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
         {
             args.output_format = xai_grok_pager::headless::OutputFormat::Json;
         }
-        let memory_enabled_override = args.memory_enabled_override();
         let memory_flush = args.memory_flush;
         return xai_grok_pager::headless::run_single_turn(
             headless_prompt,
@@ -2222,7 +2218,6 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
                     args.background_wait_timeout_secs,
                 ),
                 memory_flush,
-                memory_enabled_override,
             },
         )
         .await;

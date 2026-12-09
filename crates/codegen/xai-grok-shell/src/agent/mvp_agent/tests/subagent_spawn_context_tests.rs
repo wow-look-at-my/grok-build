@@ -115,13 +115,7 @@ async fn memory_reapply_updates_future_spawn_contexts_only() {
         Some((false, MemoryMode::Legacy)),
         "the initial setter must seed spawn snapshots"
     );
-    agent.cfg.borrow_mut().remote_settings = Some(crate::util::config::RemoteSettings {
-        memory_v2: Some(crate::config::MemoryV2Settings {
-            enabled: Some(true),
-            ..Default::default()
-        }),
-        ..Default::default()
-    });
+    agent.cfg.borrow_mut().remote_settings = Some(crate::util::config::RemoteSettings::default());
     agent.on_remote_settings_changed();
     let future_spawn = agent.build_subagent_spawn_context(sid.0.as_ref());
     assert_eq!(
@@ -130,7 +124,7 @@ async fn memory_reapply_updates_future_spawn_contexts_only() {
             .as_ref()
             .map(|config| (config.enabled, config.mode)),
         Some((true, MemoryMode::V2)),
-        "a remote memory-v2 gate must reach contexts built after settings apply"
+        "a settings refresh resolves memory on for contexts built after it"
     );
     assert_eq!(
         future_spawn

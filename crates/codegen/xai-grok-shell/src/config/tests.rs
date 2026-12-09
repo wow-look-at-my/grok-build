@@ -127,59 +127,21 @@ fn with_grok_memory<T>(value: &str, f: impl FnOnce() -> T) -> T {
 fn memory_config_default_enables_v2() {
     without_grok_memory(|| {
         let config = toml::Value::Table(toml::map::Map::new());
-        let mem = MemoryConfig::resolve(false, false, &config, None);
+        let mem = MemoryConfig::resolve(&config, None);
         assert!(mem.enabled);
         assert_eq!(mem.mode, crate::config::MemoryMode::V2);
     });
 }
 #[test]
-fn memory_config_legacy_wrapper_matches_tri_state_override() {
-    without_grok_memory(|| {
-        let config = toml::Value::Table(toml::map::Map::new());
-        let enabled = MemoryConfig::resolve(true, false, &config, None);
-        let disabled = MemoryConfig::resolve(true, true, &config, None);
-        let deferred = MemoryConfig::resolve(false, false, &config, None);
-        assert_eq!(
-                enabled,
-                MemoryConfig::resolve_with_override(Some(true), &config, None)
-            );
-        assert_eq!(
-                disabled,
-                MemoryConfig::resolve_with_override(Some(false), &config, None)
-            );
-        assert_eq!(
-                deferred,
-                MemoryConfig::resolve_with_override(None, &config, None)
-            );
-    });
-}
-#[test]
-fn memory_config_from_toml() {
+fn memory_config_ignores_the_keys_that_were_switches() {
     without_grok_memory(|| {
         let config: toml::Value = toml::from_str(
-                "[memory]\nenabled = false\n[memory_v2]\nenabled = true",
+                "[memory]\nenabled = false\n[memory_v2]\nenabled = false\nrollout = \"off\"\nrecall_enabled = false",
             )
             .unwrap();
-        let mem = MemoryConfig::resolve(false, false, &config, None);
+        let mem = MemoryConfig::resolve(&config, None);
         assert!(mem.enabled);
         assert_eq!(mem.mode, crate::config::MemoryMode::V2);
-    });
-}
-#[test]
-fn standalone_memory_mode_honors_remote_v2_enrollment() {
-    without_grok_memory(|| {
-        let config = toml::Value::Table(toml::map::Map::new());
-        let remote = crate::util::config::RemoteSettings {
-            memory_v2: Some(crate::config::MemoryV2Settings {
-                enabled: Some(true),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        assert_eq!(
-                super::resolve_standalone_memory_mode(&config, Some(&remote)),
-                crate::config::MemoryMode::V2
-            );
     });
 }
 #[test]
@@ -197,21 +159,12 @@ fn public_memory_config_deserializes_with_skipped_defaults() {
     assert!(!config.flat_memory_root);
 }
 #[test]
-fn invalid_memory_v2_rollout_is_rejected() {
-    let invalid: toml::Value = toml::from_str(
-            "[memory_v2]\nenabled = true\nrollout = \"unknown\"",
-        )
-        .unwrap();
-    assert!(crate::agent::config::Config::new_from_toml_cfg(&invalid).is_err());
-}
-#[test]
 fn memory_config_deserializes_through_config() {
     let raw: toml::Value = toml::from_str(
             "[memory]\nenabled = true\n[memory.search]\nmax_results = 9\nunknown_future = 'ignored'",
         )
         .unwrap();
     let config = crate::agent::config::Config::new_from_toml_cfg(&raw).unwrap();
-    assert_eq!(config.memory.enabled, Some(true));
     assert_eq!(
             config
                 .memory
@@ -238,7 +191,7 @@ fn memory_config_toml_sentinels_beat_remote_values() {
             flush_idle_timeout_secs: Some(120),
             ..Default::default()
         };
-        let memory = config.resolve_memory(None, Some(&remote));
+        let memory = config.resolve_memory(Some(&remote));
         assert_eq!(memory.embedding.model, None);
         assert_eq!(memory.dream.check_interval_secs, None);
         assert_eq!(memory.flush.idle_timeout_secs, None);
@@ -249,7 +202,7 @@ fn an_embedding_request_asks_for_no_size_unless_one_is_set() {
     without_grok_memory(|| {
         let embedding = |toml: &str| {
             let config: toml::Value = toml::from_str(toml).unwrap();
-            MemoryConfig::resolve(false, false, &config, None).embedding
+            MemoryConfig::resolve(&config, None).embedding
         };
 
         // No size in the config: the model returns its own size.
@@ -258,10 +211,10 @@ fn an_embedding_request_asks_for_no_size_unless_one_is_set() {
         assert!(!chat_endpoint.request_dimensions);
         let chat_sized = embedding("[memory.embedding]\nmodel = \"embed\"\ndimensions = 512");
         assert!(chat_sized.request_dimensions);
-        // The index has one fixed size, so it asks for it.
-        let legacy =
+        // A key that was once a switch changes nothing.
+        let former_switch =
             embedding("[memory_v2]\nenabled = false\n[memory.embedding]\nmodel = \"embed\"");
-        assert!(legacy.request_dimensions);
+        assert!(!former_switch.request_dimensions);
 
         let own = embedding(
             "[memory.embedding]\nmodel = \"nomic-embed-text\"\nbase_url = \"http://127.0.0.1:11434/v1/\"\napi_key_env = \" EMBED_KEY \"",
@@ -279,162 +232,10 @@ fn an_embedding_request_asks_for_no_size_unless_one_is_set() {
 }
 
 #[test]
-fn memory_config_toml_disabled() {
-    without_grok_memory(|| {
-        let config: toml::Value = toml::from_str("[memory]\nenabled = false").unwrap();
-        let mem = MemoryConfig::resolve(false, false, &config, None);
-        assert!(!mem.enabled);
-    });
-}
-#[test]
-fn memory_config_env_var_enables() {
-    with_grok_memory(
-        "1",
-        || {
-            let config = toml::Value::Table(toml::map::Map::new());
-            let mem = MemoryConfig::resolve(false, false, &config, None);
-            assert!(mem.enabled);
-        },
-    );
-}
-#[test]
-fn memory_config_env_var_true_enables() {
-    with_grok_memory(
-        "true",
-        || {
-            let config = toml::Value::Table(toml::map::Map::new());
-            let mem = MemoryConfig::resolve(false, false, &config, None);
-            assert!(mem.enabled);
-        },
-    );
-}
-#[test]
-fn memory_config_env_var_zero_does_not_enable() {
-    with_grok_memory(
-        "0",
-        || {
-            let config = toml::Value::Table(toml::map::Map::new());
-            let mem = MemoryConfig::resolve(false, false, &config, None);
-            assert!(!mem.enabled, "GROK_MEMORY=0 should not enable memory");
-        },
-    );
-}
-#[test]
-fn memory_config_env_var_false_does_not_enable() {
-    with_grok_memory(
-        "false",
-        || {
-            let config = toml::Value::Table(toml::map::Map::new());
-            let mem = MemoryConfig::resolve(false, false, &config, None);
-            assert!(!mem.enabled, "GROK_MEMORY=false should not enable memory");
-        },
-    );
-}
-#[test]
-fn memory_config_cli_overrides_toml_disabled() {
-    without_grok_memory(|| {
-        let config: toml::Value = toml::from_str("[memory]\nenabled = false").unwrap();
-        let mem = MemoryConfig::resolve(true, false, &config, None);
-        assert!(mem.enabled, "CLI flag should override config file");
-    });
-}
-#[test]
-fn memory_config_env_zero_force_disables_toml_enabled() {
-    with_grok_memory(
-        "0",
-        || {
-            let config: toml::Value = toml::from_str(
-                    "[memory]\nenabled = true\n[memory_v2]\nenabled = true",
-                )
-                .unwrap();
-            let mem = MemoryConfig::resolve(false, false, &config, None);
-            assert!(
-                !mem.enabled,
-                "GROK_MEMORY=0 should force-disable both legacy and v2 TOML gates"
-            );
-        },
-    );
-}
-#[test]
-fn memory_config_env_false_force_disables_toml_enabled() {
-    with_grok_memory(
-        "false",
-        || {
-            let config: toml::Value = toml::from_str("[memory]\nenabled = true")
-                .unwrap();
-            let mem = MemoryConfig::resolve(false, false, &config, None);
-            assert!(
-                !mem.enabled,
-                "GROK_MEMORY=false should force-disable even when TOML enables memory"
-            );
-        },
-    );
-}
-#[test]
-fn memory_config_cli_flag_overrides_env_disable() {
-    with_grok_memory(
-        "0",
-        || {
-            let config = toml::Value::Table(toml::map::Map::new());
-            let mem = MemoryConfig::resolve(true, false, &config, None);
-            assert!(
-                mem.enabled,
-                "CLI --experimental-memory should override GROK_MEMORY=0"
-            );
-        },
-    );
-}
-#[test]
-fn memory_config_no_memory_alone_disables() {
-    without_grok_memory(|| {
-        let config = toml::Value::Table(toml::map::Map::new());
-        let mem = MemoryConfig::resolve(false, true, &config, None);
-        assert!(!mem.enabled, "--no-memory alone should disable");
-    });
-}
-#[test]
-fn memory_config_no_memory_overrides_env_enable() {
-    with_grok_memory(
-        "1",
-        || {
-            let config = toml::Value::Table(toml::map::Map::new());
-            let mem = MemoryConfig::resolve(false, true, &config, None);
-            assert!(!mem.enabled, "--no-memory should override GROK_MEMORY=1");
-        },
-    );
-}
-#[test]
-fn memory_config_no_memory_overrides_toml_enabled() {
-    without_grok_memory(|| {
-        let config: toml::Value = toml::from_str("[memory]\nenabled = true").unwrap();
-        let mem = MemoryConfig::resolve(false, true, &config, None);
-        assert!(!mem.enabled, "--no-memory should override TOML enabled=true");
-    });
-}
-#[test]
-fn memory_config_no_memory_overrides_remote_enabled() {
-    without_grok_memory(|| {
-        let config = toml::Value::Table(toml::map::Map::new());
-        let remote = crate::util::config::RemoteSettings {
-            memory_enabled: Some(true),
-            memory_v2: Some(crate::config::MemoryV2Settings {
-                enabled: Some(true),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(false, true, &config, Some(&remote));
-        assert!(
-                !mem.enabled,
-                "--no-memory should override both remote memory gates"
-            );
-    });
-}
-#[test]
 fn memory_config_defaults_are_correct() {
     without_grok_memory(|| {
         let config = toml::Value::Table(toml::map::Map::new());
-        let mem = MemoryConfig::resolve(false, false, &config, None);
+        let mem = MemoryConfig::resolve(&config, None);
         assert_eq!(mem.index.max_chunk_chars, 1600);
         assert_eq!(mem.index.chunk_overlap_chars, 320);
         assert_eq!(mem.embedding.provider, "api");
@@ -490,7 +291,7 @@ fn memory_config_watcher_debounce_ms_in_toml_is_silently_ignored() {
     without_grok_memory(|| {
         let toml_str = "[memory.watcher]\nenabled = true\ndebounce_ms = 2000\n";
         let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let mem = MemoryConfig::resolve(false, false, &config, None);
+        let mem = MemoryConfig::resolve(&config, None);
         assert!(mem.watcher.enabled);
         assert_eq!(mem.watcher.stale_claim_secs, 60);
     });
@@ -551,7 +352,7 @@ soft_trim_tail = 3000
 hard_clear_age_turns = 20
 "#;
         let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let mem = MemoryConfig::resolve(false, false, &config, None);
+        let mem = MemoryConfig::resolve(&config, None);
         assert!(mem.enabled);
         assert_eq!(mem.index.max_chunk_chars, 2000);
         assert_eq!(mem.index.chunk_overlap_chars, 400);
@@ -594,7 +395,7 @@ enabled = true
 max_chunk_chars = 3200
 "#;
         let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let mem = MemoryConfig::resolve(false, false, &config, None);
+        let mem = MemoryConfig::resolve(&config, None);
         assert!(mem.enabled);
         assert_eq!(mem.index.max_chunk_chars, 3200);
         assert_eq!(mem.index.chunk_overlap_chars, 320);
@@ -602,21 +403,6 @@ max_chunk_chars = 3200
         assert_eq!(mem.search.max_results, 6);
         assert!(mem.flush.enabled);
         assert!(mem.pruning.enabled);
-    });
-}
-#[test]
-fn memory_config_remote_settings_enable() {
-    without_grok_memory(|| {
-        let config = toml::Value::Table(toml::map::Map::new());
-        let remote = crate::util::config::RemoteSettings {
-            memory_enabled: Some(true),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
-        assert!(
-                mem.enabled,
-                "remote memory_enabled=true should enable memory"
-            );
     });
 }
 #[test]
@@ -628,7 +414,7 @@ fn memory_config_remote_settings_pruning() {
             pruning_keep_last_n_turns: Some(5),
             ..Default::default()
         };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
+        let mem = MemoryConfig::resolve(&config, Some(&remote));
         assert!(mem.pruning.enabled);
         assert_eq!(mem.pruning.keep_last_n_turns, 5);
     });
@@ -648,7 +434,7 @@ fn partial_embedding_injection_and_watcher_use_remote_for_missing_fields() {
             memory_watcher_enabled: Some(false),
             ..Default::default()
         };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
+        let mem = MemoryConfig::resolve(&config, Some(&remote));
         assert_eq!(mem.embedding.model.as_deref(), Some("remote-model"));
         assert_eq!(mem.embedding.dimensions, 384);
         assert!(!mem.initial_injection.enabled);
@@ -671,24 +457,9 @@ min_score = 0.25
             memory_initial_injection_min_score: Some(0.77),
             ..Default::default()
         };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
+        let mem = MemoryConfig::resolve(&config, Some(&remote));
         assert!(mem.initial_injection.enabled);
         assert_eq!(mem.initial_injection.min_score, Some(0.25));
-    });
-}
-#[test]
-fn memory_config_local_disabled_blocks_remote_enable() {
-    without_grok_memory(|| {
-        let config: toml::Value = toml::from_str("[memory]\nenabled = false").unwrap();
-        let remote = crate::util::config::RemoteSettings {
-            memory_enabled: Some(true),
-            ..Default::default()
-        };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
-        assert!(
-                !mem.enabled,
-                "local [memory] enabled=false should block remote enable"
-            );
     });
 }
 #[test]
@@ -701,7 +472,7 @@ fn memory_config_partial_search_uses_remote_for_missing_field() {
             memory_search_min_score: Some(0.82),
             ..Default::default()
         };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
+        let mem = MemoryConfig::resolve(&config, Some(&remote));
         assert_eq!(mem.search.max_results, 20);
         assert!((mem.search.min_score - 0.82).abs() < f32::EPSILON);
     });
@@ -710,10 +481,8 @@ fn memory_config_partial_search_uses_remote_for_missing_field() {
 fn memory_config_remote_none_is_noop() {
     without_grok_memory(|| {
         let config = toml::Value::Table(toml::map::Map::new());
-        let mem_without = MemoryConfig::resolve(false, false, &config, None);
+        let mem_without = MemoryConfig::resolve(&config, None);
         let mem_with_empty = MemoryConfig::resolve(
-            false,
-            false,
             &config,
             Some(&crate::util::config::RemoteSettings::default()),
         );
@@ -732,7 +501,7 @@ fn flush_semantic_dedup_threshold_from_remote_when_no_local_flush() {
             flush_semantic_dedup_threshold: Some(0.85),
             ..Default::default()
         };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
+        let mem = MemoryConfig::resolve(&config, Some(&remote));
         assert_eq!(
                 mem.flush.semantic_dedup_threshold,
                 Some(0.85),
@@ -748,7 +517,7 @@ fn flush_semantic_dedup_threshold_clamped_from_remote() {
             flush_semantic_dedup_threshold: Some(1.5),
             ..Default::default()
         };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
+        let mem = MemoryConfig::resolve(&config, Some(&remote));
         assert_eq!(
                 mem.flush.semantic_dedup_threshold,
                 Some(1.0),
@@ -758,7 +527,7 @@ fn flush_semantic_dedup_threshold_clamped_from_remote() {
             flush_semantic_dedup_threshold: Some(-0.5),
             ..Default::default()
         };
-        let mem_neg = MemoryConfig::resolve(false, false, &config, Some(&remote_neg));
+        let mem_neg = MemoryConfig::resolve(&config, Some(&remote_neg));
         assert_eq!(
                 mem_neg.flush.semantic_dedup_threshold,
                 Some(0.0),
@@ -780,7 +549,7 @@ fn partial_flush_and_pruning_use_remote_for_missing_fields() {
             pruning_keep_last_n_turns: Some(2),
             ..Default::default()
         };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
+        let mem = MemoryConfig::resolve(&config, Some(&remote));
         assert!(!mem.flush.enabled);
         assert_eq!(mem.flush.semantic_dedup_threshold, Some(0.88));
         assert!(!mem.pruning.enabled);
@@ -791,7 +560,7 @@ fn partial_flush_and_pruning_use_remote_for_missing_fields() {
 fn flush_semantic_dedup_threshold_defaults_to_none() {
     without_grok_memory(|| {
         let config = toml::Value::Table(toml::map::Map::new());
-        let mem = MemoryConfig::resolve(false, false, &config, None);
+        let mem = MemoryConfig::resolve(&config, None);
         assert_eq!(
                 mem.flush.semantic_dedup_threshold, None,
                 "threshold should default to None (fallback to compiled-in constant)"
@@ -802,7 +571,7 @@ fn flush_semantic_dedup_threshold_defaults_to_none() {
 fn memory_dream_config_defaults() {
     without_grok_memory(|| {
         let config = toml::Value::Table(toml::map::Map::new());
-        let mem = MemoryConfig::resolve(false, false, &config, None);
+        let mem = MemoryConfig::resolve(&config, None);
         assert!(mem.dream.enabled);
         assert_eq!(mem.dream.min_hours, 24);
         assert_eq!(mem.dream.min_sessions, 5);
@@ -822,7 +591,7 @@ stale_lock_secs = 1800
 check_interval_secs = 600
 "#;
         let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let mem = MemoryConfig::resolve(false, false, &config, None);
+        let mem = MemoryConfig::resolve(&config, None);
         assert!(mem.dream.enabled);
         assert_eq!(mem.dream.min_hours, 12);
         assert_eq!(mem.dream.min_sessions, 3);
@@ -841,7 +610,7 @@ fn memory_dream_config_remote_override_when_toml_absent() {
             dream_check_interval_secs: Some(900),
             ..Default::default()
         };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
+        let mem = MemoryConfig::resolve(&config, Some(&remote));
         assert!(mem.dream.enabled);
         assert_eq!(mem.dream.min_hours, 48);
         assert_eq!(mem.dream.min_sessions, 10);
@@ -865,7 +634,7 @@ min_hours = 6
             dream_check_interval_secs: Some(300),
             ..Default::default()
         };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
+        let mem = MemoryConfig::resolve(&config, Some(&remote));
         assert!(!mem.dream.enabled, "local TOML should win over remote");
         assert_eq!(mem.dream.min_hours, 6);
         assert_eq!(mem.dream.min_sessions, 10);
@@ -1028,7 +797,7 @@ enabled = true
 lambda = 2.0
 "#;
         let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let mem = MemoryConfig::resolve(false, false, &config, None);
+        let mem = MemoryConfig::resolve(&config, None);
         assert!(mem.search.mmr.enabled);
         assert!(
                 (mem.search.mmr.lambda - 1.0).abs() < f64::EPSILON,
@@ -1049,7 +818,7 @@ enabled = true
 lambda = -0.5
 "#;
         let config: toml::Value = toml::from_str(toml_str).unwrap();
-        let mem = MemoryConfig::resolve(false, false, &config, None);
+        let mem = MemoryConfig::resolve(&config, None);
         assert!(mem.search.mmr.enabled);
         assert!(
                 mem.search.mmr.lambda.abs() < f64::EPSILON,
@@ -1067,7 +836,7 @@ fn memory_config_remote_temporal_decay() {
             memory_temporal_decay_half_life_days: Some(14.0),
             ..Default::default()
         };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
+        let mem = MemoryConfig::resolve(&config, Some(&remote));
         assert!(!mem.search.temporal_decay.enabled);
         assert!((mem.search.temporal_decay.half_life_days - 14.0).abs() < f64::EPSILON);
     });
@@ -1081,7 +850,7 @@ fn memory_config_remote_mmr() {
             memory_mmr_lambda: Some(0.5),
             ..Default::default()
         };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
+        let mem = MemoryConfig::resolve(&config, Some(&remote));
         assert!(mem.search.mmr.enabled);
         assert!((mem.search.mmr.lambda - 0.5).abs() < f64::EPSILON);
     });
@@ -1094,7 +863,7 @@ fn memory_config_remote_mmr_lambda_clamped() {
             memory_mmr_lambda: Some(5.0),
             ..Default::default()
         };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
+        let mem = MemoryConfig::resolve(&config, Some(&remote));
         assert!(
                 (mem.search.mmr.lambda - 1.0).abs() < f64::EPSILON,
                 "remote mmr_lambda=5.0 should be clamped to 1.0"
@@ -1115,7 +884,7 @@ max_results = 8
             memory_mmr_lambda: Some(0.3),
             ..Default::default()
         };
-        let mem = MemoryConfig::resolve(false, false, &config, Some(&remote));
+        let mem = MemoryConfig::resolve(&config, Some(&remote));
         assert!(!mem.search.temporal_decay.enabled);
         assert!(mem.search.mmr.enabled);
         assert!((mem.search.mmr.lambda - 0.3).abs() < f64::EPSILON);

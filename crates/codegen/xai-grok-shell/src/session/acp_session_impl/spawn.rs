@@ -1935,12 +1935,6 @@ pub(crate) async fn spawn_session_actor(
                 storage.mode().is_v2()
                     || memory_config.as_ref().is_some_and(|config| config.enabled)
             }),
-            process_disabled: memory_config
-                .as_ref()
-                .is_some_and(|config| config.force_disabled),
-            config_opt_out: memory_config
-                .as_ref()
-                .is_some_and(|config| !config.enabled && !config.force_disabled),
             unavailable: memory_unavailable,
             v2_legacy_carryover: memory_v2_legacy_carryover,
             prompt_sync_pending: std::sync::atomic::AtomicBool::new(false),

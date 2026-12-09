@@ -1,6 +1,6 @@
 //! Remote settings fetched from cli-chat-proxy `GET /v1/settings`, and the value types its fields
 //! share with local config tables.
-use crate::{DisplayRefreshSettings, MemoryV2Settings, RemoteAnnouncement};
+use crate::{DisplayRefreshSettings, RemoteAnnouncement};
 use serde::{Deserialize, Serialize};
 /// A remote `campaigns[]` entry: an `id` gate plus a flattened patch that can set any config key.
 /// It is the JSON sibling of a `[[campaigns]]` TOML override.
@@ -359,13 +359,6 @@ pub struct RemoteSettings {
     /// When `Some(true)`, enable LOC attribution tracking for this session.
     #[serde(default)]
     pub loc_tracking: Option<bool>,
-    /// Legacy remote memory toggle, used only when memory v2 is not enabled.
-    #[serde(default)]
-    pub memory_enabled: Option<bool>,
-    /// Dedicated memory-v2 settings object. This is isolated from the legacy
-    /// memory fields and populated from `grok_build_memory_v2_*` features.
-    #[serde(default)]
-    pub memory_v2: Option<MemoryV2Settings>,
     #[serde(default)]
     pub memory_search_max_results: Option<u32>,
     #[serde(default)]

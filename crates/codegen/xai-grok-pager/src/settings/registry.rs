@@ -930,9 +930,6 @@ pub fn current_value_for(
                 .ask_user_question_timeout_enabled
                 .unwrap_or(ask_user_question::DEFAULT_ASK_USER_QUESTION_TIMEOUT_ENABLED),
         )),
-        "memory.v2.recall_enabled" => Some(SettingValue::Bool(
-            pager.memory_settings.recall_enabled.unwrap_or(true),
-        )),
         "memory.embedding.model" => Some(SettingValue::String(
             pager
                 .memory_settings
@@ -1747,7 +1744,8 @@ mod tests {
         let read = |key, pager: &PagerLocalSnapshot| current_value_for(key, &ui, pager);
         assert_eq!(
             read("memory.v2.recall_enabled", &empty),
-            Some(SettingValue::Bool(true))
+            None,
+            "memory has no switch row"
         );
         assert_eq!(
             read("memory.embedding.model", &empty),
@@ -1763,16 +1761,11 @@ mod tests {
 
         let pager = PagerLocalSnapshot {
             memory_settings: xai_grok_shell::util::config::MemorySettingsMirror {
-                recall_enabled: Some(false),
                 embedding_model: Some("ollama/nomic-embed-text".into()),
                 embedding_base_url: None,
             },
             ..PagerLocalSnapshot::default()
         };
-        assert_eq!(
-            read("memory.v2.recall_enabled", &pager),
-            Some(SettingValue::Bool(false))
-        );
         assert_eq!(
             read("memory.embedding.model", &pager),
             Some(SettingValue::String("ollama/nomic-embed-text".into()))
@@ -1784,20 +1777,17 @@ mod tests {
             panic!("memory must be a Group");
         };
         assert_eq!(*children, crate::settings::defs::MEMORY_CHILDREN);
-        assert_eq!(
-            *children,
-            ["memory.v2.recall_enabled", "memory.embedding.model"]
-        );
+        assert_eq!(*children, ["memory.embedding.model"]);
         for &key in *children {
             let meta = reg.find(key).expect("every Memory child is registered");
-            // A session reads the recall switch when it starts, and the model at each recall.
-            assert_eq!(
-                meta.restart_required,
-                key == "memory.v2.recall_enabled",
-                "`{key}`"
-            );
+            // A session reads the model at each recall.
+            assert!(!meta.restart_required, "`{key}`");
             assert_eq!(meta.owner, SettingOwner::Shell);
         }
+        assert!(
+            reg.find("memory.v2.recall_enabled").is_none(),
+            "memory has no switch row"
+        );
         assert!(matches!(
             reg.find("memory.embedding.model").map(|meta| &meta.kind),
             Some(SettingKind::DynamicEnum {
@@ -1959,7 +1949,6 @@ mod tests {
                 true,
             )]),
             memory_settings: xai_grok_shell::util::config::MemorySettingsMirror {
-                recall_enabled: None,
                 embedding_model: Some("bge-m3".into()),
                 embedding_base_url: Some("http://embed.test/v1".into()),
             },

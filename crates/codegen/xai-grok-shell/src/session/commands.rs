@@ -553,11 +553,6 @@ pub enum SessionCommand {
     MemoryList {
         respond_to: oneshot::Sender<Result<crate::extensions::memory::MemoryListing, String>>,
     },
-    /// Turn memory on or off for `example.invalid/memory/toggle`.
-    MemoryToggle {
-        enabled: bool,
-        respond_to: oneshot::Sender<crate::extensions::memory::MemoryToggleResponse>,
-    },
     /// Delete one memory note for `example.invalid/memory/forget`.
     MemoryForget {
         path: String,

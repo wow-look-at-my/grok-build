@@ -213,7 +213,7 @@ where
     let config: toml::Value = toml::from_str(config_toml).expect("valid config TOML");
     let pipes = spawn_agent_local_with(|agent_config| {
         agent_config.memory_config = Some(xai_grok_shell::config::MemoryConfig::resolve(
-            false, false, &config, None,
+            &config, None,
         ));
         // A `[model_providers.<id>]` block of the same TOML reaches the agent too.
         agent_config.model_providers = AgentConfig::new_from_toml_cfg(&config)
