@@ -33,7 +33,7 @@ const MAX_FAILURE_BYTES: usize = 512;
 const LOST_CONTENT_MIN_TOPIC_BYTES: u64 = 512;
 /// A write under this fraction of the replaced topic is refused.
 const LOST_CONTENT_RATIO: u64 = 4;
-const MAX_OMISSION_NOTE_BYTES: usize = 120;
+const MAX_OMISSION_NOTE_BYTES: usize = 64;
 /// Upper bound on unresumable durable plans one claim will abandon before it
 /// falls back to a fresh deterministic claim; the rest are handled next time.
 const MAX_DURABLE_PLAN_PROBES: usize = 64;

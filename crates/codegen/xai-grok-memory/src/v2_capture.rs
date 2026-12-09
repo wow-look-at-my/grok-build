@@ -7,7 +7,7 @@
 //! committed before indexing and indexed-cursor advancement, so reconciliation
 //! can deterministically replay that second crash window.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;

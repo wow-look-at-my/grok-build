@@ -264,9 +264,14 @@ fn commit_global_observations(
         store.release_retryable(&lease, &detail)?;
         return Err(V2CaptureError::Conflict(detail));
     }
-    let outcome = CaptureOutcomeDraft::Observations(observations);
-    match store.commit(&lease, &outcome, now) {
-        Ok(result) => Ok(capture_debug_entries(outcome, result.files, global_dir)),
+    let committed = store
+        .without_recorded(&lease.job, CaptureOutcomeDraft::Observations(observations))
+        .and_then(|outcome| {
+            let result = store.commit(&lease, &outcome, now)?;
+            Ok(capture_debug_entries(outcome, result.files, global_dir))
+        });
+    match committed {
+        Ok(entries) => Ok(entries),
         Err(error) => {
             if let Err(release) = store.fail_retryable(&lease, now, &error.to_string())
                 && !matches!(release, V2CaptureError::StaleLease)
@@ -454,7 +459,7 @@ fn recorded_memory_index(storage: &crate::session::memory::MemoryStorage) -> Opt
         match xai_grok_memory::render_scope_manifest(
             scope_dir,
             scope,
-            xai_grok_memory::V2ManifestBudget::default(),
+            xai_grok_memory::V2ManifestBudget::stored_facts(),
         ) {
             Ok(manifest) if manifest.included_entries > 0 => {
                 index.push_str(&manifest.content);
@@ -934,11 +939,13 @@ impl SessionActor {
                             )
                         };
                         let committed = global_memories.and_then(|global_memories| {
+                            let outcome =
+                                persist_store.without_recorded(&persist_lease.job, outcome)?;
                             let result = persist_store.commit(&persist_lease, &outcome, now)?;
-                            Ok((result, global_memories))
+                            Ok((outcome, result, global_memories))
                         });
                         match committed {
-                            Ok((result, global_memories)) => {
+                            Ok((outcome, result, global_memories)) => {
                                 let mut memories = capture_debug_entries(
                                     outcome,
                                     result.files,
@@ -984,6 +991,14 @@ impl SessionActor {
                     .await;
                     match persisted {
                         Ok(CapturePersistResult::Committed(memories)) => {
+                            // An observation that a pending note already states is not kept.
+                            let observation_count = memories.len();
+                            let has_observations = observation_count > 0;
+                            let activity = if has_observations {
+                                activity
+                            } else {
+                                CaptureActivity::Noop
+                            };
                             if let Some(session) = session.upgrade() {
                                 session
                                     .emit_v2_capture_activity_with_memories(
