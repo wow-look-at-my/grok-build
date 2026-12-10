@@ -58,7 +58,7 @@ Memory needs no setup and has no off switch. No config key, environment variable
 
 The only choice is the embedding model. Recall works without it.
 
-A session started in a temporary directory has no memory storage. `/memory` says so when you open it.
+A session started in a directory that is no project still has memory. A temporary directory, your home directory and a download directory share one workspace scope. A checkout of a repository keeps the scope of that repository wherever it is.
 
 ---
 

@@ -183,6 +183,7 @@ async fn an_observation_of_the_asking_session_is_never_returned() {
         session_id: Some(session_id),
         conversation_start: None,
         mid_task: false,
+        loaded: None,
     };
 
     // The observation fixture names this session as its source.
@@ -214,6 +215,7 @@ async fn a_topic_written_since_the_conversation_began_is_never_returned() {
         session_id: Some("sess-asking"),
         conversation_start: Some(conversation_start),
         mid_task: false,
+        loaded: None,
     };
     let recall = fixture.recall(V2RecallConfig::default());
     let before_the_write = SystemTime::now() - Duration::from_secs(60);
@@ -1101,4 +1103,80 @@ async fn a_cached_vector_leaves_with_its_chunk() {
         baseline_rows + 2,
         "the removed chunk's vector must be pruned"
     );
+}
+
+#[tokio::test]
+async fn a_note_that_repeats_the_loaded_instructions_is_not_recalled() {
+    let fixture = fixture();
+    let rule = "Never push a branch unless the user tells you to push it.";
+    write(
+        &fixture.global,
+        "topics/push-rule.md",
+        &format!("# Push rule\nA standing rule about the push step.\n\n## Rule\n{rule}\n"),
+    );
+    write(
+        &fixture.global,
+        "topics/push-remote.md",
+        "# Push remote\nWhere the push step sends a branch.\n\n## Remote\nThe push step sends each branch to the mirror named upstream-two.\n",
+    );
+    let recall = fixture.recall(V2RecallConfig::default());
+    let text = "what is the rule for the push step";
+    let paths = |outcome: &V2RecallOutcome| {
+        let mut names: Vec<String> = outcome
+            .hits
+            .iter()
+            .map(|hit| hit.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+
+    let all = recall.recall(text, None, &HashSet::new()).await.unwrap();
+    assert_eq!(paths(&all), ["push-remote.md", "push-rule.md"]);
+
+    let instructions = format!(
+        "# Working rules\n\nA standing rule about the push step. {rule}\n\n## Style\nKeep replies short.\n"
+    );
+    let loaded = V2LoadedText::new([instructions.as_str()]);
+    let query = V2RecallQuery {
+        loaded: Some(&loaded),
+        ..V2RecallQuery::from(text)
+    };
+    let fresh = recall.recall(query, None, &HashSet::new()).await.unwrap();
+    assert_eq!(
+        paths(&fresh),
+        ["push-remote.md"],
+        "the prompt already holds the rule, and it does not hold the remote"
+    );
+}
+
+#[tokio::test]
+async fn a_global_note_mid_task_needs_a_name_the_model_wrote() {
+    let fixture = fixture();
+    write(
+        &fixture.global,
+        "topics/sandbox.md",
+        "# Sandbox jail\nHow the sandbox jail limits a write.\n\n## Allow list\nThe sandbox jail reads its allow list from `jail/allow.toml`.\n",
+    );
+    let recall = fixture.recall(V2RecallConfig::default());
+
+    let narrated = "The sandbox jail denies this write. I need the allow list.";
+    let outcome = recall
+        .recall(mid_task(narrated), None, &HashSet::new())
+        .await
+        .unwrap();
+    assert!(outcome.hits.is_empty(), "{:?}", outcome.hits);
+    // The same words from a person recall the note.
+    let asked = recall
+        .recall(narrated, None, &HashSet::new())
+        .await
+        .unwrap();
+    assert_eq!(asked.hits.len(), 1, "{:?}", asked.hits);
+
+    let grounded = "The sandbox jail denies this write, so I will read jail/allow.toml.";
+    let outcome = recall
+        .recall(mid_task(grounded), None, &HashSet::new())
+        .await
+        .unwrap();
+    assert_eq!(outcome.hits.len(), 1, "{:?}", outcome.hits);
 }

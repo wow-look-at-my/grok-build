@@ -2049,7 +2049,7 @@ fn last_real_topic_text(
 
 /// The lowercase terms of `text` that name one exact thing: a path, a version, a flag, an
 /// identifier. Plain words are left out, because a topic can state a fact in other words.
-fn specific_terms(text: &str) -> BTreeSet<String> {
+pub(crate) fn specific_terms(text: &str) -> BTreeSet<String> {
     text.split(|character: char| {
         character.is_whitespace() || "`\"'()[]{}<>,;*|".contains(character)
     })
