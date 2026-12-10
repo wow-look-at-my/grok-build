@@ -31,8 +31,11 @@ impl SessionActor {
         clock: SharedV2Clock,
     ) -> MemoryDreamResponse {
         let started_at = Instant::now();
-        self.send_xai_notification(SessionUpdate::MemoryDreamQueued)
-            .await;
+        let reports_to_client = target.reports_to_client;
+        if reports_to_client {
+            self.send_xai_notification(SessionUpdate::MemoryDreamQueued)
+                .await;
+        }
         let super::memory_control::MemoryModelClient {
             client: sampling_client,
             model,
@@ -89,7 +92,7 @@ impl SessionActor {
             let sampling_retries = &sampling_retries;
             let request_items = request.items.len();
             async move {
-                if !has_started.replace(true) {
+                if !has_started.replace(true) && reports_to_client {
                     self.send_xai_notification(SessionUpdate::MemoryDreamStarted {
                         observation_count: 0,
                     })

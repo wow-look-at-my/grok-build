@@ -16,6 +16,7 @@ async-trait = { workspace = true }
 blake3 = { workspace = true }
 chrono = { workspace = true }
 dunce = { workspace = true }
+xai-dirs = { workspace = true }
 flate2 = { workspace = true }
 indexmap = { workspace = true }
 xai-gix-status = { workspace = true }

@@ -1172,8 +1172,11 @@ impl SessionActor {
                 )
                 .await;
         }
-        self.send_xai_notification(XaiSessionUpdate::MemoryDreamQueued)
-            .await;
+        // A Dream of another workspace is this session's housekeeping: the client hears none of it.
+        if target.reports_to_client {
+            self.send_xai_notification(XaiSessionUpdate::MemoryDreamQueued)
+                .await;
+        }
         let owner = format!("session-{}", self.session_info.id);
         let now = clock.now_unix_seconds();
         let global = target.global.clone();
@@ -1311,10 +1314,12 @@ impl SessionActor {
             guard.fail_retryable("Dream task cancelled").await;
             return cancelled(true);
         }
-        self.send_xai_notification(XaiSessionUpdate::MemoryDreamStarted {
-            observation_count: input.observations.len(),
-        })
-        .await;
+        if target.reports_to_client {
+            self.send_xai_notification(XaiSessionUpdate::MemoryDreamStarted {
+                observation_count: input.observations.len(),
+            })
+            .await;
+        }
 
         let prompt = dream_prompt(&input);
         let check_plan = {

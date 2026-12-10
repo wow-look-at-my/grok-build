@@ -1480,8 +1480,6 @@ fn default_true() -> bool {
 pub enum MemoryDisabledReason {
     /// No memory storage is configured for this session.
     NotConfigured,
-    /// The workspace is a temporary directory, which memory v2 does not track.
-    EphemeralWorkspace,
     /// Memory storage failed to initialize when the session started. The log has the error.
     InitFailed,
     /// A reason this pager predates. Treated as not re-enableable.

@@ -34,6 +34,12 @@ const LOST_CONTENT_MIN_TOPIC_BYTES: u64 = 512;
 /// A write under this fraction of the replaced topic is refused.
 const LOST_CONTENT_RATIO: u64 = 4;
 const MAX_OMISSION_NOTE_BYTES: usize = 64;
+/// A topic that changed more recently than this is in use, and a plan may not delete it.
+const DELETE_MIN_IDLE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// A `no_change` stands when the topics hold at least this share of a note's specific terms.
+const NO_CHANGE_MIN_HELD_PERCENT: usize = 50;
+/// How many terms a refusal names.
+const MAX_NAMED_TERMS: usize = 6;
 /// Upper bound on unresumable durable plans one claim will abandon before it
 /// falls back to a fresh deterministic claim; the rest are handled next time.
 const MAX_DURABLE_PLAN_PROBES: usize = 64;
@@ -1343,10 +1349,14 @@ impl V2ConsolidationStore {
         // A source topic that is not on disk has nothing to remove.
         let mut missing = None;
         let mut has_no_change = false;
+        let mut unchanged = BTreeSet::new();
         for operation in operations {
             validate_evidence(operation.evidence(), &claimed)?;
             match operation {
-                TopicOperation::NoChange { .. } => has_no_change = true,
+                TopicOperation::NoChange { evidence } => {
+                    has_no_change = true;
+                    unchanged.extend(evidence.iter().cloned());
+                }
                 // Each writes one whole topic. A plan that names the wrong one of those
                 // still says which file gets which text.
                 TopicOperation::Create { path, content, .. }
@@ -1358,6 +1368,7 @@ impl V2ConsolidationStore {
                 }
                 TopicOperation::Delete { path, .. } => {
                     if self.topic_exists(path)? {
+                        self.reject_live_topic_delete(path)?;
                         insert_change(&mut changes, path, None)?;
                     } else {
                         missing.get_or_insert(path);
@@ -1455,7 +1466,90 @@ impl V2ConsolidationStore {
                     .to_owned(),
             ));
         }
+        self.reject_unheld_no_change(&unchanged, &changes)?;
         Ok(changes)
+    }
+
+    /// Refuses the delete of a topic that holds real text and changed a short time ago. Such
+    /// a topic is in use. A merge removes it and keeps its facts.
+    fn reject_live_topic_delete(&self, path: &Path) -> Result<()> {
+        let Ok(metadata) = std::fs::metadata(self.scope_dir.join(path)) else {
+            return Ok(());
+        };
+        if metadata.len() < LOST_CONTENT_MIN_TOPIC_BYTES {
+            return Ok(());
+        }
+        let idle = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| modified.elapsed().ok());
+        if idle.is_some_and(|idle| idle >= DELETE_MIN_IDLE) {
+            return Ok(());
+        }
+        Err(V2ConsolidationError::Invalid(format!(
+            "delete would drop {} bytes of {}, a topic that changed in the last {} days. Delete \
+             is only for a topic that is out of date. To fold its facts into another topic use \
+             merge. To keep it, leave it out of the plan",
+            metadata.len(),
+            path.display(),
+            DELETE_MIN_IDLE.as_secs() / (24 * 60 * 60)
+        )))
+    }
+
+    /// Refuses a `no_change` for a names things no topic holds. The topics
+    /// are the ones on disk that the plan keeps, and the text the plan
+    /// writes.
+    fn reject_unheld_no_change(
+        &self,
+        unchanged: &BTreeSet<PathBuf>,
+        changes: &BTreeMap<PathBuf, Option<String>>,
+    ) -> Result<()> {
+        if unchanged.is_empty() {
+            return Ok(());
+        }
+        let mut held = String::new();
+        for content in changes.values().flatten() {
+            held.push_str(&content.to_lowercase());
+            held.push('\n');
+        }
+        if let Ok(entries) = std::fs::read_dir(self.scope_dir.join("topics")) {
+            for entry in entries.filter_map(std::result::Result::ok) {
+                let relative = Path::new("topics").join(entry.file_name());
+                if changes.contains_key(&relative) {
+                    continue;
+                }
+                if let Ok(text) = std::fs::read_to_string(entry.path()) {
+                    held.push_str(&text.to_lowercase());
+                    held.push('\n');
+                }
+            }
+        }
+        for note in unchanged {
+            let Ok(text) = std::fs::read_to_string(self.scope_dir.join(note)) else {
+                continue;
+            };
+            let (statement, body) = crate::v2_capture::note_statement_and_body(&text);
+            let mut terms = specific_terms(statement);
+            terms.extend(specific_terms(body));
+            let missing: Vec<&str> = terms
+                .iter()
+                .filter(|term| !held.contains(term.as_str()))
+                .map(String::as_str)
+                .collect();
+            let held_count = terms.len() - missing.len();
+            if held_count * 100 >= terms.len() * NO_CHANGE_MIN_HELD_PERCENT {
+                continue;
+            }
+            let named: Vec<&str> = missing.iter().copied().take(MAX_NAMED_TERMS).collect();
+            return Err(V2ConsolidationError::Invalid(format!(
+                "no_change cites {}, but no topic holds {}. A note that names something no \
+                 topic holds is new: write its facts into a topic with update or create. Use \
+                 no_change only for a note whose facts the topics already state",
+                note.display(),
+                named.join(", ")
+            )));
+        }
+        Ok(())
     }
 
     /// Refuses a write that keeps under a quarter of the topic text it replaces. Every write
@@ -1487,7 +1581,7 @@ impl V2ConsolidationStore {
         Err(V2ConsolidationError::Invalid(format!(
             "the text for {} is {written_bytes} bytes and replaces {replaced_bytes} bytes of {}. \
              A topic write replaces the whole file: repeat every fact that still holds. To \
-             remove a topic use delete",
+             fold a topic into another use merge",
             written.display(),
             replaced_names.join(", ")
         )))
@@ -1822,6 +1916,33 @@ fn sanitize_failure(error: &str) -> String {
         end -= 1;
     }
     normalized[..end].trim_end().to_owned()
+}
+
+/// The lowercase terms of `text` that name one exact thing: a path, a version, a flag, an
+/// identifier. Plain words are left out, because a topic can state a fact in other words.
+fn specific_terms(text: &str) -> BTreeSet<String> {
+    text.split(|character: char| {
+        character.is_whitespace() || "`\"'()[]{}<>,;*|".contains(character)
+    })
+    .map(|term| term.trim_matches(|character: char| !character.is_alphanumeric()))
+    .filter(|term| is_specific_term(term))
+    .map(str::to_lowercase)
+    .collect()
+}
+
+fn is_specific_term(term: &str) -> bool {
+    let has_word = term
+        .split(|character: char| !character.is_alphanumeric())
+        .any(|part| part.chars().count() >= 2);
+    if term.chars().count() < 3 || !has_word {
+        return false;
+    }
+    let mut previous_lowercase = false;
+    term.chars().any(|character| {
+        let camel_case = previous_lowercase && character.is_uppercase();
+        previous_lowercase = character.is_lowercase();
+        camel_case || character.is_ascii_digit() || "/\\_.:=@#".contains(character)
+    })
 }
 
 fn normalize_topic_content(path: &Path, content: &str) -> Result<String> {
