@@ -50,7 +50,19 @@ pub struct LogEntry {
     pub finished: bool,
 }
 
+/// How the conversation id of a memory capture or consolidation call starts.
+const MEMORY_CONVERSATION_PREFIXES: [&str; 2] = ["memory-capture-", "dream-v2-"];
+
 impl LogEntry {
+    /// True for a call that memory makes beside the conversation: a capture or a consolidation.
+    pub fn is_memory_call(&self) -> bool {
+        self.header("x-grok-conv-id").is_some_and(|id| {
+            MEMORY_CONVERSATION_PREFIXES
+                .iter()
+                .any(|prefix| id.starts_with(prefix))
+        })
+    }
+
     pub fn header(&self, name: &str) -> Option<&str> {
         let name = name.to_ascii_lowercase();
         self.headers
@@ -280,12 +292,13 @@ impl RequestLog {
         fresh
     }
 
+    /// The requests to `path`. A memory call is left out, as in [`Self::bodies`].
     pub(crate) fn count_for(&self, path: &str) -> usize {
         self.entries
             .lock()
             .unwrap()
             .iter()
-            .filter(|entry| entry.path == path)
+            .filter(|entry| entry.path == path && !entry.is_memory_call())
             .count()
     }
 
@@ -297,11 +310,14 @@ impl RequestLog {
             .any(|entry| entry.path.contains(fragment))
     }
 
+    /// The request bodies of the conversation and its side calls. A memory call is left out:
+    /// it runs after every turn, and its body repeats the conversation.
     pub(crate) fn bodies(&self) -> Vec<Value> {
         self.entries
             .lock()
             .unwrap()
             .iter()
+            .filter(|entry| !entry.is_memory_call())
             .filter_map(|entry| entry.body.clone())
             .collect()
     }

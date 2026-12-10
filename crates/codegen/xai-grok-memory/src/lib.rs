@@ -72,7 +72,7 @@ pub mod watcher;
 pub use backend::{EndpointScopedCredentials, MemoryBackendImpl, MemoryBackendParams};
 pub use index::{MemoryIndex, init_sqlite_vec};
 pub use observation::*;
-pub use storage::{MemoryScope, MemoryStorage, SaveRememberNoteError};
+pub use storage::{MemoryScope, MemoryStorage, SHARED_WORKSPACE_DIR, SaveRememberNoteError};
 pub use v2::{
     MAX_MANUAL_OBSERVATION_BYTES, V2Manifest, V2ManifestBudget, V2ManifestSource, V2MemoryScope,
     V2StorageError, collect_scope_manifest_source, ensure_scope_initialized,
@@ -101,7 +101,7 @@ pub use v2_maintenance::{
     RetentionPolicy, V2MaintenanceError, V2MaintenanceStore, V2ScopeStatus,
 };
 pub use v2_recall::{
-    V2Recall, V2RecallConfig, V2RecallError, V2RecallHit, V2RecallKind, V2RecallMode,
+    V2LoadedText, V2Recall, V2RecallConfig, V2RecallError, V2RecallHit, V2RecallKind, V2RecallMode,
     V2RecallOutcome, V2RecallQuery,
 };
 

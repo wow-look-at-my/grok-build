@@ -371,6 +371,24 @@ pub(super) fn resolve_memory_model_and_effort(
     (model, reasoning_effort)
 }
 
+/// The model and effort of a Dream call. Dream edits whole topics, so it thinks at medium
+/// effort where the model offers it. Elsewhere it takes the capture effort.
+pub(super) fn resolve_dream_model_and_effort(
+    models_manager: &crate::agent::remote_config::ModelsManager,
+    model: String,
+) -> (String, Option<ReasoningEffort>) {
+    let effort = ReasoningEffort::Medium;
+    if !models_manager.model_supports_reasoning_effort(&model)
+        || !models_manager.model_supports_reasoning_effort_value(&model, effort)
+    {
+        return resolve_memory_model_and_effort(models_manager, model);
+    }
+    let model = models_manager
+        .model_for_effort(&model, effort)
+        .unwrap_or(model);
+    (model, Some(effort))
+}
+
 /// What the extractor keeps. The user never asks for a memory, so every category is named here.
 const EXTRACTION_SYSTEM_PROMPT: &str = "You maintain the long-term memory of a coding agent. \
     Read the specified turn range and record what a later session, which sees none of this \

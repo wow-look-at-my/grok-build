@@ -111,7 +111,7 @@ fn answer(mut stream: std::net::TcpStream, embedding_calls: &AtomicUsize) {
     );
 }
 
-/// A workspace outside the system temp directory. Memory is off for a temp workspace.
+/// A workspace outside the system temp directory, so it has a memory scope of its own.
 struct Workspace(std::path::PathBuf);
 
 impl Workspace {

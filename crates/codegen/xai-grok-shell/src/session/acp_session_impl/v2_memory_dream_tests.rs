@@ -561,6 +561,27 @@ fn a_scope_with_too_many_topics_gets_a_tidy_request_that_states_the_count() {
 }
 
 #[test]
+fn the_topic_text_of_a_scope_is_measured_from_its_topic_files() {
+    let scope = tempfile::tempdir().unwrap();
+    assert_eq!(super::scope_topic_bytes(scope.path()), 0);
+
+    let topics = scope.path().join("topics");
+    std::fs::create_dir_all(topics.join("nested")).unwrap();
+    std::fs::write(topics.join("a.md"), "x".repeat(100)).unwrap();
+    std::fs::write(topics.join("b.md"), "y".repeat(50)).unwrap();
+    std::fs::write(topics.join("notes.txt"), "z".repeat(900)).unwrap();
+    std::fs::write(scope.path().join("MEMORY.md"), "i".repeat(900)).unwrap();
+    assert_eq!(super::scope_topic_bytes(scope.path()), 150);
+}
+
+#[test]
+fn the_dream_prompt_keeps_no_change_and_delete_narrow() {
+    assert!(V2_DREAM_SYSTEM_PROMPT.contains("Use no_change only for"));
+    assert!(V2_DREAM_SYSTEM_PROMPT.contains("with merge"));
+    assert!(!V2_DREAM_SYSTEM_PROMPT.contains("not worth keeping"));
+}
+
+#[test]
 fn a_dream_target_names_the_directory_of_its_scope() {
     let target = |scope| super::V2DreamTarget {
         scope,

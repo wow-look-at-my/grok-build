@@ -14,6 +14,8 @@ const V2_DREAM_PLAN_REPAIR_ROUNDS: usize = 2;
 /// The lease outlives every model call of one pass, and the commit after them.
 const V2_DREAM_LEASE_DURATION: std::time::Duration =
     V2_DREAM_MODEL_TIMEOUT.saturating_mul(V2_DREAM_PLAN_REPAIR_ROUNDS as u32 + 2);
+/// A scope whose topics hold more text than this is consolidated by splices.
+const V2_SPLICE_DREAM_TOPIC_BYTES: u64 = 128 * 1024;
 /// A scope with more topics than this gets a tidy request in each pass.
 const V2_DREAM_TIDY_TOPIC_COUNT: usize = 10;
 /// Other workspaces one session start consolidates. The rest wait for a later start.
@@ -32,7 +34,8 @@ const V2_DREAM_SYSTEM_PROMPT: &str = "Consolidate only the supplied claimed obse
     covers an observation rather than creating a new one, and split only above about 16 KB. \
     When the input has a `tidy_request`, follow it in this plan: merge topics that cover one \
     subject area, and delete a topic that holds only finished state (a closed ticket, a merged \
-    branch). A tidy operation cites any claimed observation. \
+    branch). The host refuses the delete of a topic that changed a short time ago: fold such a \
+    topic into another with merge. A tidy operation cites any claimed observation. \
     Each topic starts with a `# Title` and one sentence stating what it covers (an index shows \
     only those two lines), then durable facts as short standalone statements under `##` \
     headings: file paths, constants, commands, invariants, decisions, and user preferences. \
@@ -51,8 +54,10 @@ const V2_DREAM_SYSTEM_PROMPT: &str = "Consolidate only the supplied claimed obse
     destinations is an array of objects containing exactly path and content. All other fields \
     are strings. A `content` field is the whole text of its topic: the host replaces the file \
     with it. Write every fact that still holds in full, and never write a marker in place of \
-    text that stays. Use no_change for the claimed observations that add nothing: a fact a \
-    topic already states, or one that is not worth keeping. Never rewrite a topic only to cite \
+    text that stays. Use no_change only for a claimed observation whose facts the topics \
+    already state. An observation that names a path, a command, a version or another exact \
+    thing that no topic holds is new: write it into a topic. The host checks this and refuses \
+    such a plan. Never rewrite a topic only to cite \
     an observation. Example: {\"operations\":[{\"op\":\"create\",\"path\":\"topics/preferences.md\",\
     \"content\":\"# Reply preferences\\nHow the user wants answers written.\\n\\n## Style\\n\
     - Prefer concise answers.\",\"evidence\":[\"observations/_inbox/example.md\"]}]}. \
@@ -403,6 +408,20 @@ impl V2DreamTarget {
             xai_grok_memory::V2MemoryScope::Workspace => &self.workspace,
         }
     }
+}
+
+/// The bytes of topic text a scope holds.
+fn scope_topic_bytes(scope_dir: &std::path::Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(scope_dir.join("topics")) else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "md"))
+        .filter_map(|entry| entry.metadata().ok())
+        .filter(std::fs::Metadata::is_file)
+        .map(|metadata| metadata.len())
+        .sum()
 }
 
 /// The other workspaces under `workspaces_root` that hold a pending note, by name.
@@ -1157,7 +1176,7 @@ impl SessionActor {
         if cancel.is_cancelled() {
             return cancelled(false);
         }
-        if self.memory.v2_config.batch_dream_enabled
+        if scope_topic_bytes(target.scope_dir()) > V2_SPLICE_DREAM_TOPIC_BYTES
             && self.memory.v2_config.rollout == crate::config::MemoryV2Rollout::Active
         {
             let outcome = self
@@ -1172,8 +1191,11 @@ impl SessionActor {
                 )
                 .await;
         }
-        self.send_xai_notification(XaiSessionUpdate::MemoryDreamQueued)
-            .await;
+        // A Dream of another workspace is this session's housekeeping: the client hears none of it.
+        if target.reports_to_client {
+            self.send_xai_notification(XaiSessionUpdate::MemoryDreamQueued)
+                .await;
+        }
         let owner = format!("session-{}", self.session_info.id);
         let now = clock.now_unix_seconds();
         let global = target.global.clone();
@@ -1311,10 +1333,12 @@ impl SessionActor {
             guard.fail_retryable("Dream task cancelled").await;
             return cancelled(true);
         }
-        self.send_xai_notification(XaiSessionUpdate::MemoryDreamStarted {
-            observation_count: input.observations.len(),
-        })
-        .await;
+        if target.reports_to_client {
+            self.send_xai_notification(XaiSessionUpdate::MemoryDreamStarted {
+                observation_count: input.observations.len(),
+            })
+            .await;
+        }
 
         let prompt = dream_prompt(&input);
         let check_plan = {
@@ -1569,7 +1593,7 @@ impl SessionActor {
             &self.memory.token_totals.dream_cost_usd_ticks,
         );
         let (model, reasoning_effort) =
-            super::memory_capture::resolve_memory_model_and_effort(&self.models_manager, model);
+            super::memory_capture::resolve_dream_model_and_effort(&self.models_manager, model);
         let request = ConversationRequest {
             items,
             tools: vec![],

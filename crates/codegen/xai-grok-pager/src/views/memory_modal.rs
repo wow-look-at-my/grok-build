@@ -78,12 +78,6 @@ fn empty_state_markdown(capture_enabled: bool, dream_enabled: bool) -> String {
 /// What the modal says for a session with no memory. No setting is a cause: memory has no switch.
 fn disabled_state_markdown(reason: Option<MemoryDisabledReason>) -> &'static str {
     match reason {
-        Some(MemoryDisabledReason::EphemeralWorkspace) => {
-            "\
-**Memory is unavailable in a temporary directory.** Start Grok Build in a project directory to use it.
-
-Memory belongs to a workspace, and a temporary directory is not one Grok Build can find again."
-        }
         Some(MemoryDisabledReason::InitFailed) => {
             "\
 **Memory failed to start for this session.** Start a new session to retry.
@@ -2955,10 +2949,6 @@ mod tests {
     #[test]
     fn a_session_with_no_memory_says_why_and_offers_no_switch() {
         for (reason, expected) in [
-            (
-                Some(MemoryDisabledReason::EphemeralWorkspace),
-                "temporary directory",
-            ),
             (Some(MemoryDisabledReason::InitFailed), "failed to start"),
             (
                 Some(MemoryDisabledReason::NotConfigured),
