@@ -354,8 +354,7 @@ impl V2Recall {
         let query_counts = term_counts(query.text);
         let conversation_start = query.conversation_start;
         let mid_task = query.mid_task;
-        // In the middle of a task, a global note must hold a path or a name that the model just
-        // wrote. A workspace note needs only its subject named.
+        // In the middle of a task, a global note must hold a path or a name that the model wrote.
         let grounding = mid_task.then(|| crate::v2_consolidation::specific_terms(query.text));
         let (chunks, lexical, written_since_start) = tokio::task::spawn_blocking(move || {
             let chunks = inner.refresh()?;

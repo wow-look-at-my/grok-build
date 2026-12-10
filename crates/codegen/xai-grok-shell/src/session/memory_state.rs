@@ -186,8 +186,7 @@ pub(crate) struct SessionRecall {
     pub embedding: Option<xai_grok_memory::backend::EmbeddingProviderParams>,
     /// Set when recall can run. It sends the model through a configured provider.
     pub provider_embedding: Option<ProviderEmbedding>,
-    /// The instruction files of the session, built on first use. Recall skips a note that
-    /// repeats them.
+    /// The instruction files of the session, built on first use. Recall skips a repeats them.
     pub loaded: RefCell<Option<Arc<xai_grok_memory::V2LoadedText>>>,
     /// Notes shown to the model.
     pub shown: AtomicU64,

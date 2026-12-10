@@ -14,8 +14,7 @@ const V2_DREAM_PLAN_REPAIR_ROUNDS: usize = 2;
 /// The lease outlives every model call of one pass, and the commit after them.
 const V2_DREAM_LEASE_DURATION: std::time::Duration =
     V2_DREAM_MODEL_TIMEOUT.saturating_mul(V2_DREAM_PLAN_REPAIR_ROUNDS as u32 + 2);
-/// A scope whose topics hold more text than this is consolidated by splices. A whole-file
-/// plan for it repeats too much text in one reply.
+/// A scope whose topics hold more text than this is consolidated by splices.
 const V2_SPLICE_DREAM_TOPIC_BYTES: u64 = 128 * 1024;
 /// A scope with more topics than this gets a tidy request in each pass.
 const V2_DREAM_TIDY_TOPIC_COUNT: usize = 10;
