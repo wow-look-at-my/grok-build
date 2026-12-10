@@ -292,12 +292,13 @@ impl RequestLog {
         fresh
     }
 
+    /// The requests to `path`. A memory call is left out, as in [`Self::bodies`].
     pub(crate) fn count_for(&self, path: &str) -> usize {
         self.entries
             .lock()
             .unwrap()
             .iter()
-            .filter(|entry| entry.path == path)
+            .filter(|entry| entry.path == path && !entry.is_memory_call())
             .count()
     }
 

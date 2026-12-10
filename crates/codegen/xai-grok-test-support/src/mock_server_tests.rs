@@ -172,6 +172,7 @@ async fn request_bodies_leave_out_the_calls_memory_makes() {
     }
 
     assert_eq!(server.request_bodies(), [chat_body("parent")]);
+    assert_eq!(server.request_count_for("/v1/chat/completions"), 1);
     let memory_calls = server
         .requests()
         .iter()
