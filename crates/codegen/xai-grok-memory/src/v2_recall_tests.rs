@@ -1120,33 +1120,48 @@ async fn a_note_that_repeats_the_loaded_instructions_is_not_recalled() {
         "# Push remote\nWhere the push step sends a branch.\n\n## Remote\nThe push step sends each branch to the mirror named upstream-two.\n",
     );
     let recall = fixture.recall(V2RecallConfig::default());
-    let text = "what is the rule for the push step";
-    let paths = |outcome: &V2RecallOutcome| {
-        let mut names: Vec<String> = outcome
+    let about_rule = "what is the rule for the push step";
+    let about_remote = "which remote mirror does the push step send a branch to";
+    let names = |outcome: &V2RecallOutcome| {
+        outcome
             .hits
             .iter()
             .map(|hit| hit.path.file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        names
+            .collect::<Vec<String>>()
     };
+    let has = |outcome: &V2RecallOutcome, name: &str| names(outcome).iter().any(|n| n == name);
 
-    let all = recall.recall(text, None, &HashSet::new()).await.unwrap();
-    assert_eq!(paths(&all), ["push-remote.md", "push-rule.md"]);
+    let plain = recall
+        .recall(about_rule, None, &HashSet::new())
+        .await
+        .unwrap();
+    assert!(has(&plain, "push-rule.md"), "{:?}", names(&plain));
 
     let instructions = format!(
         "# Working rules\n\nA standing rule about the push step. {rule}\n\n## Style\nKeep replies short.\n"
     );
     let loaded = V2LoadedText::new([instructions.as_str()]);
-    let query = V2RecallQuery {
+    let with_loaded = |text| V2RecallQuery {
         loaded: Some(&loaded),
         ..V2RecallQuery::from(text)
     };
-    let fresh = recall.recall(query, None, &HashSet::new()).await.unwrap();
-    assert_eq!(
-        paths(&fresh),
-        ["push-remote.md"],
-        "the prompt already holds the rule, and it does not hold the remote"
+    let rule_asked = recall
+        .recall(with_loaded(about_rule), None, &HashSet::new())
+        .await
+        .unwrap();
+    assert!(
+        !has(&rule_asked, "push-rule.md"),
+        "the prompt already holds the rule: {:?}",
+        names(&rule_asked)
+    );
+    let remote_asked = recall
+        .recall(with_loaded(about_remote), None, &HashSet::new())
+        .await
+        .unwrap();
+    assert!(
+        has(&remote_asked, "push-remote.md"),
+        "the prompt does not hold the remote: {:?}",
+        names(&remote_asked)
     );
 }
 

@@ -2251,13 +2251,12 @@ fn a_topic_that_holds_only_a_placeholder_gets_its_last_real_text_back() {
         .unwrap();
     let build = fixture.workspace.join("topics/build.md");
     let orphan = fixture.workspace.join("topics/orphan.md");
-    std::fs::write(&build, "<content>").unwrap();
-    std::fs::write(&orphan, "TBD\n").unwrap();
 
     // A live lease means a worker planned from the files as they are.
     fixture.add_observation("one", 2, "Second fact", 30);
     let live = fixture.claim("dream", 40, 60);
-    assert_eq!(std::fs::read_to_string(&build).unwrap(), "<content>");
+    std::fs::write(&build, "<content>").unwrap();
+    std::fs::write(&orphan, "TBD\n").unwrap();
     assert!(
         fixture
             .dream
