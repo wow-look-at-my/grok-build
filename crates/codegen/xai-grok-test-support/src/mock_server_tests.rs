@@ -156,6 +156,31 @@ fn observed_failures(server: &MockInferenceServer) -> Vec<Option<ObservedFailure
 }
 
 #[tokio::test]
+async fn request_bodies_leave_out_the_calls_memory_makes() {
+    let server = MockInferenceServer::start().await.unwrap();
+    let endpoint = InferenceEndpoint::ChatCompletions;
+    read_foreground_body(&server, endpoint, "turn-1", chat_body("parent")).await;
+    for conversation_id in ["memory-capture-1", "dream-v2-1"] {
+        request::Client::new()
+            .post(endpoint_url(&server, endpoint))
+            .header("x-grok-req-id", "side-1")
+            .header("x-grok-conv-id", conversation_id)
+            .json(&chat_body("memory"))
+            .send()
+            .await
+            .expect("POST memory call");
+    }
+
+    assert_eq!(server.request_bodies(), [chat_body("parent")]);
+    let memory_calls = server
+        .requests()
+        .iter()
+        .filter(|entry| entry.is_memory_call())
+        .count();
+    assert_eq!(memory_calls, 2, "the log still holds the memory calls");
+}
+
+#[tokio::test]
 async fn foreground_requests_are_logged_under_their_conversation_and_side_work_under_none() {
     let server = MockInferenceServer::start().await.unwrap();
     let endpoint = InferenceEndpoint::ChatCompletions;
