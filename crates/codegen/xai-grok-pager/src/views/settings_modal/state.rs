@@ -831,7 +831,7 @@ impl SettingsModalState {
             model_id,
         };
         let mut editor = LineEditor::default();
-        editor.set_text(context_limits::editor_text(limit));
+        editor.set_text_replace_on_type(context_limits::editor_text(limit));
         self.picker_query.clear();
         self.picker_search_active = false;
         self.context_limit_target = Some(target);

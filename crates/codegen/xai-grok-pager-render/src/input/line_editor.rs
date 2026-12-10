@@ -15,6 +15,8 @@ pub enum LineEditOutcome {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LineEditor {
     buffer: EditBuffer,
+    /// Set by [`LineEditor::set_text_replace_on_type`]: the buffer is prefilled for wholesale replacement.
+    replace_next_insert: bool,
 }
 
 impl LineEditor {
@@ -28,6 +30,15 @@ impl LineEditor {
 
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.buffer = EditBuffer::from_text(sanitize_single_line(text));
+        self.replace_next_insert = false;
+    }
+
+    /// Prefill `text` and arm replacement on the next insertion. Typing a
+    /// new value or a clear word replaces the whole prefill instead of
+    /// appending to it.
+    pub fn set_text_replace_on_type(&mut self, text: impl Into<String>) {
+        self.buffer = EditBuffer::from_text(sanitize_single_line(text));
+        self.replace_next_insert = true;
     }
 
     pub fn reset(&mut self) {
@@ -63,6 +74,10 @@ impl LineEditor {
         if accepted.is_empty() {
             return LineEditOutcome::HandledNoChange;
         }
+        if self.replace_next_insert {
+            self.replace_next_insert = false;
+            self.buffer = EditBuffer::new();
+        }
         Self::from_edit_outcome(self.buffer.insert_str(&accepted))
     }
 
@@ -87,6 +102,10 @@ impl LineEditor {
             .collect::<String>();
         if accepted.is_empty() {
             return LineEditOutcome::HandledNoChange;
+        }
+        if self.replace_next_insert {
+            self.replace_next_insert = false;
+            self.buffer = EditBuffer::new();
         }
         Self::from_edit_outcome(self.buffer.insert_str(&accepted))
     }
@@ -130,6 +149,12 @@ impl LineEditor {
             && !allow_insert(character)
         {
             return LineEditOutcome::HandledNoChange;
+        }
+        if self.replace_next_insert {
+            self.replace_next_insert = false;
+            if matches!(command, EditCommand::Insert(_)) {
+                self.buffer = EditBuffer::new();
+            }
         }
         Self::from_edit_outcome(self.buffer.apply(command))
     }
@@ -257,6 +282,42 @@ mod tests {
         editor.set_text("one\r\ntwo\nthree\rfour");
         assert_eq!(editor.text(), "onetwothreefour");
         assert_eq!(editor.cursor_byte(), editor.text().len());
+    }
+
+    #[test]
+    fn replace_on_type_replaces_the_prefill_on_the_first_insert() {
+        let mut editor = LineEditor::default();
+        editor.set_text_replace_on_type("512k");
+        for character in "none".chars() {
+            let _ = editor.handle_key(&key(KeyCode::Char(character), KeyModifiers::NONE));
+        }
+        assert_eq!(editor.text(), "none");
+        assert_eq!(editor.cursor_byte(), "none".len());
+    }
+
+    #[test]
+    fn replace_on_type_ends_when_the_cursor_moves_so_editing_is_in_place() {
+        let mut editor = LineEditor::default();
+        editor.set_text_replace_on_type("512k");
+        let _ = editor.handle_key(&key(KeyCode::Left, KeyModifiers::NONE));
+        let _ = editor.handle_key(&key(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert_eq!(editor.text(), "512xk");
+    }
+
+    #[test]
+    fn replace_on_type_replaces_the_prefill_on_paste() {
+        let mut editor = LineEditor::default();
+        editor.set_text_replace_on_type("512k");
+        let _ = editor.insert_paste("none");
+        assert_eq!(editor.text(), "none");
+    }
+
+    #[test]
+    fn plain_set_text_keeps_appending_at_the_cursor() {
+        let mut editor = LineEditor::default();
+        editor.set_text("512k");
+        let _ = editor.handle_key(&key(KeyCode::Char('x'), KeyModifiers::NONE));
+        assert_eq!(editor.text(), "512kx");
     }
 
     #[test]

@@ -110,9 +110,9 @@ async fn context_window_limit_setting_writes_config_and_shows_the_limit() {
     harness.quit().expect("clean quit");
 }
 
-/// The removal gesture: open the editor of a limited model, clear it, and
-/// commit. The `context_window` key must leave `config.json`, and the row and
-/// chooser must stop showing the limit.
+/// The removal gesture: open the editor of a limited model, type a clear word
+/// over the prefilled limit, and commit. The `context_window` key must leave
+/// `config.json`, and the row and chooser must stop showing the limit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "PTY e2e; requires a rebuilt pager binary"]
 async fn context_window_limit_removal_clears_config_and_the_row() {
@@ -158,7 +158,7 @@ async fn context_window_limit_removal_clears_config_and_the_row() {
             )
         });
 
-    // Remove it: close settings, reopen (the limits reload from config.json), pick the same model, clear the editor.
+    // Remove it: close settings, reopen (the limits reload from config.json), pick the same model, and type a clear word over the prefilled limit.
     harness.inject_keys(keys::ESC).expect("close settings");
     harness.update(Duration::from_millis(300));
     open_limit_row(&mut harness);
@@ -169,9 +169,9 @@ async fn context_window_limit_removal_clears_config_and_the_row() {
     harness
         .wait_for_text("Type a limit", TIMEOUT)
         .expect("limit editor opens on the limit");
-    for _ in 0..4 {
-        harness.inject_keys(b"\x7f").expect("clear the editor");
-    }
+    harness
+        .inject_keys(b"none")
+        .expect("type a clear word over the prefilled limit");
     harness
         .inject_keys(keys::ENTER)
         .expect("commit the removal");
