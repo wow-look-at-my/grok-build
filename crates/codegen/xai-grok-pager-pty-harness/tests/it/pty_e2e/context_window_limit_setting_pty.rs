@@ -110,6 +110,95 @@ async fn context_window_limit_setting_writes_config_and_shows_the_limit() {
     harness.quit().expect("clean quit");
 }
 
+/// The removal gesture: open the editor of a limited model, clear it, and
+/// commit. The `context_window` key must leave `config.json`, and the row and
+/// chooser must stop showing the limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "PTY e2e; requires a rebuilt pager binary"]
+async fn context_window_limit_removal_clears_config_and_the_row() {
+    let content = ContentController::start().await.expect("mock server");
+    content.set_response(format!("{MOCK_RESPONSE_SENTINEL} context limit turn."));
+
+    let binary = pager_binary().expect("pager binary");
+    let mut harness =
+        PtyHarness::spawn_with_content(&binary, DEFAULT_ROWS, DEFAULT_COLS, &content, &[])
+            .expect("spawn pager");
+    harness
+        .wait_for_text(WELCOME_SCREEN_SENTINEL, WELCOME_TIMEOUT)
+        .expect("welcome text");
+    harness
+        .inject_keys(format!("{PROMPT}\r").as_bytes())
+        .expect("submit prompt");
+    harness
+        .wait_for_text(MOCK_RESPONSE_SENTINEL, Duration::from_secs(30))
+        .expect("turn rendered");
+    harness.update(Duration::from_millis(400));
+
+    open_limit_row(&mut harness);
+    harness
+        .wait_for_text("\u{00B7}", TIMEOUT)
+        .expect("chooser lists models with windows");
+    harness
+        .inject_keys(keys::ENTER)
+        .expect("pick the first model");
+    harness
+        .wait_for_text("Type a limit", TIMEOUT)
+        .expect("limit editor opens");
+    harness.inject_keys(b"350k").expect("type limit");
+    harness.inject_keys(keys::ENTER).expect("save limit");
+    harness
+        .wait_until("config.json holds the limit", TIMEOUT, |_| {
+            config_text(&content).contains("\"context_window\": 350000")
+        })
+        .unwrap_or_else(|_| {
+            panic!(
+                "config.json after save:\n{}\nscreen:\n{}",
+                config_text(&content),
+                harness.screen_contents()
+            )
+        });
+
+    // Remove it: close settings, reopen (the limits reload from config.json), pick the same model, clear the editor.
+    harness.inject_keys(keys::ESC).expect("close settings");
+    harness.update(Duration::from_millis(300));
+    open_limit_row(&mut harness);
+    harness
+        .wait_for_text("350k", TIMEOUT)
+        .expect("chooser shows the limit");
+    harness.inject_keys(keys::ENTER).expect("pick the model");
+    harness
+        .wait_for_text("Type a limit", TIMEOUT)
+        .expect("limit editor opens on the limit");
+    for _ in 0..4 {
+        harness.inject_keys(b"\x7f").expect("clear the editor");
+    }
+    harness
+        .inject_keys(keys::ENTER)
+        .expect("commit the removal");
+
+    harness
+        .wait_until("config.json loses the limit", TIMEOUT, |_| {
+            !config_text(&content).contains("\"context_window\": 350000")
+        })
+        .unwrap_or_else(|_| {
+            panic!(
+                "config.json after removal:\n{}\nscreen:\n{}",
+                config_text(&content),
+                harness.screen_contents()
+            )
+        });
+    harness
+        .wait_for_text_absent("350k", TIMEOUT)
+        .unwrap_or_else(|_| {
+            panic!(
+                "the row must stop showing the limit\nscreen:\n{}",
+                harness.screen_contents()
+            )
+        });
+
+    harness.quit().expect("clean quit");
+}
+
 /// A limit set in the row reaches the running session. The session takes the
 /// new window into its sampling config, and the context bar shows it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
