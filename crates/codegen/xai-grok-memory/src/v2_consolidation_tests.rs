@@ -2144,6 +2144,94 @@ fn a_merge_is_measured_against_all_its_sources() {
 }
 
 #[test]
+fn an_open_operation_with_no_lease_gives_its_notes_back() {
+    let fixture = Fixture::new();
+    let observation = fixture.add_observation("one", 1, "First fact", 10);
+    let abandoned = fixture.claim("dream", 20, 60);
+    assert_eq!(abandoned.observations.len(), 1);
+
+    // The lock is free, and the operation that held it never reached an end state.
+    let state_path = fixture.workspace.join("memory_state.sqlite");
+    let connection = JournalMode::for_db_path(&state_path)
+        .open(&state_path)
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE consolidation_lock SET owner = NULL, expires_at = NULL",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+
+    let lease = fixture.claim("dream", 30, 60);
+    assert_eq!(
+        lease
+            .observations
+            .iter()
+            .map(|claimed| claimed.relative_path.clone())
+            .collect::<Vec<_>>(),
+        vec![observation],
+        "a later claim must get the notes of the operation that nobody finishes"
+    );
+}
+
+#[test]
+fn a_topic_that_holds_only_a_placeholder_gets_its_last_real_text_back() {
+    let fixture = Fixture::new();
+    let first = fixture.add_observation("one", 1, "First fact", 10);
+    let lease = fixture.claim("dream", 20, 60);
+    let real = "# Build\n\n- The build runs from the repository root.";
+    let create = |path: &str| TopicOperation::Create {
+        path: PathBuf::from(path),
+        content: real.to_owned(),
+        evidence: vec![first.clone()],
+    };
+    fixture
+        .dream
+        .commit(
+            &lease,
+            &[create("topics/build.md"), create("topics/kept.md")],
+            21,
+        )
+        .unwrap();
+    let build = fixture.workspace.join("topics/build.md");
+    let orphan = fixture.workspace.join("topics/orphan.md");
+    std::fs::write(&build, "<content>").unwrap();
+    std::fs::write(&orphan, "TBD\n").unwrap();
+
+    // A live lease means a worker planned from the files as they are.
+    fixture.add_observation("one", 2, "Second fact", 30);
+    let live = fixture.claim("dream", 40, 60);
+    assert_eq!(std::fs::read_to_string(&build).unwrap(), "<content>");
+    assert!(
+        fixture
+            .dream
+            .restore_placeholder_topics(41)
+            .unwrap()
+            .is_empty()
+    );
+    fixture.dream.fail_retryable(&live, 42, "stopped").unwrap();
+
+    assert_eq!(
+        fixture.dream.restore_placeholder_topics(50).unwrap(),
+        vec![PathBuf::from("topics/build.md")]
+    );
+    assert_eq!(std::fs::read_to_string(&build).unwrap(), real);
+    assert_eq!(
+        std::fs::read_to_string(fixture.workspace.join("topics/kept.md")).unwrap(),
+        real
+    );
+    // No operation ever wrote this topic, so there is no text to put back.
+    assert_eq!(std::fs::read_to_string(&orphan).unwrap(), "TBD\n");
+    assert!(
+        std::fs::read_to_string(fixture.workspace.join("MEMORY.md"))
+            .unwrap()
+            .contains("Build"),
+        "the index lists the restored topic by its title"
+    );
+}
+
+#[test]
 fn a_topic_in_use_cannot_be_deleted() {
     let fixture = Fixture::new();
     let first = fixture.add_observation("one", 1, "First fact", 10);

@@ -32,7 +32,8 @@ const V2_DREAM_SYSTEM_PROMPT: &str = "Consolidate only the supplied claimed obse
     covers an observation rather than creating a new one, and split only above about 16 KB. \
     When the input has a `tidy_request`, follow it in this plan: merge topics that cover one \
     subject area, and delete a topic that holds only finished state (a closed ticket, a merged \
-    branch). A tidy operation cites any claimed observation. \
+    branch). The host refuses the delete of a topic that changed a short time ago: fold such a \
+    topic into another with merge. A tidy operation cites any claimed observation. \
     Each topic starts with a `# Title` and one sentence stating what it covers (an index shows \
     only those two lines), then durable facts as short standalone statements under `##` \
     headings: file paths, constants, commands, invariants, decisions, and user preferences. \
@@ -51,8 +52,10 @@ const V2_DREAM_SYSTEM_PROMPT: &str = "Consolidate only the supplied claimed obse
     destinations is an array of objects containing exactly path and content. All other fields \
     are strings. A `content` field is the whole text of its topic: the host replaces the file \
     with it. Write every fact that still holds in full, and never write a marker in place of \
-    text that stays. Use no_change for the claimed observations that add nothing: a fact a \
-    topic already states, or one that is not worth keeping. Never rewrite a topic only to cite \
+    text that stays. Use no_change only for a claimed observation whose facts the topics \
+    already state. An observation that names a path, a command, a version or another exact \
+    thing that no topic holds is new: write it into a topic. The host checks this and refuses \
+    such a plan. Never rewrite a topic only to cite \
     an observation. Example: {\"operations\":[{\"op\":\"create\",\"path\":\"topics/preferences.md\",\
     \"content\":\"# Reply preferences\\nHow the user wants answers written.\\n\\n## Style\\n\
     - Prefer concise answers.\",\"evidence\":[\"observations/_inbox/example.md\"]}]}. \
@@ -1574,7 +1577,7 @@ impl SessionActor {
             &self.memory.token_totals.dream_cost_usd_ticks,
         );
         let (model, reasoning_effort) =
-            super::memory_capture::resolve_memory_model_and_effort(&self.models_manager, model);
+            super::memory_capture::resolve_dream_model_and_effort(&self.models_manager, model);
         let request = ConversationRequest {
             items,
             tools: vec![],
