@@ -1692,6 +1692,61 @@ fn topic_content_size_limit_is_enforced() {
 }
 
 #[test]
+fn a_size_refusal_names_the_topic_and_what_to_do() {
+    let path = Path::new("topics/build.md");
+    let empty = normalize_topic_content(path, "").unwrap_err().to_string();
+    assert!(
+        empty.contains("topics/build.md") && empty.contains("leave it out of the plan"),
+        "{empty}"
+    );
+    let large = normalize_topic_content(path, &"x".repeat(MAX_TOPIC_BYTES + 1))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        large.contains("topics/build.md") && large.contains("Split it"),
+        "{large}"
+    );
+}
+
+#[test]
+fn a_write_with_no_text_leaves_the_topic_and_counts_as_no_change() {
+    let fixture = Fixture::new();
+    let first = fixture.add_observation("one", 1, "First fact", 10);
+    let lease = fixture.claim("dream", 20, 60);
+    let real = "# Build\n\n- The build runs from the repository root.";
+    fixture
+        .dream
+        .commit(
+            &lease,
+            &[TopicOperation::Create {
+                path: PathBuf::from("topics/build.md"),
+                content: real.to_owned(),
+                evidence: vec![first],
+            }],
+            21,
+        )
+        .unwrap();
+
+    let second = fixture.add_observation("one", 2, "The build runs from the root", 30);
+    let lease = fixture.claim("dream", 40, 60);
+    let plan = [TopicOperation::Update {
+        path: PathBuf::from("topics/build.md"),
+        content: " \n".to_owned(),
+        evidence: vec![second.clone()],
+    }];
+    fixture.dream.check_plan(&lease, &plan).unwrap();
+    let result = fixture.dream.commit(&lease, &plan, 41).unwrap();
+
+    assert_eq!(result.status, ConsolidationStatus::Committed);
+    assert!(result.affected_topics.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(fixture.workspace.join("topics/build.md")).unwrap(),
+        real
+    );
+    assert!(!fixture.workspace.join(&second).exists());
+}
+
+#[test]
 fn legacy_provenance_comments_are_stripped_from_topic_content() {
     let content = "# Topic\nSummary.\n\n<!-- memory-v2 provenance: operation=old; evidence=a.md -->\n\
                    <!-- memory-v2 provenance: operation=older; evidence=b.md -->\n";
@@ -2071,22 +2126,12 @@ fn a_write_that_drops_most_of_a_topic_is_refused() {
     }];
     assert!(fixture.dream.check_plan(&lease, &renamed).is_err());
 
-    // A rewrite that keeps most of the text, and a delete, both pass.
+    // A rewrite that keeps most of the text passes.
     fixture
         .dream
         .check_plan(
             &lease,
             &update(format!("# Build\n\n{}- Second fact.", fact.repeat(20))),
-        )
-        .unwrap();
-    fixture
-        .dream
-        .check_plan(
-            &lease,
-            &[TopicOperation::Delete {
-                path: PathBuf::from("topics/build.md"),
-                evidence: vec![second.clone()],
-            }],
         )
         .unwrap();
     assert_eq!(
@@ -2151,4 +2196,214 @@ fn a_merge_is_measured_against_all_its_sources() {
         .dream
         .check_plan(&lease, &merge(format!("{build}\n{tests}\n{release}")))
         .unwrap();
+}
+
+#[test]
+fn an_open_operation_with_no_lease_gives_its_notes_back() {
+    let fixture = Fixture::new();
+    let observation = fixture.add_observation("one", 1, "First fact", 10);
+    let abandoned = fixture.claim("dream", 20, 60);
+    assert_eq!(abandoned.observations.len(), 1);
+
+    // The lock is free, and the operation that held it never reached an end state.
+    let state_path = fixture.workspace.join("memory_state.sqlite");
+    let connection = JournalMode::for_db_path(&state_path)
+        .open(&state_path)
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE consolidation_lock SET owner = NULL, expires_at = NULL",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+
+    let lease = fixture.claim("dream", 30, 60);
+    assert_eq!(
+        lease
+            .observations
+            .iter()
+            .map(|claimed| claimed.relative_path.clone())
+            .collect::<Vec<_>>(),
+        vec![observation],
+        "a later claim must get the notes of the operation that nobody finishes"
+    );
+}
+
+#[test]
+fn a_topic_that_holds_only_a_placeholder_gets_its_last_real_text_back() {
+    let fixture = Fixture::new();
+    let first = fixture.add_observation("one", 1, "First fact", 10);
+    let lease = fixture.claim("dream", 20, 60);
+    let real = "# Build\n\n- The build runs from the repository root.";
+    let create = |path: &str| TopicOperation::Create {
+        path: PathBuf::from(path),
+        content: real.to_owned(),
+        evidence: vec![first.clone()],
+    };
+    fixture
+        .dream
+        .commit(
+            &lease,
+            &[create("topics/build.md"), create("topics/kept.md")],
+            21,
+        )
+        .unwrap();
+    let build = fixture.workspace.join("topics/build.md");
+    let orphan = fixture.workspace.join("topics/orphan.md");
+
+    // A live lease means a worker planned from the files as they are.
+    fixture.add_observation("one", 2, "Second fact", 30);
+    let live = fixture.claim("dream", 40, 60);
+    std::fs::write(&build, "<content>").unwrap();
+    std::fs::write(&orphan, "TBD\n").unwrap();
+    assert!(
+        fixture
+            .dream
+            .restore_placeholder_topics(41)
+            .unwrap()
+            .is_empty()
+    );
+    fixture.dream.fail_retryable(&live, 42, "stopped").unwrap();
+
+    assert_eq!(
+        fixture.dream.restore_placeholder_topics(50).unwrap(),
+        vec![PathBuf::from("topics/build.md")]
+    );
+    assert_eq!(std::fs::read_to_string(&build).unwrap(), real);
+    assert_eq!(
+        std::fs::read_to_string(fixture.workspace.join("topics/kept.md")).unwrap(),
+        real
+    );
+    // No operation ever wrote this topic, so there is no text to put back.
+    assert_eq!(std::fs::read_to_string(&orphan).unwrap(), "TBD\n");
+    assert!(
+        std::fs::read_to_string(fixture.workspace.join("MEMORY.md"))
+            .unwrap()
+            .contains("Build"),
+        "the index lists the restored topic by its title"
+    );
+}
+
+#[test]
+fn a_topic_in_use_cannot_be_deleted() {
+    let fixture = Fixture::new();
+    let first = fixture.add_observation("one", 1, "First fact", 10);
+    let lease = fixture.claim("dream", 20, 60);
+    let large = format!(
+        "# Build\n\n{}",
+        "- The build runs from the repository root.\n".repeat(40)
+    );
+    let create = |path: &str, content: &str| TopicOperation::Create {
+        path: PathBuf::from(path),
+        content: content.to_owned(),
+        evidence: vec![first.clone()],
+    };
+    fixture
+        .dream
+        .commit(
+            &lease,
+            &[
+                create("topics/build.md", &large),
+                create("topics/ticket.md", "# Ticket\n\n- Closed."),
+            ],
+            21,
+        )
+        .unwrap();
+
+    let second = fixture.add_observation("one", 2, "Second fact", 30);
+    let lease = fixture.claim("dream", 40, 60);
+    let delete = |path: &str| {
+        [TopicOperation::Delete {
+            path: PathBuf::from(path),
+            evidence: vec![second.clone()],
+        }]
+    };
+    let error = fixture
+        .dream
+        .check_plan(&lease, &delete("topics/build.md"))
+        .unwrap_err();
+    assert!(matches!(error, V2ConsolidationError::Invalid(_)));
+    assert!(
+        error.to_string().contains("topics/build.md") && error.to_string().contains("merge"),
+        "the refusal names the topic and the operation to use: {error}"
+    );
+    // A short stub holds nothing to lose.
+    fixture
+        .dream
+        .check_plan(&lease, &delete("topics/ticket.md"))
+        .unwrap();
+
+    // A topic that nothing changed for a long time is out of date, and a plan may delete it.
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(90 * 24 * 60 * 60);
+    std::fs::File::options()
+        .write(true)
+        .open(fixture.workspace.join("topics/build.md"))
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+    fixture
+        .dream
+        .check_plan(&lease, &delete("topics/build.md"))
+        .unwrap();
+}
+
+#[test]
+fn a_no_change_for_a_note_that_names_new_things_is_refused() {
+    let fixture = Fixture::new();
+    let first = fixture.add_observation("one", 1, "The service reads config/app.toml", 10);
+    let lease = fixture.claim("dream", 20, 60);
+    fixture
+        .dream
+        .commit(
+            &lease,
+            &[TopicOperation::Create {
+                path: PathBuf::from("topics/service.md"),
+                content: "# Service\n\n- The service reads `config/app.toml` at start.".to_owned(),
+                evidence: vec![first],
+            }],
+            21,
+        )
+        .unwrap();
+
+    let known = fixture.add_observation("one", 2, "The service reads config/app.toml", 30);
+    let new = fixture.add_observation(
+        "one",
+        3,
+        "Release v2.4.1 moved the lookup to lib/README.md",
+        31,
+    );
+    let lease = fixture.claim("dream", 40, 60);
+    let no_change = |evidence: Vec<PathBuf>| [TopicOperation::NoChange { evidence }];
+
+    // The topic holds what this note names.
+    fixture
+        .dream
+        .check_plan(&lease, &no_change(vec![known.clone()]))
+        .unwrap();
+    let error = fixture
+        .dream
+        .check_plan(&lease, &no_change(vec![known.clone(), new.clone()]))
+        .unwrap_err();
+    assert!(matches!(error, V2ConsolidationError::Invalid(_)));
+    let text = error.to_string();
+    assert!(
+        text.contains("v2.4.1") && text.contains("lib/readme.md"),
+        "the refusal names what no topic holds: {text}"
+    );
+
+    // The same plan passes when it also writes the new facts.
+    let plan = [
+        TopicOperation::Update {
+            path: PathBuf::from("topics/service.md"),
+            content: "# Service\n\n- The service reads `config/app.toml` at start.\n\
+                      - Release v2.4.1 moved the lookup to `lib/README.md`."
+                .to_owned(),
+            evidence: vec![new.clone()],
+        },
+        TopicOperation::NoChange {
+            evidence: vec![known, new],
+        },
+    ];
+    fixture.dream.check_plan(&lease, &plan).unwrap();
 }

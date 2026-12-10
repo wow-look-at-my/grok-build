@@ -59,12 +59,17 @@ impl MemoryStorage {
                 let root = root_override
                     .map(Path::to_path_buf)
                     .unwrap_or_else(|| grok_home().join("memory-v2"));
+                let workspace = if has_no_project(cwd) {
+                    SHARED_WORKSPACE_DIR.to_owned()
+                } else {
+                    compute_workspace_hash(cwd)
+                };
                 Self {
                     mode,
                     global_dir: root.join("global"),
-                    workspace_dir: root.join("workspaces").join(compute_workspace_hash(cwd)),
+                    workspace_dir: root.join("workspaces").join(workspace),
                     workspace_path: cwd.to_path_buf(),
-                    ephemeral: is_ephemeral_cwd(cwd),
+                    ephemeral: false,
                 }
             }
         }
@@ -706,6 +711,35 @@ fn is_ephemeral_cwd(cwd: &Path) -> bool {
         || s.starts_with("/private/tmp/")
         || s.starts_with("/private/var/tmp/")
         || (s.contains("/private/var/folders/") && s.contains("/T/"))
+}
+
+/// The v2 workspace directory of every working directory that has no project of its own.
+pub const SHARED_WORKSPACE_DIR: &str = "no-project";
+
+/// True for a working directory that is no project: it has no repository
+/// identity. It is a temporary directory, the filesystem root, the home
+/// directory or a download directory.
+fn has_no_project(cwd: &Path) -> bool {
+    if extract_repo_identity(cwd).is_some() {
+        return false;
+    }
+    is_ephemeral_cwd(cwd) || is_catch_all_dir(cwd, xai_dirs::home_dir().as_deref())
+}
+
+/// The filesystem root, `home` itself, or a path in `home`'s `Downloads` or `Desktop`.
+fn is_catch_all_dir(cwd: &Path, home: Option<&Path>) -> bool {
+    let canonical = dunce::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    if canonical.parent().is_none() {
+        return true;
+    }
+    let Some(home) = home else {
+        return false;
+    };
+    let home = dunce::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    canonical == home
+        || ["Downloads", "Desktop"]
+            .iter()
+            .any(|dir| canonical.starts_with(home.join(dir)))
 }
 
 /// Compute a human-friendly workspace directory name.
@@ -1689,6 +1723,71 @@ mod tests {
         // A normal CWD should not
         let storage = MemoryStorage::new(Path::new("/home/user/project"), None);
         assert!(!storage.is_ephemeral());
+    }
+
+    #[test]
+    fn a_v2_session_with_no_project_shares_one_workspace_scope() {
+        let root = TempDir::new().unwrap();
+        let scope = |cwd: &Path| {
+            MemoryStorage::new_for_mode(cwd, Some(root.path()), MemoryMode::V2)
+                .workspace_dir()
+                .to_path_buf()
+        };
+        let shared = root.path().join("workspaces").join(SHARED_WORKSPACE_DIR);
+
+        assert_eq!(scope(Path::new("/tmp/scratch-a")), shared);
+        assert_eq!(scope(Path::new("/tmp/scratch-b/deep")), shared);
+        assert_eq!(scope(Path::new("/")), shared);
+        assert_ne!(scope(Path::new("/home/user/project")), shared);
+        assert!(
+            !MemoryStorage::new_for_mode(Path::new("/tmp/x"), Some(root.path()), MemoryMode::V2)
+                .is_ephemeral(),
+            "a v2 session always has a workspace scope"
+        );
+    }
+
+    #[test]
+    fn a_temporary_checkout_keeps_the_scope_of_its_repository() {
+        let root = TempDir::new().unwrap();
+        let checkout = TempDir::new().unwrap();
+        let git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(checkout.path())
+                .output()
+                .expect("run git");
+            assert!(status.status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        git(&[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/acme/widgets.git",
+        ]);
+
+        let storage =
+            MemoryStorage::new_for_mode(checkout.path(), Some(root.path()), MemoryMode::V2);
+        let name = storage
+            .workspace_dir()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(name.starts_with("widgets-"), "{name}");
+    }
+
+    #[test]
+    fn the_home_and_download_directories_are_no_project() {
+        let home = TempDir::new().unwrap();
+        std::fs::create_dir_all(home.path().join("Downloads/unpacked")).unwrap();
+        std::fs::create_dir_all(home.path().join("work/app")).unwrap();
+        let no_project = |dir: &str| is_catch_all_dir(&home.path().join(dir), Some(home.path()));
+
+        assert!(no_project(""));
+        assert!(no_project("Downloads"));
+        assert!(no_project("Downloads/unpacked"));
+        assert!(!no_project("work/app"));
     }
 
     #[test]

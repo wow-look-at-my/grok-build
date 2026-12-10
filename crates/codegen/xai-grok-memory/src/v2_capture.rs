@@ -1731,7 +1731,7 @@ fn content_hash(bytes: &[u8]) -> String {
 }
 
 /// The `# statement` line of an inbox note and the text under it, without the frontmatter.
-fn note_statement_and_body(text: &str) -> (&str, &str) {
+pub(crate) fn note_statement_and_body(text: &str) -> (&str, &str) {
     let text = text
         .strip_prefix("---\n")
         .and_then(|rest| rest.split_once("\n---\n"))

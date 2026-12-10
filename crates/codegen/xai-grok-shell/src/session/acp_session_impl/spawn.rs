@@ -942,16 +942,6 @@ pub(crate) async fn spawn_session_actor(
             memory_storage_for_session = configured_memory_storage.clone();
         }
         MemoryStorageSelection::DisabledByConfig => {}
-        MemoryStorageSelection::UnavailableForEphemeralWorkspace => {
-            tracing::info!(
-                target: xai_grok_telemetry::memory_log::TARGET,
-                cwd = %tool_context.cwd.as_path().display(),
-                "MEMORY_INIT: memory-v2 is disabled for ephemeral (temp-dir) workspaces"
-            );
-            configured_memory_storage = None;
-            memory_unavailable =
-                Some(crate::extensions::notification::MemoryDisabledReason::EphemeralWorkspace);
-        }
     }
     let memory_initial_injection_config = memory_config
         .as_ref()
@@ -3058,7 +3048,6 @@ fn embedding_endpoint(
 enum MemoryStorageSelection {
     Enabled,
     DisabledByConfig,
-    UnavailableForEphemeralWorkspace,
 }
 fn select_memory_storage(
     storage: Option<&crate::session::memory::MemoryStorage>,
@@ -3067,9 +3056,6 @@ fn select_memory_storage(
     let Some((storage, config)) = storage.zip(memory_config) else {
         return MemoryStorageSelection::DisabledByConfig;
     };
-    if storage.mode().is_v2() && storage.is_ephemeral() {
-        return MemoryStorageSelection::UnavailableForEphemeralWorkspace;
-    }
     let enabled = config.enabled
         && (storage.mode().is_legacy()
             || (config.v2.rollout != crate::config::MemoryV2Rollout::Off
@@ -3255,19 +3241,19 @@ mod memory_storage_select_tests {
     }
 
     #[test]
-    fn v2_storage_is_unavailable_only_for_ephemeral_workspaces() {
+    fn a_session_in_a_temporary_directory_has_memory() {
         let temp_cwd = std::env::temp_dir().join("qa-scratch");
         let v2_temp = MemoryStorage::new_for_mode(&temp_cwd, None, MemoryMode::V2);
-        assert!(v2_temp.is_ephemeral());
         assert_eq!(
             select_memory_storage(Some(&v2_temp), Some(&config(MemoryMode::V2))),
-            MemoryStorageSelection::UnavailableForEphemeralWorkspace
+            MemoryStorageSelection::Enabled
         );
-        let mut disabled_v2 = config(MemoryMode::V2);
-        disabled_v2.enabled = false;
-        assert_eq!(
-            select_memory_storage(Some(&v2_temp), Some(&disabled_v2)),
-            MemoryStorageSelection::UnavailableForEphemeralWorkspace
+        assert!(
+            v2_temp
+                .workspace_dir()
+                .ends_with(xai_grok_memory::SHARED_WORKSPACE_DIR),
+            "a directory with no project shares one workspace scope: {}",
+            v2_temp.workspace_dir().display()
         );
         let legacy_temp = MemoryStorage::new_for_mode(&temp_cwd, None, MemoryMode::Legacy);
         assert_eq!(

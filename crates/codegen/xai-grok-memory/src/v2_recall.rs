@@ -165,9 +165,60 @@ pub enum V2RecallMode {
     EmbeddingFailed(String),
 }
 
+/// A text is covered when it has this many word triples and this share of them is loaded.
+const COVERED_MIN_TRIPLES: usize = 4;
+const COVERED_MIN_PERCENT: usize = 50;
+
+/// Text that the session's prompt already holds, such as its instruction
+/// files.
+#[derive(Debug, Clone, Default)]
+pub struct V2LoadedText {
+    triples: HashSet<u64>,
+}
+
+impl V2LoadedText {
+    pub fn new<'a>(texts: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut triples = HashSet::new();
+        for text in texts {
+            triples.extend(word_triples(text));
+        }
+        Self { triples }
+    }
+
+    /// True when at least half of the word triples of `text` are in the loaded text.
+    fn covers(&self, text: &str) -> bool {
+        if self.triples.is_empty() {
+            return false;
+        }
+        let triples: HashSet<u64> = word_triples(text).collect();
+        let loaded = triples
+            .iter()
+            .filter(|triple| self.triples.contains(triple))
+            .count();
+        triples.len() >= COVERED_MIN_TRIPLES && loaded * 100 >= triples.len() * COVERED_MIN_PERCENT
+    }
+}
+
+/// Each run of a few words in `text`, as a hash. Case and punctuation do not count.
+fn word_triples(text: &str) -> impl Iterator<Item = u64> + '_ {
+    use std::hash::{Hash as _, Hasher as _};
+    let words: Vec<String> = text
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    (0..words.len().saturating_sub(2)).filter_map(move |start| {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        words.get(start..start + 3)?.hash(&mut hasher);
+        Some(hasher.finish())
+    })
+}
+
 /// What one recall searches with.
 #[derive(Debug, Clone, Copy)]
 pub struct V2RecallQuery<'a> {
+    /// What the session's prompt already holds. A mostly repeats it is not returned.
+    pub loaded: Option<&'a V2LoadedText>,
     /// Every new piece of the conversation. Word matching reads all of it.
     pub text: &'a str,
     /// The last thing a person or the model said in `text`.
@@ -188,6 +239,7 @@ impl<'a> From<&'a str> for V2RecallQuery<'a> {
             session_id: None,
             conversation_start: None,
             mid_task: false,
+            loaded: None,
         }
     }
 }
@@ -302,6 +354,8 @@ impl V2Recall {
         let query_counts = term_counts(query.text);
         let conversation_start = query.conversation_start;
         let mid_task = query.mid_task;
+        // In the middle of a task, a global note must hold a path or a name that the model wrote.
+        let grounding = mid_task.then(|| crate::v2_consolidation::specific_terms(query.text));
         let (chunks, lexical, written_since_start) = tokio::task::spawn_blocking(move || {
             let chunks = inner.refresh()?;
             let query_terms =
@@ -368,6 +422,20 @@ impl V2Recall {
                 (None, Some(semantic)) => semantic,
                 (None, None) => continue,
             };
+            if query
+                .loaded
+                .is_some_and(|loaded| loaded.covers(&chunk.display))
+            {
+                continue;
+            }
+            if let Some(grounding) = &grounding
+                && chunk.scope == V2MemoryScope::Global
+            {
+                let text = chunk.display.to_lowercase();
+                if !grounding.iter().any(|term| text.contains(term.as_str())) {
+                    continue;
+                }
+            }
             hits.push(V2RecallHit {
                 key: chunk.key.clone(),
                 scope: chunk.scope,

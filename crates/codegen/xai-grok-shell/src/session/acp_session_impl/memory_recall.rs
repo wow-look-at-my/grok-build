@@ -352,6 +352,19 @@ impl SessionActor {
         let bounded = provider.as_ref().map(|provider| BoundedEmbeddingProvider {
             inner: provider as &dyn EmbeddingProvider,
         });
+        let loaded = self
+            .memory
+            .recall
+            .loaded
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                let agent = self.agent.borrow();
+                let files = &agent.prompt_context().agents_md_files;
+                Arc::new(xai_grok_memory::V2LoadedText::new(
+                    files.iter().map(|file| file.content.as_str()),
+                ))
+            })
+            .clone();
         let started_at = std::time::Instant::now();
         let outcome = recall
             .recall(
@@ -361,6 +374,7 @@ impl SessionActor {
                     session_id: Some(&session_id),
                     conversation_start: Some(conversation_start),
                     mid_task,
+                    loaded: Some(&loaded),
                 },
                 bounded
                     .as_ref()

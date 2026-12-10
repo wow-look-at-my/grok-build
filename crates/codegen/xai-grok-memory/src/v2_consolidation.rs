@@ -34,6 +34,16 @@ const LOST_CONTENT_MIN_TOPIC_BYTES: u64 = 512;
 /// A write under this fraction of the replaced topic is refused.
 const LOST_CONTENT_RATIO: u64 = 4;
 const MAX_OMISSION_NOTE_BYTES: usize = 64;
+/// A topic that changed more recently than this is in use, and a plan may not delete it.
+const DELETE_MIN_IDLE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// A `no_change` stands when the topics hold at least this share of a note's specific terms.
+const NO_CHANGE_MIN_HELD_PERCENT: usize = 50;
+/// How many terms a refusal names.
+const MAX_NAMED_TERMS: usize = 6;
+/// A longer topic file holds more than a placeholder.
+const MAX_PLACEHOLDER_BYTES: u64 = 256;
+/// How many earlier writes of a topic the restore reads to find real text.
+const MAX_RESTORE_PROBES: i64 = 64;
 /// Upper bound on unresumable durable plans one claim will abandon before it
 /// falls back to a fresh deterministic claim; the rest are handled next time.
 const MAX_DURABLE_PLAN_PROBES: usize = 64;
@@ -277,6 +287,9 @@ impl V2ConsolidationStore {
     ) -> Result<Option<ConsolidationLease>> {
         let limit = limit.clamp(1, MAX_CLAIMED_OBSERVATIONS);
         self.reconcile()?;
+        if let Err(error) = self.restore_placeholder_topics(request.now) {
+            tracing::warn!(%error, "memory-v2 could not restore a placeholder topic");
+        }
         validate_text("lease owner", &request.owner, MAX_OWNER_BYTES)?;
         validate_timestamp(request.now)?;
         let duration = i64::try_from(request.duration.as_secs())
@@ -327,15 +340,15 @@ impl V2ConsolidationStore {
                 "a batch Dream plan must be applied or repaired by batch Dream".to_owned(),
             ));
         }
-        if lock.0.is_some() {
-            transaction.execute(
-                "UPDATE consolidation_operations SET status = 'failed',
-                    last_error = 'lease expired before commit'
-                 WHERE generation = ?1
-                   AND status IN ('claimed','planned','topics_written')",
-                params![lock.2],
-            )?;
-        }
+        // No lease is live here, so an operation that is still open has no worker. An open
+        // operation keeps its notes out of every later claim, whatever its generation.
+        transaction.execute(
+            "UPDATE consolidation_operations SET status = 'failed',
+                last_error = 'lease expired before commit'
+             WHERE generation <= ?1
+               AND status IN ('claimed','planned','topics_written')",
+            params![lock.2],
+        )?;
         let generation = lock.2.saturating_add(1);
 
         // Re-lease durable plans whose topic writes outlived a failed archive.
@@ -1090,6 +1103,95 @@ impl V2ConsolidationStore {
         Ok(())
     }
 
+    /// Puts back the last real text of each topic that holds only a placeholder, and returns
+    /// those topics. The ledger keeps the text of every committed topic write. Nothing runs
+    /// while a lease is live, because that worker's plan was made from the files as they are.
+    pub fn restore_placeholder_topics(&self, now: i64) -> Result<Vec<PathBuf>> {
+        let Ok(entries) = std::fs::read_dir(self.scope_dir.join("topics")) else {
+            return Ok(Vec::new());
+        };
+        let mut placeholders = Vec::new();
+        for entry in entries.filter_map(std::result::Result::ok) {
+            let short = entry.metadata().is_ok_and(|metadata| {
+                metadata.is_file() && metadata.len() <= MAX_PLACEHOLDER_BYTES
+            });
+            if !short {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            if is_placeholder_only(&text) {
+                placeholders.push((Path::new("topics").join(entry.file_name()), text));
+            }
+        }
+        if placeholders.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut connection = self.open_state()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let leased: bool = transaction
+            .query_row(
+                "SELECT owner IS NOT NULL AND expires_at > ?1
+                 FROM consolidation_lock WHERE singleton = 1",
+                params![now],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or(false);
+        if leased {
+            return Ok(Vec::new());
+        }
+        let mut restored = Vec::new();
+        for (relative, placeholder) in placeholders {
+            let Some(content) = last_real_topic_text(&transaction, &relative)? else {
+                continue;
+            };
+            let path = self.scope_dir.join(&relative);
+            self.access
+                .record_read_typed(&path, placeholder.as_bytes())
+                .map_err(|error| V2ConsolidationError::Access(Box::new(error)))?;
+            self.access
+                .write_file_typed_in_transaction(&path, content.as_bytes(), &transaction)
+                .map_err(|error| V2ConsolidationError::Access(Box::new(error)))?;
+            restored.push(relative);
+        }
+        transaction.commit()?;
+        drop(connection);
+        if restored.is_empty() {
+            return Ok(restored);
+        }
+
+        let storage = MemoryStorage::new_flat(&self.scope_dir, &self.scope_dir);
+        let mut index = MemoryIndex::open_or_create(
+            &self.scope_dir.join("index.sqlite"),
+            storage,
+            xai_grok_config_types::MemoryIndexConfig::default(),
+            1,
+        )
+        .map_err(|error| V2ConsolidationError::Convergence(Box::new(error)))?;
+        let source = match self.scope {
+            V2MemoryScope::Global => "global",
+            V2MemoryScope::Workspace => "workspace",
+        };
+        for relative in &restored {
+            index
+                .reindex_file(&self.scope_dir.join(relative), source)
+                .map_err(|error| V2ConsolidationError::Convergence(Box::new(error)))?;
+        }
+        bump_manifest_revision(&self.scope_dir)
+            .and_then(|_| {
+                regenerate_scope_manifest(
+                    &self.scope_dir,
+                    self.scope,
+                    V2ManifestBudget::configured(),
+                )
+            })
+            .map_err(|error| V2ConsolidationError::Convergence(Box::new(error)))?;
+        Ok(restored)
+    }
+
     /// Complete index/manifest convergence after a crash beyond archive commit.
     pub fn reconcile(&self) -> Result<Vec<String>> {
         let mut connection = self.open_state()?;
@@ -1343,21 +1445,41 @@ impl V2ConsolidationStore {
         // A source topic that is not on disk has nothing to remove.
         let mut missing = None;
         let mut has_no_change = false;
+        let mut unchanged = BTreeSet::new();
         for operation in operations {
             validate_evidence(operation.evidence(), &claimed)?;
             match operation {
-                TopicOperation::NoChange { .. } => has_no_change = true,
+                TopicOperation::NoChange { evidence } => {
+                    has_no_change = true;
+                    unchanged.extend(evidence.iter().cloned());
+                }
                 // Each writes one whole topic. A plan that names the wrong one of those
                 // still says which file gets which text.
-                TopicOperation::Create { path, content, .. }
-                | TopicOperation::Update { path, content, .. } => {
+                TopicOperation::Create {
+                    path,
+                    content,
+                    evidence,
+                }
+                | TopicOperation::Update {
+                    path,
+                    content,
+                    evidence,
+                } => {
                     self.validate_topic_path(path)?;
+                    // A write with no text changes nothing: the topic stays, and its notes
+                    // are judged as a `no_change`.
+                    if content.trim().is_empty() {
+                        has_no_change = true;
+                        unchanged.extend(evidence.iter().cloned());
+                        continue;
+                    }
                     let content = normalize_topic_content(path, content)?;
                     self.reject_lost_content(path, &[path], content.len())?;
                     insert_change(&mut changes, path, Some(content))?;
                 }
                 TopicOperation::Delete { path, .. } => {
                     if self.topic_exists(path)? {
+                        self.reject_live_topic_delete(path)?;
                         insert_change(&mut changes, path, None)?;
                     } else {
                         missing.get_or_insert(path);
@@ -1455,7 +1577,90 @@ impl V2ConsolidationStore {
                     .to_owned(),
             ));
         }
+        self.reject_unheld_no_change(&unchanged, &changes)?;
         Ok(changes)
+    }
+
+    /// Refuses the delete of a topic that holds real text and changed a short time ago. Such
+    /// a topic is in use. A merge removes it and keeps its facts.
+    fn reject_live_topic_delete(&self, path: &Path) -> Result<()> {
+        let Ok(metadata) = std::fs::metadata(self.scope_dir.join(path)) else {
+            return Ok(());
+        };
+        if metadata.len() < LOST_CONTENT_MIN_TOPIC_BYTES {
+            return Ok(());
+        }
+        let idle = metadata
+            .modified()
+            .ok()
+            .and_then(|modified| modified.elapsed().ok());
+        if idle.is_some_and(|idle| idle >= DELETE_MIN_IDLE) {
+            return Ok(());
+        }
+        Err(V2ConsolidationError::Invalid(format!(
+            "delete would drop {} bytes of {}, a topic that changed in the last {} days. Delete \
+             is only for a topic that is out of date. To fold its facts into another topic use \
+             merge. To keep it, leave it out of the plan",
+            metadata.len(),
+            path.display(),
+            DELETE_MIN_IDLE.as_secs() / (24 * 60 * 60)
+        )))
+    }
+
+    /// Refuses a `no_change` for a names things no topic holds. The topics
+    /// are the ones on disk that the plan keeps, and the text the plan
+    /// writes.
+    fn reject_unheld_no_change(
+        &self,
+        unchanged: &BTreeSet<PathBuf>,
+        changes: &BTreeMap<PathBuf, Option<String>>,
+    ) -> Result<()> {
+        if unchanged.is_empty() {
+            return Ok(());
+        }
+        let mut held = String::new();
+        for content in changes.values().flatten() {
+            held.push_str(&content.to_lowercase());
+            held.push('\n');
+        }
+        if let Ok(entries) = std::fs::read_dir(self.scope_dir.join("topics")) {
+            for entry in entries.filter_map(std::result::Result::ok) {
+                let relative = Path::new("topics").join(entry.file_name());
+                if changes.contains_key(&relative) {
+                    continue;
+                }
+                if let Ok(text) = std::fs::read_to_string(entry.path()) {
+                    held.push_str(&text.to_lowercase());
+                    held.push('\n');
+                }
+            }
+        }
+        for note in unchanged {
+            let Ok(text) = std::fs::read_to_string(self.scope_dir.join(note)) else {
+                continue;
+            };
+            let (statement, body) = crate::v2_capture::note_statement_and_body(&text);
+            let mut terms = specific_terms(statement);
+            terms.extend(specific_terms(body));
+            let missing: Vec<&str> = terms
+                .iter()
+                .filter(|term| !held.contains(term.as_str()))
+                .map(String::as_str)
+                .collect();
+            let held_count = terms.len() - missing.len();
+            if held_count * 100 >= terms.len() * NO_CHANGE_MIN_HELD_PERCENT {
+                continue;
+            }
+            let named: Vec<&str> = missing.iter().copied().take(MAX_NAMED_TERMS).collect();
+            return Err(V2ConsolidationError::Invalid(format!(
+                "no_change cites {}, but no topic holds {}. A note that names something no \
+                 topic holds is new: write its facts into a topic with update or create. Use \
+                 no_change only for a note whose facts the topics already state",
+                note.display(),
+                named.join(", ")
+            )));
+        }
+        Ok(())
     }
 
     /// Refuses a write that keeps under a quarter of the topic text it replaces. Every write
@@ -1487,7 +1692,7 @@ impl V2ConsolidationStore {
         Err(V2ConsolidationError::Invalid(format!(
             "the text for {} is {written_bytes} bytes and replaces {replaced_bytes} bytes of {}. \
              A topic write replaces the whole file: repeat every fact that still holds. To \
-             remove a topic use delete",
+             fold a topic into another use merge",
             written.display(),
             replaced_names.join(", ")
         )))
@@ -1824,12 +2029,82 @@ fn sanitize_failure(error: &str) -> String {
     normalized[..end].trim_end().to_owned()
 }
 
+/// True when `content` holds a template token and no other text: the whole topic is a stand-in.
+fn is_placeholder_only(content: &str) -> bool {
+    let mut lines = content
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .peekable();
+    lines.peek().is_some() && lines.all(is_template_token)
+}
+
+/// The newest text that a completed operation wrote to `relative` and that is real text.
+fn last_real_topic_text(
+    connection: &rusqlite::Connection,
+    relative: &Path,
+) -> Result<Option<String>> {
+    let mut statement = connection.prepare(
+        "SELECT c.content FROM consolidation_topic_changes c
+         JOIN consolidation_operations o ON o.operation_id = c.operation_id
+         WHERE REPLACE(c.path, char(92), '/') = ?1
+           AND c.content IS NOT NULL AND o.status = 'completed'
+         ORDER BY COALESCE(o.completed_at, o.created_at) DESC, o.rowid DESC
+         LIMIT ?2",
+    )?;
+    let texts = statement
+        .query_map(params![path_text(relative)?, MAX_RESTORE_PROBES], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(texts
+        .into_iter()
+        .find(|text| !text.trim().is_empty() && !is_placeholder_only(text)))
+}
+
+/// The lowercase terms of `text` that name one exact thing: a path, a version, a flag, an
+/// identifier. Plain words are left out, because a topic can state a fact in other words.
+pub(crate) fn specific_terms(text: &str) -> BTreeSet<String> {
+    text.split(|character: char| {
+        character.is_whitespace() || "`\"'()[]{}<>,;*|".contains(character)
+    })
+    .map(|term| term.trim_matches(|character: char| !character.is_alphanumeric()))
+    .filter(|term| is_specific_term(term))
+    .map(str::to_lowercase)
+    .collect()
+}
+
+fn is_specific_term(term: &str) -> bool {
+    let has_word = term
+        .split(|character: char| !character.is_alphanumeric())
+        .any(|part| part.chars().count() >= 2);
+    if term.chars().count() < 3 || !has_word {
+        return false;
+    }
+    let mut previous_lowercase = false;
+    term.chars().any(|character| {
+        let camel_case = previous_lowercase && character.is_uppercase();
+        previous_lowercase = character.is_lowercase();
+        camel_case || character.is_ascii_digit() || "/\\_.:=@#".contains(character)
+    })
+}
+
 fn normalize_topic_content(path: &Path, content: &str) -> Result<String> {
     let content = strip_legacy_provenance(content);
     let content = content.trim_end();
-    if content.is_empty() || content.len() > MAX_TOPIC_BYTES {
+    if content.is_empty() {
         return Err(V2ConsolidationError::Invalid(format!(
-            "topic content must contain 1..={MAX_TOPIC_BYTES} bytes"
+            "the text for {} is empty. A content field holds the whole text of its topic. To \
+             leave a topic as it is, leave it out of the plan",
+            path.display()
+        )));
+    }
+    if content.len() > MAX_TOPIC_BYTES {
+        return Err(V2ConsolidationError::Invalid(format!(
+            "the text for {} is {} bytes, over the {MAX_TOPIC_BYTES} byte limit of one topic. \
+             Split it into topics that each cover one part",
+            path.display(),
+            content.len()
         )));
     }
     if let Some(line) = stand_in_line(content) {

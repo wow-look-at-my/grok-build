@@ -7,7 +7,8 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 - Memory has no switch. `MemoryConfig::resolve` reads no key, environment variable or remote setting that turns memory off or changes when it runs. The pager has no flag for it, and `/memory` has no key for it. `no_config_key_turns_memory_off_or_changes_how_it_runs` is the guard.
 - `[memory_v2] capture_status_enabled` is the only v2 key. It shows capture notices and changes nothing else.
 - A config file that still holds a former switch gets that key reported with the other unrecognized keys (`a_former_memory_switch_is_reported_as_unused`).
-- A session has no memory when its working directory is a temporary directory (`MemoryStorage::is_ephemeral`), or when the store failed to open. `/memory` says which.
+- Every session has memory. A working directory with no project shares one workspace scope, `workspaces/no-project` (`has_no_project` in `xai-grok-memory/src/storage.rs`): a temporary directory or the filesystem root. This also covers the home directory, or a path in its `Downloads` or `Desktop`. A checkout with a repository identity keeps the scope of its repository, also in a temporary directory.
+- A session has no memory only when the store failed to open. `/memory` says so.
 
 ## Capture
 
@@ -32,7 +33,13 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 - The store refuses topic text that is a stand-in (`stand_in_line`): a template token, or a line that says text was left out. It also refuses a write that keeps under a quarter of the topic it replaces (`reject_lost_content`). Both reasons go back to the model through the repair rounds.
 - A scope over `V2_DREAM_TIDY_TOPIC_COUNT` topics gets a `tidy_request` in each pass (`dream_prompt`). It asks for merges and deletes beside the new notes. No pass runs for tidying alone: a scope in use always has notes.
 - `sweep_other_workspace_inboxes` runs at session start, after this session's own scopes. It runs Dream on other workspaces that hold overdue notes, a bounded number per start. A workspace otherwise gets a Dream only from a session that runs in it. The result of a swept workspace goes to the log, not to the client, which reports this session's own memory.
+- By batch Dream, a scope whose topics hold more than `V2_SPLICE_DREAM_TOPIC_BYTES` of text is consolidated, which splices text into topics. A smaller scope gets the whole-file plan. No setting selects the engine. Batch Dream has no merge and no delete, so a scope of that size is not tidied.
 - Batch Dream consolidates the scope of its `V2DreamTarget`. Its model calls go through `memory_billed_client`.
+- The store refuses the delete of a topic that holds real text and changed within `DELETE_MIN_IDLE` (`reject_live_topic_delete`). A merge removes such a topic and keeps its facts.
+- The store refuses a `no_change` for a note when the topics hold under half of the paths, versions and names it gives (`reject_unheld_no_change`). The topics are the ones on disk and the text the plan writes.
+- A claim puts back the last real text of a topic that holds only a placeholder (`restore_placeholder_topics`). The ledger keeps the text of every committed topic write.
+- A claim fails every open operation that no live lease holds. An open operation keeps its notes out of later claims.
+- Dream runs at medium effort where the model offers it (`resolve_dream_model_and_effort`). Capture stays at low effort.
 - A source topic that is not on disk refuses no plan. When no source exists, a destination that exists is overwritten, as `update` does. Only a plan with no change left is refused.
 - `MemoryDreamCompleted.detail` carries the cause of a pass that wrote nothing. The pager prints it in the "did not finish" line.
 - A forced Dream (`memory/dream`) runs both scopes. `combine_scope_outcomes` reports the first failure, and a scope with no work never hides the other.
@@ -45,7 +52,8 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 ## Recall
 
 - `inject_memory_recall` (`acp_session_impl/memory_recall.rs`) is not a tool. It runs before each model round on the conversation items it has not read. A new prompt (`recall_prompt`: a person's message, an interjection or another agent's message) is the whole query.
-- A round with no new prompt queries the model's own new prose (`recall_model_text`), with `V2RecallQuery::mid_task` set. Tool-call arguments and tool results stay out: they hold paths and code that share words with every note. Mid-task gates are stricter. A word match needs matched terms that name the note's subject and one more matched term. A semantic hit needs `MID_TASK_EXTRA_STANDARD_SCORE` more, and at most one note comes back. Without those gates a note matched on almost every round.
+- A round with no new prompt queries the model's own new prose (`recall_model_text`), with `V2RecallQuery::mid_task` set. Tool-call arguments and tool results stay out: they hold paths and code that share words with every note. Mid-task gates are stricter. A word match needs matched terms that name the note's subject and one more matched term. A semantic hit needs `MID_TASK_EXTRA_STANDARD_SCORE` more, and at most one note comes back. Without those gates a note matched on almost every round. A global note also needs a path, a version or a name that the model's text holds (`specific_terms`).
+- A note that mostly repeats the instruction files is not returned (`V2LoadedText`, `V2RecallQuery::loaded`). At least half of its word triples are in those files. The session builds that text one time from `agents_md_files`.
 - An observation that the asking session captured is never returned (`V2RecallQuery::session_id`). Capture writes it from the conversation, so a reminder of it repeats what was just said.
 - A file written since the live conversation began is never returned (`V2RecallQuery::conversation_start`, kept in `RecallState`). Consolidation turns the session's observations into a topic within minutes, and a topic names no session. A compaction clears the start time, because the conversation no longer holds what those files say.
 - A subagent runs no recall. Its prompt is a brief its parent wrote.

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crate::extensions::memory::{MemoryDreamDisposition, MemoryDreamResponse};
 use crate::extensions::notification::SessionUpdate;
 use crate::session::SessionActor;
-use crate::session::acp_session::memory_capture::resolve_memory_model_and_effort;
+use crate::session::acp_session::memory_capture::resolve_dream_model_and_effort;
 use crate::session::batch_dream::{
     BatchDreamLimit, BatchDreamOptions, BatchDreamReport, BatchDreamStop, ModelReply,
     run_batch_dream,
@@ -31,8 +31,11 @@ impl SessionActor {
         clock: SharedV2Clock,
     ) -> MemoryDreamResponse {
         let started_at = Instant::now();
-        self.send_xai_notification(SessionUpdate::MemoryDreamQueued)
-            .await;
+        let reports_to_client = target.reports_to_client;
+        if reports_to_client {
+            self.send_xai_notification(SessionUpdate::MemoryDreamQueued)
+                .await;
+        }
         let super::memory_control::MemoryModelClient {
             client: sampling_client,
             model,
@@ -53,8 +56,7 @@ impl SessionActor {
             sampling_client,
             &self.memory.token_totals.dream_cost_usd_ticks,
         );
-        let (model, reasoning_effort) =
-            resolve_memory_model_and_effort(&self.models_manager, model);
+        let (model, reasoning_effort) = resolve_dream_model_and_effort(&self.models_manager, model);
         // About four bytes per token; keep half the window for reasoning and output.
         let max_request_bytes = usize::try_from(context_window.saturating_mul(2))
             .ok()
@@ -89,7 +91,7 @@ impl SessionActor {
             let sampling_retries = &sampling_retries;
             let request_items = request.items.len();
             async move {
-                if !has_started.replace(true) {
+                if !has_started.replace(true) && reports_to_client {
                     self.send_xai_notification(SessionUpdate::MemoryDreamStarted {
                         observation_count: 0,
                     })

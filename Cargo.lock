@@ -11994,6 +11994,7 @@ dependencies = [
  "tracing",
  "windows 0.61.3",
  "wiremock",
+ "xai-dirs",
  "xai-gix-status",
  "xai-grok-auth",
  "xai-grok-config-types",

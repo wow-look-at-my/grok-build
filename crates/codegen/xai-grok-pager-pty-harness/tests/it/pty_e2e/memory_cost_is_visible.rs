@@ -24,7 +24,7 @@ fn use_a_priced_model(content: &ContentController) {
         .set_messages_cost_usd_ticks(Some(CALL_COST_USD_TICKS));
 }
 
-/// A workspace outside the system temp directory. Memory is off for a temp workspace.
+/// A workspace outside the system temp directory, so it has a memory scope of its own.
 struct Workspace(std::path::PathBuf);
 
 impl Workspace {
