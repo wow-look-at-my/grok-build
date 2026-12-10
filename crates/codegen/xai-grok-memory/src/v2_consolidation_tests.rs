@@ -1692,6 +1692,61 @@ fn topic_content_size_limit_is_enforced() {
 }
 
 #[test]
+fn a_size_refusal_names_the_topic_and_what_to_do() {
+    let path = Path::new("topics/build.md");
+    let empty = normalize_topic_content(path, "").unwrap_err().to_string();
+    assert!(
+        empty.contains("topics/build.md") && empty.contains("leave it out of the plan"),
+        "{empty}"
+    );
+    let large = normalize_topic_content(path, &"x".repeat(MAX_TOPIC_BYTES + 1))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        large.contains("topics/build.md") && large.contains("Split it"),
+        "{large}"
+    );
+}
+
+#[test]
+fn a_write_with_no_text_leaves_the_topic_and_counts_as_no_change() {
+    let fixture = Fixture::new();
+    let first = fixture.add_observation("one", 1, "First fact", 10);
+    let lease = fixture.claim("dream", 20, 60);
+    let real = "# Build\n\n- The build runs from the repository root.";
+    fixture
+        .dream
+        .commit(
+            &lease,
+            &[TopicOperation::Create {
+                path: PathBuf::from("topics/build.md"),
+                content: real.to_owned(),
+                evidence: vec![first],
+            }],
+            21,
+        )
+        .unwrap();
+
+    let second = fixture.add_observation("one", 2, "The build runs from the root", 30);
+    let lease = fixture.claim("dream", 40, 60);
+    let plan = [TopicOperation::Update {
+        path: PathBuf::from("topics/build.md"),
+        content: " \n".to_owned(),
+        evidence: vec![second.clone()],
+    }];
+    fixture.dream.check_plan(&lease, &plan).unwrap();
+    let result = fixture.dream.commit(&lease, &plan, 41).unwrap();
+
+    assert_eq!(result.status, ConsolidationStatus::Committed);
+    assert!(result.affected_topics.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(fixture.workspace.join("topics/build.md")).unwrap(),
+        real
+    );
+    assert!(!fixture.workspace.join(&second).exists());
+}
+
+#[test]
 fn legacy_provenance_comments_are_stripped_from_topic_content() {
     let content = "# Topic\nSummary.\n\n<!-- memory-v2 provenance: operation=old; evidence=a.md -->\n\
                    <!-- memory-v2 provenance: operation=older; evidence=b.md -->\n";

@@ -1455,9 +1455,24 @@ impl V2ConsolidationStore {
                 }
                 // Each writes one whole topic. A plan that names the wrong one of those
                 // still says which file gets which text.
-                TopicOperation::Create { path, content, .. }
-                | TopicOperation::Update { path, content, .. } => {
+                TopicOperation::Create {
+                    path,
+                    content,
+                    evidence,
+                }
+                | TopicOperation::Update {
+                    path,
+                    content,
+                    evidence,
+                } => {
                     self.validate_topic_path(path)?;
+                    // A write with no text changes nothing: the topic stays, and its notes
+                    // are judged as a `no_change`.
+                    if content.trim().is_empty() {
+                        has_no_change = true;
+                        unchanged.extend(evidence.iter().cloned());
+                        continue;
+                    }
                     let content = normalize_topic_content(path, content)?;
                     self.reject_lost_content(path, &[path], content.len())?;
                     insert_change(&mut changes, path, Some(content))?;
@@ -2077,9 +2092,19 @@ fn is_specific_term(term: &str) -> bool {
 fn normalize_topic_content(path: &Path, content: &str) -> Result<String> {
     let content = strip_legacy_provenance(content);
     let content = content.trim_end();
-    if content.is_empty() || content.len() > MAX_TOPIC_BYTES {
+    if content.is_empty() {
         return Err(V2ConsolidationError::Invalid(format!(
-            "topic content must contain 1..={MAX_TOPIC_BYTES} bytes"
+            "the text for {} is empty. A content field holds the whole text of its topic. To \
+             leave a topic as it is, leave it out of the plan",
+            path.display()
+        )));
+    }
+    if content.len() > MAX_TOPIC_BYTES {
+        return Err(V2ConsolidationError::Invalid(format!(
+            "the text for {} is {} bytes, over the {MAX_TOPIC_BYTES} byte limit of one topic. \
+             Split it into topics that each cover one part",
+            path.display(),
+            content.len()
         )));
     }
     if let Some(line) = stand_in_line(content) {
