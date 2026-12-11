@@ -1955,6 +1955,18 @@ impl SessionActor {
         } else {
             None
         };
+        // The system message holds the memory index of the session start. A second index after
+        // the summary disagrees with it, so the fresh one takes its place there.
+        let (system_message, v2_memory_context) = match v2_memory_context {
+            Some(context) => match crate::session::helpers::memory_context::with_memory_index(
+                &system_message,
+                &context,
+            ) {
+                Some(system_message) => (system_message, None),
+                None => (system_message, Some(context)),
+            },
+            None => (system_message, None),
+        };
         let system_reminder = match (system_reminder, v2_memory_context) {
             (Some(mut reminder), Some(context)) => {
                 reminder.push_str("\n\n");

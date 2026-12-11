@@ -276,7 +276,7 @@ fn seed_repository_notes(fixture: &Fixture) {
         ),
         (
             "testing",
-            "# Testing\n\n## Integration tests\nThe integration tests of a crate build as one binary. Run them with nextest and select a test by module path.\n",
+            "# Testing\n\n## Integration tests\nThe integration tests of a crate build as one binary, tests/it/main.rs. Run them with nextest and select a test by module path.\n",
         ),
         (
             "release",
@@ -386,15 +386,15 @@ async fn model_text_that_names_a_subject_mid_task_recalls_that_note() {
 
     for (text, file) in [
         (
-            "The Landlock sandbox jail denies this write. I need the allow list.",
+            "The Landlock sandbox jail denies this write to /dev/null. I need the allow list.",
             "sandbox.md",
         ),
         (
-            "The version stamping happens at release link time, so I'll check the release step.",
+            "The version stamping happens at release link time on macOS, so I'll check the release step.",
             "release.md",
         ),
         (
-            "I'll check the integration tests for this crate.",
+            "I'll check the integration tests for this crate in tests/it/main.rs.",
             "testing.md",
         ),
     ] {
@@ -525,8 +525,15 @@ async fn snippet_is_cut_on_a_char_boundary() {
     let outcome = lexical(&recall, "glyphs harfbuzz shaper").await;
 
     assert_eq!(outcome.hits.len(), 1);
-    assert_eq!(top(&outcome).snippet, "# Glyphs\nÆt…");
-    assert_eq!(top(&outcome).snippet.chars().count(), 12);
+    // The cut falls between lines: the long line does not fit, so none of it is shown.
+    assert_eq!(top(&outcome).snippet, "# Glyphs\n…");
+
+    // A single line over the whole budget is cut inside it, on a character.
+    assert_eq!(super::snippet("Æther ünïcödé glyphs", 6), "Æther…");
+    assert_eq!(
+        super::snippet("first line\nsecond line\nthird line", 24),
+        "first line\nsecond line\n…"
+    );
 }
 
 #[tokio::test]
@@ -1163,6 +1170,45 @@ async fn a_note_that_repeats_the_loaded_instructions_is_not_recalled() {
         "the prompt does not hold the remote: {:?}",
         names(&remote_asked)
     );
+}
+
+#[tokio::test]
+async fn a_prompt_that_says_too_little_recalls_no_note() {
+    let fixture = fixture();
+    seed_repository_notes(&fixture);
+    let recall = fixture.recall(V2RecallConfig::default());
+    let provider = CrowdedProvider;
+
+    for prompt in ["oh ok", "yes", "got it", "no"] {
+        let outcome = recall
+            .recall(prompt, Some(&provider), &HashSet::new())
+            .await
+            .unwrap();
+        assert!(outcome.hits.is_empty(), "`{prompt}`: {:?}", outcome.hits);
+    }
+}
+
+#[tokio::test]
+async fn a_word_that_many_notes_use_names_none_of_them() {
+    let fixture = fixture();
+    // Every note has the word in a heading, so the word says nothing about which note is meant.
+    for name in ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"] {
+        write(
+            &fixture.workspace,
+            &format!("topics/{name}.md"),
+            &format!(
+                "# {name}\n\n## Build\nThe {name} service has its own build step and its own cache.\n"
+            ),
+        );
+    }
+    let recall = fixture.recall(V2RecallConfig::default());
+
+    let vague = lexical(&recall, "stop the build step now").await;
+    assert!(vague.hits.is_empty(), "{:?}", vague.hits);
+
+    let named = lexical(&recall, "the charlie service build step").await;
+    assert_eq!(named.hits.len(), 1, "{:?}", named.hits);
+    assert!(top(&named).path.ends_with("charlie.md"));
 }
 
 #[tokio::test]
