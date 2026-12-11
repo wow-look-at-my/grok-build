@@ -19,6 +19,16 @@ use crate::v2::{
 };
 use crate::{MemoryIndex, SharedV2Clock, V2MemoryAccessPolicy, V2PathClass, system_v2_clock};
 
+#[path = "v2_fact_markdown.rs"]
+mod fact_markdown;
+#[path = "v2_facts.rs"]
+mod facts;
+
+pub use facts::{
+    DEFAULT_SHOWN_FACT_BYTES, FactInput, FactOperation, FactView, SectionView, TopicOutline,
+    TopicView,
+};
+
 const MAX_OWNER_BYTES: usize = 128;
 const MAX_CLAIMED_OBSERVATIONS: usize = 512;
 const MAX_OBSERVATION_BYTES: u64 = 16 * 1024;
@@ -884,7 +894,16 @@ impl V2ConsolidationStore {
     ) -> Result<ConsolidationResult> {
         validate_timestamp(now)?;
         let changes = self.prepare_changes(lease, operations)?;
-        let affected_topics = changes.keys().cloned().collect();
+        self.finish_shadow(lease, changes.into_keys().collect(), now)
+    }
+
+    /// Records a checked shadow plan and releases its claim.
+    fn finish_shadow(
+        &self,
+        lease: &ConsolidationLease,
+        affected_topics: Vec<PathBuf>,
+        now: i64,
+    ) -> Result<ConsolidationResult> {
         let mut connection = self.open_state()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         validate_lease_tx(&transaction, lease, now)?;
@@ -925,6 +944,19 @@ impl V2ConsolidationStore {
         now: i64,
     ) -> Result<ConsolidationInput> {
         self.validate_lease(lease, now)?;
+        Ok(ConsolidationInput {
+            operation_id: lease.operation_id.clone(),
+            observations: self.read_claimed_observations(lease)?,
+            topics: self.read_topics()?,
+        })
+    }
+
+    /// The text of every claimed observation. A changed after the claim is
+    /// refused.
+    fn read_claimed_observations(
+        &self,
+        lease: &ConsolidationLease,
+    ) -> Result<Vec<(PathBuf, String)>> {
         let mut observations = Vec::with_capacity(lease.observations.len());
         for observation in &lease.observations {
             let path = self.scope_dir.join(&observation.relative_path);
@@ -937,11 +969,7 @@ impl V2ConsolidationStore {
             }
             observations.push((observation.relative_path.clone(), content));
         }
-        Ok(ConsolidationInput {
-            operation_id: lease.operation_id.clone(),
-            observations,
-            topics: self.read_topics()?,
-        })
+        Ok(observations)
     }
 
     /// Persist a deterministic plan, apply it, archive the claim, and converge.
@@ -952,28 +980,8 @@ impl V2ConsolidationStore {
         now: i64,
     ) -> Result<ConsolidationResult> {
         validate_timestamp(now)?;
-        if self
-            .open_state()?
-            .query_row(
-                "SELECT status = 'completed' FROM consolidation_operations
-                 WHERE operation_id = ?1",
-                params![lease.operation_id],
-                |row| row.get::<_, bool>(0),
-            )
-            .optional()?
-            .unwrap_or(false)
-        {
-            let connection = self.open_state()?;
-            let affected_topics = read_durable_changes(&connection, &lease.operation_id)?
-                .into_iter()
-                .map(|(path, _)| path)
-                .collect();
-            return Ok(ConsolidationResult {
-                status: ConsolidationStatus::Reconciled,
-                operation_id: Some(lease.operation_id.clone()),
-                observation_count: lease.observations.len(),
-                affected_topics,
-            });
+        if let Some(result) = self.completed_result(lease)? {
+            return Ok(result);
         }
         if operations.len() > MAX_TOPIC_OPERATIONS {
             return Err(V2ConsolidationError::Invalid(format!(
@@ -981,52 +989,44 @@ impl V2ConsolidationStore {
             )));
         }
         let changes = self.prepare_changes(lease, operations)?;
-        let plan_hash = hash_changes(&changes);
         {
             let mut connection = self.open_state()?;
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             validate_lease_tx(&transaction, lease, now)?;
-            if let Some(existing) = transaction
-                .query_row(
-                    "SELECT plan_hash FROM consolidation_operations WHERE operation_id = ?1",
-                    params![lease.operation_id],
-                    |row| row.get::<_, Option<String>>(0),
-                )
-                .optional()?
-                .flatten()
-                && existing != plan_hash
-            {
-                return Err(V2ConsolidationError::Conflict(
-                    "operation was already planned with different topic changes".to_owned(),
-                ));
-            }
-            transaction.execute(
-                "UPDATE consolidation_operations SET status = 'planned', plan_hash = ?2
-                 WHERE operation_id = ?1",
-                params![lease.operation_id, plan_hash],
-            )?;
-            transaction.execute(
-                "DELETE FROM consolidation_topic_changes WHERE operation_id = ?1",
-                params![lease.operation_id],
-            )?;
-            for (path, content) in &changes {
-                transaction.execute(
-                    "INSERT INTO consolidation_topic_changes(operation_id, path, content_hash, content)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        lease.operation_id,
-                        path_text(path)?,
-                        content.as_ref().map(|value| content_hash(value.as_bytes())),
-                        content
-                    ],
-                )?;
-            }
+            persist_plan(&transaction, lease, &changes)?;
             transaction.commit()?;
         }
         self.apply_and_archive(lease, now)?;
         self.converge_operation(&lease.operation_id)?;
         self.finish_operation(lease, now, ConsolidationStatus::Committed)
+    }
+
+    /// The result of an operation that completed before this call.
+    fn completed_result(&self, lease: &ConsolidationLease) -> Result<Option<ConsolidationResult>> {
+        let connection = self.open_state()?;
+        let is_completed = connection
+            .query_row(
+                "SELECT status = 'completed' FROM consolidation_operations
+                 WHERE operation_id = ?1",
+                params![lease.operation_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()?
+            .unwrap_or(false);
+        if !is_completed {
+            return Ok(None);
+        }
+        let affected_topics = read_durable_changes(&connection, &lease.operation_id)?
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect();
+        Ok(Some(ConsolidationResult {
+            status: ConsolidationStatus::Reconciled,
+            operation_id: Some(lease.operation_id.clone()),
+            observation_count: lease.observations.len(),
+            affected_topics,
+        }))
     }
 
     /// Says whether `commit` accepts this plan. It writes nothing and keeps the lease.
@@ -1635,32 +1635,12 @@ impl V2ConsolidationStore {
                 }
             }
         }
-        for note in unchanged {
-            let Ok(text) = std::fs::read_to_string(self.scope_dir.join(note)) else {
-                continue;
-            };
-            let (statement, body) = crate::v2_capture::note_statement_and_body(&text);
-            let mut terms = specific_terms(statement);
-            terms.extend(specific_terms(body));
-            let missing: Vec<&str> = terms
-                .iter()
-                .filter(|term| !held.contains(term.as_str()))
-                .map(String::as_str)
-                .collect();
-            let held_count = terms.len() - missing.len();
-            if held_count * 100 >= terms.len() * NO_CHANGE_MIN_HELD_PERCENT {
-                continue;
-            }
-            let named: Vec<&str> = missing.iter().copied().take(MAX_NAMED_TERMS).collect();
-            return Err(V2ConsolidationError::Invalid(format!(
-                "no_change cites {}, but no topic holds {}. A note that names something no \
-                 topic holds is new: write its facts into a topic with update or create. Use \
-                 no_change only for a note whose facts the topics already state",
-                note.display(),
-                named.join(", ")
-            )));
-        }
-        Ok(())
+        reject_unheld_notes(
+            &self.scope_dir,
+            unchanged,
+            &held,
+            "write its facts into a topic with update or create",
+        )
     }
 
     /// Refuses a write that keeps under a quarter of the topic text it replaces. Every write
@@ -1905,6 +1885,7 @@ impl V2ConsolidationStore {
             INSERT OR IGNORE INTO consolidation_lock(singleton, generation)
             VALUES (1, 0);",
         )?;
+        facts::migrate(&transaction)?;
         crate::v2_maintenance::migrate_v2_hardening(&transaction)
             .map_err(|error| V2ConsolidationError::Convergence(Box::new(error)))?;
         transaction.commit()?;
@@ -1912,9 +1893,10 @@ impl V2ConsolidationStore {
     }
 
     fn open_state(&self) -> Result<rusqlite::Connection> {
-        JournalMode::for_db_path(&self.state_path)
-            .open(&self.state_path)
-            .map_err(V2ConsolidationError::Database)
+        let connection = JournalMode::for_db_path(&self.state_path).open(&self.state_path)?;
+        // The topic rows rely on their foreign keys, on every connection.
+        connection.pragma_update(None, "foreign_keys", true)?;
+        Ok(connection)
     }
 }
 
@@ -1966,6 +1948,119 @@ fn read_durable_changes(
         })?
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(V2ConsolidationError::Database)
+}
+
+/// True when the scope holds a splice plan that is durable and not applied. Only the splice
+/// engine can finish such a plan, and no other consolidation claims the scope before it does.
+pub fn has_pending_splice_plan(scope_dir: &Path) -> bool {
+    let state_path = scope_dir.join("memory_state.sqlite");
+    if !state_path.is_file() {
+        return false;
+    }
+    let Ok(connection) = JournalMode::for_db_path(&state_path).open(&state_path) else {
+        return false;
+    };
+    let has_table = connection.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'batch_dream_batches'
+         )",
+        [],
+        |row| row.get::<_, bool>(0),
+    );
+    if !has_table.unwrap_or(false) {
+        return false;
+    }
+    connection
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM batch_dream_batches WHERE status IN ('planned','blocked')
+             )",
+            [],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap_or(false)
+}
+
+/// Makes the topic changes of one operation durable. A second plan for the operation must
+/// change the same topics to the same text.
+fn persist_plan(
+    transaction: &rusqlite::Transaction<'_>,
+    lease: &ConsolidationLease,
+    changes: &BTreeMap<PathBuf, Option<String>>,
+) -> Result<()> {
+    let plan_hash = hash_changes(changes);
+    if let Some(existing) = transaction
+        .query_row(
+            "SELECT plan_hash FROM consolidation_operations WHERE operation_id = ?1",
+            params![lease.operation_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten()
+        && existing != plan_hash
+    {
+        return Err(V2ConsolidationError::Conflict(
+            "operation was already planned with different topic changes".to_owned(),
+        ));
+    }
+    transaction.execute(
+        "UPDATE consolidation_operations SET status = 'planned', plan_hash = ?2
+         WHERE operation_id = ?1",
+        params![lease.operation_id, plan_hash],
+    )?;
+    transaction.execute(
+        "DELETE FROM consolidation_topic_changes WHERE operation_id = ?1",
+        params![lease.operation_id],
+    )?;
+    for (path, content) in changes {
+        transaction.execute(
+            "INSERT INTO consolidation_topic_changes(operation_id, path, content_hash, content)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                lease.operation_id,
+                path_text(path)?,
+                content.as_ref().map(|value| content_hash(value.as_bytes())),
+                content
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// Refuses a `no_change` for a names things `held` does not hold. `held` is
+/// the lowercase text of every topic after the plan.
+fn reject_unheld_notes(
+    scope_dir: &Path,
+    unchanged: &BTreeSet<PathBuf>,
+    held: &str,
+    remedy: &str,
+) -> Result<()> {
+    for note in unchanged {
+        let Ok(text) = std::fs::read_to_string(scope_dir.join(note)) else {
+            continue;
+        };
+        let (statement, body) = crate::v2_capture::note_statement_and_body(&text);
+        let mut terms = specific_terms(statement);
+        terms.extend(specific_terms(body));
+        let missing: Vec<&str> = terms
+            .iter()
+            .filter(|term| !held.contains(term.as_str()))
+            .map(String::as_str)
+            .collect();
+        let held_count = terms.len() - missing.len();
+        if held_count * 100 >= terms.len() * NO_CHANGE_MIN_HELD_PERCENT {
+            continue;
+        }
+        let named: Vec<&str> = missing.iter().copied().take(MAX_NAMED_TERMS).collect();
+        return Err(V2ConsolidationError::Invalid(format!(
+            "no_change cites {}, but no topic holds {}. A note that names something no \
+             topic holds is new: {remedy}. Use no_change only for a note whose facts the \
+             topics already state",
+            note.display(),
+            named.join(", ")
+        )));
+    }
+    Ok(())
 }
 
 fn validate_evidence(evidence: &[PathBuf], claimed: &BTreeSet<PathBuf>) -> Result<()> {

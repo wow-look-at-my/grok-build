@@ -660,18 +660,20 @@ fn a_dream_finishes_after_the_model_corrects_a_plan_the_store_refused() {
                 .and_then(|name| name.to_str())
                 .expect("name")
         );
-
-        // The first plan deletes a topic that does not exist. The mock fixes a reply when its
+        // The first plan adds to a topic that does not exist. The mock fixes a reply when its
         // request arrives, so the held first request keeps this plan.
         server.set_response(
             serde_json::json!({
                 "operations": [{
-                    "op": "delete",
-                    "path": "topics/missing.md",
+                    "op": "add",
+                    "topic": "code-style",
+                    "section": "Indentation",
+                    "statement": "Every indent is a tab, never spaces.",
                     "evidence": [evidence]
                 }]
             })
             .to_string(),
+        );
         );
         server.set_auxiliary_hold_matching("xai-dream-v2-");
         let dream = ext_method(
@@ -684,9 +686,16 @@ fn a_dream_finishes_after_the_model_corrects_a_plan_the_store_refused() {
             server.set_response(
                 serde_json::json!({
                     "operations": [{
-                        "op": "create",
-                        "path": "topics/code-style.md",
-                        "content": "# Code style\nHow the user wants code written.\n\n## Indentation\n- Every indent is a tab, never spaces.",
+                        "op": "topic",
+                        "topic": "code-style",
+                        "title": "Code style",
+                        "summary": "How the user wants code written.",
+                        "evidence": [evidence]
+                    }, {
+                        "op": "add",
+                        "topic": "code-style",
+                        "section": "Indentation",
+                        "statement": "Every indent is a tab, never spaces.",
                         "evidence": [evidence]
                     }]
                 })
@@ -719,7 +728,7 @@ fn a_dream_finishes_after_the_model_corrects_a_plan_the_store_refused() {
         assert_eq!(dream_bodies.len(), 2, "one plan and one correction");
         let correction = dream_bodies.last().expect("the correction request");
         assert!(
-            correction.contains("topic does not exist: topics/missing.md"),
+            correction.contains("names topic `code-style`, which does not exist"),
             "the model must be told why its plan was refused: {correction}"
         );
         let results: Vec<_> = recorder
@@ -736,7 +745,7 @@ fn a_dream_finishes_after_the_model_corrects_a_plan_the_store_refused() {
 }
 
 #[test]
-fn a_dream_writes_the_topic_when_the_plan_updates_a_topic_that_is_new() {
+fn a_dream_writes_a_new_topic_from_its_first_fact() {
     run_agent_test(|_cwd, server| async move {
         let workspace = Workspace::new("dream");
         let recorder = UpdateRecorder::default();
@@ -778,14 +787,22 @@ fn a_dream_writes_the_topic_when_the_plan_updates_a_topic_that_is_new() {
             .and_then(|name| name.to_str())
             .expect("name");
 
-        // No topic exists yet, so `create` is the right operation. A model also answers `update`.
+        // A model can name a topic by the path of its file.
+        let evidence = format!("observations/_inbox/{note_name}");
         server.set_response(
             serde_json::json!({
                 "operations": [{
-                    "op": "update",
-                    "path": "topics/code-style.md",
-                    "content": "# Code style\nHow the user wants code written.\n\n## Indentation\n- Every indent is a tab, never spaces.",
-                    "evidence": [format!("observations/_inbox/{note_name}")]
+                    "op": "topic",
+                    "topic": "topics/code-style.md",
+                    "title": "Code style",
+                    "summary": "How the user wants code written.",
+                    "evidence": [evidence]
+                }, {
+                    "op": "add",
+                    "topic": "topics/code-style.md",
+                    "section": "Indentation",
+                    "statement": "Every indent is a tab, never spaces.",
+                    "evidence": [evidence]
                 }]
             })
             .to_string(),

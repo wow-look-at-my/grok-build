@@ -1197,7 +1197,7 @@ async fn a_word_that_many_notes_use_names_none_of_them() {
             &fixture.workspace,
             &format!("topics/{name}.md"),
             &format!(
-                "# {name}\n\n## Build\nThe {name} service has its own build step and its own cache.\n"
+                "# {name}\n\n## Build\nThe {name} service has its own build step and its own cache. Its queue is {name}queue.\n"
             ),
         );
     }
@@ -1206,7 +1206,7 @@ async fn a_word_that_many_notes_use_names_none_of_them() {
     let vague = lexical(&recall, "stop the build step now").await;
     assert!(vague.hits.is_empty(), "{:?}", vague.hits);
 
-    let named = lexical(&recall, "the charlie service build step").await;
+    let named = lexical(&recall, "the charlie service build step and charliequeue").await;
     assert_eq!(named.hits.len(), 1, "{:?}", named.hits);
     assert!(top(&named).path.ends_with("charlie.md"));
 }

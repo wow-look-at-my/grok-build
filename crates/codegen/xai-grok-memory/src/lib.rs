@@ -94,7 +94,8 @@ pub use v2_clock::{SharedV2Clock, SystemV2Clock, V2Clock, system_v2_clock};
 pub use v2_consolidation::{
     ClaimedObservation, ConsolidationInput, ConsolidationLease, ConsolidationResult,
     ConsolidationStatus, DreamClaimRequest, DreamEligibility, DreamEligibilityConfig,
-    DreamTriggerDisposition, TopicOperation, V2ConsolidationError, V2ConsolidationStore,
+    DreamTriggerDisposition, FactInput, FactOperation, FactView, SectionView, TopicOperation,
+    TopicOutline, TopicView, V2ConsolidationError, V2ConsolidationStore,
 };
 pub use v2_maintenance::{
     DreamLeaseState, ForgetReason, ForgetRequest, ForgetResult, GcResult, MAX_FORGET_FILE_BYTES,
