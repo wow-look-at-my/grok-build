@@ -1152,7 +1152,10 @@ pub(super) fn apply(
             })
             .collect();
         let path = topic_path(&row.slug);
-        reject_outside_change(scope_dir, &row.slug, row.file_hash.as_deref())?;
+        // A name that a merge freed in this plan was checked with the topic that held it.
+        if !changes.contains_key(&path) {
+            reject_outside_change(scope_dir, &row.slug, row.file_hash.as_deref())?;
+        }
         if sections.iter().all(|section| section.facts.is_empty()) {
             // A topic with no live fact has no file.
             if row.file_hash.is_some() {
