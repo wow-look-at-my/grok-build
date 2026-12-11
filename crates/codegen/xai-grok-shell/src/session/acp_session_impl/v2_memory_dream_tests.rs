@@ -178,9 +178,7 @@ fn rejects_empty_malicious_or_evidence_free_plans() {
         )
         .is_err()
     );
-    assert!(
-        parse_v2_dream_plan(r#"{"operations":[{"op":"retire","fact":1}]}"#).is_err()
-    );
+    assert!(parse_v2_dream_plan(r#"{"operations":[{"op":"retire","fact":1}]}"#).is_err());
 }
 
 #[test]
@@ -467,14 +465,18 @@ async fn run_repairs(
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_rejected_plan_goes_back_to_the_model_with_the_reason() {
-    let bad = r#"{"operations":[{"op":"retire","fact":404,"evidence":["observations/_inbox/1.md"]}]}"#;
+    let bad =
+        r#"{"operations":[{"op":"retire","fact":404,"evidence":["observations/_inbox/1.md"]}]}"#;
     let (result, calls) = run_repairs(&[bad, "not json", VALID_PLAN]).await;
     assert_eq!(result.expect("the third plan is valid").len(), 1);
     assert_eq!(calls.len(), 3);
     assert_eq!(calls[0].len(), 2, "the first call carries the prompt alone");
 
     let second = serde_json::to_string(&calls[1]).unwrap();
-    assert!(second.contains("fact 404 is not a fact of the input"), "{second}");
+    assert!(
+        second.contains("fact 404 is not a fact of the input"),
+        "{second}"
+    );
     let third = serde_json::to_string(&calls[2]).unwrap();
     assert!(third.contains("invalid Dream plan"), "{third}");
     assert!(

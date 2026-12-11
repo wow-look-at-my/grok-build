@@ -685,10 +685,8 @@ pub(super) fn views(
         }
     }
 
-    connection.execute(
-        "DELETE FROM memory_facts_shown WHERE operation_id = ?1",
-        params![operation_id],
-    )?;
+    // One operation plans at a time, so the rows of every earlier one are of no more use.
+    connection.execute("DELETE FROM memory_facts_shown", [])?;
     let mut full = Vec::new();
     let mut outlines = Vec::new();
     for (row, sections) in topics {

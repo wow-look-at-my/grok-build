@@ -37,6 +37,7 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 - A plan changes only a fact that its input showed (`memory_facts_shown`). `views` shows every topic in full while the fact text fits `shown_fact_bytes` of the model window. Over that, it shows the topics that share the most terms with the claimed notes. The rest go to `other_topics` by name, and a topic listed there still takes a new fact.
 - The store refuses a statement that is a stand-in or that holds a heading (`clean_statement`). It refuses a replacement that keeps under a quarter of a long fact. It refuses a plan that retires more than `RETIRE_MAX_PERCENT` of the facts it was shown. Each reason goes back to the model through the repair rounds.
 - `merge` moves every row of its sources into one topic and keeps each old name in `memory_topic_redirects`. A later `add` to an old name lands in the topic that took it in. A fact that both topics state kepts one time.
+- The store refuses a plan for a topic whose file changed after `fact_input` read it (`reject_outside_change`). The plan was made from the rows, so its text overwrites that change. The next pass reads the change first.
 - The plan and the row changes commit in one transaction (`commit_facts`). The topic files are then written from `consolidation_topic_changes`. The next claim finishes a plan that a crash left after that transaction.
 - `no_change` writes no topic. A plan of only `no_change` operations archives the claim. The store refuses a `no_change` for a note when the rows hold under half of the paths, versions and names it gives (`reject_unheld_notes`). An `add` of a fact that its topic states already counts as a `no_change`.
 - `sweep_other_workspace_inboxes` runs at session start, after this session's own scopes. It runs Dream on other workspaces that hold overdue notes, a bounded number per start. A workspace otherwise gets a Dream only from a session that runs in it. The result of a swept workspace goes to the log, not to the client, which reports this session's own memory.
@@ -106,6 +107,7 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 ## Tests
 
 - `xai-grok-memory`: `v2_recall_tests.rs` drives the engine on real scope directories.
+- `xai-grok-memory`: `v2_facts_tests.rs` drives the topic rows through real claims and commits. It reads the topic files back, and it checks that the database refuses a row that breaks the structure.
 - `xai-grok-memory`: `v2_recall_live_tests.rs` runs recall against a served embedding model. Its tests are ignored, because CI serves no model. The prompts share no distinctive word with their note, and word matching is off, so each hit comes from the model alone. Run it when the gate or the query changes:
 
 ```bash
