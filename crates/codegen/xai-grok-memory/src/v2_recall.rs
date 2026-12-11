@@ -364,9 +364,10 @@ impl V2Recall {
         let grounding = mid_task.then(|| crate::v2_consolidation::specific_terms(query.text));
         // An acknowledgment or a short aside is about no note.
         let says_too_little = !mid_task && query_counts.len() < MIN_PROMPT_TERMS;
-        let (chunks, lexical, written_since_start, updated) =
+        let (chunks, lexical, written_since_start, updated, unopened) =
             tokio::task::spawn_blocking(move || {
                 let chunks = inner.refresh()?;
+                let unopened = inner.unopened_files();
                 let query_terms =
                     distinctive_terms(&chunks, &query_counts, inner.config.max_query_terms);
                 let lexical = lexical_scores(&chunks, &query_terms, &inner.config, mid_task);
@@ -386,7 +387,7 @@ impl V2Recall {
                         .collect(),
                     None => HashSet::new(),
                 };
-                Ok::<_, V2RecallError>((chunks, lexical, written_since_start, updated))
+                Ok::<_, V2RecallError>((chunks, lexical, written_since_start, updated, unopened))
             })
             .await
             .map_err(|error| V2RecallError::Task(error.to_string()))??;
@@ -430,6 +431,7 @@ impl V2Recall {
         for ((chunk, lexical), semantic) in chunks.iter().zip(lexical).zip(semantic) {
             if seen_paths.contains(chunk.path.as_path())
                 || written_since_start.contains(&chunk.path)
+                || unopened.contains(&chunk.path)
                 || (chunk.session_id.is_some() && chunk.session_id.as_deref() == query.session_id)
             {
                 continue;
@@ -483,6 +485,15 @@ impl V2Recall {
         let mut files = HashSet::new();
         hits.retain(|hit| files.insert(hit.path.clone()));
         hits.truncate(if mid_task { 1 } else { config.max_hits });
+        if !hits.is_empty() {
+            let inner = Arc::clone(&self.inner);
+            let shown: Vec<(PathBuf, Option<SystemTime>)> = hits
+                .iter()
+                .map(|hit| (hit.path.clone(), hit.updated))
+                .collect();
+            // The count only tunes later recalls. A failed write changes nothing here.
+            let _ = tokio::task::spawn_blocking(move || inner.record_shown(&shown)).await;
+        }
         Ok(V2RecallOutcome {
             hits,
             mode,
@@ -676,6 +687,49 @@ impl V2Recall {
 }
 
 impl Inner {
+    /// The files recall shows no more: shown many times in a row, never read, and not
+    /// changed since. A read or a change of the file brings it back.
+    fn unopened_files(&self) -> HashSet<PathBuf> {
+        let files = self.files.lock();
+        let mut unopened = HashSet::new();
+        for scope_dir in [&self.global_dir, &self.workspace_dir] {
+            let Ok(paths) = crate::v2_topic_reads::unopened_recall_paths(scope_dir) else {
+                continue;
+            };
+            for (relative, shown_at) in paths {
+                let path = scope_dir.join(relative);
+                let modified = files.get(&path).and_then(|file| file.modified);
+                if crate::v2_topic_reads::is_unchanged_since(modified, shown_at) {
+                    unopened.insert(path);
+                }
+            }
+        }
+        unopened
+    }
+
+    /// Counts one showing of each returned file in the ledger of its scope.
+    fn record_shown(&self, shown: &[(PathBuf, Option<SystemTime>)]) {
+        for scope_dir in [&self.global_dir, &self.workspace_dir] {
+            let of_scope: Vec<(String, Option<SystemTime>)> = shown
+                .iter()
+                .filter_map(|(path, modified)| {
+                    let relative = path.strip_prefix(scope_dir).ok()?;
+                    Some((relative.to_string_lossy().into_owned(), *modified))
+                })
+                .collect();
+            if of_scope.is_empty() {
+                continue;
+            }
+            if let Err(error) = crate::v2_topic_reads::record_recall_shown(scope_dir, &of_scope) {
+                tracing::debug!(
+                    target: MEMORY_LOG_TARGET,
+                    %error,
+                    "memory recall could not count a showing"
+                );
+            }
+        }
+    }
+
     /// Re-read changed files and return the capped corpus: topics first, then observations newest first.
     fn refresh(&self) -> Result<Vec<Arc<CorpusChunk>>, V2RecallError> {
         let mut files = self.files.lock();

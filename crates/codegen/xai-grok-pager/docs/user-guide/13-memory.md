@@ -30,7 +30,7 @@ You do not tell Grok to remember. You do not run a command to save.
 - **Capture.** After every turn, a background call reads the turn and records what a later session needs. Where things are (files, commands, URLs, config keys), your preferences, your corrections, and project facts with their reasons. It does not record a fact the memory index already lists.
 - **Scope.** A fact that holds in every repository, such as how you like to work, goes to global memory and follows you to other projects. A fact about this repository goes to workspace memory.
 - **Consolidation.** Observations become topics when enough of them wait, or when the oldest one waited a while. Grok checks this after each capture and when a session starts, so notes from yesterday are topics today.
-- **Recall.** When you send a prompt, Grok searches stored memory with that prompt. In the middle of a task, Grok also searches with its own new text, under stricter rules and for at most one note. The text must name the note's subject. Tool calls and their output start no search. A note that matches is shown to the model with its file path, and the scrollback shows a `Recalled from memory` line. Each memory file is shown one time for each conversation. A note or topic that was written from the conversation you are in is never shown back to it. A compaction removes the reminders. A file can be shown again after it.
+- **Recall.** When you send a prompt, Grok searches stored memory with that prompt. In the middle of a task, Grok also searches with its own new text, under stricter rules and for at most one note. The text must name the note's subject. Tool calls and their output start no search. A note that matches is shown to the model with its file path, and the scrollback shows a `Recalled from memory` line. Each memory file is shown one time for each conversation. A note or topic that was written from the conversation you are in is never shown back to it. A compaction removes the reminders. A file can be shown again after it. A short reply such as "ok" starts no search. A note that was shown in several conversations and never opened is not shown again until someone reads it or it changes.
 
 Recall matches on words by default, and a word match counts only when your prompt names what the note is about. This covers its title, a heading or its keywords. Set `memory.embedding.model` to an embedding model to add meaning-based matches. Recall then also finds a note that shares no word with what you typed. It adjusts to the model you chose, so no similarity threshold needs tuning.
 
@@ -167,6 +167,10 @@ Background saves (capture, consolidation, and session-end) run silently. A faile
 ## Consolidation
 
 Consolidation (Dream) folds captured notes into a deduplicated set of topics, which reduces noise and improves search quality over time. It runs by itself. There is no command for it.
+
+Grok keeps each topic as rows of facts in the scope's database, and draws the topic file from those rows. Consolidation changes single facts: it adds one, replaces one, or retires one. A fact it does not name stays as it is. A retired fact stays in the database. A merge moves every fact of a topic into another topic and loses none.
+
+You can still edit a topic file by hand. The next consolidation reads the file back into the rows: a line you kept stays the same fact, and a line you removed is retired.
 
 ---
 

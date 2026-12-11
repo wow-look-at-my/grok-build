@@ -54,13 +54,132 @@ pub(crate) fn compare_observations_newest_first(
 /// Returns [`V2StorageError::Database`] if the upsert fails, including when
 /// the scope's write lock is held longer than [`COUNT_BUSY_TIMEOUT`].
 pub(crate) fn record_topic_read(scope_dir: &Path, relative_path: &str) -> Result<()> {
+    let Some((connection, state_path)) = open_ledger(scope_dir)? else {
+        return Ok(());
+    };
+    connection
+        .execute(
+            "INSERT INTO memory_v2_topic_reads(relative_path, read_count, last_read_at)
+             VALUES (?1, 1, ?2)
+             ON CONFLICT(relative_path) DO UPDATE
+             SET read_count = read_count + 1, last_read_at = excluded.last_read_at",
+            params![relative_path.replace('\\', "/"), unix_now()],
+        )
+        .map(|_| ())
+        .map_err(|source| V2StorageError::Database {
+            database: "state",
+            path: state_path,
+            source,
+        })
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+fn unix_seconds(time: SystemTime) -> u64 {
+    time.duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// Declared by `initialize_state_db`, beside the read ledger.
+pub(crate) const RECALL_SHOWN_TABLE_SQL: &str =
+    "CREATE TABLE IF NOT EXISTS memory_v2_recall_shown (
+    relative_path TEXT PRIMARY KEY,
+    shown_count INTEGER NOT NULL,
+    first_shown_at INTEGER NOT NULL,
+    last_shown_at INTEGER NOT NULL
+);";
+
+/// Recall shows a file this many times with no read of it, and then no more.
+const UNOPENED_SHOWN_LIMIT: i64 = 5;
+
+/// Counts one showing of each file by recall. `shown` holds each relative path and the
+/// time its file last changed. A file that changed, or that was read since its first
+/// showing, starts its count again.
+pub(crate) fn record_recall_shown(
+    scope_dir: &Path,
+    shown: &[(String, Option<SystemTime>)],
+) -> Result<()> {
+    let Some((connection, state_path)) = open_ledger(scope_dir)? else {
+        return Ok(());
+    };
+    let now = unix_now();
+    for (relative_path, modified) in shown {
+        connection
+            .execute(
+                "INSERT INTO memory_v2_recall_shown(
+                    relative_path, shown_count, first_shown_at, last_shown_at
+                 ) VALUES (?1, 1, ?2, ?2)
+                 ON CONFLICT(relative_path) DO UPDATE SET
+                    shown_count = CASE WHEN ?3 > last_shown_at OR COALESCE((
+                            SELECT last_read_at FROM memory_v2_topic_reads
+                            WHERE relative_path = ?1
+                        ), 0) >= first_shown_at
+                        THEN 1 ELSE shown_count + 1 END,
+                    first_shown_at = CASE WHEN ?3 > last_shown_at OR COALESCE((
+                            SELECT last_read_at FROM memory_v2_topic_reads
+                            WHERE relative_path = ?1
+                        ), 0) >= first_shown_at
+                        THEN ?2 ELSE first_shown_at END,
+                    last_shown_at = ?2",
+                params![
+                    relative_path.replace('\\', "/"),
+                    now,
+                    modified.map_or(0, unix_seconds)
+                ],
+            )
+            .map_err(|source| V2StorageError::Database {
+                database: "state",
+                path: state_path.clone(),
+                source,
+            })?;
+    }
+    Ok(())
+}
+
+/// The files that recall showed `UNOPENED_SHOWN_LIMIT` times in a row with no read, each
+/// with the time of its last showing. A file that changed after that time is new text.
+pub(crate) fn unopened_recall_paths(scope_dir: &Path) -> Result<BTreeMap<String, u64>> {
+    let Some((connection, state_path)) = open_ledger(scope_dir)? else {
+        return Ok(BTreeMap::new());
+    };
+    let read = || -> rusqlite::Result<BTreeMap<String, u64>> {
+        let mut statement = connection.prepare(
+            "SELECT s.relative_path, s.last_shown_at FROM memory_v2_recall_shown s
+             LEFT JOIN memory_v2_topic_reads r ON r.relative_path = s.relative_path
+             WHERE s.shown_count >= ?1 AND COALESCE(r.last_read_at, 0) < s.first_shown_at",
+        )?;
+        let rows = statement.query_map(params![UNOPENED_SHOWN_LIMIT], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        rows.map(|row| row.map(|(path, shown)| (path, u64::try_from(shown).unwrap_or(0))))
+            .collect()
+    };
+    read().map_err(|source| V2StorageError::Database {
+        database: "state",
+        path: state_path,
+        source,
+    })
+}
+
+/// True when the file at `modified` is still the text that recall showed last at `shown_at`.
+pub(crate) fn is_unchanged_since(modified: Option<SystemTime>, shown_at: u64) -> bool {
+    modified.is_none_or(|modified| unix_seconds(modified) <= shown_at)
+}
+
+/// Opens the state database of a scope for a use count. `None` when there is no database
+/// to count in: missing, a symlink, or not openable.
+fn open_ledger(scope_dir: &Path) -> Result<Option<(rusqlite::Connection, std::path::PathBuf)>> {
     let state_path = scope_dir.join("memory_state.sqlite");
     let journal_mode = JournalMode::for_db_path(&state_path);
     let effective_path = journal_mode.effective_db_path(&state_path);
     match std::fs::symlink_metadata(&effective_path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => return Ok(()),
+        Ok(metadata) if metadata.file_type().is_symlink() => return Ok(None),
         Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(source) => {
             return Err(V2StorageError::Io {
                 operation: "inspect v2 state read ledger",
@@ -82,7 +201,7 @@ pub(crate) fn record_topic_read(scope_dir: &Path, relative_path: &str) -> Result
         Err(rusqlite::Error::SqliteFailure(error, _))
             if error.code == rusqlite::ErrorCode::CannotOpen =>
         {
-            return Ok(());
+            return Ok(None);
         }
         Err(source) => return Err(database_error(source)),
     };
@@ -90,19 +209,7 @@ pub(crate) fn record_topic_read(scope_dir: &Path, relative_path: &str) -> Result
         .apply_with_retry_until(&connection, Instant::now() + COUNT_BUSY_TIMEOUT)
         .and_then(|()| connection.busy_timeout(COUNT_BUSY_TIMEOUT))
         .map_err(database_error)?;
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs());
-    connection
-        .execute(
-            "INSERT INTO memory_v2_topic_reads(relative_path, read_count, last_read_at)
-             VALUES (?1, 1, ?2)
-             ON CONFLICT(relative_path) DO UPDATE
-             SET read_count = read_count + 1, last_read_at = excluded.last_read_at",
-            params![relative_path.replace('\\', "/"), now],
-        )
-        .map(|_| ())
-        .map_err(database_error)
+    Ok(Some((connection, state_path)))
 }
 
 /// Read counts per topic path from an already open state connection. A

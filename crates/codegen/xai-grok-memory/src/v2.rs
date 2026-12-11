@@ -1326,6 +1326,7 @@ fn initialize_state_db(path: &Path) -> Result<()> {
             );",
         )
         .and_then(|()| connection.execute_batch(crate::v2_topic_reads::TOPIC_READS_TABLE_SQL))
+        .and_then(|()| connection.execute_batch(crate::v2_topic_reads::RECALL_SHOWN_TABLE_SQL))
         .and_then(|()| {
             connection.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?1)",

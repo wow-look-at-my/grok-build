@@ -1,4 +1,4 @@
-// v2_facts_tests.rs holds fixture_lease.
+// v2_facts_tests.rs holds Fixture.
 
 use std::time::Duration;
 
@@ -629,4 +629,55 @@ fn a_plan_that_is_committed_is_not_applied_a_second_time() {
         .unwrap();
     assert_eq!(again.status, ConsolidationStatus::Reconciled);
     assert_eq!(fixture.topic("build").matches("sccache").count(), 1);
+}
+
+#[test]
+fn a_plan_does_not_overwrite_a_file_that_changed_during_the_pass() {
+    let fixture = Fixture::new();
+    fixture.write_topic("build", BUILD);
+    let (lease, _, note) = fixture.pass("The build uses `sccache`.");
+    let plan = [FactOperation::Add {
+        topic: "build".to_owned(),
+        section: "Cache".to_owned(),
+        statement: "The build uses `sccache`.".to_owned(),
+        evidence: vec![note],
+    }];
+
+    // The file changes after the pass read it and before the plan arrives.
+    let edited = format!("{BUILD}- `make lint` runs the linters.\n");
+    fixture.write_topic("build", &edited);
+    let refusal = fixture
+        .dream
+        .commit_facts(&lease, &plan, fixture.now())
+        .unwrap_err();
+    assert!(
+        matches!(refusal, V2ConsolidationError::Conflict(_)),
+        "{refusal}"
+    );
+    assert_eq!(fixture.topic("build"), edited, "the edit is still there");
+
+    // The next pass reads the edit and then takes the same plan.
+    fixture
+        .dream
+        .fail_retryable(&lease, fixture.now(), "test")
+        .unwrap();
+    let lease = fixture
+        .dream
+        .claim(&DreamClaimRequest {
+            owner: "dream-again".to_owned(),
+            now: fixture.now(),
+            duration: Duration::from_secs(60),
+        })
+        .unwrap()
+        .unwrap();
+    fixture
+        .dream
+        .fact_input(&lease, fixture.now(), DEFAULT_SHOWN_FACT_BYTES)
+        .unwrap();
+    fixture.commit(&lease, &plan);
+    let text = fixture.topic("build");
+    assert!(
+        text.contains("make lint") && text.contains("sccache"),
+        "{text}"
+    );
 }

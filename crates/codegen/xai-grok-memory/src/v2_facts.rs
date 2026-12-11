@@ -1104,7 +1104,7 @@ pub(super) fn apply(
                     }
                     merge_topic(connection, &row, topic_id)?;
                     touched.remove(&row.topic_id);
-                    removed.push((row.slug, row.file_hash.is_some()));
+                    removed.push((row.slug, row.file_hash));
                 }
                 fold_duplicates(connection, topic_id, now, operation_id)?;
                 touched.insert(topic_id);
@@ -1127,8 +1127,9 @@ pub(super) fn apply(
     }
 
     let mut changes = BTreeMap::new();
-    for (slug, had_file) in removed {
-        if had_file {
+    for (slug, file_hash) in removed {
+        if let Some(hash) = file_hash {
+            reject_outside_change(scope_dir, &slug, Some(&hash))?;
             changes.insert(topic_path(&slug), None);
         }
     }
@@ -1147,6 +1148,7 @@ pub(super) fn apply(
             })
             .collect();
         let path = topic_path(&row.slug);
+        reject_outside_change(scope_dir, &row.slug, row.file_hash.as_deref())?;
         if sections.iter().all(|section| section.facts.is_empty()) {
             // A topic with no live fact has no file.
             if row.file_hash.is_some() {
@@ -1206,6 +1208,32 @@ pub(super) fn apply(
         )?;
     }
     Ok(changes)
+}
+
+/// Refuses a plan for a topic whose file changed after the rows were brought in line with
+/// it. The plan was made from the rows, so its text would overwrite that change.
+fn reject_outside_change(scope_dir: &Path, slug: &str, file_hash: Option<&str>) -> Result<()> {
+    let path = scope_dir.join(topic_path(slug));
+    let on_disk = match std::fs::read(&path) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(source) => return Err(super::io_error(&path, source)),
+    };
+    let is_unchanged = match (&on_disk, file_hash) {
+        (None, None) => true,
+        (Some(bytes), Some(hash)) => content_hash(bytes) == hash,
+        _ => false,
+    };
+    // A stand-in file holds no text to lose.
+    let is_stand_in = on_disk
+        .as_deref()
+        .is_some_and(|bytes| std::str::from_utf8(bytes).is_ok_and(is_placeholder_only));
+    if is_unchanged || is_stand_in {
+        return Ok(());
+    }
+    Err(V2ConsolidationError::Conflict(format!(
+        "topic `{slug}` changed on disk after this pass read it"
+    )))
 }
 
 fn section_heading(section: &str) -> Result<String> {

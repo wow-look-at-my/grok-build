@@ -499,7 +499,7 @@ fn emit_v2_dream_lifecycle_with_usage(
 }
 
 /// The fact text one plan shows in full to a model with this context window, in tokens.
-/// One token is about four bytes. Half the window stays free for the notes and the plan.
+/// One token is a few bytes. Half the window stays free for the notes and the plan.
 fn shown_fact_bytes(context_window: u64) -> usize {
     const MIN_SHOWN_BYTES: usize = 32 * 1024;
     let max = xai_grok_memory::v2_consolidation::DEFAULT_SHOWN_FACT_BYTES;

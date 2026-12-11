@@ -1241,3 +1241,51 @@ async fn a_global_note_mid_task_needs_a_name_the_model_wrote() {
         .unwrap();
     assert_eq!(outcome.hits.len(), 1, "{:?}", outcome.hits);
 }
+
+const SCCACHE_QUERY: &str = "why does sccache rebuild after a rustc upgrade";
+
+/// Recalls the note for one new conversation after another until it comes back no more.
+async fn show_until_it_stops(recall: &V2Recall) -> usize {
+    let mut shown = 0;
+    while !lexical(recall, SCCACHE_QUERY).await.hits.is_empty() {
+        shown += 1;
+        assert!(shown <= 50, "a note that nobody reads must stop");
+    }
+    shown
+}
+
+#[tokio::test]
+async fn a_note_shown_again_and_again_and_never_read_is_shown_no_more() {
+    let fixture = fixture();
+    seed_topics(&fixture.workspace);
+    let recall = fixture.recall(V2RecallConfig::default());
+
+    let shown = show_until_it_stops(&recall).await;
+    assert!(shown >= 2, "one showing is no pattern: {shown}");
+
+    // A read of the file says the note was of use.
+    crate::v2_topic_reads::record_topic_read(&fixture.workspace, "topics/build.md").unwrap();
+    assert_eq!(lexical(&recall, SCCACHE_QUERY).await.hits.len(), 1);
+}
+
+#[tokio::test]
+async fn a_note_that_changed_is_shown_again() {
+    let fixture = fixture();
+    seed_topics(&fixture.workspace);
+    let recall = fixture.recall(V2RecallConfig::default());
+    show_until_it_stops(&recall).await;
+
+    let path = write(
+        &fixture.workspace,
+        "topics/build.md",
+        "# Build cache\nThese memory notes cover the build.\n\n## Sccache\nThe sccache daemon keys compiled artifacts by the rustc hash and by the target.\n",
+    );
+    let later = SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    assert_eq!(lexical(&recall, SCCACHE_QUERY).await.hits.len(), 1);
+}

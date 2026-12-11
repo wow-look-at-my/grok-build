@@ -420,7 +420,7 @@ fn dream_and_its_housekeeping_cover_both_scopes() {
 const VALID_PLAN: &str = r##"{"operations":[{"op":"add","topic":"a","section":"Notes","statement":"A fact.","evidence":["observations/_inbox/1.md"]}]}"##;
 
 /// Runs the repair loop against scripted model replies. `check` refuses a plan that retires
-/// fact 404. Returns the result and the conversation of each model call.
+/// a later fact. Returns the result and the conversation of each model call.
 async fn run_repairs(
     replies: &[&str],
 ) -> (
