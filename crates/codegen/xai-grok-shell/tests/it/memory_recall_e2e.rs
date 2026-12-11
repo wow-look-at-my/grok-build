@@ -660,6 +660,7 @@ fn a_dream_finishes_after_the_model_corrects_a_plan_the_store_refused() {
                 .and_then(|name| name.to_str())
                 .expect("name")
         );
+
         // The first plan adds to a topic that does not exist. The mock fixes a reply when its
         // request arrives, so the held first request keeps this plan.
         server.set_response(
@@ -673,7 +674,6 @@ fn a_dream_finishes_after_the_model_corrects_a_plan_the_store_refused() {
                 }]
             })
             .to_string(),
-        );
         );
         server.set_auxiliary_hold_matching("xai-dream-v2-");
         let dream = ext_method(
