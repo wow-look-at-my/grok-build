@@ -85,7 +85,11 @@ impl TopicParser {
     fn has_no_text(&self) -> bool {
         self.block.is_none()
             && self.topic.sections.len() == 1
-            && self.topic.sections[0].facts.is_empty()
+            && self
+                .topic
+                .sections
+                .iter()
+                .all(|section| section.facts.is_empty())
     }
 
     fn line(&mut self, line: &str) {
@@ -141,7 +145,7 @@ fn heading(line: &str) -> Option<(u8, String)> {
     if !(1..=6).contains(&level) {
         return None;
     }
-    let rest = line[level..].strip_prefix([' ', '\t'])?;
+    let rest = line.get(level..)?.strip_prefix([' ', '\t'])?;
     let text = rest.trim().trim_end_matches('#').trim();
     (!text.is_empty()).then(|| (level as u8, text.to_owned()))
 }
@@ -184,12 +188,13 @@ pub(crate) fn parse_topic(text: &str) -> ParsedTopic {
     }
     parser.end_block();
     let mut topic = parser.topic;
-    let lead = &mut topic.sections[0].facts;
-    if lead
-        .first()
-        .is_some_and(|(text, style)| is_summary(text, *style))
+    if let Some(lead) = topic.sections.first_mut()
+        && lead
+            .facts
+            .first()
+            .is_some_and(|(text, style)| is_summary(text, *style))
     {
-        topic.summary = lead.remove(0).0;
+        topic.summary = lead.facts.remove(0).0;
     }
     topic
 }

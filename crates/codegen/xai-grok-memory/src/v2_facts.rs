@@ -321,8 +321,11 @@ fn topic_sections(connection: &rusqlite::Connection, topic_id: i64) -> Result<Ve
     })?;
     for fact in facts {
         let (section_id, fact) = fact?;
-        if let Some(index) = by_id.get(&section_id) {
-            sections[*index].facts.push(fact);
+        if let Some(section) = by_id
+            .get(&section_id)
+            .and_then(|index| sections.get_mut(*index))
+        {
+            section.facts.push(fact);
         }
     }
     Ok(sections)
@@ -794,7 +797,10 @@ fn clean_statement(raw: &str) -> Result<String> {
                 continue;
             }
             let hashes = line.bytes().take_while(|byte| *byte == b'#').count();
-            if (1..=6).contains(&hashes) && line[hashes..].starts_with([' ', '\t']) {
+            let is_heading = line
+                .get(hashes..)
+                .is_some_and(|rest| rest.starts_with([' ', '\t']));
+            if (1..=6).contains(&hashes) && is_heading {
                 return Err(invalid(format!(
                     "a statement holds the heading {line:?}. A statement is one fact: name its \
                      heading in `section`"
