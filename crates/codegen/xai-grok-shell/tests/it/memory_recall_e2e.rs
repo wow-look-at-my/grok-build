@@ -595,7 +595,10 @@ fn a_dead_embedding_endpoint_is_reported_one_time_and_word_recall_goes_on() {
         let early = recorder.of_kind("memory_recall_degraded");
         assert!(
             early.is_empty(),
-            "one failed lookup can be a model that still loads, and is not reported: {early:?}"
+            "one failed lookup can be a model that still loads, and is not reported: {early:?}. \
+             The turn made {} model requests and recalled {} times",
+            bodies.len(),
+            recorder.of_kind("memory_recalled").len()
         );
 
         prompt_turn(&conn, &session_id, "Now tell me about the weather.").await;
