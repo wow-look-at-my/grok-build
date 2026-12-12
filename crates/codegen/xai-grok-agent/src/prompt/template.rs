@@ -249,7 +249,14 @@ mod tests {
             prompt.contains("`view_file`"),
             "Should use overridden 'view_file'"
         );
-        assert!(prompt.contains("`edit`"), "Should use overridden 'edit'");
+        assert!(
+            prompt.contains("`run_terminal_cmd`"),
+            "Should use overridden 'run_terminal_cmd'"
+        );
+        assert!(
+            prompt.contains("No tool writes a memory file"),
+            "the memory section names no tool that writes"
+        );
         assert!(
             !prompt.contains("`read_file`"),
             "Should NOT contain canonical 'read_file'"
@@ -400,7 +407,7 @@ mod tests {
     }
 
     #[test]
-    fn test_subagent_memory_v2_renders_roots_and_write_rules() {
+    fn test_subagent_memory_v2_renders_roots_and_the_read_only_rule() {
         let mut placeholders = default_placeholders();
         jset(
             &mut placeholders,
@@ -422,7 +429,7 @@ mod tests {
         assert!(prompt.contains("<memory>"));
         assert!(prompt.contains("/home/test/.grok/memory-v2/global/topics/"));
         assert!(prompt.contains("/home/test/.grok/memory-v2/workspaces/project/topics/"));
-        assert!(prompt.contains("observations/_inbox/"));
+        assert!(prompt.contains("No tool writes a memory file"));
         assert!(prompt.contains("never read `MEMORY.md` itself"));
 
         let without = render_subagent(&default_renderer(), &default_placeholders());
