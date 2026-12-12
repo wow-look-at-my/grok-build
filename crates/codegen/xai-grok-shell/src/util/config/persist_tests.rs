@@ -769,6 +769,81 @@ fn model_context_window_write_round_trips_through_the_loader() {
         "an emptied block is dropped"
     );
 }
+
+/// The full read/write/read cycle of the settings UI's removal, on a real
+/// `$GROK_HOME`. The effective config must surface a lone `context_window`
+/// block under `model`. The removal write must take it back out. The
+/// settings chooser reads its limits from the effective config, so a block
+/// that never surfaces there makes every removal gesture a silent no-op.
+#[test]
+fn effective_config_surfaces_and_loses_a_user_context_window_block() {
+    let directory = tempfile::tempdir().unwrap();
+    let home = directory.path();
+    let key = "pazer/sgl/Qwen3.8-Flash-Next OrcaRouter-Uncensored";
+    std::fs::write(
+        home.join("config.json"),
+        format!(r#"{{"models": {{"definitions": {{"{key}": {{"context_window": 512000}}}}}}}}"#),
+    )
+    .unwrap();
+    // Run under a test filter so no other test in this process reads. GROK_HOME.
+    unsafe { std::env::set_var("GROK_HOME", home) };
+
+    let window_of = |root: &toml::Value| -> Option<i64> {
+        root.get("model")?
+            .get(key)?
+            .get("context_window")?
+            .as_integer()
+    };
+    let before = super::super::load_effective_config().unwrap();
+    assert_eq!(
+        window_of(&before),
+        Some(512_000),
+        "the user's block must surface in the effective config"
+    );
+
+    write_model_context_window(
+        &home.join("config.json"),
+        key,
+        None,
+        atomic_write_follow_bound,
+    )
+    .unwrap();
+    let after = super::super::load_effective_config().unwrap();
+    assert_eq!(
+        window_of(&after),
+        None,
+        "the removal must reach the effective config"
+    );
+}
+
+/// Removal of a real-world key: slashes, dots and a space, in a block whose
+/// only key is the window. The lone block goes, siblings and `models.default`
+/// survive byte-intact.
+#[test]
+fn model_context_window_removal_drops_a_lone_block_with_a_spaced_key() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    let key = "pazer/sgl/Qwen3.8-Flash-Next OrcaRouter-Uncensored";
+    std::fs::write(
+        &path,
+        format!(
+            r#"{{"models": {{"default": "pazer/x", "definitions": {{"{key}": {{"context_window": 512000}}, "qwen38-27b-sglang": {{"model": "qwen3.8-27b", "context_window": 204800}}}}}}}}"#
+        ),
+    )
+    .unwrap();
+    write_model_context_window(&path, key, None, atomic_write_follow_bound).unwrap();
+    let raw: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(
+        raw["models"]["definitions"].get(key).is_none(),
+        "the emptied block is gone: {raw}"
+    );
+    assert_eq!(
+        raw["models"]["definitions"]["qwen38-27b-sglang"]["context_window"],
+        204800
+    );
+    assert_eq!(raw["models"]["default"], "pazer/x");
+}
 #[test]
 fn unrelated_ui_write_preserves_managed_dashboard_preview_default() {
     let mut managed: TomlValue = toml::from_str(
