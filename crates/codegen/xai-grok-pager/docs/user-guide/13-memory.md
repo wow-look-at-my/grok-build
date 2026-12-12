@@ -48,15 +48,9 @@ There is no command for saving or consolidating: both run by themselves.
 
 Capture, consolidation and recall each call a model, and each call is billed to the session. These calls are part of the session total in the status bar. When memory spent anything, the status bar adds the memory share after the total, for example `$0.52 · mem $0.04`. The `/memory` modal shows the same share split into capture, consolidation and recall.
 
-Notes you recorded with earlier versions of Grok Build are carried over
-automatically the first time a workspace is opened after updating: each section
-of the earlier notes becomes a topic, and sections whose name already matches a
-topic are appended to it under a "From earlier sessions" heading. The earlier
-files are left in place unchanged.
+Notes you recorded with earlier versions of Grok Build are carried over automatically the first time a workspace is opened after updating. Each section of the earlier notes becomes a topic, and sections whose name already matches a topic are appended to it under a "From earlier sessions" heading. The earlier files are left in place unchanged.
 
-Memory product telemetry contains only fixed enums, booleans, counts, and
-durations. It never includes prompts, statements, topic names, keywords,
-paths, model output, or free-form errors.
+Memory product telemetry contains only fixed enums, booleans, counts, and durations. It never includes prompts, statements, topic names, keywords, paths, model output, or free-form errors.
 
 ---
 
