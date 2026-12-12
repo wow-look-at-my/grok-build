@@ -1394,11 +1394,14 @@ impl V2ConsolidationStore {
         max_shown_bytes: usize,
     ) -> Result<FactInput> {
         self.validate_lease(lease, now)?;
-        let observations = self.read_claimed_observations(lease)?;
         let mut connection = self.open_state()?;
+        // The claimed notes are read from their files, so the files are drawn from the rows first.
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        super::observation_rows::bring_in_line(&transaction, &self.scope_dir, now)?;
+        transaction.commit()?;
+        let observations = self.read_claimed_observations(lease)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         validate_lease_tx(&transaction, lease, now)?;
-        super::observation_rows::bring_in_line(&transaction, &self.scope_dir, now)?;
         // Each claimed note is an observation row from here on.
         transaction.execute(
             "UPDATE consolidation_claim_items SET observation_id = (

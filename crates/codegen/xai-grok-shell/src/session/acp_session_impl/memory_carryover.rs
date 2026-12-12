@@ -42,8 +42,7 @@ pub(crate) async fn carry_over_legacy_memory_into_v2(
         let result = xai_spawn::spawn_blocking(move || {
             let clock = xai_grok_memory::SystemV2Clock;
             let now = xai_grok_memory::V2Clock::now_unix_seconds(&clock);
-            // The files are the text of the rows before the host adds to them. The import
-            // after the carry-over then takes in only what the host wrote.
+            // The files are the text of the rows before the host adds to them.
             xai_grok_memory::sync_scope_rows(&scope_dir, now).map_err(|error| error.to_string())?;
             let outcome = carry_over_legacy_memory(&scope_dir, &source, &access, &clock)
                 .map_err(|error| error.to_string())?;

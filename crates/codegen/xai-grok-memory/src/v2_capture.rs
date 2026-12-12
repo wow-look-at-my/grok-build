@@ -688,11 +688,36 @@ impl V2CaptureStore {
 
     fn pending_fact_keys(&self, job: &CaptureJob) -> Result<BTreeSet<String>> {
         let inbox = self.scope_dir.join("observations/_inbox");
-        let safe_session = pinned_safe_session(&self.open_state()?, &job.session_id)?;
+        let connection = self.open_state()?;
+        let safe_session = pinned_safe_session(&connection, &job.session_id)?;
         let own_prefix = format!(
             "{safe_session}__t{:06}-{:06}__",
             job.range.from_turn, job.range.through_turn
         );
+        // Once the rows are the store, the pending notes are the pending rows. A file in the
+        // inbox that no row backs is no note.
+        if crate::v2_consolidation::is_row_backed(&connection) {
+            let mut statement = connection.prepare(
+                "SELECT source_path, content FROM memory_observations
+                 WHERE archived_at IS NULL AND removed_at IS NULL AND content IS NOT NULL",
+            )?;
+            let notes = statement
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut keys = BTreeSet::new();
+            for (source_path, text) in notes {
+                let name = source_path.rsplit('/').next().unwrap_or(&source_path);
+                if name.starts_with(&own_prefix) {
+                    continue;
+                }
+                let (statement, body) = note_statement_and_body(&text);
+                keys.insert(fact_key(statement, body));
+            }
+            return Ok(keys);
+        }
+        drop(connection);
         let entries = match read_dir_bounded(&inbox, MAX_INBOX_ENTRIES) {
             Ok(entries) => entries,
             Err(V2CaptureError::RecoveryDirectoryLimit { limit, .. }) => {
