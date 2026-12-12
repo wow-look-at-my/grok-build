@@ -23,6 +23,12 @@ worktrees of the same repository share one workspace scope.
 
 Each scope keeps its knowledge as ordinary Markdown files. `topics/` holds curated notes, one file per subject, and is what Grok reads at the start of a session. New facts captured after each turn, including a turn you stop before it finishes, land as small observations. Those observations are ones that a later consolidation pass folds into topics. A bounded generated index of both scopes is injected into the model's context once per session so it can decide which topics to open.
 
+### Where memory is stored
+
+Each scope keeps its memory in a SQLite database, `memory_state.sqlite`, with foreign keys turned on. A topic has sections. A section has facts, and each fact names the notes it came from. Each note names the capture that wrote it and the consolidation that archived it. The database refuses a row that points at something that is not there.
+
+The Markdown files beside the database are a mirror of it. You can still open and edit them: Grok reads a changed file back into the database. A memory store from an earlier version, which held only files, is read into the database the first time a session starts.
+
 ### Memory runs by itself
 
 You do not tell Grok to remember. You do not run a command to save.
@@ -176,7 +182,7 @@ You can still edit a topic file by hand. The next consolidation reads the file b
 
 ## CLI Commands
 
-The `grok memory` command manages memory from the shell. It has one subcommand, `clear`:
+The `grok memory` command manages memory from the shell. It has the subcommands `clear` and `export`:
 
 ```bash
 # Clear workspace memory (MEMORY.md, sessions/, and index.sqlite). This is the default scope.
@@ -194,6 +200,15 @@ grok memory clear --all
 # Skip the confirmation prompt (-y is the short form)
 grok memory clear --yes
 ```
+
+`export` writes everything memory holds as Markdown files:
+
+```bash
+# Write the memory database of every scope under ./memory-export
+grok memory export ./memory-export
+```
+
+The export has one directory for each scope, with `topics/`, the pending notes and the archived notes inside. It has the layout of the memory directory. You can read it, keep it as a backup, or put it back in place of a scope.
 
 To edit memory from the shell, open the files in your editor directly -- for example, `$EDITOR ~/.grok/memory/MEMORY.md`.
 

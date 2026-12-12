@@ -11,6 +11,17 @@ Memory-v2 needs no command. It has none for saving or consolidating. There is no
 - A session has no memory only when the store failed to open. `/memory` says so.
 - Its main checkout names a repository with no remote (`main_checkout`). A subdirectory and a linked worktree of it share one workspace scope.
 
+## The database is the store
+
+- Every memory item is a row in the `memory_state.sqlite` of its scope. Each connection turns foreign keys on. `ensure_schema` in `xai-grok-memory/src/v2_consolidation.rs` creates the tables, and the capture store and the consolidation store both run it.
+- A fact belongs to a section, and a section belongs to a topic. A fact names the observation rows it came from (`memory_fact_sources`). An observation names the capture job that wrote it and the operation that archived it (`memory_observations` in `v2_observation_rows.rs`). The database refuses a row that names a thing that is not there.
+- Capture writes the observation row in the transaction that records its file (`persist_outcome`). The archive transaction marks the row (`mark_archived`).
+- The Markdown files are a mirror of the rows. `sync_scope_rows` reads a file that changed outside the rows back into them. It runs before each plan, after a file write by the agent (`sync_rows_now`), after a forget and after a manual note.
+- `sync_memory_rows` runs it for every scope at session start. That first run reads a store that held only files into rows: its topics, its pending notes and its archived notes.
+- A leaves the inbox with no archive keeps its row and loses its text. An archived note whose file the retention removed does the same. The facts that name the note keep their reference.
+- `grok memory export <dir>` writes the rows of every scope as a Markdown tree (`export_all_scope_rows`). The tree has the layout of the memory directory. It can stand in for one.
+- Recall and the index read the mirror files. A row write draws its file in the same pass, so the two agree.
+
 ## Capture
 
 - A capture job runs after every completed or stopped prompt turn (`enqueue_v2_turn_capture` in `acp_session_impl/memory_capture.rs`). The extractor has no tools. Its only write is the host's `V2CaptureStore::commit`.

@@ -350,3 +350,70 @@ fn the_export_writes_every_row_as_a_markdown_tree() {
             .contains("sccache")
     );
 }
+
+#[test]
+fn every_scope_under_the_root_is_read_into_rows() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.workspace.join("topics/build.md"), BUILD).unwrap();
+    std::fs::write(
+        fixture.global.join("topics/style.md"),
+        "# Style\n\nHow the user wants code written.\n\n## Indentation\n- Every indent is a tab.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        fixture.global.join("observations/_inbox/by-hand.md"),
+        "# Prefer short answers.\n",
+    )
+    .unwrap();
+    // A directory with no database is no scope.
+    std::fs::create_dir_all(fixture.root.join("workspaces/empty/topics")).unwrap();
+
+    assert_eq!(sync_all_scope_rows(&fixture.root, fixture.now()), 2);
+
+    let global = open_state(&fixture.global).unwrap().unwrap();
+    let facts: i64 = global
+        .query_row("SELECT COUNT(*) FROM memory_facts", [], |row| row.get(0))
+        .unwrap();
+    let notes: i64 = global
+        .query_row("SELECT COUNT(*) FROM memory_observations", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!((facts, notes), (1, 1));
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM memory_facts"), 1);
+
+    let out = fixture.root.join("export");
+    let exported = export_all_scope_rows(&fixture.root, &out, fixture.now()).unwrap();
+    let names: Vec<&str> = exported.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["global", "workspaces/ws"]);
+    assert!(out.join("global/topics/style.md").is_file());
+    assert!(out.join("global/observations/_inbox/by-hand.md").is_file());
+    assert!(out.join("workspaces/ws/topics/build.md").is_file());
+}
+
+#[test]
+fn a_file_the_agent_writes_is_a_row_at_once() {
+    use xai_grok_tools::types::memory_v2::MemoryV2Access as _;
+
+    let fixture = Fixture::new();
+    let policy = crate::V2MemoryAccessPolicy::new(&fixture.global, &fixture.workspace).unwrap();
+    policy
+        .write_file(
+            &fixture.workspace.join("topics/style.md"),
+            b"# Style\n\nHow code is written here.\n\n## Rules\n- Use Rust.\n",
+        )
+        .unwrap();
+    assert_eq!(
+        fixture.count("SELECT COUNT(*) FROM memory_facts WHERE statement = 'Use Rust.'"),
+        1
+    );
+
+    std::fs::remove_file(fixture.workspace.join("topics/style.md")).unwrap();
+    sync_scope_rows(&fixture.workspace, fixture.now()).unwrap();
+    assert_eq!(
+        fixture.count("SELECT COUNT(*) FROM memory_facts WHERE retired_at IS NULL"),
+        0,
+        "a topic file that is gone retires its facts"
+    );
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM memory_facts"), 1);
+}

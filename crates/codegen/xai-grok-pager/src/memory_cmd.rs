@@ -28,6 +28,11 @@ pub enum MemoryCommand {
         #[arg(long, short = 'y')]
         yes: bool,
     },
+    /// Write every stored memory as Markdown files under a directory
+    Export {
+        /// The directory to write to. It gets one directory for each scope.
+        dir: PathBuf,
+    },
 }
 
 struct ClearTarget {
@@ -78,7 +83,40 @@ pub fn run(args: MemoryArgs, mode: xai_grok_shell::config::MemoryMode) -> Result
 
             run_clear(&storage, &targets, yes)
         }
+        MemoryCommand::Export { dir } => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
+            let storage = MemoryStorage::new_for_mode(&cwd, None, mode);
+            run_export(&storage, &dir)
+        }
     }
+}
+
+/// Writes the memory database of every scope as a Markdown tree. The tree has the layout
+/// of the memory directory, so it can stand in for one.
+fn run_export(storage: &MemoryStorage, dir: &std::path::Path) -> Result<()> {
+    let root = storage
+        .global_dir()
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("the memory directory has no parent"))?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        });
+    let exported = xai_grok_shell::session::memory::export_all_scope_rows(root, dir, now)
+        .map_err(|error| anyhow::anyhow!("export failed: {error}"))?;
+    if exported.is_empty() {
+        println!("Nothing to export: no memory database found.");
+        return Ok(());
+    }
+    for (scope, counts) in &exported {
+        println!(
+            "  {scope}: {} topics, {} facts, {} pending notes, {} archived notes",
+            counts.topics, counts.facts, counts.pending_observations, counts.archived_observations
+        );
+    }
+    println!("Memory exported to {}", dir.display());
+    Ok(())
 }
 
 fn run_clear(storage: &MemoryStorage, targets: &[ClearTarget], skip_confirm: bool) -> Result<()> {

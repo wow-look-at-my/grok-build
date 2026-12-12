@@ -849,6 +849,45 @@ impl SessionActor {
     /// Consolidate the overdue notes of other workspaces. A workspace gets a Dream only from
     /// a session that runs in it. Without this, the notes of a workspace that nobody opens
     /// again stay pending. One call runs at most `V2_SWEEP_MAX_WORKSPACES` Dreams.
+    /// Brings the memory rows of every scope in line with its files. A store that held only
+    /// files becomes rows here, for this workspace and for every other one.
+    pub(super) async fn sync_memory_rows(&self) {
+        let Some(storage) = self.memory.storage() else {
+            return;
+        };
+        let global = storage.global_dir().to_path_buf();
+        let workspace = storage.workspace_dir().to_path_buf();
+        let now = xai_grok_memory::system_v2_clock().now_unix_seconds();
+        let synced = xai_spawn::spawn_blocking(move || {
+            // Only the layout `<root>/global` beside `<root>/workspaces/<name>` has siblings.
+            let root = global
+                .parent()
+                .filter(|root| workspace.parent().and_then(std::path::Path::parent) == Some(*root));
+            match root {
+                Some(root) => xai_grok_memory::sync_all_scope_rows(root, now),
+                None => [&global, &workspace]
+                    .into_iter()
+                    .filter(|scope_dir| {
+                        xai_grok_memory::sync_scope_rows(scope_dir, now)
+                            .inspect_err(|error| {
+                                tracing::warn!(%error, "memory rows could not be read from files");
+                            })
+                            .is_ok()
+                    })
+                    .count(),
+            }
+        })
+        .await;
+        match synced {
+            Ok(scopes) => tracing::info!(
+                target: xai_grok_telemetry::memory_log::TARGET,
+                scopes,
+                "MEMORY_ROWS: every scope is in line with its files"
+            ),
+            Err(error) => tracing::warn!(%error, "memory row sync task panicked"),
+        }
+    }
+
     pub(super) async fn sweep_other_workspace_inboxes(
         self: &Arc<Self>,
         cancel: tokio_util::sync::CancellationToken,

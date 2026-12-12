@@ -834,6 +834,8 @@ impl SessionActor {
             let cancel = self.memory.dream_workers.cancellation_token();
             let clock = xai_grok_memory::system_v2_clock();
             let dream = xai_grok_telemetry::session_ctx::spawn_local_in_session_ctx(async move {
+                // The rows come first: a store of files only is read into the database here.
+                session.sync_memory_rows().await;
                 session
                     .evaluate_automatic_v2_dream(cancel.clone(), clock.clone())
                     .await;
