@@ -276,7 +276,7 @@ fn seed_repository_notes(fixture: &Fixture) {
         ),
         (
             "testing",
-            "# Testing\n\n## Integration tests\nThe integration tests of a crate build as one binary. Run them with nextest and select a test by module path.\n",
+            "# Testing\n\n## Integration tests\nThe integration tests of a crate build as one binary, tests/it/main.rs. Run them with nextest and select a test by module path.\n",
         ),
         (
             "release",
@@ -386,15 +386,15 @@ async fn model_text_that_names_a_subject_mid_task_recalls_that_note() {
 
     for (text, file) in [
         (
-            "The Landlock sandbox jail denies this write. I need the allow list.",
+            "The Landlock sandbox jail denies this write to /dev/null. I need the allow list.",
             "sandbox.md",
         ),
         (
-            "The version stamping happens at release link time, so I'll check the release step.",
+            "The version stamping happens at release link time on macOS, so I'll check the release step.",
             "release.md",
         ),
         (
-            "I'll check the integration tests for this crate.",
+            "I'll check the integration tests for this crate in tests/it/main.rs.",
             "testing.md",
         ),
     ] {
@@ -525,8 +525,15 @@ async fn snippet_is_cut_on_a_char_boundary() {
     let outcome = lexical(&recall, "glyphs harfbuzz shaper").await;
 
     assert_eq!(outcome.hits.len(), 1);
-    assert_eq!(top(&outcome).snippet, "# Glyphs\nÆt…");
-    assert_eq!(top(&outcome).snippet.chars().count(), 12);
+    // The cut falls between lines: the long line does not fit, so none of it is shown.
+    assert_eq!(top(&outcome).snippet, "# Glyphs\n…");
+
+    // A single line over the whole budget is cut inside it, on a character.
+    assert_eq!(super::snippet("Æther ünïcödé glyphs", 6), "Æther…");
+    assert_eq!(
+        super::snippet("first line\nsecond line\nthird line", 24),
+        "first line\nsecond line\n…"
+    );
 }
 
 #[tokio::test]
@@ -1166,6 +1173,59 @@ async fn a_note_that_repeats_the_loaded_instructions_is_not_recalled() {
 }
 
 #[tokio::test]
+async fn a_prompt_that_says_too_little_recalls_no_note() {
+    let fixture = fixture();
+    seed_repository_notes(&fixture);
+    let recall = fixture.recall(V2RecallConfig::default());
+    let provider = CrowdedProvider;
+
+    for prompt in ["oh ok", "yes", "got it", "no"] {
+        let outcome = recall
+            .recall(prompt, Some(&provider), &HashSet::new())
+            .await
+            .unwrap();
+        assert!(outcome.hits.is_empty(), "`{prompt}`: {:?}", outcome.hits);
+        assert_eq!(
+            outcome.mode,
+            V2RecallMode::Lexical,
+            "`{prompt}` must not reach the embedding model"
+        );
+    }
+
+    // A short question is still a question: it goes to the search by meaning.
+    for prompt in ["how do we deploy?", "Now tell me about the weather."] {
+        let outcome = recall
+            .recall(prompt, Some(&provider), &HashSet::new())
+            .await
+            .unwrap();
+        assert_eq!(outcome.mode, V2RecallMode::Hybrid, "`{prompt}`");
+    }
+}
+
+#[tokio::test]
+async fn a_word_that_many_notes_use_names_none_of_them() {
+    let fixture = fixture();
+    // Every note has the word in a heading, so the word says nothing about which note is meant.
+    for name in ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"] {
+        write(
+            &fixture.workspace,
+            &format!("topics/{name}.md"),
+            &format!(
+                "# {name}\n\n## Build\nThe {name} service has its own build step and its own cache. Its queue is {name}queue.\n"
+            ),
+        );
+    }
+    let recall = fixture.recall(V2RecallConfig::default());
+
+    let vague = lexical(&recall, "stop the build step now").await;
+    assert!(vague.hits.is_empty(), "{:?}", vague.hits);
+
+    let named = lexical(&recall, "the charlie service build step and charliequeue").await;
+    assert_eq!(named.hits.len(), 1, "{:?}", named.hits);
+    assert!(top(&named).path.ends_with("charlie.md"));
+}
+
+#[tokio::test]
 async fn a_global_note_mid_task_needs_a_name_the_model_wrote() {
     let fixture = fixture();
     write(
@@ -1194,4 +1254,52 @@ async fn a_global_note_mid_task_needs_a_name_the_model_wrote() {
         .await
         .unwrap();
     assert_eq!(outcome.hits.len(), 1, "{:?}", outcome.hits);
+}
+
+const SCCACHE_QUERY: &str = "why does sccache rebuild after a rustc upgrade";
+
+/// Recalls the note for one new conversation after another until it comes back no more.
+async fn show_until_it_stops(recall: &V2Recall) -> usize {
+    let mut shown = 0;
+    while !lexical(recall, SCCACHE_QUERY).await.hits.is_empty() {
+        shown += 1;
+        assert!(shown <= 50, "a note that nobody reads must stop");
+    }
+    shown
+}
+
+#[tokio::test]
+async fn a_note_shown_again_and_again_and_never_read_is_shown_no_more() {
+    let fixture = fixture();
+    seed_topics(&fixture.workspace);
+    let recall = fixture.recall(V2RecallConfig::default());
+
+    let shown = show_until_it_stops(&recall).await;
+    assert!(shown >= 2, "one showing is no pattern: {shown}");
+
+    // A read of the file says the note was of use.
+    crate::v2_topic_reads::record_topic_read(&fixture.workspace, "topics/build.md").unwrap();
+    assert_eq!(lexical(&recall, SCCACHE_QUERY).await.hits.len(), 1);
+}
+
+#[tokio::test]
+async fn a_note_that_changed_is_shown_again() {
+    let fixture = fixture();
+    seed_topics(&fixture.workspace);
+    let recall = fixture.recall(V2RecallConfig::default());
+    show_until_it_stops(&recall).await;
+
+    let path = write(
+        &fixture.workspace,
+        "topics/build.md",
+        "# Build cache\nThese memory notes cover the build.\n\n## Sccache\nThe sccache daemon keys compiled artifacts by the rustc hash and by the target.\n",
+    );
+    let later = SystemTime::now() + std::time::Duration::from_secs(60);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
+    assert_eq!(lexical(&recall, SCCACHE_QUERY).await.hits.len(), 1);
 }

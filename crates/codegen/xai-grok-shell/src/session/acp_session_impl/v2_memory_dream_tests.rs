@@ -72,12 +72,12 @@ fn capture_maintenance_does_not_depend_on_automatic_dream_eligibility() {
 
 const ALL_OPERATIONS_PLAN: &str = r##"{
   "operations": [
-    {"op":"create","path":"topics/a.md","content":"# A","evidence":["observations/_inbox/1.md"]},
-    {"op":"update","path":"topics/a.md","content":"# A2","evidence":["observations/_inbox/1.md"]},
-    {"op":"rename","from":"topics/a.md","to":"topics/b.md","content":"# B","evidence":["observations/_inbox/1.md"]},
-    {"op":"merge","sources":["topics/b.md","topics/c.md"],"destination":"topics/d.md","content":"# D","evidence":["observations/_inbox/1.md"]},
-    {"op":"split","source":"topics/d.md","destinations":[{"path":"topics/e.md","content":"# E"},{"path":"topics/f.md","content":"# F"}],"evidence":["observations/_inbox/1.md"]},
-    {"op":"delete","path":"topics/f.md","evidence":["observations/_inbox/1.md"]},
+    {"op":"topic","topic":"a","title":"A","summary":"What A covers.","evidence":["observations/_inbox/1.md"]},
+    {"op":"add","topic":"topics/a.md","section":"Notes","statement":"A fact.","evidence":["observations/_inbox/1.md"]},
+    {"op":"replace","fact":4,"statement":"A newer fact.","evidence":["observations/_inbox/1.md"]},
+    {"op":"move","fact":5,"topic":"b","section":"Notes","evidence":["observations/_inbox/1.md"]},
+    {"op":"merge","sources":["topics/b.md","c"],"topic":"a","evidence":["observations/_inbox/1.md"]},
+    {"op":"retire","fact":6,"evidence":["observations/_inbox/1.md"]},
     {"op":"no_change","evidence":["observations/_inbox/2.md"]}
   ]
 }"##;
@@ -86,19 +86,23 @@ const ALL_OPERATIONS_PLAN: &str = r##"{
 fn parses_restricted_v2_dream_operations() {
     let plan = parse_v2_dream_plan(&format!("```json\n{ALL_OPERATIONS_PLAN}\n```")).unwrap();
     assert_eq!(plan.len(), 7);
+    // A topic file path names its topic.
     assert!(matches!(
-        plan.first(),
-        Some(xai_grok_memory::TopicOperation::Create { path, .. })
-            if path == std::path::Path::new("topics/a.md")
+        plan.get(1),
+        Some(xai_grok_memory::FactOperation::Add { topic, .. }) if topic == "a"
+    ));
+    assert!(matches!(
+        plan.get(4),
+        Some(xai_grok_memory::FactOperation::Merge { sources, topic, .. })
+            if sources == &["b".to_owned(), "c".to_owned()] && topic == "a"
     ));
     assert!(matches!(
         plan.get(5),
-        Some(xai_grok_memory::TopicOperation::Delete { path, .. })
-            if path == std::path::Path::new("topics/f.md")
+        Some(xai_grok_memory::FactOperation::Retire { fact: 6, .. })
     ));
     assert!(matches!(
         plan.last(),
-        Some(xai_grok_memory::TopicOperation::NoChange { evidence })
+        Some(xai_grok_memory::FactOperation::NoChange { evidence })
             if evidence == &[std::path::PathBuf::from("observations/_inbox/2.md")]
     ));
 }
@@ -174,9 +178,7 @@ fn rejects_empty_malicious_or_evidence_free_plans() {
         )
         .is_err()
     );
-    assert!(
-        parse_v2_dream_plan(r#"{"operations":[{"op":"delete","path":"topics/a.md"}]}"#).is_err()
-    );
+    assert!(parse_v2_dream_plan(r#"{"operations":[{"op":"retire","fact":1}]}"#).is_err());
 }
 
 #[test]
@@ -413,14 +415,14 @@ fn dream_and_its_housekeeping_cover_both_scopes() {
     );
 }
 
-const VALID_PLAN: &str = r##"{"operations":[{"op":"update","path":"topics/a.md","content":"# A","evidence":["observations/_inbox/1.md"]}]}"##;
+const VALID_PLAN: &str = r##"{"operations":[{"op":"add","topic":"a","section":"Notes","statement":"A fact.","evidence":["observations/_inbox/1.md"]}]}"##;
 
-/// Runs the repair loop against scripted model replies. `check` refuses a plan that touches
-/// `topics/missing.md`. Returns the result and the conversation of each model call.
+/// Runs the repair loop against scripted model replies. `check` refuses a plan that retires
+/// a later fact. Returns the result and the conversation of each model call.
 async fn run_repairs(
     replies: &[&str],
 ) -> (
-    Result<Vec<xai_grok_memory::TopicOperation>, String>,
+    Result<Vec<xai_grok_memory::FactOperation>, String>,
     Vec<Vec<super::ConversationItem>>,
 ) {
     let calls = std::cell::RefCell::new(Vec::new());
@@ -442,12 +444,11 @@ async fn run_repairs(
             let missing = operations.iter().any(|operation| {
                 matches!(
                     operation,
-                    xai_grok_memory::TopicOperation::Delete { path, .. }
-                        if path == std::path::Path::new("topics/missing.md")
+                    xai_grok_memory::FactOperation::Retire { fact: 404, .. }
                 )
             });
             if missing {
-                Err("topic does not exist: topics/missing.md".to_owned())
+                Err("fact 404 is not a fact of the input".to_owned())
             } else {
                 Ok(operations)
             }
@@ -464,15 +465,18 @@ async fn run_repairs(
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_rejected_plan_goes_back_to_the_model_with_the_reason() {
-    let bad = r#"{"operations":[{"op":"delete","path":"topics/missing.md","evidence":["observations/_inbox/1.md"]}]}"#;
+    let bad =
+        r#"{"operations":[{"op":"retire","fact":404,"evidence":["observations/_inbox/1.md"]}]}"#;
     let (result, calls) = run_repairs(&[bad, "not json", VALID_PLAN]).await;
     assert_eq!(result.expect("the third plan is valid").len(), 1);
     assert_eq!(calls.len(), 3);
     assert_eq!(calls[0].len(), 2, "the first call carries the prompt alone");
 
     let second = serde_json::to_string(&calls[1]).unwrap();
-    assert!(second.contains("topics/missing.md"), "{second}");
-    assert!(second.contains("topic does not exist"), "{second}");
+    assert!(
+        second.contains("fact 404 is not a fact of the input"),
+        "{second}"
+    );
     let third = serde_json::to_string(&calls[2]).unwrap();
     assert!(third.contains("invalid Dream plan"), "{third}");
     assert!(
@@ -529,56 +533,51 @@ fn the_sweep_finds_only_other_initialized_workspaces_that_hold_a_note() {
 }
 
 #[test]
-fn a_scope_with_too_many_topics_gets_a_tidy_request_that_states_the_count() {
-    let input = |topics: usize| xai_grok_memory::ConsolidationInput {
+fn the_prompt_of_a_pass_lists_the_facts_with_their_ids() {
+    let input = xai_grok_memory::FactInput {
         operation_id: "dream_test".to_owned(),
         observations: vec![("observations/_inbox/1.md".into(), "# A fact".to_owned())],
-        topics: (0..topics)
-            .map(|index| (format!("topics/t{index}.md").into(), "# T".to_owned()))
-            .collect(),
+        topics: vec![xai_grok_memory::TopicView {
+            topic: "build".to_owned(),
+            title: "Build".to_owned(),
+            summary: "How the workspace builds.".to_owned(),
+            sections: vec![xai_grok_memory::SectionView {
+                section: "Commands".to_owned(),
+                facts: vec![xai_grok_memory::FactView {
+                    fact: 7,
+                    statement: "`cargo check` compiles one crate.".to_owned(),
+                }],
+            }],
+        }],
+        other_topics: vec![xai_grok_memory::TopicOutline {
+            topic: "release".to_owned(),
+            title: "Release".to_owned(),
+            summary: "How a release is cut.".to_owned(),
+            sections: vec!["Flow".to_owned()],
+            facts: 12,
+        }],
     };
-    let prompt = |topics: usize| -> serde_json::Value {
-        serde_json::from_str(&super::dream_prompt(&input(topics))).unwrap()
-    };
-
-    let at_limit = prompt(super::V2_DREAM_TIDY_TOPIC_COUNT);
-    assert!(at_limit.get("tidy_request").is_none());
+    let prompt: serde_json::Value = serde_json::from_str(&super::dream_prompt(&input)).unwrap();
     assert_eq!(
-        at_limit
-            .get("existing_topics")
-            .and_then(|topics| topics.as_array())
-            .map(Vec::len),
-        Some(super::V2_DREAM_TIDY_TOPIC_COUNT)
+        prompt.pointer("/topics/0/sections/0/facts/0/fact"),
+        Some(&serde_json::Value::from(7))
     );
-
-    let over = prompt(super::V2_DREAM_TIDY_TOPIC_COUNT + 4);
-    let request = over.get("tidy_request").and_then(|v| v.as_str()).unwrap();
-    assert!(
-        request.contains(&format!("{} topics", super::V2_DREAM_TIDY_TOPIC_COUNT + 4)),
-        "{request}"
+    assert_eq!(
+        prompt.pointer("/other_topics/0/facts"),
+        Some(&serde_json::Value::from(12))
     );
-    assert!(V2_DREAM_SYSTEM_PROMPT.contains("`tidy_request`"));
+    assert!(prompt.pointer("/other_topics/0/sections/0/facts").is_none());
+    for field in ["`topics`", "`other_topics`", "`fact`"] {
+        assert!(V2_DREAM_SYSTEM_PROMPT.contains(field), "{field}");
+    }
 }
 
 #[test]
-fn the_topic_text_of_a_scope_is_measured_from_its_topic_files() {
-    let scope = tempfile::tempdir().unwrap();
-    assert_eq!(super::scope_topic_bytes(scope.path()), 0);
-
-    let topics = scope.path().join("topics");
-    std::fs::create_dir_all(topics.join("nested")).unwrap();
-    std::fs::write(topics.join("a.md"), "x".repeat(100)).unwrap();
-    std::fs::write(topics.join("b.md"), "y".repeat(50)).unwrap();
-    std::fs::write(topics.join("notes.txt"), "z".repeat(900)).unwrap();
-    std::fs::write(scope.path().join("MEMORY.md"), "i".repeat(900)).unwrap();
-    assert_eq!(super::scope_topic_bytes(scope.path()), 150);
-}
-
-#[test]
-fn the_dream_prompt_keeps_no_change_and_delete_narrow() {
+fn the_dream_prompt_keeps_no_change_and_retire_narrow() {
     assert!(V2_DREAM_SYSTEM_PROMPT.contains("Use no_change only for"));
-    assert!(V2_DREAM_SYSTEM_PROMPT.contains("with merge"));
-    assert!(!V2_DREAM_SYSTEM_PROMPT.contains("not worth keeping"));
+    assert!(V2_DREAM_SYSTEM_PROMPT.contains("Retire a fact only when"));
+    assert!(V2_DREAM_SYSTEM_PROMPT.contains("a fact you do not name stays as it is"));
+    assert!(!V2_DREAM_SYSTEM_PROMPT.contains("fewer than ten"));
 }
 
 #[test]

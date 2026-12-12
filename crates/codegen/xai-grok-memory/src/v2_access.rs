@@ -607,6 +607,43 @@ impl V2MemoryAccessPolicy {
     }
 }
 
+/// What a tool is told when it tries to write a memory file.
+const MIRROR_WRITE_REFUSAL: &str = "memory files are a read-only mirror of the memory \
+    database, and no tool writes them. The host records memory after each turn. When the \
+    user asks you to remember something, state it in your reply: the capture stores it.";
+
+impl V2MemoryAccessPolicy {
+    /// Refuses a tool write to a topic or a note. Only the host writes those files, from the
+    /// rows of the database.
+    fn refuse_model_write(&self, path: &Path) -> Result<(), String> {
+        match self.classify_path(path) {
+            Ok(class) if class.is_writable() => Err(MIRROR_WRITE_REFUSAL.to_owned()),
+            _ => Ok(()),
+        }
+    }
+
+    /// A host write with the checks of a tool write, for the tests of those checks.
+    #[cfg(test)]
+    pub(crate) fn host_write_file(
+        &self,
+        path: &Path,
+        contents: &[u8],
+    ) -> Result<MemoryV2Write, String> {
+        self.write_file_inner(path, contents)
+            .map_err(|error| error.to_string())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn host_preflight_write(
+        &self,
+        path: &Path,
+        contents: &[u8],
+    ) -> Result<bool, String> {
+        self.preflight_write_inner(path, contents)
+            .map_err(|error| error.to_string())
+    }
+}
+
 impl MemoryV2Access for V2MemoryAccessPolicy {
     fn validate_read(&self, path: &Path) -> Result<bool, String> {
         self.validate_read_inner(path)
@@ -626,11 +663,13 @@ impl MemoryV2Access for V2MemoryAccessPolicy {
     }
 
     fn preflight_write(&self, path: &Path, contents: &[u8]) -> Result<bool, String> {
+        self.refuse_model_write(path)?;
         self.preflight_write_inner(path, contents)
             .map_err(|error| error.to_string())
     }
 
     fn write_file(&self, path: &Path, contents: &[u8]) -> Result<MemoryV2Write, String> {
+        self.refuse_model_write(path)?;
         self.write_file_inner(path, contents)
             .map_err(|error| error.to_string())
     }

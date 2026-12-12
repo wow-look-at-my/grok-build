@@ -136,8 +136,21 @@ pub(super) fn format_recall_reminder(
             V2RecallKind::Topic => "topic",
             V2RecallKind::Observation => "note",
         };
+        // The reader judges a note by its age and by what in the prompt brought it up.
+        let updated = hit
+            .updated
+            .map(|at| {
+                let at = chrono::DateTime::<chrono::Utc>::from(at);
+                format!(", changed {}", at.format("%Y-%m-%d"))
+            })
+            .unwrap_or_default();
+        let matched = if hit.matched_terms.is_empty() {
+            ", matched by meaning".to_owned()
+        } else {
+            format!(", matched on {}", hit.matched_terms.join(" "))
+        };
         body.push_str(&format!(
-            "\n- {} ({scope} {kind}, `{}` lines {}-{}, {KEY_MARKER}{})\n",
+            "\n- {} ({scope} {kind}, `{}` lines {}-{}{updated}{matched}, {KEY_MARKER}{})\n",
             single_line(&hit.title),
             hit.path.display(),
             hit.start_line,
@@ -473,6 +486,7 @@ mod tests {
             matched_terms: vec!["landlock".to_owned()],
             is_semantic: false,
             standard_score: None,
+            updated: None,
         }
     }
 
@@ -617,7 +631,7 @@ mod tests {
         );
         let second = hit("fedcba9876543210", "Build\nnotes", "Needs mold.");
         let body = format_recall_reminder(&[first, second], false, true).unwrap();
-        assert!(body.contains("- Sandbox jail (workspace topic, `/memory/topics/sandbox.md` lines 4-9, ref 0123456789abcdef)"), "{body}");
+        assert!(body.contains("- Sandbox jail (workspace topic, `/memory/topics/sandbox.md` lines 4-9, matched on landlock, ref 0123456789abcdef)"), "{body}");
         assert!(body.contains("- Build notes ("), "{body}");
         assert!(
             body.contains("  Landlock on Linux.\n  sandbox-exec on macOS.\n"),

@@ -334,9 +334,11 @@ impl MemoryStorage {
                     &self.global_dir,
                     crate::v2::V2MemoryScope::Global,
                 )?;
-                crate::v2::persist_observation(&self.global_dir, &normalized)
-                    .map(|_| ())
-                    .map_err(SaveRememberNoteError::V2)
+                let path = crate::v2::persist_observation(&self.global_dir, &normalized)
+                    .map_err(SaveRememberNoteError::V2)?;
+                // The user's note is a row as soon as its file is.
+                crate::v2_consolidation::record_note_file(&self.global_dir, &path, &normalized);
+                Ok(())
             }
         }
     }
@@ -755,12 +757,14 @@ fn compute_workspace_hash(cwd: &Path) -> String {
         None => {
             // Windows-only, non-git cwds: dunce changes the hash input, so the old-form dir is orphaned until gc() reaps it after max_age_days
             // That orphan is accepted over an unverifiable rename migration (Unix unchanged)
-            let canonical = dunce::canonicalize(cwd).unwrap_or_else(|_| {
-                tracing::warn!(
-                    path = %cwd.display(),
-                    "could not canonicalize workspace path for memory hash; using raw path"
-                );
-                cwd.to_path_buf()
+            let canonical = main_checkout(cwd).unwrap_or_else(|| {
+                dunce::canonicalize(cwd).unwrap_or_else(|_| {
+                    tracing::warn!(
+                        path = %cwd.display(),
+                        "could not canonicalize workspace path for memory hash; using raw path"
+                    );
+                    cwd.to_path_buf()
+                })
             });
             let dir_name = canonical
                 .file_name()
@@ -779,6 +783,15 @@ fn compute_workspace_hash(cwd: &Path) -> String {
     let hash8 = hex.get(..8).unwrap_or(&*hex);
 
     format!("{slug}-{hash8}")
+}
+
+/// The main checkout of the repository that holds `cwd`. A repository with no remote is named
+/// by it, so a subdirectory and a linked worktree share the scope of the main checkout.
+fn main_checkout(cwd: &Path) -> Option<PathBuf> {
+    let repo = xai_gix_status::discover::discover(cwd)?;
+    let common = xai_gix_status::discover::common_dir(&repo);
+    let root = common.parent()?;
+    Some(dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()))
 }
 
 /// Extract a normalized `org/repo` identifier from the git remote URL.
@@ -1743,6 +1756,32 @@ mod tests {
             !MemoryStorage::new_for_mode(Path::new("/tmp/x"), Some(root.path()), MemoryMode::V2)
                 .is_ephemeral(),
             "a v2 session always has a workspace scope"
+        );
+    }
+
+    #[test]
+    fn a_repository_with_no_remote_is_named_by_its_main_checkout() {
+        let checkout = TempDir::new().unwrap();
+        let status = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(checkout.path())
+            .output()
+            .expect("run git");
+        assert!(status.status.success());
+        let nested = checkout.path().join("crates/app/src");
+        std::fs::create_dir_all(&nested).unwrap();
+
+        assert_eq!(
+            compute_workspace_hash(&nested),
+            compute_workspace_hash(checkout.path()),
+            "a subdirectory shares the scope of its repository"
+        );
+        let plain = TempDir::new().unwrap();
+        std::fs::create_dir_all(plain.path().join("a")).unwrap();
+        assert_ne!(
+            compute_workspace_hash(&plain.path().join("a")),
+            compute_workspace_hash(plain.path()),
+            "a directory outside a repository is named by its own path"
         );
     }
 

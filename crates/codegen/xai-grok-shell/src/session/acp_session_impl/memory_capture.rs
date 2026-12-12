@@ -413,14 +413,21 @@ const EXTRACTION_SYSTEM_PROMPT: &str = "You maintain the long-term memory of a c
     belongs to (a system, repository area, tool, person, or workflow), not the specific fact. \
     `scope` is `global` when the fact holds in every repository: who the user is, how the user \
     likes to work, the tools and accounts of this machine. It is `workspace` when the fact is \
-    about this repository. \
+    about this repository: its files, services, products, branches or build. A fact that names \
+    something of this repository is `workspace`, also when it reads like a general habit. \
     Do not record secrets or credentials, a log of what this turn did, the progress of the \
-    current task, or guesses. A limit that the user set for this one request (\"do not run it \
+    current task, or guesses. Do not record what holds for this task only: a commit id, a \
+    pull request or ticket number, a branch made for one change, a count of lines, a scratch \
+    file. Record the lasting fact without them. Do not record a draft, a wording or an \
+    approach that the user rejected or corrected: record what the user chose instead, one \
+    time. A limit that the user set for this one request (\"do not run it \
     now\", \"leave that file alone this time\") is not a preference and is not a fact: do not \
     record it, also not as a clause, a note or a reason inside another observation. Record \
     the other fact without it. Do not repeat a fact that `recorded_memory_index` already lists. \
     When the turn changes or contradicts a listed fact, record the new fact and name what it \
-    replaces. \
+    replaces. When the user asks to forget a listed fact, record that the user wants it \
+    forgotten, and name the fact.A preference that disagrees with a heading in `standing_instructions` is not \
+    recorded: the instruction file is where that rule lives. \
     `standing_instructions` lists the headings of the instruction files that every session \
     loads. A rule that a heading names is in force in every session: do not record it again, \
     however firmly the user repeats it. Record only what goes beyond the rule: an exception, \
@@ -828,6 +835,8 @@ impl SessionActor {
             let cancel = self.memory.dream_workers.cancellation_token();
             let clock = xai_grok_memory::system_v2_clock();
             let dream = xai_grok_telemetry::session_ctx::spawn_local_in_session_ctx(async move {
+                // The rows come first: a store of files only is read into the database here.
+                session.sync_memory_rows().await;
                 session
                     .evaluate_automatic_v2_dream(cancel.clone(), clock.clone())
                     .await;

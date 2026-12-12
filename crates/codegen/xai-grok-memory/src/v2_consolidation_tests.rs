@@ -541,7 +541,7 @@ fn failed_durable_plan_is_reclaimed_after_new_captures_arrive() {
 }
 
 #[test]
-fn durable_plan_with_changed_observation_is_abandoned_not_replayed() {
+fn a_claimed_note_that_changed_outside_is_drawn_again_and_its_plan_resumes() {
     let fixture = Fixture::new();
     let p = fixture.add_observation("one", 1, "Mutable P", 10);
     let first = fixture.claim("dream", 20, 60);
@@ -564,47 +564,24 @@ fn durable_plan_with_changed_observation_is_abandoned_not_replayed() {
         .dream
         .fail_retryable(&first, 22, "archive failed")
         .unwrap();
-    let q = fixture.add_observation("two", 2, "Later Q", 23);
     drop_reject_archive_trigger(&fixture);
-    std::fs::write(fixture.workspace.join(&p), "edited after the plan").unwrap();
+    let note = fixture.workspace.join(&p);
+    let recorded = std::fs::read_to_string(&note).unwrap();
+    std::fs::write(&note, "edited after the plan").unwrap();
 
-    // The archive step can never succeed for a changed observation, so the
-    // plan must be abandoned instead of bricking every later claim.
+    // The edit reached no row. The claim draws the note again, so the plan still holds.
     let next = fixture.claim("dream", 24, 60);
-    assert_ne!(next.operation_id, first.operation_id);
-    assert!(fixture.dream.resume_planned(&next, 25).unwrap().is_none());
-    let mut expected = vec![p, q];
-    expected.sort();
-    assert_eq!(
-        next.observations
-            .iter()
-            .map(|item| item.relative_path.clone())
-            .collect::<Vec<_>>(),
-        expected
-    );
-    let state_path = fixture.workspace.join("memory_state.sqlite");
-    let connection = JournalMode::for_db_path(&state_path)
-        .open(&state_path)
-        .unwrap();
-    let (status, plan_hash, last_error) = connection
-        .query_row(
-            "SELECT status, plan_hash, last_error FROM consolidation_operations
-             WHERE operation_id = ?1",
-            params![first.operation_id],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            },
-        )
-        .unwrap();
-    assert_eq!(status, "failed");
-    assert!(plan_hash.is_none());
-    assert!(last_error.contains("abandoned"));
+    assert_eq!(next.operation_id, first.operation_id);
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), recorded);
+    let result = fixture
+        .dream
+        .resume_planned(&next, 25)
+        .unwrap()
+        .expect("the durable plan is resumable");
+    assert_eq!(result.status, ConsolidationStatus::Reconciled);
+    assert!(fixture.workspace.join("topics/mutable.md").is_file());
+    assert!(!note.exists());
 }
-
 #[test]
 fn archive_database_failure_leaves_capture_source_recoverable() {
     let fixture = Fixture::new();
@@ -2231,7 +2208,7 @@ fn an_open_operation_with_no_lease_gives_its_notes_back() {
 }
 
 #[test]
-fn a_topic_that_holds_only_a_placeholder_gets_its_last_real_text_back() {
+fn a_topic_that_holds_only_a_placeholder_is_drawn_again_from_its_rows() {
     let fixture = Fixture::new();
     let first = fixture.add_observation("one", 1, "First fact", 10);
     let lease = fixture.claim("dream", 20, 60);
@@ -2252,9 +2229,7 @@ fn a_topic_that_holds_only_a_placeholder_gets_its_last_real_text_back() {
     let build = fixture.workspace.join("topics/build.md");
     let orphan = fixture.workspace.join("topics/orphan.md");
 
-    // A live lease means a worker planned from the files as they are.
-    fixture.add_observation("one", 2, "Second fact", 30);
-    let live = fixture.claim("dream", 40, 60);
+    // Something writes a stand-in over one topic and adds a file that no row backs.
     std::fs::write(&build, "<content>").unwrap();
     std::fs::write(&orphan, "TBD\n").unwrap();
     assert!(
@@ -2262,27 +2237,24 @@ fn a_topic_that_holds_only_a_placeholder_gets_its_last_real_text_back() {
             .dream
             .restore_placeholder_topics(41)
             .unwrap()
-            .is_empty()
+            .is_empty(),
+        "the rows are the store, so the ledger puts nothing back"
     );
-    fixture.dream.fail_retryable(&live, 42, "stopped").unwrap();
 
-    assert_eq!(
-        fixture.dream.restore_placeholder_topics(50).unwrap(),
-        vec![PathBuf::from("topics/build.md")]
+    // The next claim draws the topic from its rows.
+    fixture.add_observation("one", 2, "Second fact", 30);
+    fixture.claim("dream", 40, 60);
+    let drawn = std::fs::read_to_string(&build).unwrap();
+    assert!(
+        drawn.contains("The build runs from the repository root."),
+        "{drawn}"
     );
-    assert_eq!(std::fs::read_to_string(&build).unwrap(), real);
     assert_eq!(
         std::fs::read_to_string(fixture.workspace.join("topics/kept.md")).unwrap(),
         real
     );
-    // No operation ever wrote this topic, so there is no text to put back.
+    // No row backs this file, so nothing draws it.
     assert_eq!(std::fs::read_to_string(&orphan).unwrap(), "TBD\n");
-    assert!(
-        std::fs::read_to_string(fixture.workspace.join("MEMORY.md"))
-            .unwrap()
-            .contains("Build"),
-        "the index lists the restored topic by its title"
-    );
 }
 
 #[test]

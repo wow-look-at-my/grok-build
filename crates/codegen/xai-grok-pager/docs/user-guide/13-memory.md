@@ -23,6 +23,14 @@ worktrees of the same repository share one workspace scope.
 
 Each scope keeps its knowledge as ordinary Markdown files. `topics/` holds curated notes, one file per subject, and is what Grok reads at the start of a session. New facts captured after each turn, including a turn you stop before it finishes, land as small observations. Those observations are ones that a later consolidation pass folds into topics. A bounded generated index of both scopes is injected into the model's context once per session so it can decide which topics to open.
 
+### Where memory is stored
+
+Each scope keeps its memory in a SQLite database, `memory_state.sqlite`, with foreign keys turned on. A topic has sections. A section has facts, and each fact names the notes it came from. Each note names the capture that wrote it and the consolidation that archived it. The database refuses a row that points at something that is not there.
+
+The Markdown files beside the database are a read-only copy of it, for you to read. Nothing reads them back. The model has no tool that writes one, and a sandboxed shell command cannot write the memory directory. A file that something changed anyway is ignored, and Grok writes it again from the database. A memory store from an earlier version, which held only files, is read into the database the first time a session starts.
+
+To change memory by hand, export it, edit the export, and import it. See [CLI Commands](#cli-commands).
+
 ### Memory runs by itself
 
 You do not tell Grok to remember. You do not run a command to save.
@@ -30,7 +38,7 @@ You do not tell Grok to remember. You do not run a command to save.
 - **Capture.** After every turn, a background call reads the turn and records what a later session needs. Where things are (files, commands, URLs, config keys), your preferences, your corrections, and project facts with their reasons. It does not record a fact the memory index already lists.
 - **Scope.** A fact that holds in every repository, such as how you like to work, goes to global memory and follows you to other projects. A fact about this repository goes to workspace memory.
 - **Consolidation.** Observations become topics when enough of them wait, or when the oldest one waited a while. Grok checks this after each capture and when a session starts, so notes from yesterday are topics today.
-- **Recall.** When you send a prompt, Grok searches stored memory with that prompt. In the middle of a task, Grok also searches with its own new text, under stricter rules and for at most one note. The text must name the note's subject. Tool calls and their output start no search. A note that matches is shown to the model with its file path, and the scrollback shows a `Recalled from memory` line. Each memory file is shown one time for each conversation. A note or topic that was written from the conversation you are in is never shown back to it. A compaction removes the reminders. A file can be shown again after it.
+- **Recall.** When you send a prompt, Grok searches stored memory with that prompt. In the middle of a task, Grok also searches with its own new text, under stricter rules and for at most one note. The text must name the note's subject. Tool calls and their output start no search. A note that matches is shown to the model with its file path, and the scrollback shows a `Recalled from memory` line. Each memory file is shown one time for each conversation. A note or topic that was written from the conversation you are in is never shown back to it. A compaction removes the reminders. A file can be shown again after it. A short reply such as "ok" starts no search. A note that was shown in several conversations and never opened is not shown again until someone reads it or it changes.
 
 Recall matches on words by default, and a word match counts only when your prompt names what the note is about. This covers its title, a heading or its keywords. Set `memory.embedding.model` to an embedding model to add meaning-based matches. Recall then also finds a note that shares no word with what you typed. It adjusts to the model you chose, so no similarity threshold needs tuning.
 
@@ -40,15 +48,9 @@ There is no command for saving or consolidating: both run by themselves.
 
 Capture, consolidation and recall each call a model, and each call is billed to the session. These calls are part of the session total in the status bar. When memory spent anything, the status bar adds the memory share after the total, for example `$0.52 · mem $0.04`. The `/memory` modal shows the same share split into capture, consolidation and recall.
 
-Notes you recorded with earlier versions of Grok Build are carried over
-automatically the first time a workspace is opened after updating: each section
-of the earlier notes becomes a topic, and sections whose name already matches a
-topic are appended to it under a "From earlier sessions" heading. The earlier
-files are left in place unchanged.
+Notes you recorded with earlier versions of Grok Build are carried over automatically the first time a workspace is opened after updating. Each section of the earlier notes becomes a topic, and sections whose name already matches a topic are appended to it under a "From earlier sessions" heading. The earlier files are left in place unchanged.
 
-Memory product telemetry contains only fixed enums, booleans, counts, and
-durations. It never includes prompts, statements, topic names, keywords,
-paths, model output, or free-form errors.
+Memory product telemetry contains only fixed enums, booleans, counts, and durations. It never includes prompts, statements, topic names, keywords, paths, model output, or free-form errors.
 
 ---
 
@@ -72,13 +74,13 @@ Files live under `~/.grok/memory-v2/`. `global/` holds global memory. `workspace
 
 ### Remember
 
-Ask Grok to remember something, and it appends the note to a `MEMORY.md` file -- the workspace file for project-specific items, or the global `~/.grok/memory/MEMORY.md` for cross-project preferences:
+Ask Grok to remember something, and the capture after that turn records it:
 
 ```
 > remember to always open PR links after pushing
 ```
 
-Grok records entries as durable statements under organized headings, such as `## Preferences`, `## Project Context`, or `## Debugging`. The file watcher reindexes the change on the next memory search, so the new entry is searchable within the current session.
+A preference that holds everywhere goes to global memory. A fact about this repository goes to workspace memory. The next consolidation writes it into a topic.
 
 You can also save a note directly with the `/remember` command:
 
@@ -90,13 +92,15 @@ Run `/remember` with no text to enter remember mode, where the next line you typ
 
 ### Forget
 
-Ask Grok to forget something, and it finds and removes the matching entry:
+Ask Grok to forget something:
 
 ```
 > forget the snake_case convention
 ```
 
-Forget is best-effort: the model searches memory and removes entries that match. For guaranteed removal, edit the files under `~/.grok/memory/` directly and delete the entry yourself. To locate a file, open the `/memory` browser and press `y` to copy its path.
+The capture after that turn records the request, and the next consolidation retires the fact. A retired fact stays in the database and is shown nowhere.
+
+To remove a whole note at once, open the `/memory` browser, select the note and forget it there. To remove one fact at once, export memory, delete the line, and import the export.
 
 ### Recall
 
@@ -110,7 +114,13 @@ Grok searches across all memory files and summarizes what it knows, grouped by s
 
 ### Direct Editing
 
-You can edit memory files directly under `~/.grok/memory/`. The file watcher reindexes your changes on the next memory search.
+The files under `~/.grok/memory-v2/` are a read-only copy of the database. An edit to one changes nothing, and Grok writes the file again. Edit an export instead:
+
+```bash
+grok memory export ./memory-export
+$EDITOR ./memory-export/global/topics/
+grok memory import ./memory-export
+```
 
 ---
 
@@ -168,11 +178,15 @@ Background saves (capture, consolidation, and session-end) run silently. A faile
 
 Consolidation (Dream) folds captured notes into a deduplicated set of topics, which reduces noise and improves search quality over time. It runs by itself. There is no command for it.
 
+Grok keeps each topic as rows of facts in the scope's database, and draws the topic file from those rows. Consolidation changes single facts: it adds one, replaces one, or retires one. A fact it does not name stays as it is. A retired fact stays in the database. A merge moves every fact of a topic into another topic and loses none.
+
+A topic file is never read back. Consolidation works on the rows, and writes the file again when it differs from them.
+
 ---
 
 ## CLI Commands
 
-The `grok memory` command manages memory from the shell. It has one subcommand, `clear`:
+The `grok memory` command manages memory from the shell.
 
 ```bash
 # Clear workspace memory (MEMORY.md, sessions/, and index.sqlite). This is the default scope.
@@ -191,7 +205,23 @@ grok memory clear --all
 grok memory clear --yes
 ```
 
-To edit memory from the shell, open the files in your editor directly -- for example, `$EDITOR ~/.grok/memory/MEMORY.md`.
+`export` writes everything memory holds as Markdown files:
+
+```bash
+# Write the memory database of every scope under ./memory-export
+grok memory export ./memory-export
+```
+
+The export has one directory for each scope, with `topics/`, the pending notes and the archived notes inside. It has the layout of the memory directory. You can read it, keep it as a backup, or edit it.
+
+`import` reads an export back into the database:
+
+```bash
+# Read ./memory-export back, with any edits you made to it
+grok memory import ./memory-export
+```
+
+Each topic file in the directory replaces the topic of that name. A line you kept stays the same fact. A line you removed is retired, not deleted. A topic or a the directory does not hold stays as it is, so an old export removes nothing newer. Only this command reads memory from files. Run it yourself: Grok never runs it.
 
 ---
 

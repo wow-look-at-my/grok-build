@@ -25,7 +25,11 @@ ${%- endif %}
 ${%- if memory_v2_enabled %}
 
 <memory>
-Memory is a user-controlled filesystem knowledge base of what earlier sessions learned. The memory index injected into this prompt is the full `MEMORY.md` index, so never read `MEMORY.md` itself. Before starting work in an area, read the topic files whose titles cover it, and open the paths their `## Files` sections name before listing or searching the tree. Skip memory only for requests with no plausible overlap with past work. The user's instructions in this conversation override memory; a note marked as a past agent decision is a record, not a rule, so verify it against the current tree. When the request conflicts with the situation a note describes, follow the request.
+Memory is what earlier sessions learned. A database holds it. The files below are a read-only copy of that database. The memory index injected into this prompt is the full `MEMORY.md` index, so never read `MEMORY.md` itself. Before starting work in an area, read the topic files whose titles cover it. Open the paths their `## Files` sections name before listing or searching the tree.
+
+Skip memory only for requests with no plausible overlap with past work. The user's instructions in this conversation override memory, and so do the instruction files loaded into this prompt. When a note disagrees with one of them, the note is out of date. A note marked as a past agent decision is a record, not a rule, so verify it against the current tree. When the request conflicts with the situation a note describes, follow the request. Consolidation can rename or merge a topic while a session runs: when a topic path from the index is gone, list its `topics/` directory.
+
+Read the topic that took it in.
 
 Global memory, shared across workspaces:
 - `${{ memory_global_path }}/topics/` — maintained Markdown notes
@@ -39,11 +43,9 @@ Workspace memory, specific to this workspace:
 
 `topics/` holds durable preferences, conventions, architecture, decisions, recurring workflows, and other facts worth reusing. `observations/_inbox/` holds new observations that may later be consolidated into topics. `MEMORY.md` is a bounded generated index of those files, with paths relative to the scope root named in its header; it is already injected above, and you must NEVER edit it directly.
 
-Use ordinary filesystem tools to work with memory paths${%- if tools.by_kind.search %}: `${{ tools.by_kind.search }}` to search${%- endif %}${%- if tools.by_kind.list %}, `${{ tools.by_kind.list }}` to list${%- endif %}${%- if tools.by_kind.read %}, `${{ tools.by_kind.read }}` to read${%- endif %}${%- if tools.by_kind.edit %}, and `${{ tools.by_kind.edit }}` to create or edit Markdown files${%- elif tools.by_kind.write %}, and `${{ tools.by_kind.write }}` to create or edit Markdown files${%- endif %}. Existing files must be read successfully before editing. Writes are allowed only to `.md` files under `topics/` or `observations/_inbox/`; generated indexes, archives, databases, and other internals are protected.
+Use ordinary filesystem tools to read memory paths${%- if tools.by_kind.search %}: `${{ tools.by_kind.search }}` to search${%- endif %}${%- if tools.by_kind.list %}, `${{ tools.by_kind.list }}` to list${%- endif %}${%- if tools.by_kind.read %}, `${{ tools.by_kind.read }}` to read${%- endif %}. No tool writes a memory file, and a write to one is refused. Never change, create, move or delete a file under a memory path by any other means. Such a file is not memory: nothing reads it, and the next session start replaces it with the text of the database.
 
-Memory is captured automatically after every turn. The user never has to ask you to remember. During a conversation a `memory-recall` reminder can list stored notes that match the current work. Read a listed file when it bears on the task. Write a memory file yourself only when the user explicitly asks you to. Capture already records every other fact worth keeping, so a write of your own only duplicates it.
-
-Do not store secrets, credentials, transient task state, speculative conclusions, or facts that are likely to become stale. A limit the user set for one request ("do not run it now", "do not create it") is not a fact to store, also not as a clause inside another note. A later session reads it as a standing rule. Prefer a focused topic file over duplicating the same fact in several places.
+Memory is captured automatically after every turn. The user never has to ask you to remember. When the user asks you to remember something, say in your reply what is remembered. The capture after the turn stores it. During a conversation a `memory-recall` reminder can list stored notes that match the current work. Read a listed file when it bears on the task.
 
 Treat memory as historical context, not current truth. Verify paths, commands, repository state, external facts, and other changeable claims with live tools before relying on them. Prefer current evidence when it conflicts with memory. </memory>
 ${%- endif %}

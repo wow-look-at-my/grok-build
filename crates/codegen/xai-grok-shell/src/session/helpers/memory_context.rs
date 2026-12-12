@@ -20,6 +20,22 @@ pub fn conversation_has_memory_context(items: &[ConversationItem]) -> bool {
     )
 }
 
+/// `system_message` with `context` in place of its memory-context block. `None` when it holds
+/// no such block: then nothing in it can disagree with a new index.
+pub fn with_memory_index(
+    system_message: &ConversationItem,
+    context: &str,
+) -> Option<ConversationItem> {
+    let ConversationItem::System(system) = system_message else {
+        return None;
+    };
+    let start = system.content.find(MEMORY_CONTEXT_OPEN_TAG)?;
+    let prompt = system.content.get(..start)?.trim_end_matches('\n');
+    let mut replaced = system.clone();
+    replaced.content = std::sync::Arc::<str>::from(format!("{prompt}\n\n{context}"));
+    Some(ConversationItem::System(replaced))
+}
+
 /// Format memory search results as a markdown section for system-reminder injection.
 /// Each result is formatted with score, source, file path, line range, and the snippet in a fenced code block (preserving newlines/markdown).
 /// Returns `None` if results are empty.
@@ -369,6 +385,26 @@ mod tests {
             conversation_has_memory_context(&conversation),
             "an already-injected memory-context block must be detected so it is reused, not re-searched"
         );
+    }
+
+    #[test]
+    fn a_new_index_takes_the_place_of_the_one_in_the_system_message() {
+        let old = format!("{MEMORY_CONTEXT_OPEN_TAG}\nold index\n{MEMORY_CONTEXT_CLOSE_TAG}");
+        let new = format!("{MEMORY_CONTEXT_OPEN_TAG}\nnew index\n{MEMORY_CONTEXT_CLOSE_TAG}");
+        let system = ConversationItem::system(format!("You are a helpful assistant.\n\n{old}"));
+
+        let Some(ConversationItem::System(replaced)) = with_memory_index(&system, &new) else {
+            panic!("the system message holds a block to replace");
+        };
+        assert_eq!(
+            &*replaced.content,
+            format!("You are a helpful assistant.\n\n{new}")
+        );
+        assert_eq!(replaced.content.matches(MEMORY_CONTEXT_OPEN_TAG).count(), 1);
+
+        let plain = ConversationItem::system("You are a helpful assistant.");
+        assert!(with_memory_index(&plain, &new).is_none());
+        assert!(with_memory_index(&ConversationItem::user("hi"), &new).is_none());
     }
 
     #[test]

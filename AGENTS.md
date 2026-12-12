@@ -95,7 +95,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Memory notes
 
-[docs/memory-notes.md](docs/memory-notes.md) holds this section: capture after every turn, the global and workspace split, and automatic Dream on both scopes. It also covers recall of stored notes from the conversation, and the rule that memory has no switch.
+[docs/memory-notes.md](docs/memory-notes.md) holds this section: capture after every turn, the global and workspace split, and automatic Dream on both scopes. It also covers recall of stored notes from the conversation, and the rule that memory has no switch. The database is the store. The Markdown files are a read-only mirror that no tool writes.
 
 ## Keep-awake notes
 

@@ -802,7 +802,7 @@ fn collect_entries(
     max_description_bytes: usize,
 ) -> Result<(Vec<ManifestEntry>, usize, usize)> {
     let mut entries = Vec::new();
-    let ledgers = state_ledgers(scope_dir)?;
+    let ledgers = state_ledgers_for_read(scope_dir)?;
     let discovered_topics = collect_entries_from(
         scope_dir,
         Path::new("topics"),
@@ -884,7 +884,9 @@ fn collect_entries_from(
             Ok(relative) => relative.to_string_lossy().replace('\\', "/"),
             Err(_) => continue,
         };
-        if ledgers.excluded.contains(&relative_path) {
+        if ledgers.excluded.contains(&relative_path)
+            || !ledgers.is_memory_file(&relative_path, &path)
+        {
             continue;
         }
         let modified = entry.metadata().and_then(|meta| meta.modified()).ok();
@@ -925,10 +927,12 @@ fn collect_entries_from(
     Ok(discovered_entries)
 }
 
+#[cfg(test)]
 pub(crate) fn excluded_manifest_paths(scope_dir: &Path) -> Result<BTreeSet<String>> {
     excluded_manifest_paths_with_journal_mode(scope_dir, None)
 }
 
+#[cfg(test)]
 pub(crate) fn excluded_manifest_paths_with_journal_mode(
     scope_dir: &Path,
     journal_mode: Option<JournalMode>,
@@ -946,6 +950,56 @@ pub(crate) struct V2StateLedgers {
     /// relative path like `excluded`. A ledger failure degrades to empty
     /// because ranking is advisory.
     pub(crate) read_counts: BTreeMap<String, u64>,
+    /// The hash each topic file and inbox file must have, once the rows are the store of the scope.
+    pub(crate) mirror: Option<BTreeMap<String, String>>,
+}
+
+impl V2StateLedgers {
+    /// True when the file is memory. In a scope whose store is the rows, that is a file with
+    /// the text of its row. A file that anything else wrote or changed is not memory.
+    pub(crate) fn is_memory_file(&self, relative_path: &str, path: &Path) -> bool {
+        let Some(mirror) = &self.mirror else {
+            return true;
+        };
+        let Some(expected) = mirror.get(relative_path) else {
+            return false;
+        };
+        std::fs::read(path).is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == expected)
+    }
+
+    /// True when each mirror file of the scope is the text of its row.
+    fn is_mirror_true(&self, scope_dir: &Path) -> bool {
+        let Some(mirror) = &self.mirror else {
+            return true;
+        };
+        mirror
+            .keys()
+            .filter(|relative_path| !self.excluded.contains(*relative_path))
+            .all(|relative_path| self.is_memory_file(relative_path, &scope_dir.join(relative_path)))
+    }
+}
+
+/// The ledgers of a scope, for a reader of its files. When a mirror file is not the text of
+/// its row, the mirror is drawn again first. A change from outside then hides no memory.
+pub(crate) fn state_ledgers_for_read(scope_dir: &Path) -> Result<V2StateLedgers> {
+    let ledgers = state_ledgers(scope_dir)?;
+    if ledgers.is_mirror_true(scope_dir) {
+        return Ok(ledgers);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        });
+    if let Err(error) = crate::v2_consolidation::sync_scope_rows_if_free(scope_dir, now) {
+        tracing::warn!(
+            target: crate::MEMORY_LOG_TARGET,
+            scope = %scope_dir.display(),
+            %error,
+            "memory files that differ from the database could not be drawn again"
+        );
+    }
+    state_ledgers(scope_dir)
 }
 
 pub(crate) fn state_ledgers(scope_dir: &Path) -> Result<V2StateLedgers> {
@@ -991,9 +1045,23 @@ fn state_ledgers_with_journal_mode(
             BTreeMap::new()
         }
     };
+    let mirror = if crate::v2_consolidation::is_row_backed(&connection) {
+        Some(
+            crate::v2_consolidation::mirror_hashes(&connection).map_err(|source| {
+                V2StorageError::Database {
+                    database: "state",
+                    path: state_path.clone(),
+                    source,
+                }
+            })?,
+        )
+    } else {
+        None
+    };
     Ok(V2StateLedgers {
         excluded,
         read_counts,
+        mirror,
     })
 }
 
@@ -1326,6 +1394,7 @@ fn initialize_state_db(path: &Path) -> Result<()> {
             );",
         )
         .and_then(|()| connection.execute_batch(crate::v2_topic_reads::TOPIC_READS_TABLE_SQL))
+        .and_then(|()| connection.execute_batch(crate::v2_topic_reads::RECALL_SHOWN_TABLE_SQL))
         .and_then(|()| {
             connection.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?1)",

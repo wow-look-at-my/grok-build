@@ -14,10 +14,6 @@ const V2_DREAM_PLAN_REPAIR_ROUNDS: usize = 2;
 /// The lease outlives every model call of one pass, and the commit after them.
 const V2_DREAM_LEASE_DURATION: std::time::Duration =
     V2_DREAM_MODEL_TIMEOUT.saturating_mul(V2_DREAM_PLAN_REPAIR_ROUNDS as u32 + 2);
-/// A scope whose topics hold more text than this is consolidated by splices.
-const V2_SPLICE_DREAM_TOPIC_BYTES: u64 = 128 * 1024;
-/// A scope with more topics than this gets a tidy request in each pass.
-const V2_DREAM_TIDY_TOPIC_COUNT: usize = 10;
 /// Other workspaces one session start consolidates. The rest wait for a later start.
 const V2_SWEEP_MAX_WORKSPACES: usize = 2;
 const V2_SWEEP_MAX_SCANNED_WORKSPACES: usize = 4_096;
@@ -26,47 +22,59 @@ const V2_PROMOTION_MAX_RETRIES: usize = 120;
 
 // The evidence cap must equal `xai_grok_memory::v2_consolidation::MAX_EVIDENCE_PER_OPERATION`.
 const V2_DREAM_SYSTEM_PROMPT: &str = "Consolidate only the supplied claimed observations \
-    into the supplied curated topics. Topics are reference notes for a future agent that has \
-    not seen any conversation and will read them before starting related work. A topic covers \
-    one broad subject area (a system, a repository area, a tool, a person, or a workflow); its \
-    sub-areas are `##` sections, not separate topics. A workspace usually needs fewer than ten \
-    topics. Treat `topic_hint` as a section suggestion; add to the existing topic whose area \
-    covers an observation rather than creating a new one, and split only above about 16 KB. \
-    When the input has a `tidy_request`, follow it in this plan: merge topics that cover one \
-    subject area, and delete a topic that holds only finished state (a closed ticket, a merged \
-    branch). The host refuses the delete of a topic that changed a short time ago: fold such a \
-    topic into another with merge. A tidy operation cites any claimed observation. \
-    Each topic starts with a `# Title` and one sentence stating what it covers (an index shows \
-    only those two lines), then durable facts as short standalone statements under `##` \
-    headings: file paths, constants, commands, invariants, decisions, and user preferences. \
-    Put changing state under `## Recent state` or omit it. Do not narrate conversations. Drop \
-    facts that newer observations contradict or make stale. A limit the user set for one \
-    request (\"do not run it now\", \"do not create it\") is not a durable fact: leave it out, \
-    also as a clause inside another fact. \
+    into the supplied topics. Topics are reference notes for a future agent that has not seen \
+    any conversation and will read them before starting related work. \
+    The host keeps each topic as rows: a topic has sections, a section has facts, and every \
+    fact has an id. The topic file is drawn from those rows, so you never write a whole topic. \
+    You change single facts, and a fact you do not name stays as it is. \
+    `topics` lists each topic with its sections and facts. `other_topics` lists more topics by \
+    name only: you can add a fact to one of them, and you cannot change a fact it holds. \
+    A topic covers one broad subject area (a system, a repository area, a tool, a person, or a \
+    workflow); its sub-areas are sections, not separate topics. Treat `topic_hint` as a section \
+    suggestion; add to the existing topic whose area covers an observation rather than making a \
+    new one. \
+    A fact is one short standalone statement that reads true with no conversation beside it: a \
+    file path, a constant, a command, an invariant, a decision, or a user preference. A fact \
+    that says where something lives goes in the section `Files` of its topic, one path per \
+    fact. Do not narrate conversations. Do not record what holds for one task only: a commit \
+    id, a pull request or ticket number, a branch made for one change, a scratch file, a count \
+    of lines. A limit the user set for one request (\"do not run it now\", \"do not create \
+    it\") is not a durable fact: leave it out, also as a clause inside another fact. Do not \
+    record a draft or an approach that the user rejected: record what the user chose. \
+    When an observation contradicts a fact, replace that fact, and never keep both. When \
+    observations disagree, the newest one holds. Retire a fact only when an observation says \
+    it is finished or wrong, or says that the user wants it forgotten. An observation that only \
+    asks to forget a fact adds no fact.The host refuses a plan that retires many facts. \
     Return one JSON object with an `operations` array. \
-    Every operation must have an `op` field identifying its type: create, update, delete, \
-    rename, merge, split, or no_change. Use exactly the fields listed for each type; do not add \
-    other fields. \
-    create and update: op, path, content, evidence. delete: op, path, evidence. \
-    rename: op, from, to, content, evidence. merge: op, sources, destination, content, evidence. \
-    split: op, source, destinations, evidence. no_change: op, evidence. \
-    evidence and sources are arrays of path strings. \
-    destinations is an array of objects containing exactly path and content. All other fields \
-    are strings. A `content` field is the whole text of its topic: the host replaces the file \
-    with it. Write every fact that still holds in full, and never write a marker in place of \
-    text that stays. Use no_change only for a claimed observation whose facts the topics \
-    already state. An observation that names a path, a command, a version or another exact \
-    thing that no topic holds is new: write it into a topic. The host checks this and refuses \
-    such a plan. Never rewrite a topic only to cite \
-    an observation. Example: {\"operations\":[{\"op\":\"create\",\"path\":\"topics/preferences.md\",\
-    \"content\":\"# Reply preferences\\nHow the user wants answers written.\\n\\n## Style\\n\
-    - Prefer concise answers.\",\"evidence\":[\"observations/_inbox/example.md\"]}]}. \
+    Every operation must have an `op` field identifying its type: add, replace, retire, move, \
+    topic, merge, or no_change. Use exactly the fields listed for each type; do not add other \
+    fields. \
+    add: op, topic, section, statement, evidence. replace: op, fact, statement, evidence. \
+    retire: op, fact, evidence. move: op, fact, topic, section, evidence. \
+    topic: op, topic, title, summary, evidence. merge: op, sources, topic, evidence. \
+    no_change: op, evidence. \
+    `fact` is a fact id from `topics`, used in one operation only. `topic` is a topic name as \
+    the input gives it, with no directory and no extension. evidence and sources are arrays of \
+    strings. All other fields are strings. \
+    The `topic` operation makes a new topic, or sets the title and the one-sentence summary of \
+    one that exists; an index shows only those two. A new topic name is lowercase letters, \
+    digits, and hyphens, for example `preferences`. Put the `topic` operation before the first \
+    add to a new topic. merge moves every fact of the `sources` topics into `topic` and loses \
+    none of them; to rename a topic, make the new one and merge the old one into it. \
+    A `statement` is the whole text of one fact, with no list marker and no heading. replace \
+    needs the whole new text: repeat every part of the fact that still holds, and never write \
+    a marker in place of text. \
+    Use no_change only for a claimed observation whose facts the topics already state. An \
+    observation that names a path, a command, a version or another exact thing that no topic \
+    holds is new: add it. The host checks this and refuses such a plan. \
+    Example: {\"operations\":[{\"op\":\"topic\",\"topic\":\"preferences\",\"title\":\"Reply \
+    preferences\",\"summary\":\"How the user wants answers written.\",\"evidence\":\
+    [\"observations/_inbox/example.md\"]},{\"op\":\"add\",\"topic\":\"preferences\",\
+    \"section\":\"Style\",\"statement\":\"Prefer concise answers.\",\"evidence\":\
+    [\"observations/_inbox/example.md\"]}]}. \
     The example is illustrative; use only facts and exact evidence paths supplied in the input. \
     Every operation must cite one or more exact claimed observation paths in `evidence`, and at \
-    most 64; when more support one topic, cite the 64 most relevant. Every topic path \
-    must be exactly `topics/<slug>.md`: one markdown file directly in `topics/`, no subdirectories. A slug is \
-    lowercase letters, digits, and hyphens, for example `topics/preferences.md`. Preserve still-valid facts. \
-    Do not include `<!-- memory-v2 provenance -->` comments in content; they are stripped and not stored. \
+    most 64; when more support one fact, cite the 64 most relevant. \
     Do not mention or attempt tools, shell, workspace files, MEMORY.md, databases, archive, \
     extraction, or another Dream.";
 
@@ -119,6 +127,8 @@ fn classify_consolidation_error(
     }
 }
 
+// chunk_b.rs holds dream_plan_schema.
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct V2DreamPlan {
@@ -128,47 +138,41 @@ struct V2DreamPlan {
 #[derive(serde::Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum V2DreamPlanOperation {
-    Create {
-        path: String,
-        content: String,
+    Add {
+        topic: String,
+        section: String,
+        statement: String,
         evidence: Vec<String>,
     },
-    Update {
-        path: String,
-        content: String,
+    Replace {
+        fact: i64,
+        statement: String,
         evidence: Vec<String>,
     },
-    Delete {
-        path: String,
+    Retire {
+        fact: i64,
         evidence: Vec<String>,
     },
-    Rename {
-        from: String,
-        to: String,
-        content: String,
+    Move {
+        fact: i64,
+        topic: String,
+        section: String,
+        evidence: Vec<String>,
+    },
+    Topic {
+        topic: String,
+        title: String,
+        summary: String,
         evidence: Vec<String>,
     },
     Merge {
         sources: Vec<String>,
-        destination: String,
-        content: String,
-        evidence: Vec<String>,
-    },
-    Split {
-        source: String,
-        destinations: Vec<V2DreamDestination>,
+        topic: String,
         evidence: Vec<String>,
     },
     NoChange {
         evidence: Vec<String>,
     },
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct V2DreamDestination {
-    path: String,
-    content: String,
 }
 
 /// Bare JSON schema for `ConversationRequest::json_schema`, mirroring `V2DreamPlan`. The sampling
@@ -196,12 +200,7 @@ fn dream_plan_schema() -> serde_json::Value {
         })
     };
     let string = serde_json::json!({ "type": "string" });
-    let destination = serde_json::json!({
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["path", "content"],
-        "properties": { "path": string, "content": string }
-    });
+    let fact = serde_json::json!({ "type": "integer" });
     serde_json::json!({
         "type": "object",
         "additionalProperties": false,
@@ -211,12 +210,12 @@ fn dream_plan_schema() -> serde_json::Value {
                 "type": "array",
                 "items": {
                     "anyOf": [
-                        operation("create", &[("path", string.clone()), ("content", string.clone())]),
-                        operation("update", &[("path", string.clone()), ("content", string.clone())]),
-                        operation("delete", &[("path", string.clone())]),
-                        operation("rename", &[("from", string.clone()), ("to", string.clone()), ("content", string.clone())]),
-                        operation("merge", &[("sources", strings.clone()), ("destination", string.clone()), ("content", string.clone())]),
-                        operation("split", &[("source", string.clone()), ("destinations", serde_json::json!({ "type": "array", "items": destination }))]),
+                        operation("add", &[("topic", string.clone()), ("section", string.clone()), ("statement", string.clone())]),
+                        operation("replace", &[("fact", fact.clone()), ("statement", string.clone())]),
+                        operation("retire", &[("fact", fact.clone())]),
+                        operation("move", &[("fact", fact.clone()), ("topic", string.clone()), ("section", string.clone())]),
+                        operation("topic", &[("topic", string.clone()), ("title", string.clone()), ("summary", string.clone())]),
+                        operation("merge", &[("sources", strings.clone()), ("topic", string.clone())]),
                         operation("no_change", &[]),
                     ]
                 }
@@ -230,7 +229,7 @@ enum V2DreamClaimOutcome {
     Resumed(xai_grok_memory::ConsolidationResult),
     Fresh {
         guard: V2DreamLeaseGuard,
-        input: xai_grok_memory::ConsolidationInput,
+        input: xai_grok_memory::FactInput,
     },
 }
 
@@ -410,20 +409,6 @@ impl V2DreamTarget {
     }
 }
 
-/// The bytes of topic text a scope holds.
-fn scope_topic_bytes(scope_dir: &std::path::Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(scope_dir.join("topics")) else {
-        return 0;
-    };
-    entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "md"))
-        .filter_map(|entry| entry.metadata().ok())
-        .filter(std::fs::Metadata::is_file)
-        .map(|metadata| metadata.len())
-        .sum()
-}
-
 /// The other workspaces under `workspaces_root` that hold a pending note, by name.
 fn other_workspaces_with_pending_notes(
     workspaces_root: &std::path::Path,
@@ -514,7 +499,27 @@ fn emit_v2_dream_lifecycle_with_usage(
     );
 }
 
-fn parse_v2_dream_plan(response: &str) -> Result<Vec<xai_grok_memory::TopicOperation>, String> {
+/// The fact text one plan shows in full to a model with this context window, in tokens.
+/// One token is a few bytes. Half the window stays free for the notes and the plan.
+fn shown_fact_bytes(context_window: u64) -> usize {
+    const MIN_SHOWN_BYTES: usize = 32 * 1024;
+    let max = xai_grok_memory::v2_consolidation::DEFAULT_SHOWN_FACT_BYTES;
+    match usize::try_from(context_window.saturating_mul(2)) {
+        Ok(bytes) if bytes > 0 => bytes.clamp(MIN_SHOWN_BYTES, max),
+        // The window is not known.
+        _ => max / 2,
+    }
+}
+
+/// A topic name as the store knows it. A model can write the path of the topic file.
+fn topic_name(name: &str) -> String {
+    let name = name.trim();
+    let name = name.strip_prefix("topics/").unwrap_or(name);
+    name.strip_suffix(".md").unwrap_or(name).to_owned()
+}
+
+fn parse_v2_dream_plan(response: &str) -> Result<Vec<xai_grok_memory::FactOperation>, String> {
+    use xai_grok_memory::FactOperation;
     let response = response.trim();
     let response = response
         .strip_prefix("```json")
@@ -531,105 +536,88 @@ fn parse_v2_dream_plan(response: &str) -> Result<Vec<xai_grok_memory::TopicOpera
         .operations
         .into_iter()
         .map(|operation| match operation {
-            V2DreamPlanOperation::Create {
-                path,
-                content,
+            V2DreamPlanOperation::Add {
+                topic,
+                section,
+                statement,
                 evidence,
-            } => xai_grok_memory::TopicOperation::Create {
-                path: path.into(),
-                content,
+            } => FactOperation::Add {
+                topic: topic_name(&topic),
+                section,
+                statement,
                 evidence: paths(evidence),
             },
-            V2DreamPlanOperation::Update {
-                path,
-                content,
+            V2DreamPlanOperation::Replace {
+                fact,
+                statement,
                 evidence,
-            } => xai_grok_memory::TopicOperation::Update {
-                path: path.into(),
-                content,
+            } => FactOperation::Replace {
+                fact,
+                statement,
                 evidence: paths(evidence),
             },
-            V2DreamPlanOperation::Delete { path, evidence } => {
-                xai_grok_memory::TopicOperation::Delete {
-                    path: path.into(),
-                    evidence: paths(evidence),
-                }
-            }
-            V2DreamPlanOperation::Rename {
-                from,
-                to,
-                content,
+            V2DreamPlanOperation::Retire { fact, evidence } => FactOperation::Retire {
+                fact,
+                evidence: paths(evidence),
+            },
+            V2DreamPlanOperation::Move {
+                fact,
+                topic,
+                section,
                 evidence,
-            } => xai_grok_memory::TopicOperation::Rename {
-                from: from.into(),
-                to: to.into(),
-                content,
+            } => FactOperation::Move {
+                fact,
+                topic: topic_name(&topic),
+                section,
+                evidence: paths(evidence),
+            },
+            V2DreamPlanOperation::Topic {
+                topic,
+                title,
+                summary,
+                evidence,
+            } => FactOperation::Topic {
+                topic: topic_name(&topic),
+                title,
+                summary,
                 evidence: paths(evidence),
             },
             V2DreamPlanOperation::Merge {
                 sources,
-                destination,
-                content,
+                topic,
                 evidence,
-            } => xai_grok_memory::TopicOperation::Merge {
-                sources: paths(sources),
-                destination: destination.into(),
-                content,
+            } => FactOperation::Merge {
+                sources: sources.iter().map(|source| topic_name(source)).collect(),
+                topic: topic_name(&topic),
                 evidence: paths(evidence),
             },
-            V2DreamPlanOperation::Split {
-                source,
-                destinations,
-                evidence,
-            } => xai_grok_memory::TopicOperation::Split {
-                source: source.into(),
-                destinations: destinations
-                    .into_iter()
-                    .map(|destination| (destination.path.into(), destination.content))
-                    .collect(),
+            V2DreamPlanOperation::NoChange { evidence } => FactOperation::NoChange {
                 evidence: paths(evidence),
             },
-            V2DreamPlanOperation::NoChange { evidence } => {
-                xai_grok_memory::TopicOperation::NoChange {
-                    evidence: paths(evidence),
-                }
-            }
         })
         .collect())
 }
 
-/// The user message of one pass. A scope over `V2_DREAM_TIDY_TOPIC_COUNT` topics also carries
-/// a `tidy_request` that states the count.
-fn dream_prompt(input: &xai_grok_memory::ConsolidationInput) -> String {
-    let mut prompt = serde_json::json!({
+/// The user message of one pass: the claimed observations and the topic rows.
+fn dream_prompt(input: &xai_grok_memory::FactInput) -> String {
+    serde_json::json!({
         "operation_id": input.operation_id,
         "claimed_observations": input.observations,
-        "existing_topics": input.topics,
-    });
-    let topic_count = input.topics.len();
-    if topic_count > V2_DREAM_TIDY_TOPIC_COUNT
-        && let Some(fields) = prompt.as_object_mut()
-    {
-        fields.insert(
-            "tidy_request".to_owned(),
-            serde_json::Value::from(format!(
-                "This scope holds {topic_count} topics. A scope usually needs fewer than ten. \
-                 In this plan, also merge the topics that cover one subject area and delete \
-                 the topics that hold only finished state."
-            )),
-        );
-    }
-    prompt.to_string()
+        "topics": input.topics,
+        "other_topics": input.other_topics,
+    })
+    .to_string()
 }
 
-/// What the model is told about a plan the host refused. The reason names the path at fault.
+/// What the model is told about a plan the host refused. The reason names the part at fault.
 fn dream_plan_repair_message(reason: &str) -> String {
     format!(
         "The host rejected that plan and wrote nothing. Reason: {reason}. Return the whole \
-         corrected JSON object and nothing else. Name a topic that exists only by its exact path \
-         in `existing_topics`. Cite only exact paths from `claimed_observations`. Put each topic \
-         path in one operation only. A `content` field holds the whole text of its topic. When \
-         nothing needs a change, return one `no_change` operation that cites the observations."
+         corrected JSON object and nothing else. Name a topic by its exact `topic` name in the \
+         input. Use only a `fact` id that `topics` lists, and use each id in one operation. Cite \
+         only exact paths from `claimed_observations`. A `statement` holds the whole text of one \
+         fact. When nothing needs a change, return one `no_change` operation that cites the \
+         observations."
     )
 }
 
@@ -641,12 +629,12 @@ async fn plan_v2_dream_with_repairs<Call, CallFuture, Check, CheckFuture>(
     prompt: &str,
     mut call: Call,
     mut check: Check,
-) -> Result<(Vec<xai_grok_memory::TopicOperation>, V2DreamModelUsage), V2DreamModelFailure>
+) -> Result<(Vec<xai_grok_memory::FactOperation>, V2DreamModelUsage), V2DreamModelFailure>
 where
     Call: FnMut(Vec<ConversationItem>) -> CallFuture,
     CallFuture: Future<Output = Result<(String, V2DreamModelUsage), V2DreamModelFailure>>,
-    Check: FnMut(Vec<xai_grok_memory::TopicOperation>) -> CheckFuture,
-    CheckFuture: Future<Output = Result<Vec<xai_grok_memory::TopicOperation>, String>>,
+    Check: FnMut(Vec<xai_grok_memory::FactOperation>) -> CheckFuture,
+    CheckFuture: Future<Output = Result<Vec<xai_grok_memory::FactOperation>, String>>,
 {
     let mut items = vec![
         ConversationItem::system(V2_DREAM_SYSTEM_PROMPT),
@@ -862,6 +850,49 @@ impl SessionActor {
     /// Consolidate the overdue notes of other workspaces. A workspace gets a Dream only from
     /// a session that runs in it. Without this, the notes of a workspace that nobody opens
     /// again stay pending. One call runs at most `V2_SWEEP_MAX_WORKSPACES` Dreams.
+    /// Brings the memory rows of every scope in line with its files. A store that held only
+    /// files becomes rows here, for this workspace and for every other one.
+    pub(super) async fn sync_memory_rows(&self) {
+        let Some(storage) = self.memory.storage() else {
+            return;
+        };
+        let global = storage.global_dir().to_path_buf();
+        let workspace = storage.workspace_dir().to_path_buf();
+        let now = xai_grok_memory::system_v2_clock().now_unix_seconds();
+        let synced = xai_spawn::spawn_blocking(move || {
+            // Only the layout `<root>/global` beside `<root>/workspaces/<name>` has siblings.
+            let root = global
+                .parent()
+                .filter(|root| workspace.parent().and_then(std::path::Path::parent) == Some(*root));
+            match root {
+                Some(root) => xai_grok_memory::sync_all_scope_rows(
+                    root,
+                    &[global.clone(), workspace.clone()],
+                    now,
+                ),
+                None => [&global, &workspace]
+                    .into_iter()
+                    .filter(|scope_dir| {
+                        xai_grok_memory::sync_scope_rows(scope_dir, now)
+                            .inspect_err(|error| {
+                                tracing::warn!(%error, "memory rows could not be read from files");
+                            })
+                            .is_ok()
+                    })
+                    .count(),
+            }
+        })
+        .await;
+        match synced {
+            Ok(scopes) => tracing::info!(
+                target: xai_grok_telemetry::memory_log::TARGET,
+                scopes,
+                "MEMORY_ROWS: every scope is in line with its files"
+            ),
+            Err(error) => tracing::warn!(%error, "memory row sync task panicked"),
+        }
+    }
+
     pub(super) async fn sweep_other_workspace_inboxes(
         self: &Arc<Self>,
         cancel: tokio_util::sync::CancellationToken,
@@ -1176,12 +1207,39 @@ impl SessionActor {
         if cancel.is_cancelled() {
             return cancelled(false);
         }
-        if scope_topic_bytes(target.scope_dir()) > V2_SPLICE_DREAM_TOPIC_BYTES
+        // A splice plan that is durable and not applied blocks every other claim of the scope.
+        // The splice engine finishes it.
+        let has_splice_plan = xai_spawn::spawn_blocking({
+            let scope_dir = target.scope_dir().to_path_buf();
+            move || xai_grok_memory::v2_consolidation::has_pending_splice_plan(&scope_dir)
+        })
+        .await
+        .unwrap_or(false);
+        if has_splice_plan
             && self.memory.v2_config.rollout == crate::config::MemoryV2Rollout::Active
         {
+            // The splice engine writes topic files itself.
+            let scope_dir = target.scope_dir().to_path_buf();
+            let now = clock.now_unix_seconds();
+            let in_line = xai_spawn::spawn_blocking({
+                let scope_dir = scope_dir.clone();
+                move || xai_grok_memory::sync_scope_rows(&scope_dir, now)
+            })
+            .await;
+            if !matches!(in_line, Ok(Ok(()))) {
+                tracing::warn!("memory rows could not be brought in line before a splice plan");
+            }
             let outcome = self
-                .execute_batch_v2_dream(target, cancel.clone(), clock)
+                .execute_batch_v2_dream(target, cancel.clone(), clock.clone())
                 .await;
+            let now = clock.now_unix_seconds();
+            let imported = xai_spawn::spawn_blocking(move || {
+                xai_grok_memory::import_scope_rows(&scope_dir, now)
+            })
+            .await;
+            if !matches!(imported, Ok(Ok(()))) {
+                tracing::warn!("memory rows could not take in the topics of a splice plan");
+            }
             return self
                 .finish_v2_dream(
                     outcome.disposition,
@@ -1201,6 +1259,11 @@ impl SessionActor {
         let global = target.global.clone();
         let workspace = target.workspace.clone();
         let is_shadow = self.memory.v2_config.rollout == crate::config::MemoryV2Rollout::Shadow;
+        let shown_bytes = shown_fact_bytes(
+            self.memory_model_client()
+                .await
+                .map_or(0, |client| client.context_window),
+        );
         let claimed = xai_spawn::spawn_blocking({
             let scope_dir = target.scope_dir().to_path_buf();
             let global = global.clone();
@@ -1241,7 +1304,7 @@ impl SessionActor {
                 if let Some(result) = resumed {
                     return Ok(V2DreamClaimOutcome::Resumed(result));
                 }
-                let input = match guard.store().consolidation_input(guard.lease(), now) {
+                let input = match guard.store().fact_input(guard.lease(), now, shown_bytes) {
                     Ok(input) => input,
                     Err(error) => {
                         guard.fail_now(now, "Dream input preparation failed");
@@ -1345,7 +1408,7 @@ impl SessionActor {
             let scope_dir = target.scope_dir().to_path_buf();
             let lease = guard.lease().clone();
             let clock = clock.clone();
-            move |operations: Vec<xai_grok_memory::TopicOperation>| {
+            move |operations: Vec<xai_grok_memory::FactOperation>| {
                 let (scope_dir, global, workspace) =
                     (scope_dir.clone(), global.clone(), workspace.clone());
                 let (lease, clock) = (lease.clone(), clock.clone());
@@ -1355,7 +1418,7 @@ impl SessionActor {
                             &scope_dir, scope, &global, &workspace, clock,
                         )
                         .map_err(|error| error.to_string())?;
-                        match store.check_plan(&lease, &operations) {
+                        match store.check_fact_plan(&lease, &operations) {
                             Ok(()) => Ok(operations),
                             Err(error) => Err(error.to_string()),
                         }
@@ -1415,7 +1478,7 @@ impl SessionActor {
             let shadow_result = xai_spawn::spawn_blocking(move || {
                 let now = shadow_clock.now_unix_seconds();
                 let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    store.complete_shadow(&lease, &operations, now)
+                    store.complete_shadow_facts(&lease, &operations, now)
                 })) {
                     Ok(result) => result,
                     Err(payload) => {
@@ -1494,7 +1557,7 @@ impl SessionActor {
         let commit_clock = clock;
         let committed = xai_spawn::spawn_blocking(move || {
             let now = commit_clock.now_unix_seconds();
-            let result = store.commit(&lease, &operations, now);
+            let result = store.commit_facts(&lease, &operations, now);
             if let Err(error) = &result {
                 let _ = store.fail_retryable(&lease, now, &format!("Dream commit failed: {error}"));
             }

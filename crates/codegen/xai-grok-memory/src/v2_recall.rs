@@ -18,7 +18,7 @@ use crate::embedding::EmbeddingProvider;
 use crate::query_expansion::extract_keywords;
 use crate::v2::{
     MAX_DIRECTORY_ENTRIES, MAX_MANUAL_OBSERVATION_BYTES, V2MemoryScope, V2StorageError,
-    excluded_manifest_paths,
+    state_ledgers_for_read,
 };
 
 const MAX_FILE_BYTES: u64 = MAX_MANUAL_OBSERVATION_BYTES as u64;
@@ -31,6 +31,14 @@ const FULL_MATCH_STANDARD_SCORE: f64 = 8.0;
 const MID_TASK_EXTRA_STANDARD_SCORE: f64 = 1.0;
 /// A mid-task word match needs this many matched terms that name the note's subject.
 const MID_TASK_SUBJECT_TERMS: usize = 2;
+/// A prompt shorter than this many words is an acknowledgment unless it names things.
+const MIN_PROMPT_WORDS: usize = 3;
+/// The content words a prompt shorter than `MIN_PROMPT_WORDS` needs to count as a query.
+const MIN_PROMPT_TERMS: usize = 2;
+/// A word of a short prompt this long can name a thing. "ok" and "yes" cannot.
+const MIN_NAMING_TERM_CHARS: usize = 4;
+/// A term names a subject only when it is this rare.
+const SUBJECT_MIN_WEIGHT_SHARE: f64 = 0.5;
 /// Fewer baseline vectors than this give no usable spread.
 const MIN_BASELINE_VECTORS: usize = 8;
 /// Keeps a near-constant baseline from turning a small difference into a large standard score.
@@ -112,6 +120,8 @@ pub struct V2RecallHit {
     pub is_semantic: bool,
     /// The standard score that qualified a semantic hit.
     pub standard_score: Option<f64>,
+    /// When the file last changed.
+    pub updated: Option<SystemTime>,
 }
 
 /// Thresholds and limits for [`V2Recall`].
@@ -144,7 +154,7 @@ impl Default for V2RecallConfig {
             min_term_weight: 1.5,
             min_standard_score: 3.5,
             runner_up_fraction: 0.6,
-            snippet_chars: 320,
+            snippet_chars: 480,
             max_chunks: 4096,
             max_embed_per_call: 64,
             embed_batch_size: 8,
@@ -354,27 +364,50 @@ impl V2Recall {
         let query_counts = term_counts(query.text);
         let conversation_start = query.conversation_start;
         let mid_task = query.mid_task;
-        // In the middle of a task, a global note must hold a path or a name that the model wrote.
+        // In the middle of a task, a note must hold a path or a name that the model wrote.
         let grounding = mid_task.then(|| crate::v2_consolidation::specific_terms(query.text));
-        let (chunks, lexical, written_since_start) = tokio::task::spawn_blocking(move || {
-            let chunks = inner.refresh()?;
-            let query_terms =
-                distinctive_terms(&chunks, &query_counts, inner.config.max_query_terms);
-            let lexical = lexical_scores(&chunks, &query_terms, &inner.config, mid_task);
-            let written_since_start: HashSet<PathBuf> = match conversation_start {
-                Some(start) => inner
+        // An acknowledgment is about no note.
+        let is_short = query.text.split_whitespace().count() < MIN_PROMPT_WORDS;
+        let naming_terms = query_counts
+            .keys()
+            .filter(|term| term.chars().count() >= MIN_NAMING_TERM_CHARS)
+            .count();
+        let says_too_little =
+            !mid_task && (query_counts.is_empty() || (is_short && naming_terms < MIN_PROMPT_TERMS));
+        let (chunks, lexical, written_since_start, updated, unopened) =
+            tokio::task::spawn_blocking(move || {
+                let chunks = inner.refresh()?;
+                let unopened = inner.unopened_files();
+                let query_terms =
+                    distinctive_terms(&chunks, &query_counts, inner.config.max_query_terms);
+                let lexical = lexical_scores(&chunks, &query_terms, &inner.config, mid_task);
+                let updated: HashMap<PathBuf, SystemTime> = inner
                     .files
                     .lock()
                     .iter()
-                    .filter(|(_, file)| file.modified.is_some_and(|modified| modified >= start))
-                    .map(|(path, _)| path.clone())
-                    .collect(),
-                None => HashSet::new(),
-            };
-            Ok::<_, V2RecallError>((chunks, lexical, written_since_start))
-        })
-        .await
-        .map_err(|error| V2RecallError::Task(error.to_string()))??;
+                    .filter_map(|(path, file)| Some((path.clone(), file.modified?)))
+                    .collect();
+                let written_since_start: HashSet<PathBuf> = match conversation_start {
+                    Some(start) => inner
+                        .files
+                        .lock()
+                        .iter()
+                        .filter(|(_, file)| file.modified.is_some_and(|modified| modified >= start))
+                        .map(|(path, _)| path.clone())
+                        .collect(),
+                    None => HashSet::new(),
+                };
+                Ok::<_, V2RecallError>((chunks, lexical, written_since_start, updated, unopened))
+            })
+            .await
+            .map_err(|error| V2RecallError::Task(error.to_string()))??;
+        if says_too_little {
+            return Ok(V2RecallOutcome {
+                hits: Vec::new(),
+                mode: V2RecallMode::Lexical,
+                corpus_chunks: chunks.len(),
+            });
+        }
 
         let focus = query.focus.filter(|focus| !focus.trim().is_empty());
         let (mode, semantic) = match provider.zip(focus) {
@@ -408,6 +441,7 @@ impl V2Recall {
         for ((chunk, lexical), semantic) in chunks.iter().zip(lexical).zip(semantic) {
             if seen_paths.contains(chunk.path.as_path())
                 || written_since_start.contains(&chunk.path)
+                || unopened.contains(&chunk.path)
                 || (chunk.session_id.is_some() && chunk.session_id.as_deref() == query.session_id)
             {
                 continue;
@@ -428,9 +462,7 @@ impl V2Recall {
             {
                 continue;
             }
-            if let Some(grounding) = &grounding
-                && chunk.scope == V2MemoryScope::Global
-            {
+            if let Some(grounding) = &grounding {
                 let text = chunk.display.to_lowercase();
                 if !grounding.iter().any(|term| text.contains(term.as_str())) {
                     continue;
@@ -449,6 +481,7 @@ impl V2Recall {
                 matched_terms: lexical.matched,
                 is_semantic: semantic.is_some(),
                 standard_score: semantic,
+                updated: updated.get(&chunk.path).copied(),
             });
         }
         hits.sort_by(|left, right| {
@@ -462,6 +495,15 @@ impl V2Recall {
         let mut files = HashSet::new();
         hits.retain(|hit| files.insert(hit.path.clone()));
         hits.truncate(if mid_task { 1 } else { config.max_hits });
+        if !hits.is_empty() {
+            let inner = Arc::clone(&self.inner);
+            let shown: Vec<(PathBuf, Option<SystemTime>)> = hits
+                .iter()
+                .map(|hit| (hit.path.clone(), hit.updated))
+                .collect();
+            // The count only tunes later recalls. A failed write changes nothing here.
+            let _ = tokio::task::spawn_blocking(move || inner.record_shown(&shown)).await;
+        }
         Ok(V2RecallOutcome {
             hits,
             mode,
@@ -655,6 +697,49 @@ impl V2Recall {
 }
 
 impl Inner {
+    /// The files recall shows no more: shown many times in a row, never read, and not
+    /// changed since. A read or a change of the file brings it back.
+    fn unopened_files(&self) -> HashSet<PathBuf> {
+        let files = self.files.lock();
+        let mut unopened = HashSet::new();
+        for scope_dir in [&self.global_dir, &self.workspace_dir] {
+            let Ok(paths) = crate::v2_topic_reads::unopened_recall_paths(scope_dir) else {
+                continue;
+            };
+            for (relative, shown_at) in paths {
+                let path = scope_dir.join(relative);
+                let modified = files.get(&path).and_then(|file| file.modified);
+                if crate::v2_topic_reads::is_unchanged_since(modified, shown_at) {
+                    unopened.insert(path);
+                }
+            }
+        }
+        unopened
+    }
+
+    /// Counts one showing of each returned file in the ledger of its scope.
+    fn record_shown(&self, shown: &[(PathBuf, Option<SystemTime>)]) {
+        for scope_dir in [&self.global_dir, &self.workspace_dir] {
+            let of_scope: Vec<(String, Option<SystemTime>)> = shown
+                .iter()
+                .filter_map(|(path, modified)| {
+                    let relative = path.strip_prefix(scope_dir).ok()?;
+                    Some((relative.to_string_lossy().into_owned(), *modified))
+                })
+                .collect();
+            if of_scope.is_empty() {
+                continue;
+            }
+            if let Err(error) = crate::v2_topic_reads::record_recall_shown(scope_dir, &of_scope) {
+                tracing::debug!(
+                    target: MEMORY_LOG_TARGET,
+                    %error,
+                    "memory recall could not count a showing"
+                );
+            }
+        }
+    }
+
     /// Re-read changed files and return the capped corpus: topics first, then observations newest first.
     fn refresh(&self) -> Result<Vec<Arc<CorpusChunk>>, V2RecallError> {
         let mut files = self.files.lock();
@@ -758,7 +843,7 @@ fn list_scope_files(scope_dir: &Path) -> Result<Vec<ListedFile>, V2RecallError> 
         Ok(metadata) if !metadata.is_dir() => return Ok(Vec::new()),
         Ok(_) => {}
     }
-    let excluded = excluded_manifest_paths(scope_dir)?;
+    let ledgers = state_ledgers_for_read(scope_dir)?;
 
     let mut files = Vec::new();
     for (relative, kind) in [
@@ -832,11 +917,14 @@ fn list_scope_files(scope_dir: &Path) -> Result<Vec<ListedFile>, V2RecallError> 
             if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
                 continue;
             }
-            let is_excluded = path
+            let is_listed = path
                 .strip_prefix(scope_dir)
                 .map(|relative| relative.to_string_lossy().replace('\\', "/"))
-                .is_ok_and(|relative| excluded.contains(&relative));
-            if is_excluded {
+                .is_ok_and(|relative| {
+                    !ledgers.excluded.contains(&relative)
+                        && ledgers.is_memory_file(&relative, &path)
+                });
+            if !is_listed {
                 continue;
             }
             files.push(ListedFile {
@@ -1139,6 +1227,10 @@ fn lexical_scores(
             let names_subject = matched
                 .iter()
                 .filter(|term| chunk.subject_terms.contains(*term))
+                .filter(|term| {
+                    idf.get(term.as_str())
+                        .is_some_and(|weight| *weight >= SUBJECT_MIN_WEIGHT_SHARE * idf_max)
+                })
                 .count()
                 >= subject_terms;
             let qualifies = idf_max > 0.0
@@ -1172,10 +1264,28 @@ fn snippet(text: &str, max_chars: usize) -> String {
     if out.chars().count() <= max_chars {
         return out;
     }
-    let mut cut: String = out.chars().take(max_chars.saturating_sub(1)).collect();
-    cut.truncate(cut.trim_end().len());
-    cut.push('…');
-    cut
+    // The cut falls between lines, so no sentence stops in the middle.
+    let mut kept = String::new();
+    for line in out.lines() {
+        let longer = kept.chars().count() + line.chars().count() + 1;
+        if longer > max_chars {
+            break;
+        }
+        if !kept.is_empty() {
+            kept.push('\n');
+        }
+        kept.push_str(line);
+    }
+    // One line longer than the whole budget is cut inside, on a character.
+    if kept.is_empty() {
+        let mut cut: String = out.chars().take(max_chars.saturating_sub(1)).collect();
+        cut.truncate(cut.trim_end().len());
+        cut.push('…');
+        return cut;
+    }
+    kept.truncate(kept.trim_end().len());
+    kept.push_str("\n…");
+    kept
 }
 
 fn tail_chars(text: &str, max_chars: usize) -> &str {

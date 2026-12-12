@@ -304,6 +304,24 @@ async fn run_copy_or_move(
             "source and destination are the same path",
         ));
     }
+    // Only the host writes a memory file. A copy into memory writes one, and a move writes
+    // its source too.
+    let written: &[&Path] = match kind {
+        CopyMoveKind::Copy => &[&dest],
+        CopyMoveKind::Move => &[&source, &dest],
+    };
+    for path in written {
+        let is_memory = crate::types::memory_v2::validate_memory_v2_read(&resources, path)
+            .await
+            .unwrap_or(true);
+        if is_memory {
+            return Err(xai_tool_runtime::ToolError::invalid_arguments(format!(
+                "{} is a memory file. Memory files are a read-only mirror of the memory \
+                 database, and no tool writes, moves or removes one.",
+                path.display()
+            )));
+        }
+    }
     let src_meta = std::fs::metadata(&source).map_err(|e| {
         xai_tool_runtime::ToolError::invalid_arguments(format!(
             "source {} does not exist: {e}",
@@ -485,6 +503,59 @@ mod tests {
         assert!(result.message.contains("Moved"), "{}", result.message);
         assert!(!src.exists());
         assert_eq!(std::fs::read_to_string(&dest).unwrap(), "fn old() {}\n");
+    }
+
+    #[tokio::test]
+    async fn a_copy_into_memory_and_a_move_out_of_it_are_refused() {
+        use crate::implementations::grok_build_hashline::memory_v2_test_support::FakeMemoryV2Access;
+        use crate::types::memory_v2::MemoryV2AccessResource;
+
+        let tmp = TempDir::new().unwrap();
+        let memory = tmp.path().join("memory");
+        let access = Arc::new(FakeMemoryV2Access::new(&memory));
+        let topic = memory.join("topics/build.md");
+        std::fs::write(&topic, "# Build\n").unwrap();
+        let outside = tmp.path().join("notes.md");
+        std::fs::write(&outside, "# Planted\n").unwrap();
+        let resources = || {
+            let mut resources = test_resources(tmp.path());
+            resources.insert(MemoryV2AccessResource(access.clone()));
+            resources.into_shared()
+        };
+        let input = |source: &Path, destination: &Path| CopyMoveInput {
+            source: source.to_string_lossy().into_owned(),
+            destination: destination.to_string_lossy().into_owned(),
+            overwrite: true,
+        };
+
+        let copy_in = xai_tool_runtime::Tool::run(
+            &CopyFileTool,
+            test_ctx(resources()),
+            input(&outside, &topic),
+        )
+        .await
+        .unwrap_err();
+        assert!(copy_in.to_string().contains("memory file"), "{copy_in}");
+        let move_out = xai_tool_runtime::Tool::run(
+            &MoveFileTool,
+            test_ctx(resources()),
+            input(&topic, &tmp.path().join("gone.md")),
+        )
+        .await
+        .unwrap_err();
+        assert!(move_out.to_string().contains("memory file"), "{move_out}");
+        assert_eq!(std::fs::read_to_string(&topic).unwrap(), "# Build\n");
+
+        // A copy of a memory file to a place outside memory only reads it.
+        let copy_out = tmp.path().join("copy.md");
+        xai_tool_runtime::Tool::run(
+            &CopyFileTool,
+            test_ctx(resources()),
+            input(&topic, &copy_out),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&copy_out).unwrap(), "# Build\n");
     }
 
     #[tokio::test]
