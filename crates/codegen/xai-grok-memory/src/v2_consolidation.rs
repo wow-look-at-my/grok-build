@@ -30,9 +30,11 @@ pub use facts::{
     DEFAULT_SHOWN_FACT_BYTES, FactInput, FactOperation, FactView, SectionView, TopicOutline,
     TopicView,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use observation_rows::import_scope_rows;
 pub use observation_rows::{
     ScopeRowCounts, export_all_scope_rows, export_scope_rows, import_all_scope_rows,
-    import_scope_rows, sync_all_scope_rows, sync_scope_rows,
+    sync_all_scope_rows, sync_scope_rows,
 };
 pub(crate) use observation_rows::{
     forget_rows, is_row_backed, mirror_hashes, record_note_file, record_observation,
@@ -1997,6 +1999,22 @@ pub(crate) fn ensure_schema(transaction: &rusqlite::Transaction<'_>) -> rusqlite
     facts::migrate(transaction)?;
     observation_rows::migrate(transaction)?;
     Ok(())
+}
+
+/// Makes the rows of one topic state the text that the host wrote to its file, in the
+/// transaction of that write.
+pub(crate) fn take_in_host_topic(
+    transaction: &rusqlite::Transaction<'_>,
+    relative_path: &Path,
+    text: &str,
+    now: i64,
+) -> Result<()> {
+    ensure_schema(transaction)?;
+    facts::take_in_plan(
+        transaction,
+        &[(relative_path.to_path_buf(), Some(text.to_owned()))],
+        now,
+    )
 }
 
 /// Releases each plan that an earlier version left in `batch_dream_batches`. Such a plan
