@@ -92,14 +92,14 @@ fn rejects_traversal_protected_and_non_markdown_writes() {
     assert!(
         fixture
             .policy
-            .write_file(&fixture.workspace.join("MEMORY.md"), b"bad")
+            .host_write_file(&fixture.workspace.join("MEMORY.md"), b"bad")
             .unwrap_err()
             .contains("protected")
     );
     assert!(
         fixture
             .policy
-            .write_file(&fixture.workspace.join("topics/no.txt"), b"bad")
+            .host_write_file(&fixture.workspace.join("topics/no.txt"), b"bad")
             .unwrap_err()
             .contains(".md")
     );
@@ -236,7 +236,7 @@ fn creates_atomically_then_requires_read_for_edits_and_refreshes_manifest() {
     assert_eq!(
         fixture
             .policy
-            .write_file(&path, b"# Style\n\nUse Rust.")
+            .host_write_file(&path, b"# Style\n\nUse Rust.")
             .unwrap(),
         MemoryV2Write::Written {
             previous_content: None
@@ -251,7 +251,7 @@ fn creates_atomically_then_requires_read_for_edits_and_refreshes_manifest() {
     let fresh_policy = V2MemoryAccessPolicy::new(&fixture.global, &fixture.workspace).unwrap();
     assert!(
         fresh_policy
-            .write_file(&path, b"# Style\n\nUse Go.")
+            .host_write_file(&path, b"# Style\n\nUse Go.")
             .unwrap_err()
             .contains("read")
     );
@@ -259,7 +259,7 @@ fn creates_atomically_then_requires_read_for_edits_and_refreshes_manifest() {
     let original = std::fs::read(&path).unwrap();
     fresh_policy.record_read(&path, &original).unwrap();
     let result = fresh_policy
-        .write_file(&path, b"# Style\n\nUse Rust 2024.")
+        .host_write_file(&path, b"# Style\n\nUse Rust 2024.")
         .unwrap();
     assert_eq!(
         result,
@@ -307,7 +307,7 @@ fn rejects_nested_topic_and_observation_paths() {
     assert!(
         fixture
             .policy
-            .write_file(&nested_topic, b"# Conventions")
+            .host_write_file(&nested_topic, b"# Conventions")
             .unwrap_err()
             .contains("directly under topics/")
     );
@@ -395,7 +395,7 @@ fn caps_new_file_contents_before_filesystem_access() {
     let boundary = vec![b'x'; MAX_TOPIC_FILE_BYTES as usize];
     fixture
         .policy
-        .write_file(&boundary_path, &boundary)
+        .host_write_file(&boundary_path, &boundary)
         .unwrap();
     assert_eq!(
         std::fs::metadata(boundary_path).unwrap().len(),
@@ -504,7 +504,7 @@ fn rejects_oversized_previous_content_without_replacing_it() {
 async fn async_adapter_preserves_read_snapshot_across_blocking_calls() {
     let fixture = Fixture::new();
     let path = fixture.workspace.join("topics/async.md");
-    fixture.policy.write_file(&path, b"before").unwrap();
+    fixture.policy.host_write_file(&path, b"before").unwrap();
     let mut resources = Resources::new();
     resources.insert(MemoryV2AccessResource(fixture.policy.clone()));
     let resources = resources.into_shared();
@@ -526,13 +526,13 @@ async fn async_adapter_preserves_read_snapshot_across_blocking_calls() {
 fn rejects_stale_edits_after_external_mutation() {
     let fixture = Fixture::new();
     let path = fixture.global.join("topics/fact.md");
-    fixture.policy.write_file(&path, b"one").unwrap();
+    fixture.policy.host_write_file(&path, b"one").unwrap();
     fixture.policy.record_read(&path, b"one").unwrap();
     std::fs::write(&path, "two").unwrap();
     assert!(
         fixture
             .policy
-            .write_file(&path, b"three")
+            .host_write_file(&path, b"three")
             .unwrap_err()
             .contains("changed since")
     );
@@ -562,7 +562,7 @@ fn manifest_refresh_error_retains_storage_source() {
 fn manifest_refresh_failure_restores_existing_content() {
     let fixture = Fixture::new();
     let path = fixture.workspace.join("topics/existing.md");
-    fixture.policy.write_file(&path, b"before").unwrap();
+    fixture.policy.host_write_file(&path, b"before").unwrap();
     fixture.policy.record_read(&path, b"before").unwrap();
 
     let manifest = fixture.workspace.join("MEMORY.md");
@@ -581,7 +581,7 @@ fn manifest_refresh_failure_restores_existing_content() {
 fn manifest_refresh_failure_restores_deleted_topic() {
     let fixture = Fixture::new();
     let path = fixture.workspace.join("topics/deleted.md");
-    fixture.policy.write_file(&path, b"before").unwrap();
+    fixture.policy.host_write_file(&path, b"before").unwrap();
     fixture.policy.record_read(&path, b"before").unwrap();
 
     let manifest = fixture.workspace.join("MEMORY.md");
@@ -654,14 +654,14 @@ fn observations_are_create_only() {
     let fixture = Fixture::new();
     let path = fixture.workspace.join("observations/_inbox/note.md");
     let original = b"# Note\n\nfirst version";
-    assert!(fixture.policy.preflight_write(&path, original).unwrap());
-    fixture.policy.write_file(&path, original).unwrap();
+    assert!(fixture.policy.host_preflight_write(&path, original).unwrap());
+    fixture.policy.host_write_file(&path, original).unwrap();
     fixture.policy.record_read(&path, original).unwrap();
 
     let edited = b"# Note\n\nsecond version";
-    let error = fixture.policy.preflight_write(&path, edited).unwrap_err();
+    let error = fixture.policy.host_preflight_write(&path, edited).unwrap_err();
     assert!(error.contains("append-only"), "{error}");
-    let error = fixture.policy.write_file(&path, edited).unwrap_err();
+    let error = fixture.policy.host_write_file(&path, edited).unwrap_err();
     assert!(error.contains("append-only"), "{error}");
     assert_eq!(std::fs::read(&path).unwrap(), original);
 }
@@ -672,7 +672,7 @@ fn atomic_replacement_never_exposes_partial_content() {
     let path = fixture.workspace.join("topics/concurrent.md");
     let old = vec![b'a'; MAX_TOPIC_FILE_BYTES as usize];
     let new = vec![b'b'; MAX_TOPIC_FILE_BYTES as usize];
-    fixture.policy.write_file(&path, &old).unwrap();
+    fixture.policy.host_write_file(&path, &old).unwrap();
     fixture.policy.record_read(&path, &old).unwrap();
 
     let reader_path = path.clone();
@@ -684,7 +684,7 @@ fn atomic_replacement_never_exposes_partial_content() {
             );
         }
     });
-    fixture.policy.write_file(&path, &new).unwrap();
+    fixture.policy.host_write_file(&path, &new).unwrap();
     reader.join().unwrap();
 }
 

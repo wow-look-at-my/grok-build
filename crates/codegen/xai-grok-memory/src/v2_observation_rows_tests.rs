@@ -368,7 +368,11 @@ fn every_scope_under_the_root_is_read_into_rows() {
     // A directory with no database is no scope.
     std::fs::create_dir_all(fixture.root.join("workspaces/empty/topics")).unwrap();
 
-    assert_eq!(sync_all_scope_rows(&fixture.root, fixture.now()), 2);
+    assert_eq!(sync_all_scope_rows(&fixture.root, &[], fixture.now()), 2);
+    // A scope that was read is read again only for the session that works in it.
+    assert_eq!(sync_all_scope_rows(&fixture.root, &[], fixture.now()), 0);
+    let own = [fixture.workspace.clone()];
+    assert_eq!(sync_all_scope_rows(&fixture.root, &own, fixture.now()), 1);
 
     let global = open_state(&fixture.global).unwrap().unwrap();
     let facts: i64 = global

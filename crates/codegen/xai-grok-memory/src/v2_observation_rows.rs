@@ -1,18 +1,21 @@
-//! Observation rows.
+//! Observation rows, and the line between the rows and the files of a scope.
 
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
+use rusqlite::{params, OptionalExtension as _, TransactionBehavior};
 use xai_sqlite_journal::JournalMode;
 
-use super::facts::{TopicFile, sync_files};
-use super::{Result, V2ConsolidationError, content_hash, io_error, path_text};
+use super::facts::{drawn_topics, retire_topic, set_file_hash, sync_files, topic_path, TopicFile};
+use super::{content_hash, io_error, path_text, Result, V2ConsolidationError};
 
 /// The largest becomes a row. A longer file in the inbox is not a note.
 const MAX_NOTE_BYTES: u64 = crate::MAX_MANUAL_OBSERVATION_BYTES as u64;
 const MAX_TOPIC_FILE_BYTES: u64 = super::MAX_TOPIC_BYTES as u64;
 const INBOX: &str = "observations/_inbox";
+/// The `meta` key that says the rows of a scope were read from its files one time.
+const ROWS_READ_KEY: &str = "memory_rows_read";
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS memory_observations (
@@ -45,7 +48,7 @@ const SCHEMA: &str = "
 /// Creates the observation tables.
 pub(super) fn migrate(transaction: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
     // A source is an observation row. A table that names a source by its path has no key
-    // to hold. It goes and the sources are written again by the next plans.
+    // to hold, so it goes, and the next plans write the sources again.
     let names_path = transaction
         .prepare("PRAGMA table_info(memory_fact_sources)")?
         .query_map([], |row| row.get::<_, String>(1))?
@@ -195,8 +198,8 @@ fn is_excluded(connection: &rusqlite::Connection, relative: &str) -> rusqlite::R
     )
 }
 
-/// A regular Markdown file of `dir` as text. `None` for a file that is no bounded UTF-8
-/// text, which is no note and no topic.
+/// A regular file as text. `None` for a file that is no bounded UTF-8 text, which is no
+/// note and no topic.
 fn read_text(path: &Path, max_bytes: u64) -> Option<String> {
     let metadata = std::fs::symlink_metadata(path).ok()?;
     if !metadata.file_type().is_file() || metadata.len() > max_bytes {
@@ -226,11 +229,102 @@ fn markdown_files(dir: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(files)
 }
 
-/// Brings the observation rows in line with the scope directory. A note in the inbox with
-/// no row is read in. A row whose note left the inbox is archived when an operation holds
-/// it, and removed when nothing does. A removed or expired note keeps its row and loses
-/// its text.
-pub(super) fn sync_observations(
+/// Writes a mirror file in one step: a reader sees the text or the new text.
+fn write_mirror(path: &Path, text: &str) -> Result<()> {
+    let Some(parent) = path.parent() else {
+        return Err(V2ConsolidationError::Invalid(format!(
+            "mirror path has no directory: {}",
+            path.display()
+        )));
+    };
+    std::fs::create_dir_all(parent).map_err(|source| io_error(parent, source))?;
+    let mut file =
+        tempfile::NamedTempFile::new_in(parent).map_err(|source| io_error(parent, source))?;
+    file.write_all(text.as_bytes())
+        .and_then(|()| file.as_file().sync_all())
+        .map_err(|source| io_error(path, source))?;
+    file.persist(path)
+        .map_err(|error| io_error(path, error.error))?;
+    Ok(())
+}
+
+/// The archive that the ledger holds for a note, with the time of its operation.
+fn archive_of(
+    connection: &rusqlite::Connection,
+    source_path: &str,
+) -> rusqlite::Result<Option<(String, String)>> {
+    connection
+        .query_row(
+            "SELECT operation_id, archive_path FROM consolidation_archives
+             WHERE REPLACE(source_path, char(92), '/') = ?1",
+            params![source_path],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+}
+
+fn mark_archived_from_ledger(
+    connection: &rusqlite::Connection,
+    source_path: &str,
+    operation_id: &str,
+    archive_path: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "UPDATE memory_observations SET
+            archived_by = (
+                SELECT operation_id FROM consolidation_operations WHERE operation_id = ?2
+            ),
+            archived_at = COALESCE((
+                SELECT completed_at FROM consolidation_operations WHERE operation_id = ?2
+            ), ?4),
+            archive_path = ?3
+         WHERE source_path = ?1 AND archived_at IS NULL",
+        params![source_path, operation_id, archive_path, now],
+    )?;
+    Ok(())
+}
+
+/// Keeps the rows true to the ledgers of the same database, with no file
+/// read. A an operation archived is marked. A note whose archive the
+/// retention removed loses its text and keeps its row, for the facts that
+/// name it.
+fn follow_ledgers(connection: &rusqlite::Connection, now: i64) -> Result<()> {
+    let pending = connection
+        .prepare(
+            "SELECT o.source_path, a.operation_id, a.archive_path
+             FROM memory_observations o
+             JOIN consolidation_archives a
+               ON REPLACE(a.source_path, char(92), '/') = o.source_path
+             WHERE o.archived_at IS NULL AND o.removed_at IS NULL",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (source_path, operation_id, archive_path) in pending {
+        mark_archived_from_ledger(connection, &source_path, &operation_id, &archive_path, now)?;
+    }
+    connection.execute(
+        "UPDATE memory_observations SET content = NULL, purged_at = ?1
+         WHERE archived_at IS NOT NULL AND content IS NOT NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM consolidation_archives a
+               WHERE REPLACE(a.source_path, char(92), '/') = memory_observations.source_path
+           )",
+        params![now],
+    )?;
+    Ok(())
+}
+
+/// Reads the notes of a scope directory into rows. Those notes are as a trusted import:
+/// the inbox, and the notes that an operation archived before the rows existed. A row
+/// whose note left the inbox with no archive is removed.
+fn import_observations(
     connection: &rusqlite::Connection,
     scope_dir: &Path,
     now: i64,
@@ -261,6 +355,7 @@ pub(super) fn sync_observations(
         }
         in_inbox.insert(relative);
     }
+    follow_ledgers(connection, now)?;
 
     let pending = connection
         .prepare(
@@ -272,45 +367,15 @@ pub(super) fn sync_observations(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (observation_id, source_path) in pending {
-        if in_inbox.contains(&source_path) {
-            continue;
-        }
-        let archive: Option<(String, String)> = connection
-            .query_row(
-                "SELECT operation_id, archive_path FROM consolidation_archives
-                 WHERE REPLACE(source_path, char(92), '/') = ?1",
-                params![source_path],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        match archive {
-            Some((operation_id, archive_path)) => {
-                connection.execute(
-                    "UPDATE memory_observations SET
-                        archived_by = (
-                            SELECT operation_id FROM consolidation_operations
-                            WHERE operation_id = ?2
-                        ),
-                        archived_at = COALESCE((
-                            SELECT completed_at FROM consolidation_operations
-                            WHERE operation_id = ?2
-                        ), ?4),
-                        archive_path = ?3
-                     WHERE observation_id = ?1",
-                    params![observation_id, operation_id, archive_path, now],
-                )?;
-            }
-            None => {
-                connection.execute(
-                    "UPDATE memory_observations SET removed_at = ?2, content = NULL
-                     WHERE observation_id = ?1",
-                    params![observation_id, now],
-                )?;
-            }
+        if !in_inbox.contains(&source_path) {
+            connection.execute(
+                "UPDATE memory_observations SET removed_at = ?2, content = NULL
+                 WHERE observation_id = ?1",
+                params![observation_id, now],
+            )?;
         }
     }
 
-    // Notes that an operation archived before the rows existed.
     let unread = connection
         .prepare(
             "SELECT REPLACE(a.source_path, char(92), '/'), a.operation_id,
@@ -337,41 +402,9 @@ pub(super) fn sync_observations(
         }
         let hash = content_hash(text.as_bytes());
         record_observation(connection, &source_path, &hash, &text, None, now)?;
-        connection.execute(
-            "UPDATE memory_observations SET
-                archived_by = (
-                    SELECT operation_id FROM consolidation_operations WHERE operation_id = ?2
-                ),
-                archived_at = COALESCE((
-                    SELECT completed_at FROM consolidation_operations WHERE operation_id = ?2
-                ), ?4),
-                archive_path = ?3
-             WHERE source_path = ?1",
-            params![source_path, operation_id, archive_path, now],
-        )?;
+        mark_archived_from_ledger(connection, &source_path, &operation_id, &archive_path, now)?;
     }
-
-    // Retention removed the archived file: the row stays for the facts that name it.
-    connection.execute(
-        "UPDATE memory_observations SET content = NULL, purged_at = ?1
-         WHERE archived_at IS NOT NULL AND content IS NOT NULL
-           AND NOT EXISTS (
-               SELECT 1 FROM consolidation_archives a
-               WHERE REPLACE(a.source_path, char(92), '/') = memory_observations.source_path
-           )",
-        params![now],
-    )?;
     Ok(())
-}
-
-fn open_state(scope_dir: &Path) -> Result<Option<rusqlite::Connection>> {
-    let state_path = scope_dir.join("memory_state.sqlite");
-    if !state_path.is_file() {
-        return Ok(None);
-    }
-    let connection = JournalMode::for_db_path(&state_path).open(&state_path)?;
-    connection.pragma_update(None, "foreign_keys", true)?;
-    Ok(Some(connection))
 }
 
 fn topic_files(connection: &rusqlite::Connection, scope_dir: &Path) -> Result<Vec<TopicFile>> {
@@ -394,35 +427,218 @@ fn topic_files(connection: &rusqlite::Connection, scope_dir: &Path) -> Result<Ve
     Ok(files)
 }
 
-/// Brings every row of a scope in line with its directory: topics, sections, facts and
-/// observations. It reads a store that held only files into rows, and it reads in a file
-/// that changed outside the rows. A scope with no state database is left alone.
-pub fn sync_scope_rows(scope_dir: &Path, now: i64) -> Result<()> {
-    let Some(mut connection) = open_state(scope_dir)? else {
-        return Ok(());
-    };
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    super::ensure_schema(&transaction)?;
-    let topics = topic_files(&transaction, scope_dir)?;
-    sync_files(&transaction, &topics, now)?;
-    sync_observations(&transaction, scope_dir, now)?;
-    transaction.commit()?;
+/// Reads every file of a scope directory into rows. Only a trusted caller runs this: the
+/// first read of a scope, and an import that the host starts.
+fn import_files(connection: &rusqlite::Connection, scope_dir: &Path, now: i64) -> Result<()> {
+    let topics = topic_files(connection, scope_dir)?;
+    sync_files(connection, &topics, now)?;
+    import_observations(connection, scope_dir, now)?;
+    connection.execute(
+        "INSERT INTO meta(key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![ROWS_READ_KEY, now.to_string()],
+    )?;
     Ok(())
 }
 
-/// Brings the rows in line right after a write to the scope directory. The write itself
-/// stands when this fails: the next plan or the next session start reads the files again.
-pub(crate) fn sync_rows_now(scope_dir: &Path) {
-    let now = std::time::SystemTime::now()
+/// Writes again each mirror file that is not the text of its row: a topic file, and the
+/// file of a pending note. No text goes from a file to a row here.
+fn repair_mirror(connection: &rusqlite::Connection, scope_dir: &Path, now: i64) -> Result<()> {
+    follow_ledgers(connection, now)?;
+    for topic in drawn_topics(connection)? {
+        let relative = topic_path(&topic.slug);
+        if is_excluded(connection, &path_text(&relative)?)? {
+            continue;
+        }
+        let path = scope_dir.join(&relative);
+        let on_disk = std::fs::read(&path).ok().map(|bytes| content_hash(&bytes));
+        if on_disk.is_some() && on_disk == topic.file_hash {
+            continue;
+        }
+        write_mirror(&path, &topic.text)?;
+        set_file_hash(
+            connection,
+            &topic.slug,
+            &content_hash(topic.text.as_bytes()),
+        )?;
+    }
+    let pending = connection
+        .prepare(
+            "SELECT source_path, content_hash, content FROM memory_observations
+             WHERE archived_at IS NULL AND removed_at IS NULL AND content IS NOT NULL",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (source_path, hash, text) in pending {
+        if !source_path.starts_with(INBOX) || is_excluded(connection, &source_path)? {
+            continue;
+        }
+        let path = scope_dir.join(&source_path);
+        let on_disk = std::fs::read(&path).ok().map(|bytes| content_hash(&bytes));
+        if on_disk.as_deref() != Some(hash.as_str()) {
+            write_mirror(&path, &text)?;
+        }
+    }
+    Ok(())
+}
+
+fn rows_were_read(connection: &rusqlite::Connection) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM meta WHERE key = ?1)",
+        params![ROWS_READ_KEY],
+        |row| row.get(0),
+    )
+}
+
+/// Brings a scope and its rows in line. A scope that was never read becomes rows, from its
+/// files. A scope that was read keeps its rows, and each file that differs is drawn again.
+pub(super) fn bring_in_line(
+    connection: &rusqlite::Connection,
+    scope_dir: &Path,
+    now: i64,
+) -> Result<()> {
+    if rows_were_read(connection)? {
+        repair_mirror(connection, scope_dir, now)
+    } else {
+        import_files(connection, scope_dir, now)
+    }
+}
+
+/// True when a reader may trust the files of this scope only where they are
+/// the text of a row.
+pub(crate) fn is_row_backed(connection: &rusqlite::Connection) -> bool {
+    rows_were_read(connection).unwrap_or(false)
+}
+
+/// The hash each mirror file of a scope must have: a topic file, and the file of a pending
+/// note. A file with another hash, or a file with no entry, is not memory.
+pub(crate) fn mirror_hashes(
+    connection: &rusqlite::Connection,
+) -> rusqlite::Result<std::collections::BTreeMap<String, String>> {
+    let mut statement = connection.prepare(
+        "SELECT 'topics/' || slug || '.md', file_hash FROM memory_topics
+         WHERE file_hash IS NOT NULL
+         UNION ALL
+         SELECT source_path, content_hash FROM memory_observations
+         WHERE archived_at IS NULL AND removed_at IS NULL AND content IS NOT NULL",
+    )?;
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+}
+
+fn open_state(scope_dir: &Path) -> Result<Option<rusqlite::Connection>> {
+    let state_path = scope_dir.join("memory_state.sqlite");
+    if !state_path.is_file() {
+        return Ok(None);
+    }
+    let connection = JournalMode::for_db_path(&state_path).open(&state_path)?;
+    connection.pragma_update(None, "foreign_keys", true)?;
+    Ok(Some(connection))
+}
+
+/// Opens the state database of a scope with every table in place, in one transaction.
+fn with_schema<T>(
+    scope_dir: &Path,
+    run: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T>,
+) -> Result<Option<T>> {
+    let Some(mut connection) = open_state(scope_dir)? else {
+        return Ok(None);
+    };
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    transaction.execute_batch(
+        "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    )?;
+    super::ensure_schema(&transaction)?;
+    crate::v2_maintenance::migrate_v2_hardening(&transaction)
+        .map_err(|error| V2ConsolidationError::Convergence(Box::new(error)))?;
+    let value = run(&transaction)?;
+    transaction.commit()?;
+    Ok(Some(value))
+}
+
+/// Brings a scope and its rows in line: see `bring_in_line`. A scope with no state database
+/// is left alone.
+pub fn sync_scope_rows(scope_dir: &Path, now: i64) -> Result<()> {
+    with_schema(scope_dir, |transaction| {
+        bring_in_line(transaction, scope_dir, now)
+    })?;
+    Ok(())
+}
+
+/// Reads every file of a scope directory into its rows. The host runs this for files that
+/// it wrote itself or that the user asked it to take in. No model output starts it.
+pub fn import_scope_rows(scope_dir: &Path, now: i64) -> Result<()> {
+    with_schema(scope_dir, |transaction| {
+        import_files(transaction, scope_dir, now)
+    })?;
+    Ok(())
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX));
-    if let Err(error) = sync_scope_rows(scope_dir, now) {
-        tracing::warn!(
-            target: crate::MEMORY_LOG_TARGET,
-            scope = %scope_dir.display(),
-            %error,
-            "memory rows could not be brought in line with the files"
-        );
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        })
+}
+
+fn warn_out_of_line(scope_dir: &Path, error: &V2ConsolidationError) {
+    tracing::warn!(
+        target: crate::MEMORY_LOG_TARGET,
+        scope = %scope_dir.display(),
+        %error,
+        "memory rows and files of a scope could not be brought in line"
+    );
+}
+
+/// Records a the host wrote to the inbox for the user, as a row. The file
+/// stands when this fails, and the next first read of the scope takes it in.
+pub(crate) fn record_note_file(scope_dir: &Path, path: &Path, text: &str) {
+    let Ok(relative) = path.strip_prefix(scope_dir).map(Path::to_path_buf) else {
+        return;
+    };
+    let now = unix_now();
+    let recorded = with_schema(scope_dir, |transaction| {
+        let hash = content_hash(text.as_bytes());
+        record_observation(transaction, &path_text(&relative)?, &hash, text, None, now)?;
+        Ok(())
+    });
+    if let Err(error) = recorded {
+        warn_out_of_line(scope_dir, &error);
+    }
+}
+
+/// Takes a forgotten file out of the rows. A topic loses every live fact. A note loses its
+/// text. The rows stay, so nothing puts the file back.
+pub(crate) fn forget_rows(scope_dir: &Path, relative_path: &str) {
+    let relative = relative_path.replace('\\', "/");
+    let now = unix_now();
+    let forgotten = with_schema(scope_dir, |transaction| {
+        let slug = relative
+            .strip_prefix("topics/")
+            .and_then(|name| name.strip_suffix(".md"));
+        match slug {
+            Some(slug) => retire_topic(transaction, slug, now)?,
+            None => {
+                transaction.execute(
+                    "UPDATE memory_observations
+                     SET content = NULL, removed_at = COALESCE(removed_at, ?2)
+                     WHERE source_path = ?1 OR archive_path = ?1",
+                    params![relative, now],
+                )?;
+            }
+        }
+        Ok(())
+    });
+    if let Err(error) = forgotten {
+        warn_out_of_line(scope_dir, &error);
     }
 }
 
@@ -438,23 +654,16 @@ pub struct ScopeRowCounts {
 
 /// Writes the rows of a scope as a Markdown tree under `out_dir`. Each topic as it is drawn,
 /// each pending note in the inbox, each archived note under the operation that archived it.
-/// The tree has the layout of a scope directory, so it can stand in for one.
+/// The tree has the layout of a scope directory.
 pub fn export_scope_rows(scope_dir: &Path, out_dir: &Path) -> Result<ScopeRowCounts> {
     let mut counts = ScopeRowCounts::default();
     let Some(connection) = open_state(scope_dir)? else {
         return Ok(counts);
     };
-    let write = |relative: &str, text: &str| -> Result<()> {
-        let path = out_dir.join(relative);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|source| io_error(parent, source))?;
-        }
-        std::fs::write(&path, text).map_err(|source| io_error(&path, source))
-    };
-    for (slug, text, facts) in super::facts::drawn_topics(&connection)? {
-        write(&path_text(&super::facts::topic_path(&slug))?, &text)?;
+    for topic in drawn_topics(&connection)? {
+        write_mirror(&out_dir.join(topic_path(&topic.slug)), &topic.text)?;
         counts.topics += 1;
-        counts.facts += facts;
+        counts.facts += topic.facts;
     }
     counts.retired_facts = usize::try_from(connection.query_row(
         "SELECT COUNT(*) FROM memory_facts WHERE retired_at IS NOT NULL",
@@ -486,7 +695,7 @@ pub fn export_scope_rows(scope_dir: &Path, out_dir: &Path) -> Result<ScopeRowCou
                 "observation row names a path outside the scope: {relative}"
             )));
         }
-        write(relative, &text)?;
+        write_mirror(&out_dir.join(relative), &text)?;
         if archive_path.is_some() {
             counts.archived_observations += 1;
         } else {
@@ -515,27 +724,22 @@ fn scope_dirs(memory_root: &Path) -> Vec<(String, PathBuf)> {
     scopes
 }
 
-/// Brings the rows of every scope under `memory_root` in line with its files, and returns
-/// how many scopes it read. This is what reads an existing store into rows. A scope that
-/// fails is logged and the others go on.
+/// Brings every scope under `memory_root` and its rows in line, and returns how many scopes
+/// it went through. This is what reads an existing store into rows. A scope that fails is
+/// logged and the others go on.
 pub fn sync_all_scope_rows(memory_root: &Path, now: i64) -> usize {
     let mut synced = 0;
-    for (name, dir) in scope_dirs(memory_root) {
+    for (_, dir) in scope_dirs(memory_root) {
         match sync_scope_rows(&dir, now) {
             Ok(()) => synced += 1,
-            Err(error) => tracing::warn!(
-                target: crate::MEMORY_LOG_TARGET,
-                scope = %name,
-                %error,
-                "memory rows of a scope could not be brought in line with its files"
-            ),
+            Err(error) => warn_out_of_line(&dir, &error),
         }
     }
     synced
 }
 
 /// Writes every scope under `memory_root` as a Markdown tree under `out_dir`, one directory
-/// for each scope. Each scope is brought in line with its files first.
+/// for each scope.
 pub fn export_all_scope_rows(
     memory_root: &Path,
     out_dir: &Path,
@@ -548,6 +752,35 @@ pub fn export_all_scope_rows(
         exported.push((name, counts));
     }
     Ok(exported)
+}
+
+/// Takes an exported tree back in: the files of each scope under `from_dir` replace the
+/// mirror of the same scope under `memory_root`. The rows are read from them. A fact the
+/// tree still states keeps its row. A fact it does not state is retired. Returns the
+/// scopes it took in.
+pub fn import_all_scope_rows(memory_root: &Path, from_dir: &Path, now: i64) -> Result<Vec<String>> {
+    let mut imported = Vec::new();
+    for (name, dir) in scope_dirs(memory_root) {
+        let source = from_dir.join(&name);
+        if !source.is_dir() {
+            continue;
+        }
+        for part in ["topics", INBOX] {
+            // The mirror of the scope becomes the tree: a file the tree lacks goes.
+            for (_, path) in markdown_files(&dir.join(part))? {
+                std::fs::remove_file(&path).map_err(|error| io_error(&path, error))?;
+            }
+            for (file_name, path) in markdown_files(&source.join(part))? {
+                let Some(text) = read_text(&path, MAX_TOPIC_FILE_BYTES) else {
+                    continue;
+                };
+                write_mirror(&dir.join(part).join(file_name), &text)?;
+            }
+        }
+        import_scope_rows(&dir, now)?;
+        imported.push(name);
+    }
+    Ok(imported)
 }
 
 #[cfg(test)]

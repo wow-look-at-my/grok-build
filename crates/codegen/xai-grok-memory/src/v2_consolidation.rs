@@ -30,9 +30,12 @@ pub use facts::{
     DEFAULT_SHOWN_FACT_BYTES, FactInput, FactOperation, FactView, SectionView, TopicOutline,
     TopicView,
 };
-pub(crate) use observation_rows::{record_observation, sync_rows_now};
+pub(crate) use observation_rows::{
+    forget_rows, is_row_backed, mirror_hashes, record_note_file, record_observation,
+};
 pub use observation_rows::{
-    ScopeRowCounts, export_all_scope_rows, export_scope_rows, sync_all_scope_rows, sync_scope_rows,
+    ScopeRowCounts, export_all_scope_rows, export_scope_rows, import_all_scope_rows,
+    import_scope_rows, sync_all_scope_rows, sync_scope_rows,
 };
 
 const MAX_OWNER_BYTES: usize = 128;

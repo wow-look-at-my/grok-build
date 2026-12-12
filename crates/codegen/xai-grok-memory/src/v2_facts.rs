@@ -421,7 +421,7 @@ fn retire_fact(
     Ok(())
 }
 
-/// Brings the rows in line with the topic files. A file with no topic row is read in. A
+/// Reads topic files into the rows, as a trusted import. A file with no topic row is read in. A
 /// file that changed outside these rows is read again: a fact it still states keeps its
 /// row, a fact it dropped is retired. A topic whose file is gone keeps its rows, retired.
 pub(super) fn sync_files(
@@ -933,10 +933,18 @@ fn add_sources(
     Ok(())
 }
 
-/// Every topic that has a live fact, drawn as Markdown, with its count of live facts.
-pub(super) fn drawn_topics(
-    connection: &rusqlite::Connection,
-) -> Result<Vec<(String, String, usize)>> {
+/// One topic as its file shows it.
+pub(super) struct DrawnTopic {
+    pub(super) slug: String,
+    pub(super) text: String,
+    /// How many live facts the topic holds.
+    pub(super) facts: usize,
+    /// The hash of the file that stands for these rows now.
+    pub(super) file_hash: Option<String>,
+}
+
+/// Every topic that has a live fact, drawn as Markdown.
+pub(super) fn drawn_topics(connection: &rusqlite::Connection) -> Result<Vec<DrawnTopic>> {
     let rows = connection
         .prepare(
             "SELECT topic_id, slug, title, summary, file_hash FROM memory_topics ORDER BY slug",
@@ -961,13 +969,48 @@ pub(super) fn drawn_topics(
         if facts == 0 {
             continue;
         }
-        drawn.push((
-            row.slug,
-            render_topic(&row.title, &row.summary, &sections),
+        drawn.push(DrawnTopic {
+            text: render_topic(&row.title, &row.summary, &sections),
+            slug: row.slug,
             facts,
-        ));
+            file_hash: row.file_hash,
+        });
     }
     Ok(drawn)
+}
+
+/// Records the hash of the file that was just drawn for a topic.
+pub(super) fn set_file_hash(
+    connection: &rusqlite::Connection,
+    slug: &str,
+    hash: &str,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "UPDATE memory_topics SET file_hash = ?2 WHERE slug = ?1",
+        params![slug, hash],
+    )?;
+    Ok(())
+}
+
+/// Retires every live fact of a topic that was forgotten. The topic then has no file.
+pub(super) fn retire_topic(
+    connection: &rusqlite::Connection,
+    slug: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "UPDATE memory_facts SET retired_at = ?2
+         WHERE retired_at IS NULL AND section_id IN (
+             SELECT s.section_id FROM memory_sections s
+             JOIN memory_topics t ON t.topic_id = s.topic_id WHERE t.slug = ?1
+         )",
+        params![slug, now],
+    )?;
+    connection.execute(
+        "UPDATE memory_topics SET file_hash = NULL, updated_at = ?2 WHERE slug = ?1",
+        params![slug, now],
+    )?;
+    Ok(())
 }
 
 /// Applies one plan to the rows. It returns the topic files it changes: the new text of a
@@ -1166,8 +1209,7 @@ pub(super) fn apply(
 
     let mut changes = BTreeMap::new();
     for (slug, file_hash) in removed {
-        if let Some(hash) = file_hash {
-            reject_outside_change(scope_dir, &slug, Some(&hash))?;
+        if file_hash.is_some() {
             changes.insert(topic_path(&slug), None);
         }
     }
@@ -1186,10 +1228,6 @@ pub(super) fn apply(
             })
             .collect();
         let path = topic_path(&row.slug);
-        // A name that a merge freed in this plan was checked with the topic that held it.
-        if !changes.contains_key(&path) {
-            reject_outside_change(scope_dir, &row.slug, row.file_hash.as_deref())?;
-        }
         if sections.iter().all(|section| section.facts.is_empty()) {
             // A topic with no live fact has no file.
             if row.file_hash.is_some() {
@@ -1249,32 +1287,6 @@ pub(super) fn apply(
         )?;
     }
     Ok(changes)
-}
-
-/// Refuses a plan for a topic whose file changed after the rows were brought in line with
-/// it. The plan was made from the rows, so its text would overwrite that change.
-fn reject_outside_change(scope_dir: &Path, slug: &str, file_hash: Option<&str>) -> Result<()> {
-    let path = scope_dir.join(topic_path(slug));
-    let on_disk = match std::fs::read(&path) {
-        Ok(bytes) => Some(bytes),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(source) => return Err(super::io_error(&path, source)),
-    };
-    let is_unchanged = match (&on_disk, file_hash) {
-        (None, None) => true,
-        (Some(bytes), Some(hash)) => content_hash(bytes) == hash,
-        _ => false,
-    };
-    // A stand-in file holds no text to lose.
-    let is_stand_in = on_disk
-        .as_deref()
-        .is_some_and(|bytes| std::str::from_utf8(bytes).is_ok_and(is_placeholder_only));
-    if is_unchanged || is_stand_in {
-        return Ok(());
-    }
-    Err(V2ConsolidationError::Conflict(format!(
-        "topic `{slug}` changed on disk after this pass read it"
-    )))
 }
 
 fn section_heading(section: &str) -> Result<String> {
@@ -1340,12 +1352,10 @@ impl V2ConsolidationStore {
     ) -> Result<FactInput> {
         self.validate_lease(lease, now)?;
         let observations = self.read_claimed_observations(lease)?;
-        let files = self.read_topic_files()?;
         let mut connection = self.open_state()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         validate_lease_tx(&transaction, lease, now)?;
-        sync_files(&transaction, &files, now)?;
-        super::observation_rows::sync_observations(&transaction, &self.scope_dir, now)?;
+        super::observation_rows::bring_in_line(&transaction, &self.scope_dir, now)?;
         // Each claimed note is an observation row from here on.
         transaction.execute(
             "UPDATE consolidation_claim_items SET observation_id = (
@@ -1471,51 +1481,6 @@ impl V2ConsolidationStore {
         Ok(())
     }
 
-    /// Every topic file of the scope that memory may read.
-    fn read_topic_files(&self) -> Result<Vec<TopicFile>> {
-        let topics_dir = self.scope_dir.join("topics");
-        let entries = match std::fs::read_dir(&topics_dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(source) => return Err(super::io_error(&topics_dir, source)),
-        };
-        let connection = self.open_state()?;
-        let mut files = Vec::new();
-        for entry in entries {
-            let entry = entry.map_err(|source| super::io_error(&topics_dir, source))?;
-            let path = entry.path();
-            let is_topic = entry
-                .file_type()
-                .map_err(|source| super::io_error(&path, source))?
-                .is_file()
-                && path.extension().and_then(|value| value.to_str()) == Some("md");
-            let Some(slug) = path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .filter(|_| is_topic)
-            else {
-                continue;
-            };
-            let is_excluded = connection.query_row(
-                "SELECT EXISTS(
-                    SELECT 1 FROM memory_v2_tombstones WHERE relative_path = ?1
-                    UNION ALL
-                    SELECT 1 FROM memory_v2_quarantined_paths WHERE relative_path = ?1
-                 )",
-                params![path_text(&topic_path(slug))?],
-                |row| row.get::<_, bool>(0),
-            )?;
-            if is_excluded {
-                continue;
-            }
-            files.push(TopicFile {
-                slug: slug.to_owned(),
-                text: self.read_policy_file(&path, MAX_TOPIC_BYTES as u64)?,
-            });
-        }
-        files.sort_by(|left, right| left.slug.cmp(&right.slug));
-        Ok(files)
-    }
 }
 
 fn claimed_paths(lease: &ConsolidationLease) -> BTreeSet<PathBuf> {

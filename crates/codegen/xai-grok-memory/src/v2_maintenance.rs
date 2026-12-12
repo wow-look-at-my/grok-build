@@ -329,10 +329,13 @@ impl V2MaintenanceStore {
 
     /// Forget one exact, previously inspected v2 topic or observation.
     pub fn forget(&self, request: &ForgetRequest) -> Result<ForgetResult> {
-        let result = self.forget_file(request);
-        // The forgotten file is gone: its rows go with it.
-        crate::v2_consolidation::sync_rows_now(&self.scope_dir);
-        result
+        let result = self.forget_file(request)?;
+        // The rows are the store: a file that only the mirror lost comes back from them.
+        crate::v2_consolidation::forget_rows(
+            &self.scope_dir,
+            &request.relative_path.to_string_lossy(),
+        );
+        Ok(result)
     }
 
     fn forget_file(&self, request: &ForgetRequest) -> Result<ForgetResult> {

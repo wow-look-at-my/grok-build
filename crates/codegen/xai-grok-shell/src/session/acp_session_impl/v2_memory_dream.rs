@@ -864,7 +864,11 @@ impl SessionActor {
                 .parent()
                 .filter(|root| workspace.parent().and_then(std::path::Path::parent) == Some(*root));
             match root {
-                Some(root) => xai_grok_memory::sync_all_scope_rows(root, now),
+                Some(root) => xai_grok_memory::sync_all_scope_rows(
+                    root,
+                    &[global.clone(), workspace.clone()],
+                    now,
+                ),
                 None => [&global, &workspace]
                     .into_iter()
                     .filter(|scope_dir| {
