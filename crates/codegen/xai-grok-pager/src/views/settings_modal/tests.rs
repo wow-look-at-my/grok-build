@@ -8408,6 +8408,30 @@ fn context_limit_flow_clears_a_limit() {
     );
 }
 
+/// The hint offers "type 0 or none to remove the limit". Typing a clear word
+/// over the prefilled limit replaces it, so the gesture works without first
+/// backspacing the prefill away.
+#[test]
+fn context_limit_typing_none_over_the_prefill_removes_the_limit() {
+    let mut s = context_limit_state();
+    s.focus_key(CONTEXT_KEY);
+    press(&mut s, KeyCode::Enter);
+    press(&mut s, KeyCode::Down);
+    press(&mut s, KeyCode::Enter);
+    assert_eq!(s.editing_buffer(), Some("64k"));
+    type_text(&mut s, "none");
+    assert_eq!(s.editing_buffer(), Some("none"));
+    let out = press(&mut s, KeyCode::Enter);
+    assert!(
+        matches!(
+            &out,
+            SettingsKeyOutcome::Action(Action::SetModelContextWindow { model_id, tokens: None, .. })
+                if model_id == "gw/small"
+        ),
+        "typing none over the prefilled limit removes it, got {out:?}",
+    );
+}
+
 /// Bad input keeps the editor open with an error. Esc goes back to the chooser
 /// and writes nothing.
 #[test]
