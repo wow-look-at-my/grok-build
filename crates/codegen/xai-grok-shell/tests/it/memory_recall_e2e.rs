@@ -565,8 +565,10 @@ fn a_dead_embedding_endpoint_is_reported_one_time_and_word_recall_goes_on() {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
             listener.local_addr().expect("address").port()
         };
+        // The workspace is inside this repository. The CI stop gate must not send a turn back
+        // for the checks of the branch under test: each extra round is one more lookup.
         let config = format!(
-            "[memory.embedding]\nmodel = \"test-embed\"\nbase_url = \"http://127.0.0.1:{port}/v1\"\n"
+            "[ui]\nstop_gate_ci_failing = false\n\n[memory.embedding]\nmodel = \"test-embed\"\nbase_url = \"http://127.0.0.1:{port}/v1\"\n"
         );
         let recorder = UpdateRecorder::default();
         let (conn, _init) = connect_and_auth_with_memory_config(
@@ -596,19 +598,8 @@ fn a_dead_embedding_endpoint_is_reported_one_time_and_word_recall_goes_on() {
         assert!(
             early.is_empty(),
             "one failed lookup can be a model that still loads, and is not reported: {early:?}. \
-             The turn made these requests: {:?}",
-            bodies
-                .iter()
-                .map(|body| body
-                    .chars()
-                    .rev()
-                    .take(700)
-                    .collect::<String>()
-                    .chars()
-                    .rev()
-                    .collect::<String>())
-                .take(3)
-                .collect::<Vec<_>>()
+             The turn made {} model requests",
+            bodies.len()
         );
 
         prompt_turn(&conn, &session_id, "Now tell me about the weather.").await;
