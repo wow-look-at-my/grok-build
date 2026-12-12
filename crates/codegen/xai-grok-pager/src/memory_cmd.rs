@@ -33,6 +33,11 @@ pub enum MemoryCommand {
         /// The directory to write to. It gets one directory for each scope.
         dir: PathBuf,
     },
+    /// Read an exported directory back into the memory database
+    Import {
+        /// A directory that `export` wrote, with or without edits.
+        dir: PathBuf,
+    },
 }
 
 struct ClearTarget {
@@ -88,7 +93,44 @@ pub fn run(args: MemoryArgs, mode: xai_grok_shell::config::MemoryMode) -> Result
             let storage = MemoryStorage::new_for_mode(&cwd, None, mode);
             run_export(&storage, &dir)
         }
+        MemoryCommand::Import { dir } => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
+            let storage = MemoryStorage::new_for_mode(&cwd, None, mode);
+            run_import(&storage, &dir)
+        }
     }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        })
+}
+
+/// Reads an exported tree back into the memory database. Only the person at
+/// the terminal starts this. It is the way that text from a file becomes
+/// memory.
+fn run_import(storage: &MemoryStorage, dir: &std::path::Path) -> Result<()> {
+    let root = storage
+        .global_dir()
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("the memory directory has no parent"))?;
+    if !dir.is_dir() {
+        anyhow::bail!("{} is not a directory", dir.display());
+    }
+    let imported = xai_grok_shell::session::memory::import_all_scope_rows(root, dir, unix_now())
+        .map_err(|error| anyhow::anyhow!("import failed: {error}"))?;
+    if imported.is_empty() {
+        println!("Nothing to import: no scope in the directory matches a memory database.");
+        return Ok(());
+    }
+    for scope in &imported {
+        println!("  {scope}");
+    }
+    println!("Memory imported from {}", dir.display());
+    Ok(())
 }
 
 /// Writes the memory database of every scope as a Markdown tree. The tree has the layout
@@ -98,12 +140,7 @@ fn run_export(storage: &MemoryStorage, dir: &std::path::Path) -> Result<()> {
         .global_dir()
         .parent()
         .ok_or_else(|| anyhow::anyhow!("the memory directory has no parent"))?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
-        });
-    let exported = xai_grok_shell::session::memory::export_all_scope_rows(root, dir, now)
+    let exported = xai_grok_shell::session::memory::export_all_scope_rows(root, dir, unix_now())
         .map_err(|error| anyhow::anyhow!("export failed: {error}"))?;
     if exported.is_empty() {
         println!("Nothing to export: no memory database found.");

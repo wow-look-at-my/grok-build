@@ -30,12 +30,12 @@ pub use facts::{
     DEFAULT_SHOWN_FACT_BYTES, FactInput, FactOperation, FactView, SectionView, TopicOutline,
     TopicView,
 };
-pub(crate) use observation_rows::{
-    forget_rows, is_row_backed, mirror_hashes, record_note_file, record_observation,
-};
 pub use observation_rows::{
     ScopeRowCounts, export_all_scope_rows, export_scope_rows, import_all_scope_rows,
     import_scope_rows, sync_all_scope_rows, sync_scope_rows,
+};
+pub(crate) use observation_rows::{
+    forget_rows, is_row_backed, mirror_hashes, record_note_file, record_observation,
 };
 
 const MAX_OWNER_BYTES: usize = 128;
@@ -341,6 +341,8 @@ impl V2ConsolidationStore {
         if lock.0.is_some() && lock.1.is_some_and(|expiry| expiry > request.now) {
             return Err(V2ConsolidationError::Busy);
         }
+        // A claim takes only what the rows hold. A scope that has no rows yet gets them here.
+        observation_rows::bring_in_line(&transaction, &self.scope_dir, request.now)?;
         let has_batch_plan = transaction.query_row(
             "SELECT EXISTS(
                 SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'batch_dream_batches'
@@ -770,6 +772,7 @@ impl V2ConsolidationStore {
         has_capture_files: bool,
     ) -> Result<Vec<ManualInboxNote>> {
         let inbox = self.scope_dir.join("observations/_inbox");
+        let is_row_backed = observation_rows::is_row_backed(connection);
         let entries = match std::fs::read_dir(&inbox) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -855,9 +858,26 @@ impl V2ConsolidationStore {
                 .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
                 .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
                 .unwrap_or(0);
+            let hash = content_hash(&bytes);
+            // Once the rows are the store, a file in the inbox is a note only when it is the
+            // text of a row. A file that anything else put there is not claimed.
+            if is_row_backed {
+                let row_hash: Option<String> = connection
+                    .query_row(
+                        "SELECT content_hash FROM memory_observations
+                         WHERE source_path = ?1 AND archived_at IS NULL
+                           AND removed_at IS NULL AND content IS NOT NULL",
+                        params![relative],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if row_hash.as_deref() != Some(hash.as_str()) {
+                    continue;
+                }
+            }
             notes.push(ManualInboxNote {
                 relative_path: relative,
-                content_hash: content_hash(&bytes),
+                content_hash: hash,
                 created_at,
             });
         }
@@ -1149,7 +1169,8 @@ impl V2ConsolidationStore {
             )
             .optional()?
             .unwrap_or(false);
-        if leased {
+        // Once the rows are the store, a topic file is drawn from them, a stand-in too.
+        if leased || observation_rows::is_row_backed(&transaction) {
             return Ok(Vec::new());
         }
         let mut restored = Vec::new();

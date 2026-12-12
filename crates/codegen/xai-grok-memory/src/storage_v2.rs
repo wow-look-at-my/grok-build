@@ -56,10 +56,12 @@ fn list_memory_files_with_caps(
             Err(error) => return Err(error),
         };
         ensure_descendant(&canonical_scope, &canonical_root)?;
+        let ledgers = state_ledgers(scope_dir).map_err(std::io::Error::other)?;
         let V2StateLedgers {
             excluded,
             read_counts,
-        } = state_ledgers(scope_dir).map_err(std::io::Error::other)?;
+            ..
+        } = &ledgers;
 
         let manifest = scope_dir.join("MEMORY.md");
         if is_safe_markdown_file(&manifest, &canonical_scope)? && files.len() < max_files {
@@ -93,11 +95,13 @@ fn list_memory_files_with_caps(
                 {
                     continue;
                 }
-                let is_excluded = path
+                let is_listed = path
                     .strip_prefix(scope_dir)
                     .map(|relative| relative.to_string_lossy().replace('\\', "/"))
-                    .is_ok_and(|relative| excluded.contains(&relative));
-                if is_excluded {
+                    .is_ok_and(|relative| {
+                        !excluded.contains(&relative) && ledgers.is_memory_file(&relative, &path)
+                    });
+                if !is_listed {
                     continue;
                 }
                 if files.len() >= max_files {
@@ -115,7 +119,7 @@ fn list_memory_files_with_caps(
             };
             if relative == "topics" {
                 if rank_by_use {
-                    sort_topics(section, scope_dir, &read_counts);
+                    sort_topics(section, scope_dir, read_counts);
                 } else {
                     section.sort();
                 }

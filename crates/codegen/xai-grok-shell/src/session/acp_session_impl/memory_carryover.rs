@@ -40,16 +40,22 @@ pub(crate) async fn carry_over_legacy_memory_into_v2(
         let source = legacy_memory_file(legacy_root, scope, &workspace_dir_name);
         let access = access.clone();
         let result = xai_spawn::spawn_blocking(move || {
-            carry_over_legacy_memory(
-                &scope_dir,
-                &source,
-                &access,
-                &xai_grok_memory::SystemV2Clock,
-            )
+            let clock = xai_grok_memory::SystemV2Clock;
+            let now = xai_grok_memory::V2Clock::now_unix_seconds(&clock);
+            // The files are the text of the rows before the host adds to them. The import
+            // after the carry-over then takes in only what the host wrote.
+            xai_grok_memory::sync_scope_rows(&scope_dir, now).map_err(|error| error.to_string())?;
+            let outcome = carry_over_legacy_memory(&scope_dir, &source, &access, &clock)
+                .map_err(|error| error.to_string())?;
+            if matches!(outcome, V2CarryoverOutcome::Imported(_)) {
+                xai_grok_memory::import_scope_rows(&scope_dir, now)
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok::<_, String>(outcome)
         })
         .await
         .map_err(|join_error| join_error.to_string())
-        .and_then(|result| result.map_err(|error| error.to_string()));
+        .and_then(|result| result);
         let telemetry_scope = match scope {
             V2MemoryScope::Global => MemoryV2Scope::Global,
             V2MemoryScope::Workspace => MemoryV2Scope::Workspace,

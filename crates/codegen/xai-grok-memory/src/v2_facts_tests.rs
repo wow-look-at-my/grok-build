@@ -459,11 +459,10 @@ fn a_no_change_holds_only_for_a_note_the_rows_state() {
 }
 
 #[test]
-fn a_file_changed_by_hand_is_read_into_the_rows_again() {
+fn a_file_changed_outside_the_database_changes_no_row() {
     let fixture = Fixture::new();
     fixture.write_topic("build", BUILD);
     let (lease, input, note) = fixture.pass("The build uses `sccache`.");
-    let check = fact_id(&input, "cargo check");
     let nextest = fact_id(&input, "nextest");
     fixture.commit(
         &lease,
@@ -474,46 +473,54 @@ fn a_file_changed_by_hand_is_read_into_the_rows_again() {
             evidence: vec![note],
         }],
     );
+    let drawn = fixture.topic("build");
 
-    // A person drops one fact and writes another.
-    let edited = fixture.topic("build").replace(
+    // Something other than the host drops one fact from the file and writes another.
+    let edited = drawn.replace(
         "- `cargo nextest run` runs the tests.\n",
         "- `make test` runs the tests.\n",
     );
     fixture.write_topic("build", &edited);
-    let (lease, input, note) = fixture.pass("The cache holds `sccache` objects.");
+    let (lease, input, _) = fixture.pass("The cache holds `sccache` objects.");
 
     assert_eq!(
-        fact_id(&input, "cargo check"),
-        check,
-        "a kept fact keeps its row"
+        fact_id(&input, "nextest"),
+        nextest,
+        "the fact keeps its row"
     );
-    assert_ne!(fact_id(&input, "make test"), nextest);
+    let shown: Vec<&str> = input
+        .topics
+        .iter()
+        .flat_map(|topic| &topic.sections)
+        .flat_map(|section| &section.facts)
+        .map(|fact| fact.statement.as_str())
+        .collect();
+    assert!(
+        shown
+            .iter()
+            .all(|statement| !statement.contains("make test")),
+        "text that only the file held is no fact: {shown:?}"
+    );
     assert_eq!(
-        fixture.count(&format!(
-            "SELECT COUNT(*) FROM memory_facts
-             WHERE fact_id = {nextest} AND retired_at IS NOT NULL AND retired_by IS NULL"
-        )),
-        1,
-        "the dropped fact is retired, not deleted"
+        fixture.topic("build"),
+        drawn,
+        "the file is the text of the rows again"
     );
 
-    // A file that is gone retires its facts and keeps their rows.
+    // A file that is gone is drawn again. Its facts stay live.
     fixture
         .dream
         .fail_retryable(&lease, fixture.now(), "test")
         .unwrap();
-    let _ = note;
     std::fs::remove_file(fixture.workspace.join("topics/build.md")).unwrap();
     let (_, input, _) = fixture.pass("The cache holds `sccache` objects.");
-    assert!(input.topics.is_empty());
+    assert_eq!(fact_id(&input, "nextest"), nextest);
+    assert_eq!(fixture.topic("build"), drawn);
     assert_eq!(
-        fixture.count("SELECT COUNT(*) FROM memory_facts WHERE retired_at IS NULL"),
+        fixture.count("SELECT COUNT(*) FROM memory_facts WHERE retired_at IS NOT NULL"),
         0
     );
-    assert!(fixture.count("SELECT COUNT(*) FROM memory_facts") >= 4);
 }
-
 #[test]
 fn the_database_refuses_a_row_that_breaks_the_structure() {
     let fixture = Fixture::new();
@@ -632,7 +639,7 @@ fn a_plan_that_is_committed_is_not_applied_a_second_time() {
 }
 
 #[test]
-fn a_plan_does_not_overwrite_a_file_that_changed_during_the_pass() {
+fn a_plan_is_drawn_from_the_rows_over_a_file_that_changed_during_the_pass() {
     let fixture = Fixture::new();
     fixture.write_topic("build", BUILD);
     let (lease, _, note) = fixture.pass("The build uses `sccache`.");
@@ -643,41 +650,21 @@ fn a_plan_does_not_overwrite_a_file_that_changed_during_the_pass() {
         evidence: vec![note],
     }];
 
-    // The file changes after the pass read it and before the plan arrives.
-    let edited = format!("{BUILD}- `make lint` runs the linters.\n");
-    fixture.write_topic("build", &edited);
-    let refusal = fixture
-        .dream
-        .commit_facts(&lease, &plan, fixture.now())
-        .unwrap_err();
-    assert!(
-        matches!(refusal, V2ConsolidationError::Conflict(_)),
-        "{refusal}"
+    // The file changes after the pass read the rows and before the plan arrives.
+    fixture.write_topic(
+        "build",
+        &format!("{BUILD}- `make lint` runs the linters.\n"),
     );
-    assert_eq!(fixture.topic("build"), edited, "the edit is still there");
-
-    // The next pass reads the edit and then takes the same plan.
-    fixture
-        .dream
-        .fail_retryable(&lease, fixture.now(), "test")
-        .unwrap();
-    let lease = fixture
-        .dream
-        .claim(&DreamClaimRequest {
-            owner: "dream-again".to_owned(),
-            now: fixture.now(),
-            duration: Duration::from_secs(60),
-        })
-        .unwrap()
-        .unwrap();
-    fixture
-        .dream
-        .fact_input(&lease, fixture.now(), DEFAULT_SHOWN_FACT_BYTES)
-        .unwrap();
     fixture.commit(&lease, &plan);
+
     let text = fixture.topic("build");
+    assert!(text.contains("sccache"), "{text}");
     assert!(
-        text.contains("make lint") && text.contains("sccache"),
-        "{text}"
+        !text.contains("make lint"),
+        "the file holds only what the rows hold: {text}"
+    );
+    assert_eq!(
+        fixture.count("SELECT COUNT(*) FROM memory_facts WHERE statement LIKE '%make lint%'"),
+        0
     );
 }

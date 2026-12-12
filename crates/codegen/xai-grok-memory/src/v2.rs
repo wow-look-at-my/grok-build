@@ -884,7 +884,9 @@ fn collect_entries_from(
             Ok(relative) => relative.to_string_lossy().replace('\\', "/"),
             Err(_) => continue,
         };
-        if ledgers.excluded.contains(&relative_path) {
+        if ledgers.excluded.contains(&relative_path)
+            || !ledgers.is_memory_file(&relative_path, &path)
+        {
             continue;
         }
         let modified = entry.metadata().and_then(|meta| meta.modified()).ok();
@@ -946,6 +948,22 @@ pub(crate) struct V2StateLedgers {
     /// relative path like `excluded`. A ledger failure degrades to empty
     /// because ranking is advisory.
     pub(crate) read_counts: BTreeMap<String, u64>,
+    /// The hash each topic file and inbox file must have, once the rows are the store of the scope.
+    pub(crate) mirror: Option<BTreeMap<String, String>>,
+}
+
+impl V2StateLedgers {
+    /// True when the file is memory. In a scope whose store is the rows, that is a file with
+    /// the text of its row. A file that anything else wrote or changed is not memory.
+    pub(crate) fn is_memory_file(&self, relative_path: &str, path: &Path) -> bool {
+        let Some(mirror) = &self.mirror else {
+            return true;
+        };
+        let Some(expected) = mirror.get(relative_path) else {
+            return false;
+        };
+        std::fs::read(path).is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == expected)
+    }
 }
 
 pub(crate) fn state_ledgers(scope_dir: &Path) -> Result<V2StateLedgers> {
@@ -991,9 +1009,23 @@ fn state_ledgers_with_journal_mode(
             BTreeMap::new()
         }
     };
+    let mirror = if crate::v2_consolidation::is_row_backed(&connection) {
+        Some(
+            crate::v2_consolidation::mirror_hashes(&connection).map_err(|source| {
+                V2StorageError::Database {
+                    database: "state",
+                    path: state_path.clone(),
+                    source,
+                }
+            })?,
+        )
+    } else {
+        None
+    };
     Ok(V2StateLedgers {
         excluded,
         read_counts,
+        mirror,
     })
 }
 

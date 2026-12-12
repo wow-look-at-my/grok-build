@@ -1217,9 +1217,28 @@ impl SessionActor {
         if has_splice_plan
             && self.memory.v2_config.rollout == crate::config::MemoryV2Rollout::Active
         {
+            // The splice engine writes topic files itself.
+            let scope_dir = target.scope_dir().to_path_buf();
+            let now = clock.now_unix_seconds();
+            let in_line = xai_spawn::spawn_blocking({
+                let scope_dir = scope_dir.clone();
+                move || xai_grok_memory::sync_scope_rows(&scope_dir, now)
+            })
+            .await;
+            if !matches!(in_line, Ok(Ok(()))) {
+                tracing::warn!("memory rows could not be brought in line before a splice plan");
+            }
             let outcome = self
-                .execute_batch_v2_dream(target, cancel.clone(), clock)
+                .execute_batch_v2_dream(target, cancel.clone(), clock.clone())
                 .await;
+            let now = clock.now_unix_seconds();
+            let imported = xai_spawn::spawn_blocking(move || {
+                xai_grok_memory::import_scope_rows(&scope_dir, now)
+            })
+            .await;
+            if !matches!(imported, Ok(Ok(()))) {
+                tracing::warn!("memory rows could not take in the topics of a splice plan");
+            }
             return self
                 .finish_v2_dream(
                     outcome.disposition,

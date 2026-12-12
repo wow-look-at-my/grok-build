@@ -18,7 +18,7 @@ use crate::embedding::EmbeddingProvider;
 use crate::query_expansion::extract_keywords;
 use crate::v2::{
     MAX_DIRECTORY_ENTRIES, MAX_MANUAL_OBSERVATION_BYTES, V2MemoryScope, V2StorageError,
-    excluded_manifest_paths,
+    state_ledgers,
 };
 
 const MAX_FILE_BYTES: u64 = MAX_MANUAL_OBSERVATION_BYTES as u64;
@@ -843,7 +843,7 @@ fn list_scope_files(scope_dir: &Path) -> Result<Vec<ListedFile>, V2RecallError> 
         Ok(metadata) if !metadata.is_dir() => return Ok(Vec::new()),
         Ok(_) => {}
     }
-    let excluded = excluded_manifest_paths(scope_dir)?;
+    let ledgers = state_ledgers(scope_dir)?;
 
     let mut files = Vec::new();
     for (relative, kind) in [
@@ -917,11 +917,14 @@ fn list_scope_files(scope_dir: &Path) -> Result<Vec<ListedFile>, V2RecallError> 
             if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
                 continue;
             }
-            let is_excluded = path
+            let is_listed = path
                 .strip_prefix(scope_dir)
                 .map(|relative| relative.to_string_lossy().replace('\\', "/"))
-                .is_ok_and(|relative| excluded.contains(&relative));
-            if is_excluded {
+                .is_ok_and(|relative| {
+                    !ledgers.excluded.contains(&relative)
+                        && ledgers.is_memory_file(&relative, &path)
+                });
+            if !is_listed {
                 continue;
             }
             files.push(ListedFile {

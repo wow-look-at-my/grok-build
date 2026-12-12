@@ -4,11 +4,11 @@ use std::collections::BTreeSet;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params, OptionalExtension as _, TransactionBehavior};
+use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
 use xai_sqlite_journal::JournalMode;
 
-use super::facts::{drawn_topics, retire_topic, set_file_hash, sync_files, topic_path, TopicFile};
-use super::{content_hash, io_error, path_text, Result, V2ConsolidationError};
+use super::facts::{TopicFile, drawn_topics, retire_topic, set_file_hash, sync_files, topic_path};
+use super::{Result, V2ConsolidationError, content_hash, io_error, path_text};
 
 /// The largest becomes a row. A longer file in the inbox is not a note.
 const MAX_NOTE_BYTES: u64 = crate::MAX_MANUAL_OBSERVATION_BYTES as u64;
@@ -727,9 +727,17 @@ fn scope_dirs(memory_root: &Path) -> Vec<(String, PathBuf)> {
 /// Brings every scope under `memory_root` and its rows in line, and returns how many scopes
 /// it went through. This is what reads an existing store into rows. A scope that fails is
 /// logged and the others go on.
-pub fn sync_all_scope_rows(memory_root: &Path, now: i64) -> usize {
+pub fn sync_all_scope_rows(memory_root: &Path, always: &[PathBuf], now: i64) -> usize {
     let mut synced = 0;
     for (_, dir) in scope_dirs(memory_root) {
+        // A scope of another workspace is touched one time only, to read it into rows.
+        let was_read = open_state(&dir)
+            .ok()
+            .flatten()
+            .is_some_and(|connection| is_row_backed(&connection));
+        if was_read && !always.contains(&dir) {
+            continue;
+        }
         match sync_scope_rows(&dir, now) {
             Ok(()) => synced += 1,
             Err(error) => warn_out_of_line(&dir, &error),
