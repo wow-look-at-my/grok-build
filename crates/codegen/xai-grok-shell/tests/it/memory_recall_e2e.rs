@@ -161,8 +161,10 @@ fn a_preference_from_one_workspace_is_recalled_in_another_without_a_command() {
                 .filter_map(Result::ok)
                 .map(|entry| entry.path())
                 .find(|path| {
-                    std::fs::read_to_string(path)
-                        .is_ok_and(|text| text.contains("every indent to be a tab"))
+                    // A file that is still being written has another name.
+                    path.extension().is_some_and(|extension| extension == "md")
+                        && std::fs::read_to_string(path)
+                            .is_ok_and(|text| text.contains("every indent to be a tab"))
                 })
         })
         .await;
@@ -222,8 +224,10 @@ fn a_note_captured_from_this_conversation_is_not_recalled_into_it() {
                 .filter_map(Result::ok)
                 .map(|entry| entry.path())
                 .find(|path| {
-                    std::fs::read_to_string(path)
-                        .is_ok_and(|text| text.contains("every indent to be a tab"))
+                    // A file that is still being written has another name.
+                    path.extension().is_some_and(|extension| extension == "md")
+                        && std::fs::read_to_string(path)
+                            .is_ok_and(|text| text.contains("every indent to be a tab"))
                 })
         })
         .await;
@@ -656,8 +660,10 @@ fn a_dream_finishes_after_the_model_corrects_a_plan_the_store_refused() {
                 .filter_map(Result::ok)
                 .map(|entry| entry.path())
                 .find(|path| {
-                    std::fs::read_to_string(path)
-                        .is_ok_and(|text| text.contains("every indent to be a tab"))
+                    // A file that is still being written has another name.
+                    path.extension().is_some_and(|extension| extension == "md")
+                        && std::fs::read_to_string(path)
+                            .is_ok_and(|text| text.contains("every indent to be a tab"))
                 })
         })
         .await;
@@ -784,8 +790,10 @@ fn a_dream_writes_a_new_topic_from_its_first_fact() {
                 .filter_map(Result::ok)
                 .map(|entry| entry.path())
                 .find(|path| {
-                    std::fs::read_to_string(path)
-                        .is_ok_and(|text| text.contains("every indent to be a tab"))
+                    // A file that is still being written has another name.
+                    path.extension().is_some_and(|extension| extension == "md")
+                        && std::fs::read_to_string(path)
+                            .is_ok_and(|text| text.contains("every indent to be a tab"))
                 })
         })
         .await;
