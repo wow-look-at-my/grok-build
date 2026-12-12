@@ -247,6 +247,30 @@ pub struct CommitResult {
     pub was_already_committed: bool,
 }
 
+/// The tables that the observation rows of the shared database refer to.
+pub(crate) const CAPTURE_CORE_TABLES_SQL: &str = "
+    CREATE TABLE IF NOT EXISTS capture_sessions (
+        session_id TEXT PRIMARY KEY,
+        safe_session TEXT NOT NULL UNIQUE,
+        requested_cursor INTEGER NOT NULL DEFAULT 0 CHECK(requested_cursor >= 0),
+        captured_cursor INTEGER NOT NULL DEFAULT 0 CHECK(captured_cursor >= 0),
+        indexed_cursor INTEGER NOT NULL DEFAULT 0 CHECK(indexed_cursor >= 0)
+    );
+    CREATE TABLE IF NOT EXISTS capture_jobs (
+        job_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES capture_sessions(session_id),
+        from_turn INTEGER NOT NULL,
+        through_turn INTEGER NOT NULL,
+        source_prompt_index INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL CHECK(status IN ('pending','running','completed','failed')),
+        lease_owner TEXT,
+        lease_expires_at INTEGER,
+        attempt INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        UNIQUE(session_id, from_turn, through_turn)
+    );
+";
+
 #[derive(Clone)]
 pub struct V2CaptureStore {
     scope_dir: PathBuf,
@@ -1109,30 +1133,11 @@ impl V2CaptureStore {
     fn migrate(&self) -> Result<()> {
         let mut connection = self.open_state()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(CAPTURE_CORE_TABLES_SQL)?;
         transaction.execute_batch(
             "CREATE TABLE IF NOT EXISTS meta (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS capture_sessions (
-                session_id TEXT PRIMARY KEY,
-                safe_session TEXT NOT NULL UNIQUE,
-                requested_cursor INTEGER NOT NULL DEFAULT 0 CHECK(requested_cursor >= 0),
-                captured_cursor INTEGER NOT NULL DEFAULT 0 CHECK(captured_cursor >= 0),
-                indexed_cursor INTEGER NOT NULL DEFAULT 0 CHECK(indexed_cursor >= 0)
-            );
-            CREATE TABLE IF NOT EXISTS capture_jobs (
-                job_id TEXT PRIMARY KEY,
-                session_id TEXT NOT NULL REFERENCES capture_sessions(session_id),
-                from_turn INTEGER NOT NULL,
-                through_turn INTEGER NOT NULL,
-                source_prompt_index INTEGER NOT NULL DEFAULT 0,
-                status TEXT NOT NULL CHECK(status IN ('pending','running','completed','failed')),
-                lease_owner TEXT,
-                lease_expires_at INTEGER,
-                attempt INTEGER NOT NULL DEFAULT 0,
-                last_error TEXT,
-                UNIQUE(session_id, from_turn, through_turn)
             );
             CREATE TABLE IF NOT EXISTS capture_outcomes (
                 job_id TEXT PRIMARY KEY REFERENCES capture_jobs(job_id),
@@ -1178,6 +1183,8 @@ impl V2CaptureStore {
         }
         crate::v2_maintenance::migrate_v2_hardening(&transaction)
             .map_err(V2CaptureError::Maintenance)?;
+        // Capture writes an observation row with each note, so those tables exist here too.
+        crate::v2_consolidation::ensure_schema(&transaction)?;
         transaction.execute(
             "INSERT OR IGNORE INTO meta(key, value) VALUES ('capture_revision', '0')",
             [],
@@ -1195,9 +1202,10 @@ impl V2CaptureStore {
         reject_symlink(&self.state_path)?;
         let journal_mode = JournalMode::for_db_path(&self.state_path);
         ensure_shared_coordination(&self.scope_dir, journal_mode)?;
-        journal_mode
-            .open(&self.state_path)
-            .map_err(V2CaptureError::Database)
+        let connection = journal_mode.open(&self.state_path)?;
+        // The observation rows rely on their foreign keys, on every connection.
+        connection.pragma_update(None, "foreign_keys", true)?;
+        Ok(connection)
     }
 
     fn prepare_outcome(
@@ -1824,6 +1832,15 @@ fn persist_outcome(
             "INSERT INTO capture_observation_files(job_id, ordinal, path, content_hash)
              VALUES (?1, ?2, ?3, ?4)",
             params![job.job_id, ordinal, path, file.hash],
+        )?;
+        // The note is a row from the commit that writes its file.
+        crate::v2_consolidation::record_observation(
+            transaction,
+            &path,
+            &file.hash,
+            &String::from_utf8_lossy(&file.bytes),
+            Some(&job.job_id),
+            committed_at,
         )?;
         let is_exposed = transaction
             .query_row(

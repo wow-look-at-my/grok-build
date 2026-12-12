@@ -68,11 +68,6 @@ const SCHEMA: &str = "
     );
     CREATE INDEX IF NOT EXISTS memory_facts_by_section
         ON memory_facts(section_id, position);
-    CREATE TABLE IF NOT EXISTS memory_fact_sources (
-        fact_id INTEGER NOT NULL REFERENCES memory_facts(fact_id),
-        source_path TEXT NOT NULL,
-        PRIMARY KEY(fact_id, source_path)
-    );
     CREATE TABLE IF NOT EXISTS memory_facts_shown (
         operation_id TEXT NOT NULL REFERENCES consolidation_operations(operation_id),
         fact_id INTEGER NOT NULL REFERENCES memory_facts(fact_id),
@@ -225,7 +220,7 @@ fn invalid(message: String) -> V2ConsolidationError {
     V2ConsolidationError::Invalid(message)
 }
 
-fn topic_path(slug: &str) -> PathBuf {
+pub(super) fn topic_path(slug: &str) -> PathBuf {
     Path::new("topics").join(format!("{slug}.md"))
 }
 
@@ -921,6 +916,7 @@ fn fold_duplicates(
     Ok(())
 }
 
+/// Ties a new fact to the claimed notes it came from. Each one is an observation row.
 fn add_sources(
     connection: &rusqlite::Connection,
     fact_id: i64,
@@ -929,11 +925,49 @@ fn add_sources(
 ) -> Result<()> {
     for path in evidence.iter().filter(|path| claimed.contains(*path)) {
         connection.execute(
-            "INSERT OR IGNORE INTO memory_fact_sources(fact_id, source_path) VALUES (?1, ?2)",
+            "INSERT OR IGNORE INTO memory_fact_sources(fact_id, observation_id)
+             SELECT ?1, observation_id FROM memory_observations WHERE source_path = ?2",
             params![fact_id, path_text(path)?],
         )?;
     }
     Ok(())
+}
+
+/// Every topic that has a live fact, drawn as Markdown, with its count of live facts.
+pub(super) fn drawn_topics(
+    connection: &rusqlite::Connection,
+) -> Result<Vec<(String, String, usize)>> {
+    let rows = connection
+        .prepare(
+            "SELECT topic_id, slug, title, summary, file_hash FROM memory_topics ORDER BY slug",
+        )?
+        .query_map([], read_topic_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut drawn = Vec::new();
+    for row in rows {
+        let sections: Vec<ParsedSection> = topic_sections(connection, row.topic_id)?
+            .into_iter()
+            .map(|section| ParsedSection {
+                heading: section.heading,
+                level: section.level,
+                facts: section
+                    .facts
+                    .into_iter()
+                    .map(|fact| (fact.statement, fact.style))
+                    .collect(),
+            })
+            .collect();
+        let facts: usize = sections.iter().map(|section| section.facts.len()).sum();
+        if facts == 0 {
+            continue;
+        }
+        drawn.push((
+            row.slug,
+            render_topic(&row.title, &row.summary, &sections),
+            facts,
+        ));
+    }
+    Ok(drawn)
 }
 
 /// Applies one plan to the rows. It returns the topic files it changes: the new text of a
@@ -1311,6 +1345,15 @@ impl V2ConsolidationStore {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         validate_lease_tx(&transaction, lease, now)?;
         sync_files(&transaction, &files, now)?;
+        super::observation_rows::sync_observations(&transaction, &self.scope_dir, now)?;
+        // Each claimed note is an observation row from here on.
+        transaction.execute(
+            "UPDATE consolidation_claim_items SET observation_id = (
+                 SELECT observation_id FROM memory_observations o
+                 WHERE o.source_path = REPLACE(consolidation_claim_items.source_path, char(92), '/')
+             ) WHERE operation_id = ?1",
+            params![lease.operation_id],
+        )?;
         let (topics, other_topics) = views(
             &transaction,
             &lease.operation_id,

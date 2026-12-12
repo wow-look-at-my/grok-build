@@ -23,10 +23,16 @@ use crate::{MemoryIndex, SharedV2Clock, V2MemoryAccessPolicy, V2PathClass, syste
 mod fact_markdown;
 #[path = "v2_facts.rs"]
 mod facts;
+#[path = "v2_observation_rows.rs"]
+mod observation_rows;
 
 pub use facts::{
     DEFAULT_SHOWN_FACT_BYTES, FactInput, FactOperation, FactView, SectionView, TopicOutline,
     TopicView,
+};
+pub(crate) use observation_rows::{record_observation, sync_rows_now};
+pub use observation_rows::{
+    ScopeRowCounts, export_all_scope_rows, export_scope_rows, sync_all_scope_rows, sync_scope_rows,
 };
 
 const MAX_OWNER_BYTES: usize = 128;
@@ -1330,6 +1336,13 @@ impl V2ConsolidationStore {
                  ON CONFLICT(source_path) DO UPDATE SET archived_at = excluded.archived_at",
                 params![path_text(&observation.relative_path)?, now],
             )?;
+            observation_rows::mark_archived(
+                &transaction,
+                &path_text(&observation.relative_path)?,
+                &lease.operation_id,
+                &path_text(&archived_relative)?,
+                now,
+            )?;
         }
         transaction.execute(
             "UPDATE consolidation_operations SET status = 'archived'
@@ -1844,48 +1857,7 @@ impl V2ConsolidationStore {
     fn migrate(&self) -> Result<()> {
         let mut connection = self.open_state()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute_batch(
-            "CREATE TABLE IF NOT EXISTS consolidation_lock (
-                singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-                owner TEXT,
-                expires_at INTEGER,
-                generation INTEGER NOT NULL DEFAULT 0
-            );
-            CREATE TABLE IF NOT EXISTS consolidation_operations (
-                operation_id TEXT PRIMARY KEY,
-                status TEXT NOT NULL CHECK(status IN (
-                    'claimed','planned','topics_written','archived','completed','failed'
-                )),
-                owner TEXT NOT NULL,
-                generation INTEGER NOT NULL,
-                created_at INTEGER NOT NULL,
-                completed_at INTEGER,
-                plan_hash TEXT,
-                last_error TEXT
-            );
-            CREATE TABLE IF NOT EXISTS consolidation_claim_items (
-                operation_id TEXT NOT NULL REFERENCES consolidation_operations(operation_id),
-                source_path TEXT NOT NULL,
-                content_hash TEXT NOT NULL,
-                PRIMARY KEY(operation_id, source_path)
-            );
-            CREATE TABLE IF NOT EXISTS consolidation_topic_changes (
-                operation_id TEXT NOT NULL REFERENCES consolidation_operations(operation_id),
-                path TEXT NOT NULL,
-                content_hash TEXT,
-                content TEXT,
-                PRIMARY KEY(operation_id, path)
-            );
-            CREATE TABLE IF NOT EXISTS consolidation_archives (
-                source_path TEXT PRIMARY KEY,
-                operation_id TEXT NOT NULL REFERENCES consolidation_operations(operation_id),
-                archive_path TEXT NOT NULL UNIQUE,
-                content_hash TEXT NOT NULL
-            );
-            INSERT OR IGNORE INTO consolidation_lock(singleton, generation)
-            VALUES (1, 0);",
-        )?;
-        facts::migrate(&transaction)?;
+        ensure_schema(&transaction)?;
         crate::v2_maintenance::migrate_v2_hardening(&transaction)
             .map_err(|error| V2ConsolidationError::Convergence(Box::new(error)))?;
         transaction.commit()?;
@@ -1948,6 +1920,57 @@ fn read_durable_changes(
         })?
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(V2ConsolidationError::Database)
+}
+
+/// Creates every table of the consolidation ledger and of the memory rows. The capture
+/// store and the consolidation store share one database, and each one runs this.
+pub(crate) fn ensure_schema(transaction: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+    transaction.execute_batch(
+        "CREATE TABLE IF NOT EXISTS consolidation_lock (
+                singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                owner TEXT,
+                expires_at INTEGER,
+                generation INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS consolidation_operations (
+                operation_id TEXT PRIMARY KEY,
+                status TEXT NOT NULL CHECK(status IN (
+                    'claimed','planned','topics_written','archived','completed','failed'
+                )),
+                owner TEXT NOT NULL,
+                generation INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                completed_at INTEGER,
+                plan_hash TEXT,
+                last_error TEXT
+            );
+            CREATE TABLE IF NOT EXISTS consolidation_claim_items (
+                operation_id TEXT NOT NULL REFERENCES consolidation_operations(operation_id),
+                source_path TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                PRIMARY KEY(operation_id, source_path)
+            );
+            CREATE TABLE IF NOT EXISTS consolidation_topic_changes (
+                operation_id TEXT NOT NULL REFERENCES consolidation_operations(operation_id),
+                path TEXT NOT NULL,
+                content_hash TEXT,
+                content TEXT,
+                PRIMARY KEY(operation_id, path)
+            );
+            CREATE TABLE IF NOT EXISTS consolidation_archives (
+                source_path TEXT PRIMARY KEY,
+                operation_id TEXT NOT NULL REFERENCES consolidation_operations(operation_id),
+                archive_path TEXT NOT NULL UNIQUE,
+                content_hash TEXT NOT NULL
+            );
+            INSERT OR IGNORE INTO consolidation_lock(singleton, generation)
+            VALUES (1, 0);",
+    )?;
+    // The observation rows name a capture job, so that table exists before they do.
+    transaction.execute_batch(crate::v2_capture::CAPTURE_CORE_TABLES_SQL)?;
+    facts::migrate(transaction)?;
+    observation_rows::migrate(transaction)?;
+    Ok(())
 }
 
 /// True when the scope holds a splice plan that is durable and not applied. Only the splice

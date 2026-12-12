@@ -631,8 +631,17 @@ impl MemoryV2Access for V2MemoryAccessPolicy {
     }
 
     fn write_file(&self, path: &Path, contents: &[u8]) -> Result<MemoryV2Write, String> {
-        self.write_file_inner(path, contents)
-            .map_err(|error| error.to_string())
+        let written = self
+            .write_file_inner(path, contents)
+            .map_err(|error| error.to_string())?;
+        // A file the agent wrote is a mirror: its text goes into the rows right away.
+        if matches!(written, MemoryV2Write::Written { .. })
+            && let Ok(class) = self.classify_path(path)
+            && let Some(scope) = class.scope()
+        {
+            crate::v2_consolidation::sync_rows_now(self.root_for_scope(scope));
+        }
+        Ok(written)
     }
 
     fn scope_roots(&self) -> [PathBuf; 2] {

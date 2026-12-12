@@ -329,6 +329,13 @@ impl V2MaintenanceStore {
 
     /// Forget one exact, previously inspected v2 topic or observation.
     pub fn forget(&self, request: &ForgetRequest) -> Result<ForgetResult> {
+        let result = self.forget_file(request);
+        // The forgotten file is gone: its rows go with it.
+        crate::v2_consolidation::sync_rows_now(&self.scope_dir);
+        result
+    }
+
+    fn forget_file(&self, request: &ForgetRequest) -> Result<ForgetResult> {
         validate_timestamp(request.now)?;
         validate_relative_target(&request.relative_path)?;
         self.reconcile_tombstones()?;

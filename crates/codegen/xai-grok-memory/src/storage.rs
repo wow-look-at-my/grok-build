@@ -335,8 +335,10 @@ impl MemoryStorage {
                     crate::v2::V2MemoryScope::Global,
                 )?;
                 crate::v2::persist_observation(&self.global_dir, &normalized)
-                    .map(|_| ())
-                    .map_err(SaveRememberNoteError::V2)
+                    .map_err(SaveRememberNoteError::V2)?;
+                // The note is a row as soon as its file is.
+                crate::v2_consolidation::sync_rows_now(&self.global_dir);
+                Ok(())
             }
         }
     }
