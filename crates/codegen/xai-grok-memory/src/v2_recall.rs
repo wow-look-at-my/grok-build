@@ -35,6 +35,8 @@ const MID_TASK_SUBJECT_TERMS: usize = 2;
 const MIN_PROMPT_WORDS: usize = 3;
 /// The content words a prompt shorter than `MIN_PROMPT_WORDS` needs to count as a query.
 const MIN_PROMPT_TERMS: usize = 2;
+/// A word of a short prompt this long can name a thing. "ok" and "yes" cannot.
+const MIN_NAMING_TERM_CHARS: usize = 4;
 /// A term names a subject only when it is this rare.
 const SUBJECT_MIN_WEIGHT_SHARE: f64 = 0.5;
 /// Fewer baseline vectors than this give no usable spread.
@@ -366,8 +368,12 @@ impl V2Recall {
         let grounding = mid_task.then(|| crate::v2_consolidation::specific_terms(query.text));
         // An acknowledgment is about no note.
         let is_short = query.text.split_whitespace().count() < MIN_PROMPT_WORDS;
-        let says_too_little = !mid_task
-            && (query_counts.is_empty() || (is_short && query_counts.len() < MIN_PROMPT_TERMS));
+        let naming_terms = query_counts
+            .keys()
+            .filter(|term| term.chars().count() >= MIN_NAMING_TERM_CHARS)
+            .count();
+        let says_too_little =
+            !mid_task && (query_counts.is_empty() || (is_short && naming_terms < MIN_PROMPT_TERMS));
         let (chunks, lexical, written_since_start, updated, unopened) =
             tokio::task::spawn_blocking(move || {
                 let chunks = inner.refresh()?;
