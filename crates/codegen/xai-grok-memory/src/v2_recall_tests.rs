@@ -1185,6 +1185,20 @@ async fn a_prompt_that_says_too_little_recalls_no_note() {
             .await
             .unwrap();
         assert!(outcome.hits.is_empty(), "`{prompt}`: {:?}", outcome.hits);
+        assert_eq!(
+            outcome.mode,
+            V2RecallMode::Lexical,
+            "`{prompt}` must not reach the embedding model"
+        );
+    }
+
+    // A short question is still a question: it goes to the search by meaning.
+    for prompt in ["how do we deploy?", "Now tell me about the weather."] {
+        let outcome = recall
+            .recall(prompt, Some(&provider), &HashSet::new())
+            .await
+            .unwrap();
+        assert_eq!(outcome.mode, V2RecallMode::Hybrid, "`{prompt}`");
     }
 }
 

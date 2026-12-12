@@ -31,7 +31,9 @@ const FULL_MATCH_STANDARD_SCORE: f64 = 8.0;
 const MID_TASK_EXTRA_STANDARD_SCORE: f64 = 1.0;
 /// A mid-task word match needs this many matched terms that name the note's subject.
 const MID_TASK_SUBJECT_TERMS: usize = 2;
-/// A prompt with fewer content words than this says too little to match a note.
+/// A prompt shorter than this many words is an acknowledgment unless it names things.
+const MIN_PROMPT_WORDS: usize = 3;
+/// The content words a prompt shorter than `MIN_PROMPT_WORDS` needs to count as a query.
 const MIN_PROMPT_TERMS: usize = 2;
 /// A term names a subject only when it is this rare.
 const SUBJECT_MIN_WEIGHT_SHARE: f64 = 0.5;
@@ -362,8 +364,10 @@ impl V2Recall {
         let mid_task = query.mid_task;
         // In the middle of a task, a note must hold a path or a name that the model wrote.
         let grounding = mid_task.then(|| crate::v2_consolidation::specific_terms(query.text));
-        // An acknowledgment or a short aside is about no note.
-        let says_too_little = !mid_task && query_counts.len() < MIN_PROMPT_TERMS;
+        // An acknowledgment is about no note.
+        let is_short = query.text.split_whitespace().count() < MIN_PROMPT_WORDS;
+        let says_too_little = !mid_task
+            && (query_counts.is_empty() || (is_short && query_counts.len() < MIN_PROMPT_TERMS));
         let (chunks, lexical, written_since_start, updated, unopened) =
             tokio::task::spawn_blocking(move || {
                 let chunks = inner.refresh()?;
