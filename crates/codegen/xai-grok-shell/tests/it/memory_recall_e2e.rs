@@ -598,8 +598,13 @@ fn a_dead_embedding_endpoint_is_reported_one_time_and_word_recall_goes_on() {
         assert!(
             early.is_empty(),
             "one failed lookup can be a model that still loads, and is not reported: {early:?}. \
-             The turn made {} model requests",
-            bodies.len()
+             The turn made {} model requests. After the first reply the model was sent: {}",
+            bodies.len(),
+            bodies
+                .get(1)
+                .and_then(|body| body.rsplit("Noted.").next())
+                .map(|rest| rest.chars().take(900).collect::<String>())
+                .unwrap_or_default()
         );
 
         prompt_turn(&conn, &session_id, "Now tell me about the weather.").await;
