@@ -959,7 +959,8 @@ fn fold_duplicates(
     Ok(())
 }
 
-/// Ties a new fact to the claimed notes it came from. Each one is an observation row.
+/// Ties a new fact to the claimed notes it came from. Each is an observation
+/// row.
 fn add_sources(
     connection: &rusqlite::Connection,
     fact_id: i64,
@@ -1022,7 +1023,7 @@ pub(super) fn drawn_topics(connection: &rusqlite::Connection) -> Result<Vec<Draw
     Ok(drawn)
 }
 
-/// Records the hash of the file that was just drawn for a topic.
+/// Records the hash of the file that was drawn for a topic.
 pub(super) fn set_file_hash(
     connection: &rusqlite::Connection,
     slug: &str,
