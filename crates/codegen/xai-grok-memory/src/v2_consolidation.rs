@@ -344,24 +344,7 @@ impl V2ConsolidationStore {
         }
         // A claim takes only what the rows hold. A scope that has no rows yet gets them here.
         observation_rows::bring_in_line(&transaction, &self.scope_dir, request.now)?;
-        let has_batch_plan = transaction.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'batch_dream_batches'
-             )",
-            [],
-            |row| row.get::<_, bool>(0),
-        )? && transaction.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM batch_dream_batches WHERE status IN ('planned','blocked')
-             )",
-            [],
-            |row| row.get::<_, bool>(0),
-        )?;
-        if has_batch_plan {
-            return Err(V2ConsolidationError::Conflict(
-                "a batch Dream plan must be applied or repaired by batch Dream".to_owned(),
-            ));
-        }
+        release_whole_file_plans(&transaction)?;
         // No lease is live here, so an operation that is still open has no worker. An open
         // operation keeps its notes out of every later claim, whatever its generation.
         transaction.execute(
@@ -2001,35 +1984,26 @@ pub(crate) fn ensure_schema(transaction: &rusqlite::Transaction<'_>) -> rusqlite
     Ok(())
 }
 
-/// True when the scope holds a splice plan that is durable and not applied. Only the splice
-/// engine can finish such a plan, and no other consolidation claims the scope before it does.
-pub fn has_pending_splice_plan(scope_dir: &Path) -> bool {
-    let state_path = scope_dir.join("memory_state.sqlite");
-    if !state_path.is_file() {
-        return false;
-    }
-    let Ok(connection) = JournalMode::for_db_path(&state_path).open(&state_path) else {
-        return false;
-    };
-    let has_table = connection.query_row(
+/// Releases each plan that an earlier version left in `batch_dream_batches`. Such a plan
+/// writes whole topic files, and nothing applies one now. Its notes are still pending, so
+/// the next claim takes them.
+fn release_whole_file_plans(transaction: &rusqlite::Transaction<'_>) -> Result<()> {
+    let has_table: bool = transaction.query_row(
         "SELECT EXISTS(
             SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'batch_dream_batches'
          )",
         [],
-        |row| row.get::<_, bool>(0),
-    );
-    if !has_table.unwrap_or(false) {
-        return false;
-    }
-    connection
-        .query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM batch_dream_batches WHERE status IN ('planned','blocked')
-             )",
+        |row| row.get(0),
+    )?;
+    if has_table {
+        transaction.execute(
+            "UPDATE batch_dream_batches
+             SET status = 'released', last_error = 'released: topics change only as fact rows'
+             WHERE status IN ('claimed','planned','blocked')",
             [],
-            |row| row.get::<_, bool>(0),
-        )
-        .unwrap_or(false)
+        )?;
+    }
+    Ok(())
 }
 
 /// Makes the topic changes of one operation durable. A second plan for the operation must

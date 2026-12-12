@@ -1,7 +1,6 @@
 pub mod acp_types;
 pub mod announcement_state;
 pub mod auto_mode;
-pub mod batch_dream;
 pub mod commands;
 pub(crate) mod compaction_config;
 pub(crate) mod doom_loop_telemetry;

@@ -35,15 +35,6 @@
 
 pub mod archive;
 pub mod backend;
-pub mod batch_dream;
-mod batch_dream_catalog;
-mod batch_dream_commit;
-mod batch_dream_control;
-mod batch_dream_io;
-mod batch_dream_outline;
-mod batch_dream_plan;
-mod batch_dream_recovery;
-mod batch_dream_session;
 pub mod chunker;
 pub mod dream;
 pub mod dream_lock;
