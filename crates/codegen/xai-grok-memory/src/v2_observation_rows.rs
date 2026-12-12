@@ -589,8 +589,9 @@ pub fn sync_scope_rows(scope_dir: &Path, now: i64) -> Result<()> {
     Ok(())
 }
 
-/// Reads every file of a scope directory into its rows. The host runs this for files that
-/// it wrote itself or that the user asked it to take in. No model output starts it.
+/// Reads every file of a scope directory into its rows. Only a test starts
+/// this, to store a topic the way an earlier version left it.
+#[cfg(any(test, feature = "test-support"))]
 pub fn import_scope_rows(scope_dir: &Path, now: i64) -> Result<()> {
     with_schema(scope_dir, |transaction| {
         import_files(transaction, scope_dir, now)

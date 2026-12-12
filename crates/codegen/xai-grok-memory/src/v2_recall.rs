@@ -144,6 +144,8 @@ pub struct V2RecallConfig {
     pub embed_time_budget: Duration,
     /// Word matching uses at most this many query terms, the most distinctive ones.
     pub max_query_terms: usize,
+    /// The search is one that the model asked for.
+    pub on_demand: bool,
 }
 
 impl Default for V2RecallConfig {
@@ -160,6 +162,7 @@ impl Default for V2RecallConfig {
             embed_batch_size: 8,
             embed_time_budget: Duration::from_secs(4),
             max_query_terms: 24,
+            on_demand: false,
         }
     }
 }
@@ -372,8 +375,10 @@ impl V2Recall {
             .keys()
             .filter(|term| term.chars().count() >= MIN_NAMING_TERM_CHARS)
             .count();
-        let says_too_little =
-            !mid_task && (query_counts.is_empty() || (is_short && naming_terms < MIN_PROMPT_TERMS));
+        let on_demand = self.inner.config.on_demand;
+        let says_too_little = !mid_task
+            && (query_counts.is_empty()
+                || (!on_demand && is_short && naming_terms < MIN_PROMPT_TERMS));
         let (chunks, lexical, written_since_start, updated, unopened) =
             tokio::task::spawn_blocking(move || {
                 let chunks = inner.refresh()?;
@@ -441,7 +446,7 @@ impl V2Recall {
         for ((chunk, lexical), semantic) in chunks.iter().zip(lexical).zip(semantic) {
             if seen_paths.contains(chunk.path.as_path())
                 || written_since_start.contains(&chunk.path)
-                || unopened.contains(&chunk.path)
+                || (!on_demand && unopened.contains(&chunk.path))
                 || (chunk.session_id.is_some() && chunk.session_id.as_deref() == query.session_id)
             {
                 continue;
@@ -1234,7 +1239,7 @@ fn lexical_scores(
                 .count()
                 >= subject_terms;
             let qualifies = idf_max > 0.0
-                && names_subject
+                && (names_subject || config.on_demand)
                 && matched.len() >= min_matched
                 && weight >= config.min_term_weight * idf_max;
             LexicalScore {

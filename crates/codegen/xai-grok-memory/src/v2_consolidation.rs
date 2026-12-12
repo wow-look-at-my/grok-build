@@ -30,9 +30,11 @@ pub use facts::{
     DEFAULT_SHOWN_FACT_BYTES, FactInput, FactOperation, FactView, SectionView, TopicOutline,
     TopicView,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use observation_rows::import_scope_rows;
 pub use observation_rows::{
     ScopeRowCounts, export_all_scope_rows, export_scope_rows, import_all_scope_rows,
-    import_scope_rows, sync_all_scope_rows, sync_scope_rows,
+    sync_all_scope_rows, sync_scope_rows,
 };
 pub(crate) use observation_rows::{
     forget_rows, is_row_backed, mirror_hashes, record_note_file, record_observation,
@@ -50,11 +52,14 @@ const MAX_TOPIC_PATH_BYTES: usize = 240;
 pub const MAX_EVIDENCE_PER_OPERATION: usize = 64;
 const MAX_FAILURE_BYTES: usize = 512;
 /// A smaller topic is short enough that a rewrite shrinks it for a good reason.
+#[cfg(test)]
 const LOST_CONTENT_MIN_TOPIC_BYTES: u64 = 512;
 /// A write under this fraction of the replaced topic is refused.
+#[cfg(test)]
 const LOST_CONTENT_RATIO: u64 = 4;
 const MAX_OMISSION_NOTE_BYTES: usize = 64;
 /// A topic that changed more recently than this is in use, and a plan may not delete it.
+#[cfg(test)]
 const DELETE_MIN_IDLE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// A `no_change` stands when the topics hold at least this share of a note's specific terms.
 const NO_CHANGE_MIN_HELD_PERCENT: usize = 50;
@@ -132,6 +137,7 @@ pub struct ConsolidationLease {
     pub observations: Vec<ClaimedObservation>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TopicOperation {
     Create {
@@ -169,6 +175,7 @@ pub enum TopicOperation {
     NoChange { evidence: Vec<PathBuf> },
 }
 
+#[cfg(test)]
 impl TopicOperation {
     fn evidence(&self) -> &[PathBuf] {
         match self {
@@ -344,24 +351,7 @@ impl V2ConsolidationStore {
         }
         // A claim takes only what the rows hold. A scope that has no rows yet gets them here.
         observation_rows::bring_in_line(&transaction, &self.scope_dir, request.now)?;
-        let has_batch_plan = transaction.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'batch_dream_batches'
-             )",
-            [],
-            |row| row.get::<_, bool>(0),
-        )? && transaction.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM batch_dream_batches WHERE status IN ('planned','blocked')
-             )",
-            [],
-            |row| row.get::<_, bool>(0),
-        )?;
-        if has_batch_plan {
-            return Err(V2ConsolidationError::Conflict(
-                "a batch Dream plan must be applied or repaired by batch Dream".to_owned(),
-            ));
-        }
+        release_whole_file_plans(&transaction)?;
         // No lease is live here, so an operation that is still open has no worker. An open
         // operation keeps its notes out of every later claim, whatever its generation.
         transaction.execute(
@@ -898,6 +888,7 @@ impl V2ConsolidationStore {
             .unwrap_or(false))
     }
 
+    #[cfg(test)]
     /// Validate a shadow plan and release its claim without mutating topics,
     /// archiving observations, or changing the lexical index and manifest.
     pub fn complete_shadow(
@@ -916,6 +907,7 @@ impl V2ConsolidationStore {
         result
     }
 
+    #[cfg(test)]
     fn try_complete_shadow(
         &self,
         lease: &ConsolidationLease,
@@ -1002,6 +994,7 @@ impl V2ConsolidationStore {
         Ok(observations)
     }
 
+    #[cfg(test)]
     /// Persist a deterministic plan, apply it, archive the claim, and converge.
     pub fn commit(
         &self,
@@ -1059,6 +1052,7 @@ impl V2ConsolidationStore {
         }))
     }
 
+    #[cfg(test)]
     /// Says whether `commit` accepts this plan. It writes nothing and keeps the lease.
     pub fn check_plan(
         &self,
@@ -1471,6 +1465,7 @@ impl V2ConsolidationStore {
         Ok(())
     }
 
+    #[cfg(test)]
     fn prepare_changes(
         &self,
         lease: &ConsolidationLease,
@@ -1623,6 +1618,7 @@ impl V2ConsolidationStore {
 
     /// Refuses the delete of a topic that holds real text and changed a short time ago. Such
     /// a topic is in use. A merge removes it and keeps its facts.
+    #[cfg(test)]
     fn reject_live_topic_delete(&self, path: &Path) -> Result<()> {
         let Ok(metadata) = std::fs::metadata(self.scope_dir.join(path)) else {
             return Ok(());
@@ -1650,6 +1646,7 @@ impl V2ConsolidationStore {
     /// Refuses a `no_change` for a names things no topic holds. The topics
     /// are the ones on disk that the plan keeps, and the text the plan
     /// writes.
+    #[cfg(test)]
     fn reject_unheld_no_change(
         &self,
         unchanged: &BTreeSet<PathBuf>,
@@ -1686,6 +1683,7 @@ impl V2ConsolidationStore {
     /// Refuses a write that keeps under a quarter of the topic text it replaces. Every write
     /// is a whole topic, so a short one drops the facts it does not repeat. A merge is measured
     /// against all its sources together: topics that overlap still leave more than a quarter.
+    #[cfg(test)]
     fn reject_lost_content(
         &self,
         written: &Path,
@@ -1718,11 +1716,13 @@ impl V2ConsolidationStore {
         )))
     }
 
+    #[cfg(test)]
     fn topic_exists(&self, relative: &Path) -> Result<bool> {
         self.validate_topic_path(relative)?;
         Ok(self.scope_dir.join(relative).is_file())
     }
 
+    #[cfg(test)]
     fn validate_destination(&self, relative: &Path, rewritten_sources: &[PathBuf]) -> Result<()> {
         self.validate_topic_path(relative)?;
         if self.scope_dir.join(relative).is_file()
@@ -2001,35 +2001,42 @@ pub(crate) fn ensure_schema(transaction: &rusqlite::Transaction<'_>) -> rusqlite
     Ok(())
 }
 
-/// True when the scope holds a splice plan that is durable and not applied. Only the splice
-/// engine can finish such a plan, and no other consolidation claims the scope before it does.
-pub fn has_pending_splice_plan(scope_dir: &Path) -> bool {
-    let state_path = scope_dir.join("memory_state.sqlite");
-    if !state_path.is_file() {
-        return false;
-    }
-    let Ok(connection) = JournalMode::for_db_path(&state_path).open(&state_path) else {
-        return false;
-    };
-    let has_table = connection.query_row(
+/// Makes the rows of one topic state the text that the host wrote to its file, in the
+/// transaction of that write.
+pub(crate) fn take_in_host_topic(
+    transaction: &rusqlite::Transaction<'_>,
+    relative_path: &Path,
+    text: &str,
+    now: i64,
+) -> Result<()> {
+    ensure_schema(transaction)?;
+    facts::take_in_plan(
+        transaction,
+        &[(relative_path.to_path_buf(), Some(text.to_owned()))],
+        now,
+    )
+}
+
+/// Releases each plan that an earlier version left in `batch_dream_batches`. Such a plan
+/// writes whole topic files, and nothing applies one now. Its notes are still pending, so
+/// the next claim takes them.
+fn release_whole_file_plans(transaction: &rusqlite::Transaction<'_>) -> Result<()> {
+    let has_table: bool = transaction.query_row(
         "SELECT EXISTS(
             SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'batch_dream_batches'
          )",
         [],
-        |row| row.get::<_, bool>(0),
-    );
-    if !has_table.unwrap_or(false) {
-        return false;
-    }
-    connection
-        .query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM batch_dream_batches WHERE status IN ('planned','blocked')
-             )",
+        |row| row.get(0),
+    )?;
+    if has_table {
+        transaction.execute(
+            "UPDATE batch_dream_batches
+             SET status = 'released', last_error = 'released: topics change only as fact rows'
+             WHERE status IN ('claimed','planned','blocked')",
             [],
-            |row| row.get::<_, bool>(0),
-        )
-        .unwrap_or(false)
+        )?;
+    }
+    Ok(())
 }
 
 /// Makes the topic changes of one operation durable. A second plan for the operation must
@@ -2134,6 +2141,7 @@ fn validate_evidence(evidence: &[PathBuf], claimed: &BTreeSet<PathBuf>) -> Resul
     )))
 }
 
+#[cfg(test)]
 fn insert_change(
     changes: &mut BTreeMap<PathBuf, Option<String>>,
     path: &Path,
@@ -2235,6 +2243,7 @@ fn is_specific_term(term: &str) -> bool {
     })
 }
 
+#[cfg(test)]
 fn normalize_topic_content(path: &Path, content: &str) -> Result<String> {
     let content = strip_legacy_provenance(content);
     let content = content.trim_end();
@@ -2355,6 +2364,7 @@ fn is_omission_note(line: &str) -> bool {
     PHRASES.iter().any(|phrase| lower.contains(phrase))
 }
 
+#[cfg(test)]
 fn strip_legacy_provenance(content: &str) -> String {
     const PROVENANCE_PREFIX: &str = "<!-- memory-v2 provenance:";
     let mut remaining = content;

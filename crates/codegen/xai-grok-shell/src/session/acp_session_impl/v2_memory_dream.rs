@@ -1207,48 +1207,6 @@ impl SessionActor {
         if cancel.is_cancelled() {
             return cancelled(false);
         }
-        // A splice plan that is durable and not applied blocks every other claim of the scope.
-        // The splice engine finishes it.
-        let has_splice_plan = xai_spawn::spawn_blocking({
-            let scope_dir = target.scope_dir().to_path_buf();
-            move || xai_grok_memory::v2_consolidation::has_pending_splice_plan(&scope_dir)
-        })
-        .await
-        .unwrap_or(false);
-        if has_splice_plan
-            && self.memory.v2_config.rollout == crate::config::MemoryV2Rollout::Active
-        {
-            // The splice engine writes topic files itself.
-            let scope_dir = target.scope_dir().to_path_buf();
-            let now = clock.now_unix_seconds();
-            let in_line = xai_spawn::spawn_blocking({
-                let scope_dir = scope_dir.clone();
-                move || xai_grok_memory::sync_scope_rows(&scope_dir, now)
-            })
-            .await;
-            if !matches!(in_line, Ok(Ok(()))) {
-                tracing::warn!("memory rows could not be brought in line before a splice plan");
-            }
-            let outcome = self
-                .execute_batch_v2_dream(target, cancel.clone(), clock.clone())
-                .await;
-            let now = clock.now_unix_seconds();
-            let imported = xai_spawn::spawn_blocking(move || {
-                xai_grok_memory::import_scope_rows(&scope_dir, now)
-            })
-            .await;
-            if !matches!(imported, Ok(Ok(()))) {
-                tracing::warn!("memory rows could not take in the topics of a splice plan");
-            }
-            return self
-                .finish_v2_dream(
-                    outcome.disposition,
-                    outcome.observation_count,
-                    outcome.topics_affected,
-                    false,
-                )
-                .await;
-        }
         // A Dream of another workspace is this session's housekeeping: the client hears none of it.
         if target.reports_to_client {
             self.send_xai_notification(XaiSessionUpdate::MemoryDreamQueued)
