@@ -634,7 +634,11 @@ impl V2MemoryAccessPolicy {
     }
 
     #[cfg(test)]
-    pub(crate) fn host_preflight_write(&self, path: &Path, contents: &[u8]) -> Result<bool, String> {
+    pub(crate) fn host_preflight_write(
+        &self,
+        path: &Path,
+        contents: &[u8],
+    ) -> Result<bool, String> {
         self.preflight_write_inner(path, contents)
             .map_err(|error| error.to_string())
     }

@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::v2::{
-    MAX_DIRECTORY_ENTRIES, MAX_DISCOVERED_FILES, V2ManifestBudget, V2StateLedgers, state_ledgers_for_read,
+    MAX_DIRECTORY_ENTRIES, MAX_DISCOVERED_FILES, V2ManifestBudget, V2StateLedgers,
+    state_ledgers_for_read,
 };
 use crate::v2_topic_reads::{compare_observations_newest_first, compare_topics_by_use};
 
