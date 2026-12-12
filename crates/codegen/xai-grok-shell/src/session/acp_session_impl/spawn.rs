@@ -1191,7 +1191,24 @@ pub(crate) async fn spawn_session_actor(
                 "MEMORY_INIT: memory disabled, no storage created"
             );
         }
-        None
+        // The model searches the store itself with `memory_search`, beside the automatic recall.
+        memory_storage_for_session
+            .as_ref()
+            .filter(|_| {
+                memory_config
+                    .as_ref()
+                    .is_none_or(|config| config.v2.can_recall())
+            })
+            .map(|storage| {
+                let backend: std::sync::Arc<
+                    dyn xai_grok_tools::types::memory_backend::MemoryBackend,
+                > = std::sync::Arc::new(xai_grok_memory::V2RecallBackend::new(
+                    storage.global_dir(),
+                    storage.workspace_dir(),
+                    Some(std::path::PathBuf::from(session_info.cwd.as_str())),
+                ));
+                backend
+            })
     };
     drop(memory_init_span);
     drop(memory_init_timer);

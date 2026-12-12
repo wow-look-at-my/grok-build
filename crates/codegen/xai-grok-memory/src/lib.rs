@@ -57,6 +57,7 @@ mod v2_clock;
 pub mod v2_consolidation;
 mod v2_maintenance;
 pub mod v2_recall;
+mod v2_recall_backend;
 mod v2_topic_reads;
 pub mod watcher;
 
@@ -101,6 +102,7 @@ pub use v2_recall::{
     V2LoadedText, V2Recall, V2RecallConfig, V2RecallError, V2RecallHit, V2RecallKind, V2RecallMode,
     V2RecallOutcome, V2RecallQuery,
 };
+pub use v2_recall_backend::{V2RecallBackend, missing_paths, missing_paths_note};
 
 pub(crate) const MEMORY_LOG_TARGET: &str = "xai_memory";
 

@@ -103,6 +103,10 @@ fn a_stored_topic_is_recalled_once_when_the_conversation_reaches_it() {
             "the reminder must name the note and its scope: {body}"
         );
         assert!(body.contains("release.md"), "{body}");
+        assert!(
+            body.contains("\"memory_search\""),
+            "the model must be offered the search of stored memory"
+        );
 
         let second_prompt = "Run the zebrafish deploy pipeline one more time, please.";
         prompt_turn(&conn, &session_id, second_prompt).await;
