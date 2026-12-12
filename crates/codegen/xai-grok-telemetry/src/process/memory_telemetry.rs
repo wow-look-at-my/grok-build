@@ -456,9 +456,6 @@ mod tests {
             "component",
             "reason",
             "model_id",
-            "end_status",
-            "catalog_tier",
-            "limit",
         ];
         for event in events {
             for (key, value) in event.as_object().unwrap() {

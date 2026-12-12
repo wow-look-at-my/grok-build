@@ -50,11 +50,14 @@ const MAX_TOPIC_PATH_BYTES: usize = 240;
 pub const MAX_EVIDENCE_PER_OPERATION: usize = 64;
 const MAX_FAILURE_BYTES: usize = 512;
 /// A smaller topic is short enough that a rewrite shrinks it for a good reason.
+#[cfg(test)]
 const LOST_CONTENT_MIN_TOPIC_BYTES: u64 = 512;
 /// A write under this fraction of the replaced topic is refused.
+#[cfg(test)]
 const LOST_CONTENT_RATIO: u64 = 4;
 const MAX_OMISSION_NOTE_BYTES: usize = 64;
 /// A topic that changed more recently than this is in use, and a plan may not delete it.
+#[cfg(test)]
 const DELETE_MIN_IDLE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// A `no_change` stands when the topics hold at least this share of a note's specific terms.
 const NO_CHANGE_MIN_HELD_PERCENT: usize = 50;
@@ -132,6 +135,7 @@ pub struct ConsolidationLease {
     pub observations: Vec<ClaimedObservation>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TopicOperation {
     Create {
@@ -169,6 +173,7 @@ pub enum TopicOperation {
     NoChange { evidence: Vec<PathBuf> },
 }
 
+#[cfg(test)]
 impl TopicOperation {
     fn evidence(&self) -> &[PathBuf] {
         match self {
@@ -881,6 +886,7 @@ impl V2ConsolidationStore {
             .unwrap_or(false))
     }
 
+    #[cfg(test)]
     /// Validate a shadow plan and release its claim without mutating topics,
     /// archiving observations, or changing the lexical index and manifest.
     pub fn complete_shadow(
@@ -899,6 +905,7 @@ impl V2ConsolidationStore {
         result
     }
 
+    #[cfg(test)]
     fn try_complete_shadow(
         &self,
         lease: &ConsolidationLease,
@@ -985,6 +992,7 @@ impl V2ConsolidationStore {
         Ok(observations)
     }
 
+    #[cfg(test)]
     /// Persist a deterministic plan, apply it, archive the claim, and converge.
     pub fn commit(
         &self,
@@ -1042,6 +1050,7 @@ impl V2ConsolidationStore {
         }))
     }
 
+    #[cfg(test)]
     /// Says whether `commit` accepts this plan. It writes nothing and keeps the lease.
     pub fn check_plan(
         &self,
@@ -1454,6 +1463,7 @@ impl V2ConsolidationStore {
         Ok(())
     }
 
+    #[cfg(test)]
     fn prepare_changes(
         &self,
         lease: &ConsolidationLease,
@@ -1606,6 +1616,7 @@ impl V2ConsolidationStore {
 
     /// Refuses the delete of a topic that holds real text and changed a short time ago. Such
     /// a topic is in use. A merge removes it and keeps its facts.
+    #[cfg(test)]
     fn reject_live_topic_delete(&self, path: &Path) -> Result<()> {
         let Ok(metadata) = std::fs::metadata(self.scope_dir.join(path)) else {
             return Ok(());
@@ -1633,6 +1644,7 @@ impl V2ConsolidationStore {
     /// Refuses a `no_change` for a names things no topic holds. The topics
     /// are the ones on disk that the plan keeps, and the text the plan
     /// writes.
+    #[cfg(test)]
     fn reject_unheld_no_change(
         &self,
         unchanged: &BTreeSet<PathBuf>,
@@ -1669,6 +1681,7 @@ impl V2ConsolidationStore {
     /// Refuses a write that keeps under a quarter of the topic text it replaces. Every write
     /// is a whole topic, so a short one drops the facts it does not repeat. A merge is measured
     /// against all its sources together: topics that overlap still leave more than a quarter.
+    #[cfg(test)]
     fn reject_lost_content(
         &self,
         written: &Path,
@@ -1701,11 +1714,13 @@ impl V2ConsolidationStore {
         )))
     }
 
+    #[cfg(test)]
     fn topic_exists(&self, relative: &Path) -> Result<bool> {
         self.validate_topic_path(relative)?;
         Ok(self.scope_dir.join(relative).is_file())
     }
 
+    #[cfg(test)]
     fn validate_destination(&self, relative: &Path, rewritten_sources: &[PathBuf]) -> Result<()> {
         self.validate_topic_path(relative)?;
         if self.scope_dir.join(relative).is_file()
@@ -2108,6 +2123,7 @@ fn validate_evidence(evidence: &[PathBuf], claimed: &BTreeSet<PathBuf>) -> Resul
     )))
 }
 
+#[cfg(test)]
 fn insert_change(
     changes: &mut BTreeMap<PathBuf, Option<String>>,
     path: &Path,
@@ -2209,6 +2225,7 @@ fn is_specific_term(term: &str) -> bool {
     })
 }
 
+#[cfg(test)]
 fn normalize_topic_content(path: &Path, content: &str) -> Result<String> {
     let content = strip_legacy_provenance(content);
     let content = content.trim_end();
@@ -2329,6 +2346,7 @@ fn is_omission_note(line: &str) -> bool {
     PHRASES.iter().any(|phrase| lower.contains(phrase))
 }
 
+#[cfg(test)]
 fn strip_legacy_provenance(content: &str) -> String {
     const PROVENANCE_PREFIX: &str = "<!-- memory-v2 provenance:";
     let mut remaining = content;
