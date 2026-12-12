@@ -501,7 +501,7 @@ fn rejects_oversized_previous_content_without_replacing_it() {
 }
 
 #[tokio::test]
-async fn async_adapter_preserves_read_snapshot_across_blocking_calls() {
+async fn the_tool_adapter_reads_a_memory_file_and_cannot_write_one() {
     let fixture = Fixture::new();
     let path = fixture.workspace.join("topics/async.md");
     fixture.policy.host_write_file(&path, b"before").unwrap();
@@ -512,14 +512,11 @@ async fn async_adapter_preserves_read_snapshot_across_blocking_calls() {
     record_memory_v2_read(&resources, &path, b"before")
         .await
         .unwrap();
-    assert_eq!(
-        write_memory_v2_file(&resources, &path, b"after")
-            .await
-            .unwrap(),
-        MemoryV2Write::Written {
-            previous_content: Some(b"before".to_vec())
-        }
-    );
+    let refusal = write_memory_v2_file(&resources, &path, b"after")
+        .await
+        .unwrap_err();
+    assert!(refusal.contains("read-only mirror"), "{refusal}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"before");
 }
 
 #[test]
@@ -654,12 +651,20 @@ fn observations_are_create_only() {
     let fixture = Fixture::new();
     let path = fixture.workspace.join("observations/_inbox/note.md");
     let original = b"# Note\n\nfirst version";
-    assert!(fixture.policy.host_preflight_write(&path, original).unwrap());
+    assert!(
+        fixture
+            .policy
+            .host_preflight_write(&path, original)
+            .unwrap()
+    );
     fixture.policy.host_write_file(&path, original).unwrap();
     fixture.policy.record_read(&path, original).unwrap();
 
     let edited = b"# Note\n\nsecond version";
-    let error = fixture.policy.host_preflight_write(&path, edited).unwrap_err();
+    let error = fixture
+        .policy
+        .host_preflight_write(&path, edited)
+        .unwrap_err();
     assert!(error.contains("append-only"), "{error}");
     let error = fixture.policy.host_write_file(&path, edited).unwrap_err();
     assert!(error.contains("append-only"), "{error}");

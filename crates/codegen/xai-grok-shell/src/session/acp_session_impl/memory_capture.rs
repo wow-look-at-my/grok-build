@@ -425,7 +425,8 @@ const EXTRACTION_SYSTEM_PROMPT: &str = "You maintain the long-term memory of a c
     record it, also not as a clause, a note or a reason inside another observation. Record \
     the other fact without it. Do not repeat a fact that `recorded_memory_index` already lists. \
     When the turn changes or contradicts a listed fact, record the new fact and name what it \
-    replaces. A preference that disagrees with a heading in `standing_instructions` is not \
+    replaces. When the user asks to forget a listed fact, record that the user wants it \
+    forgotten, and name the fact.A preference that disagrees with a heading in `standing_instructions` is not \
     recorded: the instruction file is where that rule lives. \
     `standing_instructions` lists the headings of the instruction files that every session \
     loads. A rule that a heading names is in force in every session: do not record it again, \

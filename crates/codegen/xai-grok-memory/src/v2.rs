@@ -802,7 +802,7 @@ fn collect_entries(
     max_description_bytes: usize,
 ) -> Result<(Vec<ManifestEntry>, usize, usize)> {
     let mut entries = Vec::new();
-    let ledgers = state_ledgers(scope_dir)?;
+    let ledgers = state_ledgers_for_read(scope_dir)?;
     let discovered_topics = collect_entries_from(
         scope_dir,
         Path::new("topics"),
@@ -964,6 +964,40 @@ impl V2StateLedgers {
         };
         std::fs::read(path).is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == expected)
     }
+
+    /// True when each mirror file of the scope is the text of its row.
+    fn is_mirror_true(&self, scope_dir: &Path) -> bool {
+        let Some(mirror) = &self.mirror else {
+            return true;
+        };
+        mirror
+            .keys()
+            .filter(|relative_path| !self.excluded.contains(*relative_path))
+            .all(|relative_path| self.is_memory_file(relative_path, &scope_dir.join(relative_path)))
+    }
+}
+
+/// The ledgers of a scope, for a reader of its files. When a mirror file is not the text of
+/// its row, the mirror is drawn again first. A change from outside then hides no memory.
+pub(crate) fn state_ledgers_for_read(scope_dir: &Path) -> Result<V2StateLedgers> {
+    let ledgers = state_ledgers(scope_dir)?;
+    if ledgers.is_mirror_true(scope_dir) {
+        return Ok(ledgers);
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+        });
+    if let Err(error) = crate::v2_consolidation::sync_scope_rows_if_free(scope_dir, now) {
+        tracing::warn!(
+            target: crate::MEMORY_LOG_TARGET,
+            scope = %scope_dir.display(),
+            %error,
+            "memory files that differ from the database could not be drawn again"
+        );
+    }
+    state_ledgers(scope_dir)
 }
 
 pub(crate) fn state_ledgers(scope_dir: &Path) -> Result<V2StateLedgers> {

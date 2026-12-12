@@ -36,6 +36,7 @@ pub use observation_rows::{
 };
 pub(crate) use observation_rows::{
     forget_rows, is_row_backed, mirror_hashes, record_note_file, record_observation,
+    sync_scope_rows_if_free,
 };
 
 const MAX_OWNER_BYTES: usize = 128;
@@ -1270,6 +1271,8 @@ impl V2ConsolidationStore {
         validate_lease_tx(&transaction, lease, now)?;
         // A durable plan with no topic change only archives its claim.
         let changes = read_durable_changes(&transaction, &lease.operation_id)?;
+        // The rows state what the plan writes, in the transaction that writes it.
+        facts::take_in_plan(&transaction, &changes, now)?;
         for (relative, content) in &changes {
             let path = self.scope_dir.join(relative);
             match content {

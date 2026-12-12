@@ -421,6 +421,59 @@ fn retire_fact(
     Ok(())
 }
 
+/// Makes the rows of one topic state what `file` states.
+fn take_in_topic(connection: &rusqlite::Connection, file: &TopicFile, now: i64) -> Result<()> {
+    // A stand-in file states no fact. The rows keep what the topic said.
+    if is_placeholder_only(&file.text) {
+        return Ok(());
+    }
+    let hash = content_hash(file.text.as_bytes());
+    match topic_row(connection, &file.slug)? {
+        None => import_topic(connection, file, &hash, now),
+        Some(row) if row.file_hash.as_deref() == Some(hash.as_str()) => Ok(()),
+        Some(row) => reconcile_topic(connection, &row, file, &hash, now),
+    }
+}
+
+/// Makes the rows of each named topic state what its file states. A topic that `files`
+/// does not name stays as it is.
+pub(super) fn take_in_topics(
+    connection: &rusqlite::Connection,
+    files: &[TopicFile],
+    now: i64,
+) -> Result<()> {
+    for file in files {
+        take_in_topic(connection, file, now)?;
+    }
+    Ok(())
+}
+
+/// Makes the rows state what a durable plan writes to the topic files. The host wrote that
+/// text. A plan of fact operations drew it from the rows, so nothing changes for it.
+pub(super) fn take_in_plan(
+    connection: &rusqlite::Connection,
+    changes: &[(PathBuf, Option<String>)],
+    now: i64,
+) -> Result<()> {
+    for (path, text) in changes {
+        let Some(slug) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        match text {
+            Some(text) => take_in_topic(
+                connection,
+                &TopicFile {
+                    slug: slug.to_owned(),
+                    text: text.clone(),
+                },
+                now,
+            )?,
+            None => retire_topic(connection, slug, now)?,
+        }
+    }
+    Ok(())
+}
+
 /// Reads topic files into the rows, as a trusted import. A file with no topic row is read in. A
 /// file that changed outside these rows is read again: a fact it still states keeps its
 /// row, a fact it dropped is retired. A topic whose file is gone keeps its rows, retired.
@@ -430,17 +483,7 @@ pub(super) fn sync_files(
     now: i64,
 ) -> Result<()> {
     for file in files {
-        // A stand-in file states no fact. The rows keep what the topic said, and the next
-        // plan that changes the topic draws the file from them.
-        if is_placeholder_only(&file.text) {
-            continue;
-        }
-        let hash = content_hash(file.text.as_bytes());
-        match topic_row(connection, &file.slug)? {
-            None => import_topic(connection, file, &hash, now)?,
-            Some(row) if row.file_hash.as_deref() == Some(hash.as_str()) => {}
-            Some(row) => reconcile_topic(connection, &row, file, &hash, now)?,
-        }
+        take_in_topic(connection, file, now)?;
     }
     let on_disk: BTreeSet<&str> = files.iter().map(|file| file.slug.as_str()).collect();
     let drawn = connection
@@ -1480,7 +1523,6 @@ impl V2ConsolidationStore {
         }
         Ok(())
     }
-
 }
 
 fn claimed_paths(lease: &ConsolidationLease) -> BTreeSet<PathBuf> {

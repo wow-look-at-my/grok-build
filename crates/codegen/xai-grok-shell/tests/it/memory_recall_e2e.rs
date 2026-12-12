@@ -78,15 +78,11 @@ fn a_stored_topic_is_recalled_once_when_the_conversation_reaches_it() {
             connect_and_auth_with_memory(AutoApproveClient, "memory-recall-test").await;
         let session_id = new_session(&conn, &workspace.0).await;
 
-        // The scope directories appear with the first prompt, so the test makes this.
-        let topics = global_scope_dir().join("topics");
-        std::fs::create_dir_all(&topics).expect("create topics dir");
-        std::fs::write(
-            topics.join("release.md"),
+        write_global_topic(
+            "release.md",
             "# Release steps\nHow a release is cut.\n\n## Zebrafish deploy pipeline\n\
              - The zebrafish deploy pipeline starts with `make quokka-release`.\n",
-        )
-        .expect("write topic");
+        );
 
         // The mock echoes the last message by default. An echo would repeat the reminder.
         server.set_response("Noted.");
@@ -367,10 +363,17 @@ impl acp::Client for UpdateRecorder {
     }
 }
 
+/// Stores one topic the way the host does: the file, then its rows. A file alone is not
+/// memory once the database of the scope exists.
 fn write_global_topic(file: &str, content: &str) {
-    let topics = global_scope_dir().join("topics");
+    let scope = global_scope_dir();
+    let topics = scope.join("topics");
     std::fs::create_dir_all(&topics).expect("create topics dir");
     std::fs::write(topics.join(file), content).expect("write topic");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64);
+    xai_grok_memory::import_scope_rows(&scope, now).expect("read the topic into rows");
 }
 
 #[test]

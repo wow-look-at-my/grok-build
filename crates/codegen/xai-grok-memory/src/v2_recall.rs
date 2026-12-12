@@ -18,7 +18,7 @@ use crate::embedding::EmbeddingProvider;
 use crate::query_expansion::extract_keywords;
 use crate::v2::{
     MAX_DIRECTORY_ENTRIES, MAX_MANUAL_OBSERVATION_BYTES, V2MemoryScope, V2StorageError,
-    state_ledgers,
+    state_ledgers_for_read,
 };
 
 const MAX_FILE_BYTES: u64 = MAX_MANUAL_OBSERVATION_BYTES as u64;
@@ -843,7 +843,7 @@ fn list_scope_files(scope_dir: &Path) -> Result<Vec<ListedFile>, V2RecallError> 
         Ok(metadata) if !metadata.is_dir() => return Ok(Vec::new()),
         Ok(_) => {}
     }
-    let ledgers = state_ledgers(scope_dir)?;
+    let ledgers = state_ledgers_for_read(scope_dir)?;
 
     let mut files = Vec::new();
     for (relative, kind) in [

@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
 use xai_sqlite_journal::JournalMode;
 
-use super::facts::{TopicFile, drawn_topics, retire_topic, set_file_hash, sync_files, topic_path};
+use super::facts::{
+    TopicFile, drawn_topics, retire_topic, set_file_hash, sync_files, take_in_topics, topic_path,
+};
 use super::{Result, V2ConsolidationError, content_hash, io_error, path_text};
 
 /// The largest becomes a row. A longer file in the inbox is not a note.
@@ -246,21 +248,6 @@ fn write_mirror(path: &Path, text: &str) -> Result<()> {
     file.persist(path)
         .map_err(|error| io_error(path, error.error))?;
     Ok(())
-}
-
-/// The archive that the ledger holds for a note, with the time of its operation.
-fn archive_of(
-    connection: &rusqlite::Connection,
-    source_path: &str,
-) -> rusqlite::Result<Option<(String, String)>> {
-    connection
-        .query_row(
-            "SELECT operation_id, archive_path FROM consolidation_archives
-             WHERE REPLACE(source_path, char(92), '/') = ?1",
-            params![source_path],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
 }
 
 fn mark_archived_from_ledger(
@@ -551,6 +538,13 @@ fn with_schema<T>(
     let Some(mut connection) = open_state(scope_dir)? else {
         return Ok(None);
     };
+    with_schema_on(&mut connection, run).map(Some)
+}
+
+fn with_schema_on<T>(
+    connection: &mut rusqlite::Connection,
+    run: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T>,
+) -> Result<T> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -560,7 +554,30 @@ fn with_schema<T>(
         .map_err(|error| V2ConsolidationError::Convergence(Box::new(error)))?;
     let value = run(&transaction)?;
     transaction.commit()?;
-    Ok(Some(value))
+    Ok(value)
+}
+
+/// Brings a scope and its rows in line when no writer holds the database. A writer that
+/// holds it brings the files in line itself, so this does not wait for it.
+pub(crate) fn sync_scope_rows_if_free(scope_dir: &Path, now: i64) -> Result<()> {
+    let Some(mut connection) = open_state(scope_dir)? else {
+        return Ok(());
+    };
+    connection.busy_timeout(std::time::Duration::ZERO)?;
+    let synced = with_schema_on(&mut connection, |transaction| {
+        bring_in_line(transaction, scope_dir, now)
+    });
+    match synced {
+        Err(V2ConsolidationError::Database(rusqlite::Error::SqliteFailure(error, _)))
+            if matches!(
+                error.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            ) =>
+        {
+            Ok(())
+        }
+        other => other,
+    }
 }
 
 /// Brings a scope and its rows in line: see `bring_in_line`. A scope with no state database
@@ -762,10 +779,69 @@ pub fn export_all_scope_rows(
     Ok(exported)
 }
 
-/// Takes an exported tree back in: the files of each scope under `from_dir` replace the
-/// mirror of the same scope under `memory_root`. The rows are read from them. A fact the
-/// tree still states keeps its row. A fact it does not state is retired. Returns the
-/// scopes it took in.
+/// Takes one exported scope into the rows. Each topic of the tree makes its rows state what
+/// its file states. Each inbox note of the tree becomes a pending row, or brings the pending
+/// row of that path in line. Nothing that the tree lacks changes: an old export removes
+/// no newer memory.
+fn import_tree(
+    connection: &rusqlite::Connection,
+    scope_dir: &Path,
+    source: &Path,
+    now: i64,
+) -> Result<()> {
+    bring_in_line(connection, scope_dir, now)?;
+    let mut topics = Vec::new();
+    for (name, path) in markdown_files(&source.join("topics"))? {
+        if is_excluded(connection, &format!("topics/{name}"))? {
+            continue;
+        }
+        let (Some(slug), Some(text)) = (
+            Path::new(&name).file_stem().and_then(|stem| stem.to_str()),
+            read_text(&path, MAX_TOPIC_FILE_BYTES),
+        ) else {
+            continue;
+        };
+        topics.push(TopicFile {
+            slug: slug.to_owned(),
+            text,
+        });
+    }
+    take_in_topics(connection, &topics, now)?;
+    for (name, path) in markdown_files(&source.join(INBOX))? {
+        let relative = format!("{INBOX}/{name}");
+        if is_excluded(connection, &relative)? {
+            continue;
+        }
+        let Some(text) = read_text(&path, MAX_NOTE_BYTES) else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        let hash = content_hash(text.as_bytes());
+        // A was archived or forgotten since the export stays as it is.
+        let known: Option<(String, bool)> = connection
+            .query_row(
+                "SELECT content_hash, archived_at IS NULL AND removed_at IS NULL
+                 FROM memory_observations WHERE source_path = ?1",
+                params![relative],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        match known {
+            Some((_, false)) => {}
+            Some((known_hash, true)) if known_hash == hash => {}
+            _ => {
+                record_observation(connection, &relative, &hash, &text, None, now)?;
+            }
+        }
+    }
+    repair_mirror(connection, scope_dir, now)
+}
+
+/// Takes an exported tree back in, one scope of `memory_root` for each directory of that
+/// name under `from_dir`. A fact that a topic of the tree still states keeps its row. A
+/// fact that the topic dropped is retired. Returns the scopes it took in.
 pub fn import_all_scope_rows(memory_root: &Path, from_dir: &Path, now: i64) -> Result<Vec<String>> {
     let mut imported = Vec::new();
     for (name, dir) in scope_dirs(memory_root) {
@@ -773,24 +849,13 @@ pub fn import_all_scope_rows(memory_root: &Path, from_dir: &Path, now: i64) -> R
         if !source.is_dir() {
             continue;
         }
-        for part in ["topics", INBOX] {
-            // The mirror of the scope becomes the tree: a file the tree lacks goes.
-            for (_, path) in markdown_files(&dir.join(part))? {
-                std::fs::remove_file(&path).map_err(|error| io_error(&path, error))?;
-            }
-            for (file_name, path) in markdown_files(&source.join(part))? {
-                let Some(text) = read_text(&path, MAX_TOPIC_FILE_BYTES) else {
-                    continue;
-                };
-                write_mirror(&dir.join(part).join(file_name), &text)?;
-            }
-        }
-        import_scope_rows(&dir, now)?;
+        with_schema(&dir, |transaction| {
+            import_tree(transaction, &dir, &source, now)
+        })?;
         imported.push(name);
     }
     Ok(imported)
 }
-
 #[cfg(test)]
 #[path = "v2_observation_rows_tests.rs"]
 mod tests;

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::v2::{
-    MAX_DIRECTORY_ENTRIES, MAX_DISCOVERED_FILES, V2ManifestBudget, V2StateLedgers, state_ledgers,
+    MAX_DIRECTORY_ENTRIES, MAX_DISCOVERED_FILES, V2ManifestBudget, V2StateLedgers, state_ledgers_for_read,
 };
 use crate::v2_topic_reads::{compare_observations_newest_first, compare_topics_by_use};
 
@@ -56,7 +56,7 @@ fn list_memory_files_with_caps(
             Err(error) => return Err(error),
         };
         ensure_descendant(&canonical_scope, &canonical_root)?;
-        let ledgers = state_ledgers(scope_dir).map_err(std::io::Error::other)?;
+        let ledgers = state_ledgers_for_read(scope_dir).map_err(std::io::Error::other)?;
         let V2StateLedgers {
             excluded,
             read_counts,

@@ -372,6 +372,31 @@ fn an_exported_tree_is_read_back_only_by_an_import() {
     std::fs::write(fixture.workspace.join("topics/build.md"), BUILD).unwrap();
     let out = fixture.root.join("export");
     export_all_scope_rows(&fixture.root, &out, fixture.now()).unwrap();
+    // Memory that is newer than the export: a note, and a topic that a pass wrote.
+    let newer = fixture.capture("The linker is mold.");
+    let dream = fixture.dream();
+    let lease = fixture.claim(&dream);
+    dream
+        .commit_facts(
+            &lease,
+            &[
+                FactOperation::Topic {
+                    topic: "linker".to_owned(),
+                    title: "Linker".to_owned(),
+                    summary: "How the workspace links.".to_owned(),
+                    evidence: vec![newer.clone()],
+                },
+                FactOperation::Add {
+                    topic: "linker".to_owned(),
+                    section: "Tools".to_owned(),
+                    statement: "The linker is mold.".to_owned(),
+                    evidence: vec![newer],
+                },
+            ],
+            fixture.now(),
+        )
+        .unwrap();
+    let pending = fixture.capture("The tests run under nextest.");
 
     // A person edits the exported tree: one fact goes, one arrives.
     let exported = out.join("workspaces/ws/topics/build.md");
@@ -381,7 +406,7 @@ fn an_exported_tree_is_read_back_only_by_an_import() {
     )
     .unwrap();
     let imported = import_all_scope_rows(&fixture.root, &out, fixture.now()).unwrap();
-    assert_eq!(imported, ["global", "workspaces/ws"]);
+    assert_eq!(imported, ["workspaces/ws"]);
 
     assert_eq!(
         fixture.count(
@@ -402,6 +427,25 @@ fn an_exported_tree_is_read_back_only_by_an_import() {
         std::fs::read_to_string(fixture.workspace.join("topics/build.md"))
             .unwrap()
             .contains("`make` builds everything.")
+    );
+    assert_eq!(
+        fixture.count(
+            "SELECT COUNT(*) FROM memory_facts
+             WHERE retired_at IS NULL AND statement = 'The linker is mold.'"
+        ),
+        1,
+        "a topic that the export does not hold stays as it is"
+    );
+    assert!(
+        fixture.workspace.join(&pending).is_file(),
+        "a note that the export does not hold stays pending"
+    );
+    assert_eq!(
+        fixture.count(
+            "SELECT COUNT(*) FROM memory_observations
+             WHERE archived_at IS NULL AND removed_at IS NULL"
+        ),
+        1
     );
 }
 
