@@ -470,3 +470,39 @@ fn oversized_source_is_rejected() {
     ));
     assert!(fixture.topic_names().is_empty());
 }
+
+#[test]
+fn a_carried_topic_is_rows_and_its_file_is_their_mirror() {
+    let fixture = Fixture::new();
+    fixture.write_legacy(
+        "# Global Memory\n\n> Auto-populated by dream consolidation. Edit freely.\n\n## Preferences\n\n- Prefer short answers.\n",
+    );
+    assert_eq!(1, fixture.run_imported().topics_created);
+
+    let state_path = fixture.workspace.join("memory_state.sqlite");
+    let connection = JournalMode::for_db_path(&state_path)
+        .open(&state_path)
+        .unwrap();
+    let facts: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM memory_facts f
+             JOIN memory_sections s ON s.section_id = f.section_id
+             JOIN memory_topics t ON t.topic_id = s.topic_id
+             WHERE t.slug = ?1 AND f.retired_at IS NULL
+               AND f.statement = ?2",
+            params!["preferences", "Prefer short answers."],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(facts, 1, "the carried line is a fact row of its topic");
+    let mirror = crate::v2_consolidation::mirror_hashes(&connection).unwrap();
+    assert_eq!(
+        mirror.get("topics/preferences.md").map(String::as_str),
+        Some(
+            blake3::hash(fixture.topic("preferences").as_bytes())
+                .to_hex()
+                .as_str()
+        ),
+        "the file is the text that the rows stand for"
+    );
+}

@@ -2379,3 +2379,49 @@ fn a_no_change_for_a_note_that_names_new_things_is_refused() {
     ];
     fixture.dream.check_plan(&lease, &plan).unwrap();
 }
+
+#[test]
+fn a_whole_file_plan_from_an_earlier_version_is_released_and_its_notes_are_claimed() {
+    let fixture = Fixture::new();
+    let note = fixture.add_observation("one", 1, "Left behind", 10);
+    let state_path = fixture.workspace.join("memory_state.sqlite");
+    let connection = JournalMode::for_db_path(&state_path)
+        .open(&state_path)
+        .unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE batch_dream_batches (
+                operation_id TEXT PRIMARY KEY,
+                owner TEXT NOT NULL,
+                generation INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                status TEXT NOT NULL
+                    CHECK(status IN ('claimed','planned','blocked','completed','released')),
+                created_at INTEGER NOT NULL,
+                completed_at INTEGER,
+                cleanup_pending INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT
+            );
+            INSERT INTO batch_dream_batches(operation_id, owner, generation, expires_at,
+                status, created_at) VALUES ('old-plan', 'old', 1, 5, 'planned', 1);",
+        )
+        .unwrap();
+
+    let lease = fixture.claim("dream", 20, 60);
+    assert_eq!(
+        lease
+            .observations
+            .iter()
+            .map(|item| item.relative_path.clone())
+            .collect::<Vec<_>>(),
+        vec![note]
+    );
+    let status: String = connection
+        .query_row(
+            "SELECT status FROM batch_dream_batches WHERE operation_id = 'old-plan'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "released");
+}
