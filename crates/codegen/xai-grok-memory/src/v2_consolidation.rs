@@ -1949,8 +1949,9 @@ fn read_durable_changes(
         .map_err(V2ConsolidationError::Database)
 }
 
-/// Creates every table of the consolidation ledger and of the memory rows. The capture
-/// store and the consolidation store share one database, and each one runs this.
+/// Creates every table of the consolidation ledger and of the memory rows.
+/// The capture store and the consolidation store share one database, and each
+/// runs this.
 pub(crate) fn ensure_schema(transaction: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS consolidation_lock (
