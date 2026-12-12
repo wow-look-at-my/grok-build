@@ -541,7 +541,6 @@ fn failed_durable_plan_is_reclaimed_after_new_captures_arrive() {
 }
 
 #[test]
-#[test]
 fn a_claimed_note_that_changed_outside_is_drawn_again_and_its_plan_resumes() {
     let fixture = Fixture::new();
     let p = fixture.add_observation("one", 1, "Mutable P", 10);
