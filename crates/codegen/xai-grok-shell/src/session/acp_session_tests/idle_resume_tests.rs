@@ -238,6 +238,7 @@ async fn test_e2e_idle_resume_refreshes_model_metadata() {
                 pending_interjections: InterjectionBuffer::new(),
                 in_flight_sampler_request_id: parking_lot::Mutex::new(None),
                 interjection_cancel_requested: std::sync::atomic::AtomicBool::new(false),
+                required_answer: Default::default(),
                 queued_at_turn_start: Default::default(),
                 pending_skill_reminders: Mutex::new(Vec::new()),
                 idle_flush_timeout: None,
