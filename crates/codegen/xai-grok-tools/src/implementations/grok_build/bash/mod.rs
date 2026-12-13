@@ -50,6 +50,7 @@ use crate::types::tool::{ToolKind, ToolNamespace};
 pub(crate) mod capture_report;
 pub mod command_plan;
 pub(crate) mod git_safety;
+mod memory_safety;
 
 #[derive(thiserror::Error, Debug)]
 pub enum BashError {
@@ -1985,6 +1986,21 @@ impl xai_tool_runtime::Tool for BashTool {
         // obvious cases at parse time. See `self_matching_pkill_pattern` for the precise detection rules.
         if let Some(msg) = git_safety::bash_command_violation(&input.command, &cwd) {
             return Err(xai_tool_runtime::ToolError::invalid_arguments(msg));
+        }
+
+        // Only the host writes memory. A command that names the memory directory does not run.
+        let memory_roots = resources
+            .lock()
+            .await
+            .get::<crate::types::memory_v2::MemoryV2AccessResource>()
+            .map(|access| access.0.scope_roots().to_vec());
+        if let Some(roots) = memory_roots {
+            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+            if let Some(msg) =
+                memory_safety::memory_command_violation(&input.command, &roots, home.as_deref())
+            {
+                return Err(xai_tool_runtime::ToolError::invalid_arguments(msg));
+            }
         }
 
         if let Some(hit) = self_matching_pkill_pattern(&input.command) {

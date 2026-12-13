@@ -27,7 +27,9 @@ Each scope keeps its knowledge as ordinary Markdown files. `topics/` holds curat
 
 Each scope keeps its memory in a SQLite database, `memory_state.sqlite`, with foreign keys turned on. A topic has sections. A section has facts, and each fact names the notes it came from. Each note names the capture that wrote it and the consolidation that archived it. The database refuses a row that points at something that is not there.
 
-The Markdown files beside the database are a read-only copy of it, for you to read. Nothing reads them back. The model has no tool that writes one, and a sandboxed shell command cannot write the memory directory. A file that something changed anyway is ignored, and Grok writes it again from the database. A memory store from an earlier version, which held only files, is read into the database the first time a session starts.
+The Markdown files beside the database are a read-only copy of it, for you to read. Nothing reads them back. The model has no tool that writes one. Its shell tool refuses a command that names the memory directory. A sandboxed command cannot write there at all. A file that something changed anyway is ignored, and Grok writes it again from the database.
+
+A memory store from an earlier version, which held only files, is read into the database the first time a session starts.
 
 To change memory by hand, export it, edit the export, and import it. See [CLI Commands](#cli-commands).
 
@@ -110,7 +112,9 @@ Ask what Grok remembers:
 > what do you remember?
 ```
 
-Grok searches across all memory files and summarizes what it knows, grouped by source: global preferences, project-specific knowledge, and session history. Use `/memory` to browse the raw files.
+Grok searches stored memory and summarizes what it knows. Use `/memory` to browse the files.
+
+Grok also searches memory by itself in the middle of work, when the index does not show where a fact is. When a note names a file that is no longer in your project, the result says so. Grok treats that part of the note as out of date.
 
 ### Direct Editing
 

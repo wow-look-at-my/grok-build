@@ -140,8 +140,36 @@ pub fn carry_over_legacy_memory(
     let mut report = V2CarryoverReport::default();
     let mut had_write_error = false;
     for topic in topics {
-        let path = topics_dir.join(format!("{}.md", topic.slug));
-        match write_topic(&path, &topic, access, &transaction) {
+        let file_name = format!("{}.md", topic.slug);
+        let path = topics_dir.join(&file_name);
+        let written = write_topic(&path, &topic, access, &transaction);
+        if matches!(
+            written,
+            Ok(TopicWrite::Created(_) | TopicWrite::Appended(_))
+        ) {
+            // The rows state what the host wrote, in the transaction of the write.
+            let taken = std::fs::read_to_string(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|text| {
+                    crate::v2_consolidation::take_in_host_topic(
+                        &transaction,
+                        &Path::new("topics").join(&file_name),
+                        &text,
+                        clock.now_unix_seconds(),
+                    )
+                    .map_err(|error| error.to_string())
+                });
+            if let Err(error) = taken {
+                had_write_error = true;
+                tracing::warn!(
+                    target: crate::MEMORY_LOG_TARGET,
+                    path = %path.display(),
+                    error = %error,
+                    "MEMORY_CARRYOVER: a carried topic did not reach the rows; will retry next start"
+                );
+            }
+        }
+        match written {
             Ok(TopicWrite::Created(bytes)) => {
                 report.topics_created += 1;
                 report.bytes_written += bytes;

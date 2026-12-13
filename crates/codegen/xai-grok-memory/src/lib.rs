@@ -35,15 +35,6 @@
 
 pub mod archive;
 pub mod backend;
-pub mod batch_dream;
-mod batch_dream_catalog;
-mod batch_dream_commit;
-mod batch_dream_control;
-mod batch_dream_io;
-mod batch_dream_outline;
-mod batch_dream_plan;
-mod batch_dream_recovery;
-mod batch_dream_session;
 pub mod chunker;
 pub mod dream;
 pub mod dream_lock;
@@ -66,6 +57,7 @@ mod v2_clock;
 pub mod v2_consolidation;
 mod v2_maintenance;
 pub mod v2_recall;
+mod v2_recall_backend;
 mod v2_topic_reads;
 pub mod watcher;
 
@@ -91,13 +83,16 @@ pub use v2_carryover::{
     default_legacy_memory_root, legacy_memory_file,
 };
 pub use v2_clock::{SharedV2Clock, SystemV2Clock, V2Clock, system_v2_clock};
+#[cfg(test)]
+pub use v2_consolidation::TopicOperation;
+#[cfg(any(test, feature = "test-support"))]
+pub use v2_consolidation::import_scope_rows;
 pub use v2_consolidation::{
     ClaimedObservation, ConsolidationInput, ConsolidationLease, ConsolidationResult,
     ConsolidationStatus, DreamClaimRequest, DreamEligibility, DreamEligibilityConfig,
     DreamTriggerDisposition, FactInput, FactOperation, FactView, ScopeRowCounts, SectionView,
-    TopicOperation, TopicOutline, TopicView, V2ConsolidationError, V2ConsolidationStore,
-    export_all_scope_rows, export_scope_rows, import_all_scope_rows, import_scope_rows,
-    sync_all_scope_rows, sync_scope_rows,
+    TopicOutline, TopicView, V2ConsolidationError, V2ConsolidationStore, export_all_scope_rows,
+    export_scope_rows, import_all_scope_rows, sync_all_scope_rows, sync_scope_rows,
 };
 pub use v2_maintenance::{
     DreamLeaseState, ForgetReason, ForgetRequest, ForgetResult, GcResult, MAX_FORGET_FILE_BYTES,
@@ -107,6 +102,7 @@ pub use v2_recall::{
     V2LoadedText, V2Recall, V2RecallConfig, V2RecallError, V2RecallHit, V2RecallKind, V2RecallMode,
     V2RecallOutcome, V2RecallQuery,
 };
+pub use v2_recall_backend::{V2RecallBackend, missing_paths, missing_paths_note};
 
 pub(crate) const MEMORY_LOG_TARGET: &str = "xai_memory";
 

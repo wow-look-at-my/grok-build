@@ -500,10 +500,6 @@ telemetry_event!(
     "memory_v2_dream_lifecycle"
 );
 telemetry_event!(
-    crate::memory_telemetry::MemoryV2BatchDreamEnded,
-    "memory_v2_batch_dream_ended"
-);
-telemetry_event!(
     crate::memory_telemetry::MemoryV2GcCompleted,
     "memory_v2_gc_completed"
 );

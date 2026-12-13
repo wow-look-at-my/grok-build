@@ -378,8 +378,13 @@ impl Drop for RestoreProcessGlobals {
 }
 
 fn set_test_env(grok_home: &std::path::Path, server_url: &str) {
+    // An empty home keeps this machine's hook settings out of the agent under test.
+    let home = grok_home.join("isolated-home");
+    std::fs::create_dir_all(&home).expect("create the isolated home directory");
     // SAFETY: the only live threads are the mock's HTTP workers, which never read env.
     unsafe {
+        std::env::set_var("HOME", &home);
+        std::env::set_var("USERPROFILE", &home);
         std::env::set_var("GROK_HOME", grok_home);
         std::env::set_var("GROK_CLI_CHAT_PROXY_BASE_URL", server_url);
         std::env::set_var("GROK_XAI_API_BASE_URL", server_url);

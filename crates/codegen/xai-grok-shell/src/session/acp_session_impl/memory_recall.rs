@@ -445,6 +445,15 @@ impl SessionActor {
         if bounded.is_some() {
             self.report_memory_cost().await;
         }
+        // A note can name a file that moved or went. The reminder says which.
+        let mut outcome = outcome;
+        let project_root = std::path::PathBuf::from(self.session_info.cwd.as_str());
+        for hit in &mut outcome.hits {
+            if let Some(note) = xai_grok_memory::missing_paths_note(&hit.snippet, &project_root) {
+                hit.snippet.push('\n');
+                hit.snippet.push_str(&note);
+            }
+        }
         let Some(body) = format_recall_reminder(&outcome.hits, mid_task, is_first) else {
             return;
         };
