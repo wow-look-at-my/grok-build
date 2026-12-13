@@ -740,6 +740,32 @@ pub(crate) fn default_settings_with_subagent_rows(
             restart_required: false,
         },
         SettingMeta {
+            key: "required_answer",
+            category: SettingCategory::Agent,
+            owner: SettingOwner::Shared,
+            label: "Required answer",
+            description: "When you ask a question while the model works, every tool call \
+                          fails until the model replies to you in text. The reply does not \
+                          end the turn: the model goes back to the work. A question is a \
+                          sentence that ends with ?, or with / typed for ?. Turn off to let \
+                          the model answer when it gets to it.",
+            keywords: &[
+                "question",
+                "answer",
+                "reply",
+                "ignore",
+                "ignored",
+                "interrupt",
+                "mid-turn",
+                "tool",
+                "block",
+            ],
+            kind: SettingKind::Bool {
+                default: ui_default.required_answer_enabled(),
+            },
+            restart_required: false,
+        },
+        SettingMeta {
             key: "split_and_tee_commands",
             category: SettingCategory::Agent,
             owner: SettingOwner::Shared,

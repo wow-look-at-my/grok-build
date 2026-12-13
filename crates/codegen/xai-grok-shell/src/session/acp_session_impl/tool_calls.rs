@@ -503,6 +503,9 @@ impl SessionActor {
         if let Some(model) = requested_model.as_deref() {
             tracing::Span::current().record("model_id", model);
         }
+        let Some(tool_calls) = self.fail_tool_calls_while_answer_owed(tool_calls).await? else {
+            return Ok(ToolLoop::Continue);
+        };
         let mut final_result: Option<ToolLoop> = None;
         let mut deferred_followups: Vec<ConversationItem> = Vec::new();
         let mut outcomes = std::collections::HashMap::new();

@@ -1325,6 +1325,27 @@ pub(in crate::app::dispatch) fn set_stop_gate_ci_failing(
     }]
 }
 
+pub(in crate::app::dispatch) fn set_required_answer_inner(app: &mut AppView, new: bool) {
+    app.current_ui.required_answer = Some(new);
+}
+
+/// SHARED: `[ui].required_answer` via `Effect::PersistSetting`.
+pub(in crate::app::dispatch) fn set_required_answer(app: &mut AppView, new: bool) -> Vec<Effect> {
+    let prev = app.current_ui.required_answer_enabled();
+    if prev == new {
+        return vec![];
+    }
+    set_required_answer_inner(app, new);
+    refresh_open_settings_modals(app);
+    tracing::info!(target: "settings", key = "required_answer", value = new, "setting changed");
+    app.show_toast(&save_success_toast("Required answer", new));
+    vec![Effect::PersistSetting {
+        key: "required_answer",
+        value: crate::settings::SettingValue::Bool(new),
+        rollback_value: crate::settings::SettingValue::Bool(prev),
+    }]
+}
+
 pub(in crate::app::dispatch) fn set_split_and_tee_commands_inner(app: &mut AppView, new: bool) {
     app.current_ui.split_and_tee_commands = Some(new);
 }

@@ -477,6 +477,28 @@ fn set_stop_gate_unfinished_todos_emits_persist_setting_with_correct_payload() {
     assert_eq!(app.current_ui.stop_gate_unfinished_todos, Some(!default_on));
 }
 #[test]
+fn set_required_answer_emits_persist_setting_with_correct_payload() {
+    use crate::settings::SettingValue;
+    let mut app = test_app_with_agent();
+    let default_on = app.current_ui.required_answer_enabled();
+    assert!(default_on, "required-answer mode ships ON");
+    let effects = dispatch(Action::SetRequiredAnswer(!default_on), &mut app);
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::PersistSetting {
+            key,
+            value,
+            rollback_value,
+        } => {
+            assert_eq!(*key, "required_answer");
+            assert_eq!(value, &SettingValue::Bool(!default_on));
+            assert_eq!(rollback_value, &SettingValue::Bool(default_on));
+        }
+        other => panic!("expected PersistSetting, got {other:?}"),
+    }
+    assert_eq!(app.current_ui.required_answer, Some(!default_on));
+}
+#[test]
 fn set_page_flip_on_send_emits_persist_setting_with_correct_payload() {
     use crate::settings::SettingValue;
     let mut app = test_app_with_agent();
@@ -1614,6 +1636,10 @@ fn move_setting_away_from_default(app: &mut AppView, key: crate::settings::Setti
         "stop_gate_ci_failing" => {
             let away = !app.current_ui.stop_gate_ci_failing_enabled();
             let _ = dispatch(Action::SetStopGateCiFailing(away), app);
+        }
+        "required_answer" => {
+            let away = !app.current_ui.required_answer_enabled();
+            let _ = dispatch(Action::SetRequiredAnswer(away), app);
         }
         "split_and_tee_commands" => {
             let away = !app.current_ui.split_and_tee_commands_enabled();

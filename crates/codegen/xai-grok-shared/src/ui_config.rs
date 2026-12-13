@@ -62,6 +62,9 @@ pub struct UiConfig {
     /// Gate the model's turn end on red CI for the branch it pushed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_gate_ci_failing: Option<bool>,
+    /// A question asked mid-turn fails every tool call until the model replies in text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_answer: Option<bool>,
     /// Experimental split-and-tee mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_and_tee_commands: Option<bool>,
@@ -314,6 +317,7 @@ impl Default for UiConfig {
             confirm_before_rewind: None,
             stop_gate_unfinished_todos: None,
             stop_gate_ci_failing: None,
+            required_answer: None,
             split_and_tee_commands: None,
             min_output_tokens_per_sec: None,
             output_rate_sustained_secs: None,
@@ -402,6 +406,14 @@ impl UiConfig {
     pub fn stop_gate_ci_failing_enabled(&self) -> bool {
         self.stop_gate_ci_failing
             .unwrap_or(Self::STOP_GATE_CI_FAILING_DEFAULT)
+    }
+
+    /// Default for [`Self::required_answer`] when unset.
+    pub const REQUIRED_ANSWER_DEFAULT: bool = true;
+
+    pub fn required_answer_enabled(&self) -> bool {
+        self.required_answer
+            .unwrap_or(Self::REQUIRED_ANSWER_DEFAULT)
     }
 
     /// Default for [`Self::split_and_tee_commands`] when unset. It is an experimental mode, so the user turns it on.
@@ -617,6 +629,16 @@ mod tests {
             ..Default::default()
         };
         assert!(!off.stop_gate_ci_failing_enabled());
+    }
+
+    #[test]
+    fn required_answer_defaults_on() {
+        assert!(UiConfig::default().required_answer_enabled());
+        let off = UiConfig {
+            required_answer: Some(false),
+            ..Default::default()
+        };
+        assert!(!off.required_answer_enabled());
     }
 
     #[test]

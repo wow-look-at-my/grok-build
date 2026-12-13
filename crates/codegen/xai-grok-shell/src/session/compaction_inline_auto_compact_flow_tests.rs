@@ -292,6 +292,7 @@ async fn create_test_actor(
         output_rate_floor: std::cell::Cell::new(None),
         in_flight_sampler_request_id: parking_lot::Mutex::new(None),
         interjection_cancel_requested: std::sync::atomic::AtomicBool::new(false),
+        required_answer: Default::default(),
         queued_at_turn_start: Default::default(),
         mode_agent: Default::default(),
         harness_models: Default::default(),

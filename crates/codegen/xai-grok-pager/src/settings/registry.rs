@@ -782,6 +782,7 @@ pub fn current_value_for(
             Some(SettingValue::Bool(ui.stop_gate_unfinished_todos_enabled()))
         }
         "stop_gate_ci_failing" => Some(SettingValue::Bool(ui.stop_gate_ci_failing_enabled())),
+        "required_answer" => Some(SettingValue::Bool(ui.required_answer_enabled())),
         "split_and_tee_commands" => Some(SettingValue::Bool(ui.split_and_tee_commands_enabled())),
         // Resolved once per session in the shell.
         "thinking_summaries" => Some(SettingValue::Bool(ui.thinking_summaries_enabled())),
@@ -1188,6 +1189,13 @@ mod tests {
                         *default,
                         ui.stop_gate_unfinished_todos_enabled(),
                         "stop_gate_unfinished_todos default drifts from UiConfig::default()"
+                    );
+                }
+                ("required_answer", SettingKind::Bool { default }) => {
+                    assert_eq!(
+                        *default,
+                        ui.required_answer_enabled(),
+                        "required_answer default drifts from UiConfig::default()"
                     );
                 }
                 ("stop_gate_ci_failing", SettingKind::Bool { default }) => {
