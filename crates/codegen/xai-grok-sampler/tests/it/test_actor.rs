@@ -281,6 +281,42 @@ async fn null_choices_usage_chunk_completes_the_turn() {
     assert_eq!(response.usage.map(|u| u.total_tokens), Some(28));
 }
 
+/// The chunk that ends the stream carries a choice with no `delta`. That
+/// parse failure reached the user as "Couldn't read the response".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finish_chunk_with_no_delta_completes_the_turn() {
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(|| async {
+            let finish_chunk = json!({
+                "id": "chatcmpl-test",
+                "choices": [{ "index": 0, "finish_reason": "stop" }]
+            });
+            let events = vec![
+                text_chunk_event("hello from the gateway", false),
+                Event::default().data(finish_chunk.to_string()),
+            ];
+            Sse::new(stream::iter(
+                events.into_iter().map(Ok::<_, std::convert::Infallible>),
+            ))
+        }),
+    );
+    let server = MockServer::spawn(app).await;
+    let (event_tx, _event_rx) = mpsc::unbounded_channel();
+    let cfg = test_config(server.base_url(), "test-model");
+    let handle = SamplerActor::spawn(cfg, RetryPolicy::default(), event_tx);
+
+    let result = handle
+        .submit_and_collect(RequestId::from("req-no-delta"), user_request("hi"))
+        .await
+        .expect("a finish chunk with no delta must not fail the turn");
+    server.shutdown();
+
+    let (response, _metrics) = result;
+    let a = response.assistant().expect("assistant item present");
+    assert_eq!(a.content.as_ref(), "hello from the gateway");
+}
+
 // ---------------------------------------------------------------------------
 // Cancellation
 // ---------------------------------------------------------------------------
