@@ -877,8 +877,8 @@ impl TryFrom<ChatChunkChoiceWire> for ChatChunkChoice {
                 let mut delta: ChatChunkDelta =
                     serde_json::from_value(message).map_err(|err| format!("message: {err}"))?;
                 // A whole message does not number its tool calls.
-                for (position, call) in delta.tool_calls.iter_mut().enumerate() {
-                    call.index = position as u32;
+                for (position, call) in (0u32..).zip(delta.tool_calls.iter_mut()) {
+                    call.index = position;
                 }
                 delta
             }
