@@ -175,46 +175,51 @@ fn is_code_char(c: char) -> bool {
 
 fn question_mark_ends_a_sentence(line: &str) -> bool {
     let chars: Vec<char> = line.chars().collect();
-    (0..chars.len()).any(|i| chars[i] == '?' && mark_ends_a_sentence(&chars, i))
+    chars
+        .iter()
+        .enumerate()
+        .any(|(at, c)| *c == '?' && mark_ends_a_sentence(&chars, at))
+}
+
+fn is_mark(c: &char) -> bool {
+    matches!(c, '?' | '!')
 }
 
 fn mark_ends_a_sentence(chars: &[char], at: usize) -> bool {
-    // A sentence end has only more marks and closers before the next space.
-    let mut after = at + 1;
-    while after < chars.len() && matches!(chars[after], '?' | '!') {
-        after += 1;
-    }
-    while after < chars.len() && is_closer(chars[after]) {
-        after += 1;
-    }
-    if after < chars.len() && !chars[after].is_whitespace() {
+    let Some((head, tail)) = chars.split_at_checked(at) else {
         return false;
-    }
-    let ends_line = chars[after..].iter().all(|c| c.is_whitespace());
-    let mut run_start = at;
-    while run_start > 0 && matches!(chars[run_start - 1], '?' | '!') {
-        run_start -= 1;
-    }
+    };
+    // A sentence end has only more marks and closers before the next space.
+    let mut rest = tail
+        .iter()
+        .skip_while(|c| is_mark(c))
+        .skip_while(|c| is_closer(**c));
+    let ends_line = match rest.next() {
+        None => true,
+        Some(next) if !next.is_whitespace() => return false,
+        Some(_) => rest.all(|c| c.is_whitespace()),
+    };
+    let earlier_marks = head.iter().rev().take_while(|c| is_mark(c)).count();
+    let Some((before_marks, _)) = head.split_at_checked(head.len() - earlier_marks) else {
+        return false;
+    };
     // A line of marks alone ("?", "??") asks for a reply.
-    if run_start == 0 {
+    let Some(before) = before_marks.last() else {
         return ends_line;
-    }
-    let before = chars[run_start - 1];
+    };
     if before.is_whitespace() {
         // "is it done ?" ends the line. "x ? y : z" does not.
-        return ends_line && chars[..run_start].iter().any(|c| c.is_alphanumeric());
+        return ends_line && before_marks.iter().any(|c| c.is_alphanumeric());
     }
     if !(before.is_alphanumeric() || matches!(before, ')' | ']' | '"' | '\'' | '”' | '’' | '%'))
     {
         return false;
     }
-    let token_start = chars[..run_start]
-        .iter()
-        .rposition(|c| c.is_whitespace())
-        .map_or(0, |space| space + 1);
-    !chars[token_start..run_start]
-        .iter()
-        .any(|c| is_code_char(*c))
+    let token = before_marks
+        .rsplit(|c| c.is_whitespace())
+        .next()
+        .unwrap_or(before_marks);
+    !token.iter().any(|c| is_code_char(*c))
 }
 
 /// A line that ends `word/` is a question only when its last clause starts like one.
