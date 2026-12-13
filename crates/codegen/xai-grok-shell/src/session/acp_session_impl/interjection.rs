@@ -593,7 +593,7 @@ impl SessionActor {
         }
         guard.defuse();
         tracing::info!("Injected mid-turn interjections as standalone synthetic user messages");
-        self.note_mid_turn_questions(&typed_texts).await;
+        self.note_mid_turn_questions(&typed_texts);
         // An interjection never cancels the turn, so it leaves no marker on the next user turn (that field is reserved for fatal aborts)
         // The interjection itself is recorded at enqueue time via `Event::Interjected` (carrying the shared `redirect_kind`)
         true

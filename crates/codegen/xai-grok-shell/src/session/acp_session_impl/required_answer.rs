@@ -144,18 +144,20 @@ fn prose_lines(text: &str) -> Vec<String> {
 }
 
 fn without_code_spans(line: &str) -> String {
+    let parts: Vec<&str> = line.split('`').collect();
     let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(open) = rest.find('`') {
-        let after = &rest[open + 1..];
-        let Some(close) = after.find('`') else {
-            break;
-        };
-        out.push_str(&rest[..open]);
-        out.push_str("code");
-        rest = &after[close + 1..];
+    for (index, part) in parts.iter().enumerate() {
+        let after_a_backtick = index % 2 == 1;
+        // An odd part is a span only when a second backtick closes it.
+        if after_a_backtick && index + 1 < parts.len() {
+            out.push_str("code");
+            continue;
+        }
+        if after_a_backtick {
+            out.push('`');
+        }
+        out.push_str(part);
     }
-    out.push_str(rest);
     out
 }
 
@@ -240,12 +242,13 @@ fn slash_ends_a_question(line: &str) -> bool {
 
 /// The text after the last sentence end in `line`.
 fn last_sentence(line: &str) -> &str {
-    let bytes = line.as_bytes();
-    let start = (0..bytes.len().saturating_sub(1))
-        .rev()
-        .find(|&i| matches!(bytes[i], b'.' | b'!' | b'?') && bytes[i + 1].is_ascii_whitespace())
-        .map_or(0, |i| i + 1);
-    &line[start..]
+    let mut sentence = line;
+    for end in [". ", "! ", "? "] {
+        if let Some((_, tail)) = sentence.rsplit_once(end) {
+            sentence = tail;
+        }
+    }
+    sentence
 }
 
 const FILLER_WORDS: &[&str] = &[
@@ -291,7 +294,7 @@ fn starts_like_a_question(text: &str) -> bool {
 impl SessionActor {
     /// Record the questions among `texts`, the user messages a drain put in
     /// the conversation.
-    pub(super) async fn note_mid_turn_questions(&self, texts: &[String]) {
+    pub(super) fn note_mid_turn_questions(&self, texts: &[String]) {
         let questions: Vec<&String> = texts.iter().filter(|text| asks_question(text)).collect();
         if questions.is_empty() || !crate::util::config::required_answer_enabled() {
             return;
