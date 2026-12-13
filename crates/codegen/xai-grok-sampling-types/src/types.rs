@@ -2637,7 +2637,8 @@ mod tests {
     #[test]
     fn choice_with_no_delta_parses_as_an_empty_delta() {
         let chunk: ChatCompletionChunk = serde_json::from_str(
-            r#"{"id":"c","choices":[{"index":0,"finish_reason":"stop"},{"delta":null}]}"#,
+            r#"{"id":"c","object":"chat.completion.chunk","created":0,"model":"m",
+                "choices":[{"index":0,"finish_reason":"stop"},{"delta":null}]}"#,
         )
         .expect("a choice that only ends the stream must parse");
         assert_eq!(chunk.choices[0].finish_reason, Some(FinishReason::Stop));
@@ -2649,7 +2650,8 @@ mod tests {
     #[test]
     fn choice_with_a_message_and_no_delta_keeps_the_text_and_tool_calls() {
         let chunk: ChatCompletionChunk = serde_json::from_str(
-            r#"{"id":"c","choices":[{"index":0,"finish_reason":"tool_calls","message":{
+            r#"{"id":"c","object":"chat.completion.chunk","created":0,"model":"m",
+                "choices":[{"index":0,"finish_reason":"tool_calls","message":{
                 "role":"assistant","content":"hello","tool_calls":[
                     {"id":"a","type":"function","function":{"name":"one","arguments":"{}"}},
                     {"id":"b","type":"function","function":{"name":"two","arguments":"{}"}}]}}]}"#,
@@ -2666,7 +2668,8 @@ mod tests {
     #[test]
     fn choice_with_both_delta_and_message_reads_the_delta_only() {
         let chunk: ChatCompletionChunk = serde_json::from_str(
-            r#"{"id":"c","choices":[{"index":0,"delta":{"content":"lo"},
+            r#"{"id":"c","object":"chat.completion.chunk","created":0,"model":"m",
+                "choices":[{"index":0,"delta":{"content":"lo"},
                 "message":{"role":"assistant","content":["not","a","string"]}}]}"#,
         )
         .expect("the message is not read when a delta is present");
@@ -2676,7 +2679,8 @@ mod tests {
     #[test]
     fn choice_whose_message_is_unreadable_is_an_error_naming_the_message() {
         let err = serde_json::from_str::<ChatCompletionChunk>(
-            r#"{"id":"c","choices":[{"index":0,"message":{"content":["x"]}}]}"#,
+            r#"{"id":"c","object":"chat.completion.chunk","created":0,"model":"m",
+                "choices":[{"index":0,"message":{"content":["x"]}}]}"#,
         )
         .expect_err("text that cannot be read must not become an empty reply");
         assert!(err.to_string().contains("message"), "{err}");

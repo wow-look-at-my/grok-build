@@ -290,6 +290,9 @@ async fn finish_chunk_with_no_delta_completes_the_turn() {
         post(|| async {
             let finish_chunk = json!({
                 "id": "chatcmpl-test",
+                "object": "chat.completion.chunk",
+                "created": 0,
+                "model": "test-model",
                 "choices": [{ "index": 0, "finish_reason": "stop" }]
             });
             let events = vec![
