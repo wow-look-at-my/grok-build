@@ -103,7 +103,9 @@ pub fn set_required_answer_cache(enabled: bool) {
 pub fn required_answer_enabled() -> bool {
     let mtime = follow_up_config_mtime_ns();
     let cached = REQUIRED_ANSWER_CACHE.load(Ordering::Relaxed);
-    if cached != REQUIRED_ANSWER_UNKNOWN && mtime == REQUIRED_ANSWER_MTIME_NS.load(Ordering::Relaxed) {
+    if cached != REQUIRED_ANSWER_UNKNOWN
+        && mtime == REQUIRED_ANSWER_MTIME_NS.load(Ordering::Relaxed)
+    {
         return cached == REQUIRED_ANSWER_ON;
     }
     let Ok(root) = crate::config::load_effective_config() else {

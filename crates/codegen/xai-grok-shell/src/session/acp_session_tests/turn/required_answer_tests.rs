@@ -61,9 +61,7 @@ async fn new_actor(server: &MockInferenceServer) -> Arc<SessionActor> {
     actor_with_mock_sampler(server, persistence_tx, gateway_tx).await
 }
 
-fn start_turn(
-    actor: &Arc<SessionActor>,
-) -> tokio::task::JoinHandle<PromptTurnResult> {
+fn start_turn(actor: &Arc<SessionActor>) -> tokio::task::JoinHandle<PromptTurnResult> {
     let actor = actor.clone();
     xai_spawn::spawn_local(async move {
         let prompt = vec![acp::ContentBlock::Text(acp::TextContent::new(

@@ -15,7 +15,9 @@ use xai_grok_test_support::{MockInferenceServer, ScriptedResponse};
 /// Distinctive text the user "sends" mid-turn.
 const INTERJECTION_NEEDLE: &str = "ASAP_STEER_PROBE";
 
-pub(super) fn drain_gateway(mut rx: tokio::sync::mpsc::UnboundedReceiver<xai_acp_lib::AcpClientMessage>) {
+pub(super) fn drain_gateway(
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<xai_acp_lib::AcpClientMessage>,
+) {
     xai_spawn::spawn_local(async move {
         while let Some(msg) = rx.recv().await {
             if let xai_acp_lib::AcpClientMessage::SessionNotification(args) = msg {
