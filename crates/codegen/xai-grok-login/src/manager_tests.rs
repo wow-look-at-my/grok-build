@@ -1551,9 +1551,25 @@ async fn proactive_refresh_counts_a_reissued_bearer_as_progress() {
     }));
     let cancel = CancellationToken::new();
     mgr.start_proactive_refresh(cancel.clone());
-    tokio::time::sleep(PROACTIVE_MIN_SLEEP + StdDuration::from_millis(2500)).await;
+    // A slow machine delays the first refresh. Only the gap between refreshes says
+    // which wait the loop took: a failed renewal waits the failure backoff or longer.
+    let calls_reach = async |count: u32, within: StdDuration| {
+        let deadline = Instant::now() + within;
+        while call_count.load(Ordering::SeqCst) < count {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(StdDuration::from_millis(10)).await;
+        }
+        true
+    };
     assert!(
-        call_count.load(Ordering::SeqCst) >= 2,
+        calls_reach(1, StdDuration::from_secs(60)).await,
+        "the proactive loop never refreshed"
+    );
+    let progress_window = refresh_failure_backoff(1) - PROACTIVE_MIN_SLEEP;
+    assert!(
+        calls_reach(2, progress_window).await,
         "a re-issued bearer with a later expiry is progress, not a failed renewal (calls={})",
         call_count.load(Ordering::SeqCst)
     );
