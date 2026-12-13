@@ -844,11 +844,52 @@ pub fn upstream_provider_of<'a>(
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(try_from = "ChatChunkChoiceWire")]
 pub struct ChatChunkChoice {
     pub index: u32,
     pub delta: ChatChunkDelta,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finish_reason: Option<FinishReason>,
+}
+
+/// `ChatChunkChoice` as it arrives on the wire. Only `delta` and `message`
+/// carry text. A choice with neither is an empty delta. A choice with no
+/// `delta` reads its `message` as the delta, so that text is not lost.
+#[derive(Deserialize)]
+struct ChatChunkChoiceWire {
+    #[serde(default)]
+    index: u32,
+    #[serde(default)]
+    delta: Option<ChatChunkDelta>,
+    #[serde(default)]
+    message: Option<serde_json::Value>,
+    #[serde(default)]
+    finish_reason: Option<FinishReason>,
+}
+
+impl TryFrom<ChatChunkChoiceWire> for ChatChunkChoice {
+    type Error = String;
+
+    fn try_from(wire: ChatChunkChoiceWire) -> Result<Self, Self::Error> {
+        let delta = match (wire.delta, wire.message) {
+            (Some(delta), _) => delta,
+            (None, Some(message)) if !message.is_null() => {
+                let mut delta: ChatChunkDelta =
+                    serde_json::from_value(message).map_err(|err| format!("message: {err}"))?;
+                // A whole message does not number its tool calls.
+                for (position, call) in (0u32..).zip(delta.tool_calls.iter_mut()) {
+                    call.index = position;
+                }
+                delta
+            }
+            (None, _) => ChatChunkDelta::default(),
+        };
+        Ok(Self {
+            index: wire.index,
+            delta,
+            finish_reason: wire.finish_reason,
+        })
+    }
 }
 
 /// The first chunk carries `id`, `type`, `index`, `function.name`, and the start of `arguments`; Subsequent chunks only
@@ -2591,6 +2632,58 @@ mod tests {
             chunk.choices[0].delta.reasoning_content.as_deref(),
             Some("We")
         );
+    }
+
+    #[test]
+    fn choice_with_no_delta_parses_as_an_empty_delta() {
+        let chunk: ChatCompletionChunk = serde_json::from_str(
+            r#"{"id":"c","object":"chat.completion.chunk","created":0,"model":"m",
+                "choices":[{"index":0,"finish_reason":"stop"},{"delta":null}]}"#,
+        )
+        .expect("a choice that only ends the stream must parse");
+        assert_eq!(chunk.choices[0].finish_reason, Some(FinishReason::Stop));
+        assert!(chunk.choices[0].delta.content.is_none());
+        assert!(chunk.choices[0].delta.tool_calls.is_empty());
+        assert_eq!(chunk.choices[1].index, 0);
+    }
+
+    #[test]
+    fn choice_with_a_message_and_no_delta_keeps_the_text_and_tool_calls() {
+        let chunk: ChatCompletionChunk = serde_json::from_str(
+            r#"{"id":"c","object":"chat.completion.chunk","created":0,"model":"m",
+                "choices":[{"index":0,"finish_reason":"tool_calls","message":{
+                "role":"assistant","content":"hello","tool_calls":[
+                    {"id":"a","type":"function","function":{"name":"one","arguments":"{}"}},
+                    {"id":"b","type":"function","function":{"name":"two","arguments":"{}"}}]}}]}"#,
+        )
+        .expect("a whole message in place of a delta must parse");
+        let delta = &chunk.choices[0].delta;
+        assert_eq!(delta.content.as_deref(), Some("hello"));
+        let indices: Vec<u32> = delta.tool_calls.iter().map(|call| call.index).collect();
+        assert_eq!(indices, [0, 1], "each call needs its own index");
+    }
+
+    /// A gateway that repeats the text so far in `message` beside each `delta`
+    /// must not have that text read a second time.
+    #[test]
+    fn choice_with_both_delta_and_message_reads_the_delta_only() {
+        let chunk: ChatCompletionChunk = serde_json::from_str(
+            r#"{"id":"c","object":"chat.completion.chunk","created":0,"model":"m",
+                "choices":[{"index":0,"delta":{"content":"lo"},
+                "message":{"role":"assistant","content":["not","a","string"]}}]}"#,
+        )
+        .expect("the message is not read when a delta is present");
+        assert_eq!(chunk.choices[0].delta.content.as_deref(), Some("lo"));
+    }
+
+    #[test]
+    fn choice_whose_message_is_unreadable_is_an_error_naming_the_message() {
+        let err = serde_json::from_str::<ChatCompletionChunk>(
+            r#"{"id":"c","object":"chat.completion.chunk","created":0,"model":"m",
+                "choices":[{"index":0,"message":{"content":["x"]}}]}"#,
+        )
+        .expect_err("text that cannot be read must not become an empty reply");
+        assert!(err.to_string().contains("message"), "{err}");
     }
 
     #[test]
