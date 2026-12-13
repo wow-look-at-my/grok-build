@@ -309,6 +309,12 @@ Every one of those is the test doing its job. Making them pass there means weake
 - `[ui].split_and_tee_commands`, default off, read at session start and only for a local terminal. A `;`/`&&` bash chain runs as one ordered tool call per command. Every pipe stage is teed to `<call log>.stageN.log`, and a trailing `| tail` becomes a view over the kept output.
 - `get_task_output` reads any saved log with `stage`/`head`/`tail`/`grep`, including a finished foreground call by its call id. Depth, and what refuses a split: `docs/split-and-tee.md`.
 
+## Required-answer mode
+
+- `[ui].required_answer`, default on, Settings › "Required answer". A user message that a running turn takes in (`drain_pending_interjections`) and that asks a question owes an answer (`acp_session_impl/required_answer.rs`). A prompt that starts a turn owes none.
+- While the answer is owed, `execute_tool_calls_with_chains` fails every call and runs none. A reply with text and no tool call is the answer. The turn loop then sends `RESUME_WORK_REMINDER` and makes another request. The answer does not end the turn. A question that arrives after the model's last reply gets its answer and no order to continue.
+- `asks_question` reads a sentence that ends with `?`, or with `/` when its last clause starts like a question. It skips code spans, fenced blocks and `>` quotes, so a query string, a path and a ternary do not count. The shell reads the setting through a cache keyed on the `config.json` mtime, so a change reaches a running session.
+
 ## Todo-stop-gate notes
 
 [docs/todo-stop-gate-notes.md](docs/todo-stop-gate-notes.md) holds this section.

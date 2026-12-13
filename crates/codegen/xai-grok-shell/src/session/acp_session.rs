@@ -2077,6 +2077,9 @@ mod prompt_context_persistence_tests;
 #[path = "acp_session_tests/turn/rate_limit_backoff_tests.rs"]
 mod rate_limit_backoff_tests;
 #[cfg(test)]
+#[path = "acp_session_tests/turn/required_answer_tests.rs"]
+mod required_answer_tests;
+#[cfg(test)]
 #[path = "acp_session_tests/turn/sampling_trace_tests.rs"]
 mod sampling_trace_tests;
 #[cfg(test)]

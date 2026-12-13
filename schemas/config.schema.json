@@ -1979,6 +1979,13 @@
 					],
 					"description": "Gate the model's turn end on red CI for the branch it pushed."
 				},
+				"required_answer": {
+					"type": [
+						"boolean",
+						"null"
+					],
+					"description": "A question asked mid-turn fails every tool call until the model replies in text."
+				},
 				"split_and_tee_commands": {
 					"type": [
 						"boolean",

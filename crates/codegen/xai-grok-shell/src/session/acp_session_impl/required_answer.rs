@@ -321,14 +321,30 @@ impl SessionActor {
             Some(serde_json::json!({ "tool_calls": tool_calls.len() })),
         );
         for call in tool_calls {
-            self.skip_chain_call(call, failure.clone()).await?;
+            // The client needs the call registered before it can show the failure.
+            let tool_call_id = acp::ToolCallId::new(std::sync::Arc::from(call.id.clone()));
+            let raw_input =
+                serde_json::from_str::<serde_json::Value>(&call.function.arguments).ok();
+            self.send_update(
+                acp::SessionUpdate::ToolCall(
+                    acp::ToolCall::new(tool_call_id.clone(), call.function.name.clone())
+                        .kind(acp::ToolKind::Other)
+                        .status(acp::ToolCallStatus::Pending)
+                        .raw_input(raw_input)
+                        .meta(self.stamp_tool_meta(None, &call.function.name, None)),
+                ),
+                None,
+            )
+            .await;
+            self.handle_tool_not_executed(&call.id, &tool_call_id, failure.clone())
+                .await?;
         }
         Ok(None)
     }
 
     /// The model replied with no tool call. Returns whether the turn loop must make another request.
     pub(super) fn continue_after_reply(&self, reply_has_text: bool) -> bool {
-        match self.required_answer.on_reply(!reply_text.trim().is_empty()) {
+        match self.required_answer.on_reply(reply_has_text) {
             ReplyStep::NotOwed
             | ReplyStep::Answered { resume_work: false }
             | ReplyStep::Unanswered { give_up: true } => false,
