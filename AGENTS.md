@@ -104,11 +104,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## `/debug` feature notes
 
-- `/debug <question>` injects the question plus an execution-context snapshot (`slash/commands/debug_context.rs`) through `CommandResult::InjectSkill`. Everything else is free text. So a question must never come back as an "unknown option" error again.
-- Staleness is `current_exe()` versus a canonicalized `$GROK_HOME/bin/grok`. `current_exe()` resolves the symlink at exec time, so after an update the two disagree. The block says the running process is not what is on disk. Both sides must stay canonicalized or every symlinked install reads as stale.
-- `GROK_*`/`XAI_*` values whose NAME looks like a credential are withheld — the prompt leaves the session and lands in the model's transcript.
-- `/debug` turns the firehose on. With no `GROK_DEBUG_LOG`/`GROK_LOG_FILE`, `install_firehose` installs the routing layer DORMANT behind `RuntimeGate`, and `debug_log::enable_firehose` wakes it. Spans pass the gate while it is closed. The routing layer must see a session span when it opens, or that session's later events go to the fallback file.
-- The agent can be a separate leader process, so the pager's switch does not reach it. The `/debug` prompt block carries `ENABLE_FIREHOSE_META`, and the shell's `prompt` handler calls `enable_firehose` on it. Events before the switch are not in the log. The injected context says so.
+[docs/debug-feature-notes.md](docs/debug-feature-notes.md) holds this section.
 
 ## Shift+Tab mode ring notes
 
@@ -160,12 +156,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## `/goal` in explore mode
 
-- Explore keeps a todo list (`TodoWriteTool` in `explore_toolset`). The list is session state. The workspace stays read-only. `every_shift_tab_agent_keeps_a_todo_list` is the guard.
-- The harness spawns each `/goal` role (planner, skeptic, summarizer, strategist) as a `general-purpose` child. `SubagentRuntimeOverrides::harness_role` exempts that spawn from the parent's `allowed_subagent_types`, which limits the model's own spawns. `[subagents.toggle]` still applies.
-- The planner is a forked child, so it offers the parent's tools. Under explore it has no tool that writes a file. `RoleToolNames::can_write` is then false: the prompt gets `PLAN_BY_REPLY_INSTRUCTION`, the planner replies with the plan, and the harness saves that reply (`reply_is_a_plan` in `goal_planner.rs`).
-- A skeptic is not forked. It keeps its own tools under an explore parent. It can run a command.
-- `pty_e2e_queue::goal_starts_in_explore_mode` and `goal_plan_is_published_in_explore_mode` run these flows in the real pager with a scripted model, and CI runs them. `live_model::live_goal_runs_in_explore_mode` runs them against a live model. It needs the `GROK_LIVE_*` variables that [docs/background-waits-and-the-goal-check.md](docs/background-waits-and-the-goal-check.md) names.
-- A todo item's verifier is different: the model writes its condition, so the allow-list applies. Under a list that leaves out `general-purpose`, it runs as the first allowed type that can run (`verifier_subagent_type` in `grok_build/todo/mod.rs`).
+[docs/goal-in-explore-mode.md](docs/goal-in-explore-mode.md) holds this section.
 
 ## A give-up claim is reviewed, not counted
 
@@ -248,11 +239,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Tool-schema fallback notes
 
-- Every tool schema goes out as the tool published it (`ToolSchemaForm::Native`). A top-level `oneOf`/`anyOf`/`allOf` is valid JSON Schema. Anthropic's Messages API still rejects it with a 400, and MCP servers publish that shape.
-- `SamplingClient` answers that 400 in `tool_schema_fallback::send`, which every `conversation*` method runs through. So the actor, `conversation_collect` and the compaction summarizer share it. `ConversationRequest::degrade_tool_schemas` moves the request to `NoTopLevelCombinators` and sends it again. Every builder reads the form (`tool_parameters`), so the fallback covers every backend. A schema with no top-level combinator is same in both forms. The resend stays inside the client: the session sees no retry row. The unified log gets a warning that names the tools.
-- The fallback merges the branches into one `type: object` (`conversation/tool_schema.rs`). `allOf` keeps every required field. `anyOf`/`oneOf` keep only the fields that every branch requires, and the description lists each branch's required set. The tool still validates its input against its own schema.
-- A process-wide set in `tool_schema_fallback` remembers the model. Later requests start in the fallback form instead of paying the same 400 first. The fallback runs one time per request: a second rejection is the real error, and the actor treats it as fatal.
-- A provider names a bad tool by index (`tools.16.custom.input_schema`). `name_tool_indices` adds the tool's name to that path in the error text for the Messages, Chat Completions and Ollama clients. Responses is not covered, because its wire `tools` array also holds hosted tools.
+[docs/tool-schema-fallback-notes.md](docs/tool-schema-fallback-notes.md) holds this section.
 
 ## Effort fallback
 
@@ -262,10 +249,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## API-backend autodetection
 
-- A model the provider refuses on the configured backend goes out again on the others (`xai-grok-sampler/src/backend_detect.rs`). The triggers are `is_unsupported_backend_error` ("only supported in v1/responses", Copilot's `unsupported_api_for_model`) and `is_endpoint_missing_error` (a router 404, any 405), in `xai-grok-sampling-types/src/backend_mismatch.rs`.
-- A backend the error names goes first, then Chat Completions, Responses, Messages. Ollama's native API never takes part. Once the request left its first backend, any 4xx other than 401/403/429 moves it on. When none answers, the first refusal is the reported error.
-- The backend that answers is kept per (base URL, model) for the process. `SamplingClient::new` and `resolve_api_backend` read it. The actor loop (`RetryWithBackendSwitch`) and `conversation_collect` both run the walk.
-- A gateway can serve a model on a translated API that works but loses features: a Claude on Chat Completions has no thinking. No error fires. A listed model starts on the API it is native to (`listed_apis` in `remote/client.rs`). A per-model `supported_endpoints` list decides first: Messages, then Responses, then Chat Completions. Otherwise an Anthropic model (by `owned_by`, model family, Anthropic's row shape or a `claude` id) takes Messages. An `apiBackend` in the row or the config wins. A gateway with no `/v1/messages` route falls back through the walk above.
+[docs/api-backend-autodetection.md](docs/api-backend-autodetection.md) holds this section.
 
 ## Tool-call provider-field notes
 
@@ -288,11 +272,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## CI builds from clean
 
-- A crate's integration tests build as one `it` binary (`tests/it/main.rs`, one module per former file). Select tests by module path (`cargo nextest run -E 'binary(it) and test(/^module::/)'`). Run them with nextest: several set process-global state (`grok_home()`, env vars, the tracer) and pass only one test per process.
-- CI downloads GitHub release assets through `mirror.pazer.build` (`.github/actions/release-mirror`, called by `setup-protoc`), with the read token secret-server vends. A new release download in CI or in a build script goes through `$GROK_RELEASE_MIRROR/github.com/...` too.
-- CI has no compile cache. Every job compiles the whole dependency graph, so the number of registry crates is what sets its build time. Check what a new dependency pulls in (`cargo tree -e normal,build,dev -i <crate>`) before adding it.
-- Spawn tasks through `xai_spawn`, not through tokio directly. tokio compiles its task code once for each future type. The wrappers box the future first, so tokio compiles it once for each output type.
-- The read tools reach `pdf_oxide` only through `xai_tool_types::pdf`. `xai-grok-pdf` holds the engine, and each binary calls `xai_grok_pdf::install()` in `main`. Never add `pdf_oxide` or `xai-grok-pdf` to a library's `[dependencies]`. That puts a crate of several hundred thousand lines back in front of tools, workspace, shell and pager.
+[docs/ci-builds-from-clean.md](docs/ci-builds-from-clean.md) holds this section.
 
 ## Why build-test is not on the self-hosted runner
 
@@ -341,10 +321,7 @@ Every one of those is the test doing its job. Making them pass there means weake
 
 ## Stream-interruption retry notes
 
-- A response stream that dies mid-body has its own retry budget: `STREAM_INTERRUPT_MAX_RETRIES` = 10, on the transport path's exponential backoff (2s, 4s, 8s, ... capped at `MAX_RETRY_BACKOFF`, jittered). `SamplingError::is_stream_interrupted` names the class. `request_task` charges it to `stream_retry_count` and not to the transport budget. A dropped connection is not a server fault, and the next 5xx still needs its own retries.
-- `conversation_collect` side calls send a dropped stream again with the same budget and backoff (`collect_switching_backends`). The collect keeps the class: an `Http` failure after the stream opened becomes `EventStreamError`, not an `Api` 500. Compaction reads the same constant through `FullReplaceConfig::stream_interrupt_retries`.
-- The budget is a floor as well as a cap. A model configured with `max_retries = 3` still gets these 10. Only `max_retries = 0` (observe-only) and a caller that cannot take duplicate output (`retry_only_before_output` after output) get zero, through `stream_interrupt_budget`.
-- An HTTP decode failure is in that class, and `is_retryable_request` answers true for it. Its Display is "error decoding response body". A body that stopped arriving mid-read is transient, so calling it fatal ends a turn on one network blip. The same failure reaches the user as `EventStreamError` when the SSE stream is what broke.
+[docs/stream-interruption-retry-notes.md](docs/stream-interruption-retry-notes.md) holds this section.
 
 ## Output-rate floor notes
 
@@ -373,10 +350,7 @@ Every one of those is the test doing its job. Making them pass there means weake
 
 ## Endpoint allowlist notes
 
-- The pricing catalog is the one compiled-in endpoint (`DEFAULT_PRICING_CATALOG_URL`, modelinfo), and its request skips the allowlist (`check_catalog_url`). Nothing else prices an Anthropic model: the wire carries no cost and `/v1/models` lists no price. The proxy, the xAI API, the grok.invalid clients, the env crate's hosts and voice all resolve to BLANK when unconfigured. A blank URL builds no request.
-- A model request reaches only an endpoint in `[endpoints] allowed_endpoints` or `GROK_ALLOWED_ENDPOINTS` (`xai_grok_extra_ca::endpoint_allowlist`), or one the user or admin config names as a URL. Every `*url` string in those config layers adds its origin (`allow_urls_written_in_config` in `util/config/campaigns.rs`), so a provider's `base_url` needs no second entry. Campaigns and remote settings add nothing: nobody local wrote them. The check runs where each request is made. Those places are `SamplingClient::new`, the model listings, the local-runtime reads, web search, image and video generation, embeddings, voice and pricing.
-- A DNS resolver or a connector layer cannot enforce it. Behind a proxy the resolver sees the proxy's host. The HTTP client keeps a connector's target URI private.
-- `.cargo/config.toml` sets `GROK_ALLOWED_ENDPOINTS` to loopback so tests reach their mock servers. An installed binary does not get it.
+[docs/endpoint-allowlist-notes.md](docs/endpoint-allowlist-notes.md) holds this section.
 
 ## Configured context windows are pinned
 
