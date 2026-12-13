@@ -1339,6 +1339,7 @@ impl SessionActor {
             let mut round_trace = trace_gcs_config;
             let mut round_artifact = artifact_tracker;
             let mut stop_continuations_this_turn: u32 = 0;
+            self.required_answer.clear();
             // Each goal round and auto-recovery retry calls `process_conversation_turn_with_recovery` fresh, so its own opening-pass skip.
             let mut first_round = true;
             let mut salvage =
@@ -3675,6 +3676,9 @@ impl SessionActor {
             let fallback_text = response.fallback_text();
             let stop_reason = response.stop_reason;
             let response_is_empty = response.is_empty();
+            let reply_has_text = response
+                .assistant()
+                .is_some_and(|a| !a.content.trim().is_empty());
             let turn_refused =
                 stop_reason == Some(xai_grok_sampling_types::StopReason::ContentFilter);
             let refusal_explanation = response.stop_message.clone();
@@ -3815,7 +3819,15 @@ impl SessionActor {
                 }
             }
             if tool_calls.is_empty() {
+                if turn_refused {
+                    self.required_answer.clear();
+                }
+                if self.continue_after_reply(reply_has_text) {
+                    salvage.round_boundary();
+                    continue;
+                }
                 if self.drain_interjections_at_safe_point().await {
+                    self.required_answer.model_had_stopped();
                     salvage.round_boundary();
                     tracing::info!("Drained interjection(s) before turn completion; continuing");
                     continue;
@@ -3827,6 +3839,7 @@ impl SessionActor {
                 )
                 .await;
                 if self.drain_admitted_messages_at_safe_point().await {
+                    self.required_answer.model_had_stopped();
                     salvage.round_boundary();
                     tracing::info!(
                         "Drained late interjection(s) or parent Steer(s) during turn-end bookkeeping; continuing"

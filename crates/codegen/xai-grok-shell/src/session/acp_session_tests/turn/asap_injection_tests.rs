@@ -15,7 +15,9 @@ use xai_grok_test_support::{MockInferenceServer, ScriptedResponse};
 /// Distinctive text the user "sends" mid-turn.
 const INTERJECTION_NEEDLE: &str = "ASAP_STEER_PROBE";
 
-fn drain_gateway(mut rx: tokio::sync::mpsc::UnboundedReceiver<xai_acp_lib::AcpClientMessage>) {
+pub(super) fn drain_gateway(
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<xai_acp_lib::AcpClientMessage>,
+) {
     xai_spawn::spawn_local(async move {
         while let Some(msg) = rx.recv().await {
             if let xai_acp_lib::AcpClientMessage::SessionNotification(args) = msg {
@@ -25,7 +27,7 @@ fn drain_gateway(mut rx: tokio::sync::mpsc::UnboundedReceiver<xai_acp_lib::AcpCl
     });
 }
 
-fn drain_persistence(mut rx: tokio::sync::mpsc::UnboundedReceiver<PersistenceMsg>) {
+pub(super) fn drain_persistence(mut rx: tokio::sync::mpsc::UnboundedReceiver<PersistenceMsg>) {
     xai_spawn::spawn_local(async move {
         while let Some(msg) = rx.recv().await {
             if let PersistenceMsg::FlushAndAck { respond_to } = msg {
@@ -36,7 +38,7 @@ fn drain_persistence(mut rx: tokio::sync::mpsc::UnboundedReceiver<PersistenceMsg
 }
 
 /// User-message blobs in a Responses-API request body, as JSON strings.
-fn user_message_blobs(body: &serde_json::Value) -> Vec<String> {
+pub(super) fn user_message_blobs(body: &serde_json::Value) -> Vec<String> {
     body["input"]
         .as_array()
         .into_iter()
@@ -49,7 +51,7 @@ fn user_message_blobs(body: &serde_json::Value) -> Vec<String> {
 /// Build an actor wired to the mock server with the `run_terminal_command`
 /// (bash) tool registered. The scripted model can call a flag-gated
 /// command that blocks until the test releases it.
-async fn actor_with_mock_sampler(
+pub(super) async fn actor_with_mock_sampler(
     server: &MockInferenceServer,
     persistence_tx: tokio::sync::mpsc::UnboundedSender<PersistenceMsg>,
     gateway_tx: tokio::sync::mpsc::UnboundedSender<xai_acp_lib::AcpClientMessage>,

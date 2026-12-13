@@ -1058,6 +1058,14 @@ pub(crate) async fn persist_setting(
                 .await
                 .map_err(|e| e.to_string())
         }
+        "required_answer" => {
+            let SettingValue::Bool(b) = value else {
+                return Err(kind_mismatch("required_answer", "Bool", &value));
+            };
+            xai_grok_shell::util::config::set_required_answer(b)
+                .await
+                .map_err(|e| e.to_string())
+        }
         "split_and_tee_commands" => {
             let SettingValue::Bool(b) = value else {
                 return Err(kind_mismatch("split_and_tee_commands", "Bool", &value));

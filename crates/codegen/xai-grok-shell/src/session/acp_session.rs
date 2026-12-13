@@ -131,6 +131,8 @@ use post_tool_use_delivery::*;
 mod image_strip;
 #[path = "acp_session_impl/interjection.rs"]
 mod interjection;
+#[path = "acp_session_impl/required_answer.rs"]
+pub(crate) mod required_answer;
 #[path = "acp_session_impl/sampling_events.rs"]
 mod sampling_events;
 #[path = "acp_session_impl/workflow_write_smoke_check.rs"]
@@ -889,6 +891,8 @@ pub(crate) struct SessionActor {
         parking_lot::Mutex<Option<xai_grok_sampler::RequestId>>,
     /// Set by the `SessionCommand::Interject`.
     pub(crate) interjection_cancel_requested: std::sync::atomic::AtomicBool,
+    /// The answer to a mid-turn question that the running turn still owes the user.
+    pub(crate) required_answer: required_answer::RequiredAnswer,
     /// Prompt ids queued when the running turn was promoted.
     pub(crate) queued_at_turn_start: std::cell::RefCell<std::collections::HashSet<String>>,
     /// Skill-announcement reminders that arrived while a turn was running.
@@ -2072,6 +2076,9 @@ mod prompt_context_persistence_tests;
 #[cfg(test)]
 #[path = "acp_session_tests/turn/rate_limit_backoff_tests.rs"]
 mod rate_limit_backoff_tests;
+#[cfg(test)]
+#[path = "acp_session_tests/turn/required_answer_tests.rs"]
+mod required_answer_tests;
 #[cfg(test)]
 #[path = "acp_session_tests/turn/sampling_trace_tests.rs"]
 mod sampling_trace_tests;

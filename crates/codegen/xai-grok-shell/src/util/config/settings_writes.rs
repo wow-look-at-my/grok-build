@@ -78,6 +78,55 @@ pub async fn follow_up_steer_enabled() -> bool {
     enabled
 }
 
+// The same mtime-keyed cache, for `[ui].required_answer`.
+const REQUIRED_ANSWER_UNKNOWN: u8 = 0;
+const REQUIRED_ANSWER_OFF: u8 = 1;
+const REQUIRED_ANSWER_ON: u8 = 2;
+static REQUIRED_ANSWER_CACHE: AtomicU8 = AtomicU8::new(REQUIRED_ANSWER_UNKNOWN);
+static REQUIRED_ANSWER_MTIME_NS: AtomicU64 = AtomicU64::new(0);
+
+/// Set the required-answer cache (same-process tests).
+pub fn set_required_answer_cache(enabled: bool) {
+    REQUIRED_ANSWER_CACHE.store(
+        if enabled {
+            REQUIRED_ANSWER_ON
+        } else {
+            REQUIRED_ANSWER_OFF
+        },
+        Ordering::Relaxed,
+    );
+    REQUIRED_ANSWER_MTIME_NS.store(follow_up_config_mtime_ns(), Ordering::Relaxed);
+}
+
+/// Whether `[ui].required_answer` is on. A settings write in the pager reaches a running session, because the cache key is the `config.json` mtime.
+/// A failed config load keeps the cached value, or the default when there is none.
+pub fn required_answer_enabled() -> bool {
+    let mtime = follow_up_config_mtime_ns();
+    let cached = REQUIRED_ANSWER_CACHE.load(Ordering::Relaxed);
+    if cached != REQUIRED_ANSWER_UNKNOWN
+        && mtime == REQUIRED_ANSWER_MTIME_NS.load(Ordering::Relaxed)
+    {
+        return cached == REQUIRED_ANSWER_ON;
+    }
+    let Ok(root) = crate::config::load_effective_config() else {
+        if cached != REQUIRED_ANSWER_UNKNOWN {
+            return cached == REQUIRED_ANSWER_ON;
+        }
+        return crate::agent::config::UiConfig::REQUIRED_ANSWER_DEFAULT;
+    };
+    let enabled = super::load::load_config_from_toml(&root)
+        .ui
+        .required_answer_enabled();
+    set_required_answer_cache(enabled);
+    REQUIRED_ANSWER_MTIME_NS.store(mtime, Ordering::Relaxed);
+    enabled
+}
+
+/// Persist `[ui].required_answer` via `update_config`.
+pub async fn set_required_answer(value: bool) -> Result<()> {
+    update_config(|cfg| cfg.ui.required_answer = Some(value)).await
+}
+
 /// Persist `[ui].compact_mode` via `update_config`.
 pub async fn set_compact_mode(value: bool) -> Result<()> {
     update_config(|cfg| cfg.ui.compact_mode = value).await

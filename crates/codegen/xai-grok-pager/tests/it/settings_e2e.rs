@@ -26,6 +26,7 @@ const ALL_SETTINGS_EXERCISED: &[&str] = &[
     "confirm_before_rewind",
     "stop_gate_unfinished_todos",
     "stop_gate_ci_failing",
+    "required_answer",
     "split_and_tee_commands",
     "combine_queued_prompts",
     "follow_up_behavior",
@@ -247,6 +248,9 @@ fn assert_set_bool_action(outcome: SettingsKeyOutcome, key: &str, expected: bool
                 b, expected,
                 "SetStopGateCiFailing value differs from expected"
             )
+        }
+        ("required_answer", Action::SetRequiredAnswer(b)) => {
+            assert_eq!(b, expected, "SetRequiredAnswer value differs from expected")
         }
         ("split_and_tee_commands", Action::SetSplitAndTeeCommands(b)) => {
             assert_eq!(
@@ -2251,6 +2255,7 @@ fn registry_kind_membership_through_pr_14() {
             "confirm_before_rewind",
             "stop_gate_unfinished_todos",
             "stop_gate_ci_failing",
+            "required_answer",
             "split_and_tee_commands",
             "combine_queued_prompts",
             "remember_tool_approvals",
@@ -2439,6 +2444,7 @@ fn defaults_round_trip_through_registry() {
             "confirm_before_rewind" => SettingValue::Bool(true),
             "stop_gate_unfinished_todos" => SettingValue::Bool(true),
             "stop_gate_ci_failing" => SettingValue::Bool(true),
+            "required_answer" => SettingValue::Bool(true),
             "split_and_tee_commands" => SettingValue::Bool(false),
             "combine_queued_prompts" => SettingValue::Bool(false),
             "follow_up_behavior" => SettingValue::Enum("queue"),
@@ -2570,6 +2576,7 @@ fn settings_value_payload_matches_kind() {
             | SettingsKeyOutcome::Action(Action::SetConfirmBeforeRewind(_))
             | SettingsKeyOutcome::Action(Action::SetStopGateUnfinishedTodos(_))
             | SettingsKeyOutcome::Action(Action::SetStopGateCiFailing(_))
+            | SettingsKeyOutcome::Action(Action::SetRequiredAnswer(_))
             | SettingsKeyOutcome::Action(Action::SetSplitAndTeeCommands(_))
             | SettingsKeyOutcome::Action(Action::SetCombineQueuedPrompts(_))
             | SettingsKeyOutcome::Action(Action::SetMultilineMode(_))

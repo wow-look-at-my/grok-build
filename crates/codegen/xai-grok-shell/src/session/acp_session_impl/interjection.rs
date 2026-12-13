@@ -564,6 +564,10 @@ impl SessionActor {
             .into_iter()
             .map(|(wrapped, typed, images, item)| ((wrapped, typed, images), item))
             .unzip();
+        let typed_texts: Vec<String> = persist_parts
+            .iter()
+            .map(|(_, typed, _): &(String, String, Vec<acp::ImageContent>)| typed.clone())
+            .collect();
         if self
             .chat_state_handle
             .try_push_user_messages_batch(chat_items)
@@ -589,6 +593,7 @@ impl SessionActor {
         }
         guard.defuse();
         tracing::info!("Injected mid-turn interjections as standalone synthetic user messages");
+        self.note_mid_turn_questions(&typed_texts);
         // An interjection never cancels the turn, so it leaves no marker on the next user turn (that field is reserved for fatal aborts)
         // The interjection itself is recorded at enqueue time via `Event::Interjected` (carrying the shared `redirect_kind`)
         true
