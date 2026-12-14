@@ -418,7 +418,7 @@ fn seed_remote_ui_caches(remote_settings: Option<&xai_grok_shell::util::config::
 }
 /// Resolve leader mode, reporting both why it is off and what turned it off.
 ///
-/// Precedence, highest first: `--no-leader`, `--leader`, eligibility, local config `use_leader`, remote `leader_mode` (release-dist), default off.
+/// Precedence, highest first: `--no-leader`, `--leader`, eligibility, local config `use_leader`, remote `leader_mode` (release-dist), default on.
 /// `requested_confinement` then vetoes leader use when `Some` (in-process tools stay under the OS sandbox) without reclaiming a shared leader.
 /// `policy_disable_reason` is `Some("config"|"remote")` only when leader mode is *definitively* off by policy.
 /// Never reclaim a leader on an unknown signal.
@@ -447,7 +447,7 @@ pub fn resolve_leader_mode<'p>(
         if let Some(remote_val) = _remote_settings.and_then(|s| s.leader_mode) {
             break 'policy (remote_val, (!remote_val).then_some("remote"));
         }
-        (false, None)
+        (true, None)
     };
     if let Some(profile) = requested_confinement {
         return LeaderMode {
@@ -721,7 +721,8 @@ pub async fn run(mut args: PagerArgs) -> anyhow::Result<()> {
         args.no_leader,
         &raw_config,
         remote_settings.as_ref(),
-        true,
+        // Chat mode has no leader path. It runs in-process unless `--leader` asks for the conflict error.
+        !args.chat(),
         requested_confinement,
     );
     tracing::info!(
@@ -1600,10 +1601,10 @@ mod tests {
         assert_eq!(reason, Some("config"));
     }
     #[test]
-    fn default_is_false() {
+    fn default_is_on() {
         let (use_leader, reason) =
             resolve_use_leader(false, false, &empty_config(), None, true, None);
-        assert!(!use_leader);
+        assert!(use_leader);
         assert_eq!(reason, None);
     }
     #[test]
@@ -1751,7 +1752,7 @@ mod tests {
     fn remote_settings_none_falls_through_to_default() {
         let (use_leader, reason) =
             resolve_use_leader(false, false, &empty_config(), None, true, None);
-        assert!(!use_leader);
+        assert!(use_leader);
         assert_eq!(reason, None);
     }
     #[cfg(feature = "release-dist")]
@@ -1787,7 +1788,7 @@ mod tests {
         };
         let (use_leader, reason) =
             resolve_use_leader(false, false, &empty_config(), Some(&rs), true, None);
-        assert!(!use_leader);
+        assert!(use_leader);
         assert_eq!(reason, None);
     }
     #[cfg(feature = "release-dist")]
