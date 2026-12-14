@@ -199,10 +199,7 @@ pub(super) fn enabled() -> bool {
 /// The connection for `key`: the live one, or a new one that `spawn` starts on the pool's runtime.
 ///
 /// Sessions that ask for one key at the same time wait for the first one's spawn and then share it.
-pub(super) async fn acquire<F, Fut>(
-    key: String,
-    spawn: F,
-) -> Result<Arc<PooledCore>, McpError>
+pub(super) async fn acquire<F, Fut>(key: String, spawn: F) -> Result<Arc<PooledCore>, McpError>
 where
     F: FnOnce() -> Fut + Send + 'static,
     Fut: Future<Output = Result<McpClient, McpError>> + Send + 'static,
