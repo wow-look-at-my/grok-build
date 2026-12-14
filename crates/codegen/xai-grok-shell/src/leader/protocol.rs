@@ -245,6 +245,9 @@ pub struct LeaderCapabilities {
     /// Whether the leader obeys [`ControlCommand::Retire`]. A leader without it is replaced with SIGTERM.
     #[serde(default)]
     pub retire: bool,
+    /// Whether the leader takes [`ClientMessage::Env`]. A leader without it runs every session in its own environment.
+    #[serde(default)]
+    pub client_env: bool,
 }
 
 /// Prefix of the `last_error` a `stopped_link_required` door reports: the worker crate's
@@ -485,6 +488,10 @@ pub enum ClientMessage {
     },
     Ping,
     Disconnect,
+    /// The client's own environment, sent once after registration to a leader that advertises `client_env`.
+    Env {
+        env: super::client_env::ClientEnv,
+    },
 }
 
 /// Reason for a planned leader shutdown, sent with [`ServerMessage::ShuttingDown`].
@@ -820,6 +827,7 @@ mod tests {
                 workspace_exposure: true,
                 cursor_worker: true,
                 retire: true,
+                client_env: true,
             }),
         };
 
@@ -839,6 +847,7 @@ mod tests {
                     workspace_exposure: true,
                     cursor_worker: true,
                     retire: true,
+                    client_env: true,
                 }),
             } if profile_formats == vec![ProfileArtifactFormat::Svg]
         ));

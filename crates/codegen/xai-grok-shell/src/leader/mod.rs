@@ -51,6 +51,7 @@
 //! }
 //! ```
 mod client;
+pub(crate) mod client_env;
 #[path = "cursor_worker_stub.rs"]
 pub(crate) mod cursor_worker;
 #[cfg(feature = "test-support")]
@@ -64,6 +65,7 @@ pub(crate) mod test_support;
 mod transport;
 use crate::env::GrokBuildEnvironment;
 pub use client::{ClientError, DisconnectReason, LeaderClient, LeaderRegistration};
+pub use client_env::ClientEnv;
 pub use lock::{
     LEADER_SOCKET_ENV, LeaderLock, LockError, SLOT_DIR_ENV, compute_ws_url_suffix,
     lock_path_for_ws_url, lock_path_for_ws_url_in, socket_path_for_ws_url,

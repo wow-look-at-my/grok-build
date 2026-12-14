@@ -239,6 +239,7 @@ impl LeaderServerControlState {
             workspace_exposure: true,
             cursor_worker: cursor_worker::COMPILED_IN,
             retire: true,
+            client_env: true,
         }
     }
 }
@@ -1596,6 +1597,7 @@ pub async fn run_leader_server(
                 ServerEvent::Disconnected(id) => {
                     let was_registered = clients.get(&id).is_some_and(|c| c.registered);
                     clients.remove(&id);
+                    super::client_env::forget(id.0);
                     if was_registered {
                         client_count.fetch_sub(1, Ordering::Relaxed);
                         xai_grok_telemetry::unified_log::info(
@@ -2472,6 +2474,10 @@ where
     match msg_result {
         Ok(msg @ (ClientMessage::Acp { .. } | ClientMessage::Control { .. })) => {
             let _ = event_tx.send(ServerEvent::Message(client_id, msg));
+            Ok(ClientSessionAction::Continue)
+        }
+        Ok(ClientMessage::Env { env }) => {
+            super::client_env::register(client_id.0, env);
             Ok(ClientSessionAction::Continue)
         }
         Ok(ClientMessage::Ping) => {

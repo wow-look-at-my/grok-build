@@ -125,6 +125,15 @@ impl LeaderClient {
             ?mode,
             "Connected to leader"
         );
+        // Sent before any session request, so each session this client starts runs in this shell's environment.
+        if registration
+            .leader_capabilities
+            .as_ref()
+            .is_some_and(|caps| caps.client_env)
+        {
+            let env = super::client_env::ClientEnv::capture();
+            let _ = outbound_tx.send(ClientMessage::Env { env });
+        }
 
         Ok(Self {
             outbound_tx,
