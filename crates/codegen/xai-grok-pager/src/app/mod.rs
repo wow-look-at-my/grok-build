@@ -422,6 +422,7 @@ fn seed_remote_ui_caches(remote_settings: Option<&xai_grok_shell::util::config::
 /// `requested_confinement` then vetoes leader use when `Some` (in-process tools stay under the OS sandbox) without reclaiming a shared leader.
 /// `policy_disable_reason` is `Some("config"|"remote")` only when leader mode is *definitively* off by policy.
 /// Never reclaim a leader on an unknown signal.
+/// `disabled_by_confinement` names the profile only when a flag, the config or remote settings asked for the leader. The default asks for nothing, so a sandboxed start stays silent.
 pub fn resolve_leader_mode<'p>(
     leader_flag: bool,
     no_leader_flag: bool,
@@ -430,30 +431,30 @@ pub fn resolve_leader_mode<'p>(
     eligible: bool,
     requested_confinement: Option<&'p str>,
 ) -> LeaderMode<'p> {
-    let (use_leader, policy_disable_reason) = 'policy: {
+    let (use_leader, policy_disable_reason, asked_for) = 'policy: {
         if no_leader_flag {
-            break 'policy (false, None);
+            break 'policy (false, None, false);
         }
         if leader_flag {
-            break 'policy (true, None);
+            break 'policy (true, None, true);
         }
         if !eligible {
-            break 'policy (false, None);
+            break 'policy (false, None, false);
         }
         if let Some(v) = config::use_leader_from_toml_opt(raw_config) {
-            break 'policy (v, (!v).then_some("config"));
+            break 'policy (v, (!v).then_some("config"), v);
         }
         #[cfg(feature = "release-dist")]
         if let Some(remote_val) = _remote_settings.and_then(|s| s.leader_mode) {
-            break 'policy (remote_val, (!remote_val).then_some("remote"));
+            break 'policy (remote_val, (!remote_val).then_some("remote"), remote_val);
         }
-        (true, None)
+        (true, None, false)
     };
     if let Some(profile) = requested_confinement {
         return LeaderMode {
             use_leader: false,
             policy_disable_reason,
-            disabled_by_confinement: use_leader.then_some(profile),
+            disabled_by_confinement: asked_for.then_some(profile),
         };
     }
     LeaderMode {
@@ -1647,6 +1648,7 @@ mod tests {
             assert_eq!(resolved.use_leader, expect_leader, "{label}");
             assert_eq!(resolved.disabled_by_confinement, None, "{label}");
         }
+        // The default turns the leader on without anyone asking for it, so a sandbox takes nothing the user chose.
         for (label, leader_flag, no_leader_flag, cfg, eligible) in [
             ("config off", false, false, &off, true),
             ("--no-leader over config on", false, true, &on, true),

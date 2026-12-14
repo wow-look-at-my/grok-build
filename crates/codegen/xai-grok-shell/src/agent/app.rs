@@ -725,6 +725,7 @@ pub async fn run_leader(
         external_roster.clone(),
     );
     let workspace_control = control_state.workspace.clone();
+    let _lock = control_state.hold_leader_lock(lock);
     let cursor_worker_control = control_state.cursor_worker.clone();
     let leader_pid = control_state.metadata.pid;
     let ipc_server_cancel = cancel.clone();
@@ -764,7 +765,6 @@ pub async fn run_leader(
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     debug!("IPC socket created");
-    let _lock = lock;
     let ctx = &agent_config.grok_com_config;
     suppress_otel();
     let auth: Option<GrokAuth> =

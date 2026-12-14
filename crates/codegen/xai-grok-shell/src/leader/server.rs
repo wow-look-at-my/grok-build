@@ -164,16 +164,39 @@ pub struct LeaderServerMetadata {
     pub ws_url_suffix: String,
     pub leader_binary_version: String,
 }
+/// Drops the leader lock at leader exit. A retired leader holds none, so the next leader's files stay.
+pub(crate) struct HeldLeaderLock(Arc<Mutex<Option<super::lock::LeaderLock>>>);
+impl Drop for HeldLeaderLock {
+    fn drop(&mut self) {
+        drop(self.0.lock().take());
+    }
+}
 #[derive(Debug, Clone)]
 pub struct LeaderServerControlState {
     pub metadata: LeaderServerMetadata,
     pub cpu_profile: Arc<Mutex<CpuProfileManager>>,
     pub workspace: Arc<WorkspaceControl>,
     pub(crate) cursor_worker: Arc<CursorWorkerControl>,
+    /// The leader lock this process holds. `Retire` releases it so a newer leader can take it.
+    leader_lock: Arc<Mutex<Option<super::lock::LeaderLock>>>,
 }
 impl LeaderServerControlState {
+    /// Keep the leader lock where `Retire` can release it. The guard drops the lock, and with it the lock files, when the leader exits.
+    pub(crate) fn hold_leader_lock(&self, lock: super::lock::LeaderLock) -> HeldLeaderLock {
+        *self.leader_lock.lock() = Some(lock);
+        HeldLeaderLock(self.leader_lock.clone())
+    }
+    /// Release the lock and keep its files. They belong to the next leader from here on.
+    fn release_leader_lock(&self) {
+        if let Some(mut lock) = self.leader_lock.lock().take()
+            && let Err(e) = lock.release()
+        {
+            warn!(error = %e, "Failed to release the leader lock on retire");
+        }
+    }
     pub fn new(metadata: LeaderServerMetadata) -> Self {
         Self {
+            leader_lock: Arc::new(Mutex::new(None)),
             metadata,
             cpu_profile: Arc::new(Mutex::new(CpuProfileManager::new())),
             workspace: Arc::new(WorkspaceControl::new(None)),
@@ -215,6 +238,7 @@ impl LeaderServerControlState {
             profile_formats: manager.profile_formats().to_vec(),
             workspace_exposure: true,
             cursor_worker: cursor_worker::COMPILED_IN,
+            retire: true,
         }
     }
 }
@@ -1303,6 +1327,7 @@ fn handle_control_command(
         | ControlCommand::CursorWorkerStatus => {
             unreachable!("cursor worker control commands are handled asynchronously")
         }
+        ControlCommand::Retire => unreachable!("Retire is handled in the server loop"),
     }
 }
 async fn handle_stop_cpu_profile(
@@ -1444,7 +1469,8 @@ pub async fn run_leader_server(
 ) -> Result<(), ServerError> {
     let _ = std::fs::remove_file(&socket_path);
     let shutdown_reason_rx = shutdown_tx.subscribe();
-    let listener = LeaderListener::bind(&socket_path)?;
+    // `None` after `Retire`: the socket path belongs to the next leader and this accepts nothing more.
+    let mut listener = Some(LeaderListener::bind(&socket_path)?);
     info!("Leader server listening");
     let (event_tx, mut event_rx) = mpsc::unbounded_channel::<ServerEvent>();
     let mut clients: HashMap<ClientId, ClientState> = HashMap::new();
@@ -1464,7 +1490,12 @@ pub async fn run_leader_server(
         let poll = tokio::select! {
             biased;
             _ = cancel.cancelled() => LeaderServerPoll::Cancelled,
-            accept_result = listener.accept() => {
+            accept_result = async {
+                match &listener {
+                    Some(listener) => listener.accept().await,
+                    None => std::future::pending().await,
+                }
+            } => {
                 LeaderServerPoll::Accept(accept_result.map(|(stream, _)| stream))
             }
             Some(event) = event_rx.recv() => LeaderServerPoll::Event(event),
@@ -1624,9 +1655,50 @@ pub async fn run_leader_server(
                         );
                     }
                     debug!(client_id = id.0, "Client removed");
-                    if clients.is_empty() && had_clients && !no_exit_on_disconnect {
-                        info!("Leader server shutting down (all clients disconnected)");
+                    let retired = listener.is_none();
+                    if clients.is_empty() && had_clients && (retired || !no_exit_on_disconnect) {
+                        info!(
+                            retired,
+                            "Leader server shutting down (all clients disconnected)"
+                        );
                         break;
+                    }
+                }
+                ServerEvent::Message(
+                    id,
+                    ClientMessage::Control {
+                        request_id,
+                        command: ControlCommand::Retire,
+                    },
+                ) => {
+                    if listener.take().is_some() {
+                        let _ = std::fs::remove_file(&socket_path);
+                        control_state.release_leader_lock();
+                        info!("Leader retired: the socket and the lock go to a newer leader");
+                        xai_grok_telemetry::unified_log::info(
+                            "leader.retired",
+                            None,
+                            Some(serde_json::json!({
+                                "pid": control_state.metadata.pid,
+                                "leader_version": control_state.metadata.leader_binary_version,
+                            })),
+                        );
+                    }
+                    let others = clients
+                        .iter()
+                        .filter(|(other, client)| **other != id && client.registered)
+                        .count();
+                    if let Some(client) = clients.get(&id) {
+                        let result = Ok(ControlPayload::Retired {
+                            pid: control_state.metadata.pid,
+                            clients: u32::try_from(others).unwrap_or(u32::MAX),
+                        });
+                        if let Err(e) = client
+                            .tx
+                            .send(ServerMessage::ControlResult { request_id, result }.into())
+                        {
+                            warn!(client_id = id.0, error = %e, "Failed to send the retire response");
+                        }
                     }
                 }
                 ServerEvent::Message(
@@ -2200,7 +2272,9 @@ pub async fn run_leader_server(
     control_state.cursor_worker.finalize_on_shutdown().await;
     finalize_workspace_on_shutdown(control_state.clone()).await;
     finalize_cpu_profile_on_shutdown(control_state).await;
-    let _ = std::fs::remove_file(&socket_path);
+    if listener.is_some() {
+        let _ = std::fs::remove_file(&socket_path);
+    }
     Ok(())
 }
 fn spawn_client_handler(

@@ -36,16 +36,17 @@ impl Backend {
     }
     fn resolve(self, args: &AgentArgs, config: &Config, raw_config: &toml::Value) -> AgentRuntime {
         let backend = self.for_command(args.mode.as_ref());
+        let mode_can_attach = matches!(
+            &args.mode,
+            None | Some(AgentCmd::Stdio) | Some(AgentCmd::Headless(_))
+        );
         let leader_mode = match backend {
             Backend::Shell => resolve_leader_mode(
                 args.leader,
                 args.no_leader,
                 raw_config,
                 config.remote_settings.as_ref(),
-                matches!(
-                    &args.mode,
-                    None | Some(AgentCmd::Stdio) | Some(AgentCmd::Headless(_))
-                ),
+                mode_can_attach && agent_asks_for_leader(args, config, raw_config),
                 xai_grok_sandbox::requested_confinement_profile(),
             ),
         };
@@ -62,6 +63,21 @@ impl Backend {
             }
         }
     }
+}
+/// Whether a `grok agent` process attaches to the shared leader.
+///
+/// The TUI default does not reach this command. Its caller owns the process: an SDK or an editor sets the agent up through `initialize` and per-process flags. The first client of a leader sets those for every later one. So
+/// a setting has to ask for the leader, and `--plugin-dir` keeps the agent in this process.
+fn agent_asks_for_leader(args: &AgentArgs, config: &Config, raw_config: &toml::Value) -> bool {
+    if !args.plugin_dirs.is_empty() {
+        return false;
+    }
+    let remote_names_it = cfg!(feature = "release-dist")
+        && config
+            .remote_settings
+            .as_ref()
+            .is_some_and(|s| s.leader_mode.is_some());
+    xai_grok_shell::util::config::use_leader_from_toml_opt(raw_config).is_some() || remote_names_it
 }
 #[cfg(test)]
 #[path = "agent_runtime_tests.rs"]

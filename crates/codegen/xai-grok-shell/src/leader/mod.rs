@@ -102,16 +102,32 @@ const EVICT_WAIT_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long the SAME live grok flock-holder may stay unconnectable before
 /// `connect_or_spawn` treats it as a "zombie leader" and evicts it.
 const ZOMBIE_EVICT_DEADLINE: Duration = Duration::from_secs(30);
-/// Whether `leader_version` is a strictly-older parseable semver than `baseline`.
-/// Unparseable versions (e.g. dev `"unknown"`) return `false`, so they are left alone.
-pub fn leader_is_older_than(leader_version: &str, baseline: &str) -> bool {
-    match (
-        semver::Version::parse(leader_version),
-        semver::Version::parse(baseline),
-    ) {
-        (Ok(leader), Ok(baseline)) => leader < baseline,
-        _ => false,
+/// A version this binary can report. A released binary carries a bare build number (`1088`). A local build reports its crate semver.
+#[derive(Debug, PartialEq, Eq)]
+enum BinaryVersion {
+    Release(u64),
+    Semver(semver::Version),
+}
+impl BinaryVersion {
+    fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
+            return text.parse().ok().map(Self::Release);
+        }
+        semver::Version::parse(text).ok().map(Self::Semver)
     }
+}
+/// Order a couple of versions of the same kind. A build number and a semver have no order, and neither does an unparseable version.
+pub fn compare_binary_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
+    match (BinaryVersion::parse(left)?, BinaryVersion::parse(right)?) {
+        (BinaryVersion::Release(l), BinaryVersion::Release(r)) => Some(l.cmp(&r)),
+        (BinaryVersion::Semver(l), BinaryVersion::Semver(r)) => Some(l.cmp(&r)),
+        _ => None,
+    }
+}
+/// Whether `leader_version` is strictly older than `baseline`.
+pub fn leader_is_older_than(leader_version: &str, baseline: &str) -> bool {
+    compare_binary_versions(leader_version, baseline) == Some(std::cmp::Ordering::Less)
 }
 /// Evict a discovered leader only if it runs a strictly-older parseable version than this client.
 /// A newer client replaces an older leader, never the reverse, so the machine converges to the newest version without thrash.
@@ -1095,12 +1111,53 @@ fn should_evict_conn(conn: &LeaderConnection) -> bool {
         client_leader_version(),
     )
 }
-/// Ask a stale leader to vacate so it releases the flock: SIGTERM its pid.
+/// How long a stale leader gets to answer `Retire` before it is signalled instead.
+const RETIRE_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Ask a stale leader to retire: it gives up the socket and the flock and keeps the sessions it runs.
+/// `false` when the leader cannot retire, or did not answer in time.
+async fn retire_leader(conn: &LeaderConnection) -> bool {
+    let can_retire = conn
+        .registration()
+        .leader_capabilities
+        .as_ref()
+        .is_some_and(|caps| caps.retire);
+    if !can_retire {
+        return false;
+    }
+    match tokio::time::timeout(
+        RETIRE_REPLY_TIMEOUT,
+        conn.send_control(ControlCommand::Retire),
+    )
+    .await
+    {
+        Ok(Ok(Ok(ControlPayload::Retired { .. }))) => true,
+        Ok(Ok(Ok(other))) => {
+            warn!(?other, "Stale leader answered Retire with another payload");
+            false
+        }
+        Ok(Ok(Err(e))) => {
+            warn!(error = %e, "Stale leader refused to retire");
+            false
+        }
+        Ok(Err(e)) => {
+            warn!(error = %e, "Failed to ask the stale leader to retire");
+            false
+        }
+        Err(_) => {
+            warn!("Stale leader did not answer Retire in time");
+            false
+        }
+    }
+}
+/// Ask a stale leader to vacate so it releases the flock. A leader that can retire keeps its sessions. Any other gets SIGTERM.
 /// Best-effort and non-waiting; the caller retries the spawn loop, where the replacement is created under the flock.
-async fn request_leader_vacate(conn: &LeaderConnection, pid: Option<u32>) {
+/// Returns `true` when the leader retired, so its pid stays alive.
+async fn request_leader_vacate(conn: &LeaderConnection, pid: Option<u32>) -> bool {
     let leader_version = conn.registration().leader_binary_version.clone();
-    let method = "sigterm";
+    let retired = retire_leader(conn).await;
+    let method = if retired { "retire" } else { "sigterm" };
     let outcome = match pid {
+        _ if retired => "retired",
         Some(pid) => match crate::util::kill_process_by_pid(pid) {
             Ok(()) => "signaled",
             Err(e) => {
@@ -1121,6 +1178,7 @@ async fn request_leader_vacate(conn: &LeaderConnection, pid: Option<u32>) {
             "client_version": client_leader_version(),
         })),
     );
+    retired
 }
 /// Evict a below-floor leader that holds the socket but NOT the flock (the caller
 /// MUST hold the flock, so this teardown is serialized against other clients).
@@ -1128,10 +1186,12 @@ async fn request_leader_vacate(conn: &LeaderConnection, pid: Option<u32>) {
 async fn evict_leader(conn: LeaderConnection, lock: &LeaderLock) {
     let pid = lock.read_pid();
     let leader_version = conn.registration().leader_binary_version.clone();
-    request_leader_vacate(&conn, pid).await;
+    let retired = request_leader_vacate(&conn, pid).await;
     drop(conn);
     let wait_start = std::time::Instant::now();
-    let outcome = if let Some(pid) = pid {
+    let outcome = if retired {
+        "retired"
+    } else if let Some(pid) = pid {
         wait_for_pid_exit(pid, EVICT_WAIT_TIMEOUT).await;
         if !crate::util::is_process_alive(pid) {
             "exited"
@@ -1976,6 +2036,25 @@ mod tests {
         assert!(!leader_is_older_than("0.2.0", "0.2.0"));
         assert!(!leader_is_older_than("unknown", "0.2.0"));
         assert!(!leader_is_older_than("0.1.0", "not-a-version"));
+    }
+    /// A released binary reports a bare build number, which is not a semver.
+    #[test]
+    fn leader_is_older_than_orders_release_build_numbers() {
+        assert!(leader_is_older_than("1080", "1088"));
+        assert!(leader_is_older_than("999", "1000"));
+        assert!(!leader_is_older_than("1088", "1088"));
+        assert!(!leader_is_older_than("1090", "1088"));
+        assert!(should_evict(Some("1080"), "1088"));
+        assert!(!should_evict(Some("1090"), "1088"));
+    }
+    /// A local build and a release have no order, so neither replaces the other.
+    #[test]
+    fn leader_is_older_than_keeps_mixed_version_kinds() {
+        assert!(!leader_is_older_than("1.0.45", "1088"));
+        assert!(!leader_is_older_than("1088", "1.0.45"));
+        assert!(!leader_is_older_than("", "1088"));
+        assert!(!leader_is_older_than("-1", "1088"));
+        assert_eq!(compare_binary_versions("1088", "1.0.45"), None);
     }
     /// Evicted only when strictly older than the client (anti-thrash).
     #[test]
