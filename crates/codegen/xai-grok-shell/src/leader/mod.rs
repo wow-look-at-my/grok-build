@@ -871,6 +871,11 @@ impl LeaderConnection {
             .await
             .map_err(ConnectionError::Client)
     }
+    /// End the connection now. A dropped handle leaves its tasks and its
+    /// socket open for the life of this process.
+    pub fn close(self) {
+        self.client.cancel();
+    }
     /// Returns the negotiated registration metadata for this connection.
     pub fn registration(&self) -> &LeaderRegistration {
         self.client.registration()
@@ -1190,7 +1195,7 @@ async fn evict_leader(conn: LeaderConnection, lock: &LeaderLock) {
     let pid = lock.read_pid();
     let leader_version = conn.registration().leader_binary_version.clone();
     let retired = request_leader_vacate(&conn, pid).await;
-    drop(conn);
+    conn.close();
     let wait_start = std::time::Instant::now();
     let outcome = if retired {
         "retired"
@@ -1455,7 +1460,7 @@ pub async fn connect_or_spawn(
                         );
                         return Ok(conn);
                     }
-                    drop(conn);
+                    conn.close();
                     replacing_stale = true;
                 }
                 Err(e) => {
@@ -1570,7 +1575,7 @@ pub async fn connect_or_spawn(
                     return Ok(conn);
                 }
                 request_leader_vacate(&conn, lock.read_pid()).await;
-                drop(conn);
+                conn.close();
                 replacing_stale = true;
                 tokio::time::sleep(SPAWN_POLL_INTERVAL).await;
                 continue;

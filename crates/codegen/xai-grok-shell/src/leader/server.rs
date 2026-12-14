@@ -515,9 +515,8 @@ pub(crate) fn leader_notice(source: &str, text: &str) -> Option<String> {
         .to_string(),
     )
 }
-/// The namespaced method a leader payload carries, normalizing both ext wire
-/// Gateway-forwarded ext methods/notifications (`ext_method` / `ext_notification`) arrive WRAPPED. Examples: `ask_user_question`, `exit_plan_mode`, `session_notification`.
-/// A wrapped payload has a top-level `_`-prefixed method with the real method and params nested one level under `params`. Anything that classifies a payload by method name MUST use this: matching the raw top-level `method` misses the wrapped form.
+/// The namespaced method of a leader payload, in both ext wire forms.
+/// A gateway-forwarded ext method arrives wrapped: the top-level method starts with `_`, and the real one sits under `params`. Classify a payload through this, never through the raw top-level `method`.
 pub(super) fn method_of(json: &serde_json::Value) -> Option<&str> {
     let top = json.get("method")?.as_str()?;
     if let Some(stripped) = top.strip_prefix('_') {

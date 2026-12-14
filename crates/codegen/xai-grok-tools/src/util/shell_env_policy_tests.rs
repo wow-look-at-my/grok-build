@@ -47,18 +47,20 @@ fn a_base_env_alone_replaces_the_inherited_environment() {
     .expect("a base env makes a policy");
     assert!(policy.filters_nothing());
     assert!(!policy.is_noop(), "a base env has to reach the spawn sites");
+    // Another test can set a variable while this runs, so the names are read before the policy is applied.
+    let own_names: Vec<String> = std::env::vars_os()
+        .map(|(name, _)| name.to_string_lossy().into_owned())
+        .collect();
     let mut cmd = tokio::process::Command::new("true");
     apply_shell_environment_policy(&mut cmd, Some(&policy));
     let envs = command_envs(&cmd);
     assert_eq!(envs.get("MARK"), Some(&Some("client".to_owned())));
     assert_eq!(envs.get("PATH"), Some(&Some("/client/bin".to_owned())));
     // Every variable of this process is removed or replaced: none reaches the child as it is here.
-    for (name, _) in std::env::vars_os() {
-        let name = name.to_string_lossy().into_owned();
+    for name in own_names {
         if name != "PATH" && name != "MARK" {
-            assert_eq!(
-                envs.get(&name),
-                Some(&None),
+            assert!(
+                !matches!(envs.get(&name), Some(Some(_))),
                 "{name} leaked from this process"
             );
         }
