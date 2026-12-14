@@ -688,6 +688,7 @@ fn handle_ext_notification(notif: &acp::ExtNotification, app: &mut AppView) -> b
         "example.invalid/announcements/update" => handle_announcements_update(notif, app),
         "example.invalid/git_head_changed" => handle_git_head_changed(notif, app),
         "example.invalid/leader/version_mismatch" => handle_version_mismatch(notif, app),
+        "example.invalid/leader/notice" => handle_leader_notice(notif, app),
         "example.invalid/mcp/init_progress" => handle_mcp_init_progress(notif, app),
         "example.invalid/session/setup" => handle_session_setup_phase(notif, app),
         "example.invalid/mcp/tools_changed" | "example.invalid/mcp_initialized" => {
@@ -732,6 +733,14 @@ fn handle_session_setup_phase(notif: &acp::ExtNotification, app: &mut AppView) -
     };
     agent.session_new_phase = Some(phase);
     false
+}
+/// A line the shared leader has for the user. Its own stderr is a log file, so this toast is where the line is seen.
+fn handle_leader_notice(notif: &acp::ExtNotification, app: &mut AppView) -> bool {
+    let Some(banner) = crate::acp::leader_notice_banner(notif.params.get()) else {
+        return false;
+    };
+    app.show_toast(&banner);
+    true
 }
 fn handle_version_mismatch(notif: &acp::ExtNotification, app: &mut AppView) -> bool {
     let Some(banner) = crate::acp::version_mismatch_banner(notif.params.get()) else {

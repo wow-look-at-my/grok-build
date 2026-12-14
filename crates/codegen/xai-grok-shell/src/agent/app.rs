@@ -31,6 +31,8 @@ const PERSISTENT_EXIT_DRAIN: Duration = Duration::from_secs(1);
 /// Bounded wait for the leader flock when it is held but no socket is bound yet.
 /// Causes: a spawner mid-handoff, an old-flow client holding the flock across its ~10s spawn window, or a same-version sibling briefly holding it.
 const LEADER_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a leader waits for its last notice to reach the clients before it exits.
+const LEADER_NOTICE_FLUSH: Duration = Duration::from_millis(300);
 /// Holds the agent past `drop(local_set)`; see `LocalRef`. Declared before the `LocalSet` so an unwind keeps that order.
 type AgentKeepalive = Rc<std::cell::RefCell<Option<Rc<MvpAgent>>>>;
 /// Spawn the agent inside a LocalSet and return a handle to the I/O future.
@@ -837,7 +839,16 @@ pub async fn run_leader(
     ) {
         Ok(v) => v,
         Err(e @ crate::agent::init::BootstrapError::Cancelled) => return Err(e.into()),
-        Err(e) => exit_on_config_error(e),
+        Err(e) => {
+            // The clients are attached by now, and the error below goes to a log file. Tell them why the leader leaves.
+            if let Some(notice) =
+                crate::leader::leader_notice("Leader", &format!("Configuration error: {e}"))
+            {
+                let _ = agent_to_ipc_tx.send(notice);
+                tokio::time::sleep(LEADER_NOTICE_FLUSH).await;
+            }
+            exit_on_config_error(e)
+        }
     };
     shared_models_manager.spawn_background_refresh();
     let models_manager_for_agent = shared_models_manager.clone();

@@ -12,7 +12,9 @@ pub mod streaming_args;
 pub(crate) mod subagent_label_registry;
 mod subagent_message;
 pub mod tracker;
+mod leader_notice;
 mod version_mismatch;
+pub(crate) use leader_notice::leader_notice_banner;
 pub(crate) use version_mismatch::{is_version_mismatch_banner, version_mismatch_banner};
 /// Ext methods that carry a session-scoped update and may stamp `isReplay`.
 /// TUI dispatch, headless dispatch, and the session-load ACP barrier all share this list.
