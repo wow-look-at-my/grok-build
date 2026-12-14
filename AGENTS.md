@@ -99,7 +99,11 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Leader notes
 
-[docs/leader-notes.md](docs/leader-notes.md) holds this section. The leader is the TUI default, a newer client retires an older leader, and each session runs in its own client's environment.
+[docs/leader-notes.md](docs/leader-notes.md) holds this section. The leader is the TUI default, a newer client retires an older leader, and each session runs in its own client's environment. Each sandbox has its own confined leader. A panic ends only the session it happens in.
+
+## MCP server sharing notes
+
+[docs/mcp-server-sharing-notes.md](docs/mcp-server-sharing-notes.md) holds this section. Sessions in one agent process share a process of the stdio MCP server, and `mcp.servers.<name>.share` sets how far.
 
 ## Keep-awake notes
 

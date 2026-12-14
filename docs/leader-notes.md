@@ -4,7 +4,7 @@
 - The test sandbox sets `GROK_USE_LEADER=0` (`xai-grok-test-support/src/sandbox.rs`). A leader never exits by itself. The default leaves one process behind per sandbox. A leader test passes `--leader`.
 - `grok agent` does not take that default (`agent_asks_for_leader` in `agent_runtime.rs`). An SDK or an editor owns that process and sets it up through `initialize`. The first client of a leader sets those values for every later client.
 - A flag that sets up one process keeps the agent in that process (`leader_serves_these_flags`, `process_scoped_flags`). The leader never saw the flag. `--leader` forces the leader, and `connect_via_leader` then warns about each flag it drops.
-- A sandboxed session runs its own agent. Only the process they run in confines its tools. The shared leader is not confined. The startup note about it shows only when a flag or the config asked for the leader.
+- A sandboxed session uses the leader of its own sandbox, not the unconfined one. See "One leader for each sandbox" below.
 
 ## Versions
 
@@ -28,7 +28,27 @@
 - The leader's stderr is `~/.grok/leader.log`. `leader_notice` (`leader/server.rs`) sends a line to every client as `example.invalid/leader/notice`, and the pager shows it as a toast.
 - The background sign-in run sends what its command prints. A configuration error at leader startup sends its text before the leader exits.
 
+## One leader for each sandbox
+
+- Only the process they run in confines a session's tools. So a confined session can share a leader only with sessions that have the same profile on the same folder (`xai_grok_sandbox::leader_share`).
+- The first client starts that leader as its own child (`confine_leader_like_this_process` in `leader/mod.rs`). The kernel gives the child the client's confinement. On Linux the leader installs the profile again on top. On macOS a profile cannot be installed twice, so the leader records the one it has (`SandboxManager::adopt_inherited`) after the kernel confirms it.
+- Its socket, lock and log are in `$GROK_HOME/sandbox-leaders/<id>/`. The id names the profile, the folder and a custom profile's settings. It ends with its last client.
+- A later client must prove it runs in the same sandbox. The proof is a key in `$GROK_HOME/leader-auth/`, which every profile denies. A process reads its key in `apply_sandbox`, before it is confined. The client sends it as `ClientMessage::Admit` before `Register` (`leader/admission.rs`).
+- The client checks the leader too. `LeaderCapabilities::sandbox_share` must name the client's own sandbox (`leader_matches_this_confinement`).
+- A session gets no shared leader when its sandbox cannot hide the key, and its agent then runs in its own process. `leader_share::usable` reads the key file after confinement to find out. That is the case on Linux with no bwrap.
+- An unconfined leader refuses a client the kernel reports as confined (`xai_grok_sandbox::peer`), because that client's tools can leave their sandbox through it. The profile also masks the unconfined leader's socket where it exists at launch. The Linux test compares `NoNewPrivs`. It cannot tell when the leader itself has that flag.
+- The sandbox leader uses the host worker of the client that started it (`ci_host::hand_to_leader`, `adopt_handed_fd`). Both hold one connection, so `exchange` takes a file lock for each request.
+- macOS is not tested from a Linux session. The Linux path is.
+
+## A panic ends one session
+
+- A release build unwinds (`[profile.release] panic = "unwind"`). `main` calls `xai_spawn::panic_isolation::abort_on_unisolated_panic` first, so a panic on any thread that did not ask for isolation still ends the process with SIGABRT.
+- A session thread asks for isolation (`spawn_session_on_thread`). So do the blocking threads of its runtime. tokio ends a panicked task alone. Do this so `run_actor_until_panic` stops the whole actor at the first panic on the thread.
+- The supervisor finds the finished thread and reaps the session (`sweep_dead_sessions`). It sends `example.invalid/session/crashed` to the session's client first. The pager loads that one session again from disk (`crashed_session_reloads`, `start_session_reloads`).
+- The turn that runs is lost. Other sessions keep their turns.
+- A debug build installs no abort. A panic on another thread there unwinds as before.
+
 ## What a shared leader does not share
 
-- Each session starts its own MCP servers (`McpState` in `spawn_session_actor`). Sessions with the same server config run one server process each, inside a leader the same as in separate processes. Only a subagent reuses its parent's servers.
-- A release build aborts on a panic. A panic in one session ends the leader and every turn it runs. Each client then starts a leader again and reloads its sessions.
+- An LSP server and the no-session MCP pool are per process, not per session.
+- Stdio MCP servers are shared between sessions. [mcp-server-sharing-notes.md](mcp-server-sharing-notes.md) holds that.

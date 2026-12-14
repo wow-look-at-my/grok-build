@@ -2625,6 +2625,13 @@ fn default_test_control_state(socket_path: &Path) -> LeaderServerControlState {
     })
 }
 pub async fn spawn_leader_server(socket_path: PathBuf) -> Result<ServerHandle, ServerError> {
+    spawn_leader_server_with(socket_path, None).await
+}
+/// [`spawn_leader_server`] with a caller-supplied control state, for a server that needs its own admission rule.
+pub(crate) async fn spawn_leader_server_with(
+    socket_path: PathBuf,
+    control_state: Option<LeaderServerControlState>,
+) -> Result<ServerHandle, ServerError> {
     let (acp_tx, acp_rx) = mpsc::unbounded_channel();
     let (response_tx, response_rx) = mpsc::unbounded_channel();
     let cancel = CancellationToken::new();
@@ -2634,7 +2641,7 @@ pub async fn spawn_leader_server(socket_path: PathBuf) -> Result<ServerHandle, S
     let (shutdown_tx, _shutdown_reason_rx) =
         watch::channel(super::protocol::ShutdownReason::Manual);
     let (relay_demand_tx, relay_demand_rx) = watch::channel(false);
-    let control_state = default_test_control_state(&socket_path);
+    let control_state = control_state.unwrap_or_else(|| default_test_control_state(&socket_path));
     let cancel_clone = cancel.clone();
     let socket_path_clone = socket_path.clone();
     let client_count_clone = client_count.clone();
@@ -2674,6 +2681,9 @@ pub async fn spawn_leader_server(socket_path: PathBuf) -> Result<ServerHandle, S
         control_state,
     })
 }
+#[cfg(test)]
+#[path = "server_admission_tests.rs"]
+mod admission_tests;
 #[cfg(test)]
 #[path = "server_tests.rs"]
 mod tests;

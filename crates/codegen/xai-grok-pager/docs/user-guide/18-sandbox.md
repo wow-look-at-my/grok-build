@@ -220,8 +220,12 @@ The sandbox is applied to the **entire grok process** at startup using kernel pr
 
 When a non-`off` sandbox profile is **requested** (CLI, `GROK_SANDBOX`, config, or a managed requirement):
 
-- The agent runs **in-process**, not through the shared leader, so tool calls stay in this process when the profile is enforced. If `--leader` or `cli.use_leader` asked for the leader, a one-line note at startup says so
+- The session never uses the unconfined shared leader. That leader runs commands with no sandbox
+- Sessions with the same profile on the same folder share a leader of their own. The first session starts it as a child process, so the kernel confines it the same way. Its files are in `~/.grok/sandbox-leaders/`. It ends with its last session
+- A session joins that leader only when it proves it started with the same profile and folder. The proof is a key in `~/.grok/leader-auth/`, which every profile hides from sandboxed commands
+- Where the sandbox cannot hide that key, the agent runs **in-process**. That is the case on Linux without `bwrap`, and when a profile fails to apply. If `--leader` or `cli.use_leader` asked for the leader, a one-line note at startup says so
 - If a built-in profile fails to apply, Grok warns and continues without enforcement (see [Platform Support](#platform-support)), but still refuses the leader so tools are not delegated elsewhere
+
 - `grok workspace start`, `restart`, and `resume` are unavailable; `pause`, `stop`, and `status` still work
 
 Disable the profile at the source that selected it to use the refused commands.

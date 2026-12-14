@@ -514,6 +514,39 @@ See the [MCP Server Registry](https://github.com/modelcontextprotocol/servers) f
 
 ---
 
+## One server process for several sessions
+
+Sessions that run in one agent process share a stdio server process. That is every tab of one `grok`, and every session that uses the shared leader. Sessions share a process when they start the server the same way: the same name, command, arguments, folder and environment. Variables that only name a terminal, such as `TERM_SESSION_ID` or `TMUX_PANE`, do not count.
+
+The `share` key on a server sets how far that goes.
+
+| `share` | Sessions that use one process |
+| --- | --- |
+| `folder` (default) | Sessions in the same folder. |
+| `machine` | Sessions in every folder. The process runs in the folder of the session that started it. |
+| `none` | No sharing. Each session starts its own process. |
+
+```json
+{
+    "mcp": {
+        "servers": {
+            "docs": { "command": "npx", "args": ["-y", "docs-mcp"], "share": "machine" },
+            "browser": { "command": "npx", "args": ["-y", "browser-mcp"], "share": "none" }
+        }
+    }
+}
+```
+
+Things to know about a shared process:
+
+- It keeps one state for all its sessions. Set `share` to `none` for a server that holds state for one conversation, such as a browser.
+- It does not get `GROK_SESSION_ID`, because it serves more than one session.
+- A question the server asks the user goes to the session whose tool call raised it. A question that no single call raised is declined.
+- It ends when the last session that uses it ends.
+- `GROK_MCP_SHARE=0` in the environment of the agent process turns sharing off for every server.
+
+HTTP servers are not processes of the agent, so `share` does nothing for them.
+
 ## Subagents and MCP
 
 When the same server name appears in both `config.json` / `.mcp.json` and the active agent’s `mcpServers` frontmatter, **agent.md wins** (including HTTP headers). The overlay is re-applied on config hot-reload, plugin reload, and agent switch so a disk rematerialize cannot restore the config headers. Switching agents replaces the overlay with the new seat only. Switching agents servers the new agent omits are dropped, and an agent with no `mcpServers` clears the prior overlay.

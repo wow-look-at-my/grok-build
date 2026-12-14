@@ -242,6 +242,7 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `mcp.servers.<name>.oauth_scopes` | `string[]` | `yes` | `user` | `mcp.servers.<name>` `oauth_scopes` on a stdio or HTTP MCP server. |
 | `mcp.servers.<name>.oauth` | `table` | `yes` | `user` | `mcp.servers.<name>` `oauth` on a stdio or HTTP MCP server. |
 | `mcp.servers.<name>.setup` | `table` | `yes` | `user` | `mcp.servers.<name>` `setup` on a stdio or HTTP MCP server. |
+| `mcp.servers.<name>.share` | `string` | `yes` | `user` | Which sessions use one process of a stdio MCP server. |
 | `mcp.servers.<name>.startup_timeout_sec` | `number` | `yes` | `user` | `mcp.servers.<name>` `startup_timeout_sec` on a stdio or HTTP MCP server. |
 | `mcp.servers.<name>.tool_timeout_sec` | `number` | `yes` | `user` | `mcp.servers.<name>` `tool_timeout_sec` on a stdio or HTTP MCP server. |
 | `mcp.servers.<name>.tool_timeouts` | `table` | `yes` | `user` | `mcp.servers.<name>` `tool_timeouts` on a stdio or HTTP MCP server. |
