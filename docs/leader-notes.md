@@ -27,3 +27,8 @@
 
 - The leader's stderr is `~/.grok/leader.log`. `leader_notice` (`leader/server.rs`) sends a line to every client as `example.invalid/leader/notice`, and the pager shows it as a toast.
 - The background sign-in run sends what its command prints. A configuration error at leader startup sends its text before the leader exits.
+
+## What a shared leader does not share
+
+- Each session starts its own MCP servers (`McpState` in `spawn_session_actor`). Sessions with the same server config run one server process each, inside a leader the same as in separate processes. Only a subagent reuses its parent's servers.
+- A release build aborts on a panic. A panic in one session ends the leader and every turn it runs. Each client then starts a leader again and reloads its sessions.
