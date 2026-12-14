@@ -58,20 +58,22 @@ impl LeaderShare {
         self.dir().join("leader.log")
     }
 
-    /// Whether `presented` is this share's key. The comparison takes the same time for every wrong key of the right length.
+    /// Whether `presented` is this share's key.
     pub fn admits(&self, presented: Option<&str>) -> bool {
-        let Some(presented) = presented else {
-            return false;
-        };
-        let (ours, theirs) = (self.key.as_bytes(), presented.as_bytes());
-        if ours.len() != theirs.len() {
-            return false;
-        }
-        ours.iter()
-            .zip(theirs)
-            .fold(0u8, |diff, (a, b)| diff | (a ^ b))
-            == 0
+        presented.is_some_and(|presented| keys_match(&self.key, presented))
     }
+}
+
+/// Whether keys are equal. The comparison takes the same time for every wrong key of the right length.
+pub fn keys_match(ours: &str, presented: &str) -> bool {
+    let (ours, theirs) = (ours.as_bytes(), presented.as_bytes());
+    if ours.len() != theirs.len() {
+        return false;
+    }
+    ours.iter()
+        .zip(theirs)
+        .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+        == 0
 }
 
 /// Holds the key files. Every profile denies it, so only an unconfined process reads a key.

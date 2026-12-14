@@ -746,7 +746,7 @@ pub async fn run(mut args: PagerArgs) -> anyhow::Result<()> {
         xai_grok_shell::config::MemoryConfig::resolve(&raw_config, remote_settings.as_ref()).mode,
     );
     let prefetch_elapsed = startup_start.elapsed();
-    let requested_confinement = xai_grok_sandbox::requested_confinement_profile();
+    let requested_confinement = xai_grok_shell::leader::confinement_without_leader();
     let LeaderMode {
         use_leader,
         policy_disable_reason,

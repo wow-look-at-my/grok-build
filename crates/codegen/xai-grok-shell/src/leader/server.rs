@@ -179,8 +179,14 @@ pub struct LeaderServerControlState {
     pub(crate) cursor_worker: Arc<CursorWorkerControl>,
     /// The leader lock this process holds. `Retire` releases it so a newer leader can take it.
     leader_lock: Arc<Mutex<Option<super::lock::LeaderLock>>>,
+    /// Which clients this leader serves.
+    pub(crate) admission: super::admission::Admission,
 }
 impl LeaderServerControlState {
+    pub(crate) fn with_admission(mut self, admission: super::admission::Admission) -> Self {
+        self.admission = admission;
+        self
+    }
     /// Keep the leader lock where `Retire` can release it. The guard drops the lock, and with it the lock files, when the leader exits.
     pub(crate) fn hold_leader_lock(&self, lock: super::lock::LeaderLock) -> HeldLeaderLock {
         *self.leader_lock.lock() = Some(lock);
@@ -197,6 +203,7 @@ impl LeaderServerControlState {
     pub fn new(metadata: LeaderServerMetadata) -> Self {
         Self {
             leader_lock: Arc::new(Mutex::new(None)),
+            admission: super::admission::Admission::Unconfined,
             metadata,
             cpu_profile: Arc::new(Mutex::new(CpuProfileManager::new())),
             workspace: Arc::new(WorkspaceControl::new(None)),
@@ -240,6 +247,7 @@ impl LeaderServerControlState {
             cursor_worker: cursor_worker::COMPILED_IN,
             retire: true,
             client_env: true,
+            sandbox_share: self.admission.share_id().map(str::to_owned),
         }
     }
 }
@@ -2322,6 +2330,26 @@ fn spawn_client_handler(
         let _ = event_tx.send(ServerEvent::Disconnected(client_id));
     });
 }
+/// What the kernel says about the confinement of the process at the other end.
+fn peer_confinement(stream: &LeaderStream) -> xai_grok_sandbox::peer::Confinement {
+    #[cfg(unix)]
+    {
+        stream
+            .peer_cred()
+            .ok()
+            .and_then(|cred| cred.pid())
+            .and_then(|pid| u32::try_from(pid).ok())
+            .map_or(
+                xai_grok_sandbox::peer::Confinement::Unknown,
+                xai_grok_sandbox::peer::of_process,
+            )
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = stream;
+        xai_grok_sandbox::peer::Confinement::Unknown
+    }
+}
 async fn run_client_session(
     client_id: ClientId,
     stream: LeaderStream,
@@ -2331,10 +2359,21 @@ async fn run_client_session(
     mut ready_rx: watch::Receiver<bool>,
     control_state: LeaderServerControlState,
 ) -> Result<(), ProtocolError> {
+    let peer = peer_confinement(&stream);
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = FrameReader::new(reader);
-    let msg: ClientMessage = match tokio::time::timeout(REGISTRATION_TIMEOUT, reader.read_message())
-        .await
+    let mut presented_key = None;
+    let first_messages = async {
+        let first: ClientMessage = reader.read_message().await?;
+        match first {
+            ClientMessage::Admit { key } => {
+                presented_key = Some(key);
+                reader.read_message().await
+            }
+            other => Ok(other),
+        }
+    };
+    let msg: ClientMessage = match tokio::time::timeout(REGISTRATION_TIMEOUT, first_messages).await
     {
         Ok(Ok(msg)) => msg,
         Ok(Err(e)) => {
@@ -2363,6 +2402,21 @@ async fn run_client_session(
             mode,
             capabilities,
         } => {
+            let presented = presented_key
+                .as_ref()
+                .map(super::admission::AdmissionKey::as_str);
+            if let Err(reason) = control_state.admission.check(presented, peer) {
+                warn!(client_id = client_id.0, reason, "Refused a client");
+                write_message(
+                    &mut writer,
+                    &ServerMessage::Error {
+                        code: super::admission::ADMISSION_REFUSED_CODE,
+                        message: reason.into(),
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
             let ready = *ready_rx.borrow();
             write_message(
                 &mut writer,
@@ -2505,7 +2559,7 @@ where
             info!(client_id = client_id.0, "Client disconnected");
             Ok(ClientSessionAction::Break)
         }
-        Ok(ClientMessage::Register { .. }) => {
+        Ok(ClientMessage::Register { .. } | ClientMessage::Admit { .. }) => {
             write_message(
                 writer,
                 &ServerMessage::Error {

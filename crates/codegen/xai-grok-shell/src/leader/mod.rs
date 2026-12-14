@@ -50,6 +50,7 @@
 //!     println!("Got response: {}", response);
 //! }
 //! ```
+pub(crate) mod admission;
 mod client;
 pub(crate) mod client_env;
 #[path = "cursor_worker_stub.rs"]
@@ -847,6 +848,8 @@ pub enum ConnectionError {
          requirement)"
     )]
     SandboxConfinement(&'static str),
+    #[error("the leader at this socket does not run in this client's sandbox")]
+    WrongConfinement,
 }
 /// Handle for a connection to the leader process.
 /// Provides send/receive methods for ACP message payloads.
@@ -1381,7 +1384,28 @@ fn is_connect_level_failure(error: &ConnectionError) -> bool {
 }
 /// Policy refusals that can never succeed on reconnect retry (not zombie-evictable).
 fn is_terminal_refusal(error: &ConnectionError) -> bool {
-    matches!(error, ConnectionError::SandboxConfinement(_))
+    matches!(
+        error,
+        ConnectionError::SandboxConfinement(_)
+            | ConnectionError::WrongConfinement
+            | ConnectionError::Client(ClientError::Refused(_))
+    )
+}
+/// The sandbox profile that keeps this process off every shared leader.
+pub fn confinement_without_leader() -> Option<&'static str> {
+    let profile = xai_grok_sandbox::requested_confinement_profile()?;
+    xai_grok_sandbox::leader_share::usable()
+        .is_none()
+        .then_some(profile)
+}
+/// A client and its leader must run in the same sandbox, or both in none.
+fn leader_matches_this_confinement(registration: &client::LeaderRegistration) -> bool {
+    let ours = xai_grok_sandbox::leader_share::usable().map(|share| share.id());
+    let theirs = registration
+        .leader_capabilities
+        .as_ref()
+        .and_then(|caps| caps.sandbox_share.as_deref());
+    ours == theirs
 }
 /// Evict a suspected zombie leader (holds the flock but is not connectable).
 /// SIGTERM, wait, then escalate to SIGKILL if it overran the grace window.
@@ -1430,7 +1454,7 @@ pub async fn connect_or_spawn(
     env_urls: &LeaderEnvUrls,
     capabilities: ClientCapabilities,
 ) -> Result<LeaderConnection, ConnectionError> {
-    if let Some(profile) = xai_grok_sandbox::requested_confinement_profile() {
+    if let Some(profile) = confinement_without_leader() {
         return Err(ConnectionError::SandboxConfinement(profile));
     }
     let start = std::time::Instant::now();
@@ -1674,17 +1698,40 @@ fn open_leader_log(log_path: &Path) -> std::io::Result<std::fs::File> {
 /// Fallback leader RUST_LOG when neither GROK_LEADER_LOG nor RUST_LOG is set.
 /// Crates that took code out of `xai_grok_shell` are listed so their events keep reaching the leader log.
 const LEADER_DEFAULT_LOG_DIRECTIVES: &str = "xai_grok_shell=info,xai_grok_gateway=info,xai_grok_config=info,xai_grok_cloud_config=info,xai_grok_agent_config=info,xai_grok_external_agent_migration=info,xai_grok_login=info,xai_acp_lib=warn,xai_grok_mcp=warn";
+/// Makes the leader that `cmd` starts the leader of this process's sandbox.
+/// The kernel gives a child the confinement of its parent. These settings make the leader record that confinement and serve its sandbox only.
+fn confine_leader_like_this_process(
+    cmd: &mut Command,
+    share: &xai_grok_sandbox::leader_share::LeaderShare,
+) {
+    use xai_grok_sandbox::leader_share::{INHERITED_ENV, KEY_ENV};
+    cmd.env(KEY_ENV, share.key());
+    cmd.env(INHERITED_ENV, "1");
+    cmd.env(crate::leader::LEADER_SOCKET_ENV, share.socket_path());
+    if let Some(profile) = xai_grok_sandbox::configured_profile_name() {
+        cmd.env("GROK_SANDBOX", profile);
+    }
+    if let Some(root) = xai_grok_sandbox::confinement_root() {
+        cmd.current_dir(root);
+    }
+    #[cfg(unix)]
+    xai_grok_sandbox::ci_host::hand_to_leader(cmd);
+}
 fn spawn_leader_subprocess(env_urls: &LeaderEnvUrls) -> Result<u32, ConnectionError> {
     let exe = resolve_exe_for_spawn()?;
     let mut cmd = Command::new(exe);
     cmd.arg("agent").arg("leader");
-    cmd.arg("--no-exit-on-disconnect");
+    // The leader of a sandbox is confined like this client. It serves that sandbox only, and it ends with its last client.
+    let share = xai_grok_sandbox::leader_share::usable();
+    match share {
+        Some(share) => confine_leader_like_this_process(&mut cmd, share),
+        None => {
+            cmd.arg("--no-exit-on-disconnect");
+        }
+    }
     cmd.arg(RELAY_ON_DEMAND_FLAG);
     cmd.arg("--grok-ws-url").arg(&env_urls.grok_ws_url);
     cmd.arg("--grok-ws-origin").arg(&env_urls.grok_ws_origin);
-    if let Some(socket) = std::env::var_os(crate::leader::LEADER_SOCKET_ENV) {
-        cmd.env(crate::leader::LEADER_SOCKET_ENV, socket);
-    }
     for key in [
         "GROK_DEBUG_LOG",
         "GROK_HOOKS_LOG",
@@ -1697,7 +1744,10 @@ fn spawn_leader_subprocess(env_urls: &LeaderEnvUrls) -> Result<u32, ConnectionEr
     }
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null());
-    let log_path = crate::util::grok_home::grok_home().join("leader.log");
+    let log_path = share.map_or_else(
+        || crate::util::grok_home::grok_home().join("leader.log"),
+        xai_grok_sandbox::leader_share::LeaderShare::log_path,
+    );
     match open_leader_log(&log_path) {
         Ok(log_file) => {
             info!("Leader stderr → log file");
@@ -1742,6 +1792,10 @@ async fn connect_to_leader(
 ) -> Result<LeaderConnection, ConnectionError> {
     let client =
         LeaderClient::connect(sock_path.to_path_buf(), client_type, mode, capabilities).await?;
+    if !leader_matches_this_confinement(client.registration()) {
+        client.cancel();
+        return Err(ConnectionError::WrongConfinement);
+    }
     Ok(LeaderConnection { client })
 }
 /// Wait for socket to appear and successfully connect.

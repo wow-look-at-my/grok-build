@@ -36,6 +36,7 @@ pub(crate) fn fake_caps(control_v1: bool) -> LeaderCapabilities {
         cursor_worker: false,
         retire: false,
         client_env: false,
+        sandbox_share: None,
     }
 }
 /// Wire behavior of a [`spawn_fake_leader`] instance.

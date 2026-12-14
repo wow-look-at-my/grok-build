@@ -40,6 +40,10 @@ pub const LEADER_SOCKET_ENV: &str = "GROK_LEADER_SOCKET";
 
 /// The explicit socket-path override, if [`LEADER_SOCKET_ENV`] is set and non-empty.
 fn leader_socket_override() -> Option<PathBuf> {
+    // A confined process uses the leader of its own sandbox, whatever the environment names.
+    if let Some(share) = xai_grok_sandbox::leader_share::usable() {
+        return Some(share.socket_path());
+    }
     std::env::var_os(LEADER_SOCKET_ENV)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)

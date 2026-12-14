@@ -248,6 +248,9 @@ pub struct LeaderCapabilities {
     /// Whether the leader takes [`ClientMessage::Env`]. A leader without it runs every session in its own environment.
     #[serde(default)]
     pub client_env: bool,
+    /// The sandbox this leader serves, as `xai_grok_sandbox::leader_share` names it. `None` for an unconfined leader.
+    #[serde(default)]
+    pub sandbox_share: Option<String>,
 }
 
 /// Prefix of the `last_error` a `stopped_link_required` door reports: the worker crate's
@@ -491,6 +494,10 @@ pub enum ClientMessage {
     /// The client's own environment, sent once after registration to a leader that advertises `client_env`.
     Env {
         env: super::client_env::ClientEnv,
+    },
+    /// A sandbox client sends its key first, before `Register`. The leader of that sandbox serves no client without it.
+    Admit {
+        key: super::admission::AdmissionKey,
     },
 }
 
@@ -828,6 +835,7 @@ mod tests {
                 cursor_worker: true,
                 retire: true,
                 client_env: true,
+                sandbox_share: None,
             }),
         };
 
@@ -848,6 +856,7 @@ mod tests {
                     cursor_worker: true,
                     retire: true,
                     client_env: true,
+                    sandbox_share: None,
                 }),
             } if profile_formats == vec![ProfileArtifactFormat::Svg]
         ));

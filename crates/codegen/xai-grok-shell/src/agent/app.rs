@@ -634,6 +634,14 @@ pub async fn run_leader(
         memory_config,
         cursor_worker: cursor_worker_boot,
     } = options;
+    // A confined client started this leader for its sandbox. Without that sandbox in effect here, its sessions would run less confined than they asked.
+    if std::env::var_os(xai_grok_sandbox::leader_share::INHERITED_ENV).is_some()
+        && xai_grok_sandbox::leader_share::usable().is_none()
+    {
+        anyhow::bail!(
+            "this leader was started for a sandbox, and that sandbox is not in effect in this process"
+        );
+    }
     register_fs_watch_runtime();
     xai_grok_telemetry::unified_log::set_version(xai_grok_version::version());
     let mut agent_config = agent_config.clone();
@@ -719,6 +727,7 @@ pub async fn run_leader(
         ws_url_suffix: compute_ws_url_suffix(ws_url),
         leader_binary_version: xai_grok_version::version().to_string(),
     })
+    .with_admission(crate::leader::admission::Admission::of_this_process())
     .with_default_hub_url(agent_config.hub.url.clone())
     .with_cursor_worker(
         agent_config.cursor_worker.clone(),

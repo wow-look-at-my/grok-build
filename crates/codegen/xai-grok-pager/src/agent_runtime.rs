@@ -47,7 +47,7 @@ impl Backend {
                 raw_config,
                 config.remote_settings.as_ref(),
                 mode_can_attach && agent_asks_for_leader(args, config, raw_config),
-                xai_grok_sandbox::requested_confinement_profile(),
+                xai_grok_shell::leader::confinement_without_leader(),
             ),
         };
         AgentRuntime {

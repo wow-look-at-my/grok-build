@@ -78,6 +78,9 @@ pub enum ClientError {
     Protocol(#[from] ProtocolError),
     #[error("Registration failed: {0}")]
     Registration(String),
+    /// The leader serves no client with this confinement. A retry gets the same answer.
+    #[error("The leader refused this client: {0}")]
+    Refused(String),
     #[error("Connection timeout after {0:?}")]
     Timeout(Duration),
     #[error("Connection closed: leader server shut down or disconnected")]
@@ -316,6 +319,10 @@ async fn register(
     disconnect_tx: watch::Sender<DisconnectReason>,
     shutting_down_tx: watch::Sender<Option<super::protocol::ShutdownReason>>,
 ) -> Result<(LeaderRegistration, bool), ClientError> {
+    // A sandbox leader serves only a client that proves it runs in the same sandbox.
+    if let Some(key) = super::admission::AdmissionKey::of_this_process() {
+        write_message(&mut writer, &ClientMessage::Admit { key }).await?;
+    }
     write_message(
         &mut writer,
         &ClientMessage::Register {
@@ -355,6 +362,11 @@ async fn register(
             },
             ready,
         ),
+        ServerMessage::Error { code, message }
+            if code == super::admission::ADMISSION_REFUSED_CODE =>
+        {
+            return Err(ClientError::Refused(message));
+        }
         ServerMessage::Error { message, .. } => {
             return Err(ClientError::Registration(message));
         }

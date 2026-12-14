@@ -1452,6 +1452,11 @@ pub fn apply_sandbox(
     xai_grok_sandbox::set_confinement_root(&workspace);
     // The key of this sandbox's shared leader is readable only now, before the confinement.
     xai_grok_sandbox::leader_share::prepare(&sandbox_profile, &workspace);
+    // A leader that a confined client started uses that client's host worker.
+    #[cfg(unix)]
+    if std::env::var_os(xai_grok_sandbox::leader_share::INHERITED_ENV).is_some() {
+        xai_grok_sandbox::ci_host::adopt_handed_fd();
+    }
     // Whether a bwrap re-exec follows decides how the worker's fd is handed over, so it is settled before the worker starts.
     #[cfg(target_os = "linux")]
     let reexec_follows = xai_grok_sandbox::bwrap_reexec_planned(&sandbox_profile, &workspace);

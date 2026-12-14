@@ -1305,7 +1305,7 @@ async fn run_agent_command(
     });
     let agent_memory_config = agent_config.memory_config.clone();
     let runtime = AgentRuntime::from_args(&agent_args, &agent_config, &raw_config);
-    let requested_confinement = xai_grok_sandbox::requested_confinement_profile();
+    let requested_confinement = xai_grok_shell::leader::confinement_without_leader();
     let LeaderMode {
         use_leader,
         policy_disable_reason,
