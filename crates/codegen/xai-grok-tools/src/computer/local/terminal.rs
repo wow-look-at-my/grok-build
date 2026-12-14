@@ -694,7 +694,9 @@ impl LocalTerminalActor {
 
         #[cfg(unix)]
         if self.login_env.is_none() {
-            self.login_env = Some(capture_login_env(self.sandbox_hook()).await);
+            self.login_env = Some(
+                capture_login_env(self.sandbox_hook(), self.shell_env_policy.as_ref()).await,
+            );
         }
 
         #[cfg(unix)]
@@ -737,7 +739,7 @@ impl LocalTerminalActor {
             },
             async {
                 if self.login_env.is_none() {
-                    Some(capture_login_env(hook).await)
+                    Some(capture_login_env(hook, self.shell_env_policy.as_ref()).await)
                 } else {
                     None
                 }
@@ -1132,7 +1134,9 @@ impl LocalTerminalActor {
                 } else if self.login_shell_capture && login_env_capture_enabled() {
                     self.ensure_static_shell_initialized(&cwd).await;
                 } else if self.login_env.is_none() {
-                    self.login_env = Some(capture_login_env(self.sandbox_hook()).await);
+                    self.login_env = Some(
+                capture_login_env(self.sandbox_hook(), self.shell_env_policy.as_ref()).await,
+            );
                 }
                 #[cfg(not(unix))]
                 let _ = cwd;
@@ -3221,6 +3225,7 @@ fn parse_login_env_capture(stdout: &str) -> (Option<String>, HashMap<String, Str
 #[cfg(unix)]
 async fn capture_login_env(
     sandbox_hook: Option<&dyn crate::sandbox_launch::SandboxLaunch>,
+    policy: Option<&crate::util::ShellEnvironmentPolicy>,
 ) -> HashMap<String, String> {
     use tokio::io::AsyncReadExt;
 
@@ -3236,6 +3241,7 @@ async fn capture_login_env(
     let result = tokio::time::timeout(Duration::from_secs(5), async {
         let mut cmd = tokio::process::Command::new(shell.binary_path());
         cmd.args(["-lc", &script]);
+        crate::util::shell_env_policy::install_base_env_unfiltered(&mut cmd, policy);
         cmd.envs(crate::util::pager_env());
         let call = crate::sandbox_launch::CallId::shell_init("login-env");
         crate::sandbox_launch::prepare(sandbox_hook, &mut cmd, &call)
@@ -3302,7 +3308,7 @@ fn layer_login_env_vars(
             // `var_os` reads grok's own env (not the possibly-cleared child env);
             // the policy filters the capture so an rc export cannot bypass it.
             if key != "PATH"
-                && std::env::var_os(key).is_none()
+                && !active_policy.map_or_else(|| std::env::var_os(key).is_some(), |p| p.base_has(key))
                 && active_policy.is_none_or(|p| p.allows_with_inherit(key))
             {
                 cmd.env(key, value);

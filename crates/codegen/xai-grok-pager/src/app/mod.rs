@@ -463,6 +463,26 @@ pub fn resolve_leader_mode<'p>(
         disabled_by_confinement: None,
     }
 }
+/// Whether the shared leader can serve this launch's flags. A flag for one process keeps the agent in this process, where it applies.
+/// `--leader` keeps the leader, and `connect_via_leader` then warns about each flag it drops.
+fn leader_serves_these_flags(
+    leader_forced: bool,
+    hunk_tracker_flag: bool,
+    flags: &crate::acp::ConnectFlags,
+) -> bool {
+    if leader_forced {
+        return true;
+    }
+    let mut scoped = crate::acp::process_scoped_flags(flags);
+    if hunk_tracker_flag {
+        scoped.push("--hunk-tracker-mode");
+    }
+    if scoped.is_empty() {
+        return true;
+    }
+    tracing::info!(flags = ?scoped, "per-process flags: this session runs its own agent, not the shared leader");
+    false
+}
 /// Leader mode as resolved, plus the sandbox profile that overrode it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LeaderMode<'p> {
@@ -937,6 +957,12 @@ pub async fn run(mut args: PagerArgs) -> anyhow::Result<()> {
             })),
         );
     }
+    let use_leader = use_leader
+        && leader_serves_these_flags(
+            args.leader,
+            args.hunk_tracker_mode.is_some(),
+            &connect_flags,
+        );
     let fallback_flags = use_leader.then(|| connect_flags.clone());
     let primary_target = if use_leader {
         crate::acp::AgentKind::Leader
@@ -1600,6 +1626,54 @@ mod tests {
         let (use_leader, reason) = resolve_use_leader(false, false, &cfg, None, true, None);
         assert!(!use_leader);
         assert_eq!(reason, Some("config"));
+    }
+    /// A flag for one process keeps the agent in that process. The leader never saw the flag, so it cannot apply it.
+    #[test]
+    fn per_process_flag_keeps_the_agent_in_process() {
+        let plain = crate::acp::ConnectFlags::default();
+        assert!(leader_serves_these_flags(false, false, &plain));
+        assert!(!leader_serves_these_flags(false, true, &plain));
+        for flags in [
+            crate::acp::ConnectFlags {
+                no_subagents: true,
+                ..Default::default()
+            },
+            crate::acp::ConnectFlags {
+                disable_web_search: true,
+                ..Default::default()
+            },
+            crate::acp::ConnectFlags {
+                todo_gate: true,
+                ..Default::default()
+            },
+            crate::acp::ConnectFlags {
+                storage_mode: Some("local".into()),
+                ..Default::default()
+            },
+            crate::acp::ConnectFlags {
+                system_prompt_override: Some("p".into()),
+                ..Default::default()
+            },
+            crate::acp::ConnectFlags {
+                rules: Some("r".into()),
+                ..Default::default()
+            },
+        ] {
+            assert!(
+                !leader_serves_these_flags(false, false, &flags),
+                "{flags:?}"
+            );
+            assert!(
+                leader_serves_these_flags(true, false, &flags),
+                "--leader: {flags:?}"
+            );
+        }
+        // The permission mode travels with each session, so it does not hold a launch back.
+        let yolo = crate::acp::ConnectFlags {
+            default_yolo_mode: true,
+            ..Default::default()
+        };
+        assert!(leader_serves_these_flags(false, false, &yolo));
     }
     #[test]
     fn default_is_on() {

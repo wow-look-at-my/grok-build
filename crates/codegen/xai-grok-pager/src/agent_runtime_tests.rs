@@ -11,6 +11,51 @@ fn agent_args(mode: &[&str]) -> Box<AgentArgs> {
     };
     args
 }
+/// The TUI default does not reach `grok agent`: a setting has to ask for the leader.
+#[test]
+fn agent_without_a_leader_setting_runs_in_process() {
+    let config = Config::default();
+    let empty: toml::Value = toml::Value::Table(Default::default());
+    for arguments in [vec!["stdio"], vec!["headless"], vec![]] {
+        let args = agent_args(&arguments);
+        let runtime = Backend::Shell.resolve(&args, &config, &empty);
+        assert!(
+            !runtime.leader_mode().use_leader,
+            "arguments: {arguments:?}"
+        );
+        assert_eq!(runtime.leader_mode().policy_disable_reason, None);
+    }
+    let args = agent_args(&["--leader", "stdio"]);
+    assert!(
+        Backend::Shell
+            .resolve(&args, &config, &empty)
+            .leader_mode()
+            .use_leader
+    );
+}
+/// `--plugin-dir` belongs to one process, so the config alone does not move that process to the leader.
+#[test]
+fn agent_with_plugin_dir_runs_in_process_unless_leader_is_forced() {
+    let config = Config::default();
+    let raw_config: toml::Value = toml::toml! {
+        [cli] use_leader = true
+    }
+    .into();
+    let args = agent_args(&["--plugin-dir", "/tmp/plugins", "stdio"]);
+    assert!(
+        !Backend::Shell
+            .resolve(&args, &config, &raw_config)
+            .leader_mode()
+            .use_leader
+    );
+    let forced = agent_args(&["--leader", "--plugin-dir", "/tmp/plugins", "stdio"]);
+    assert!(
+        Backend::Shell
+            .resolve(&forced, &config, &raw_config)
+            .leader_mode()
+            .use_leader
+    );
+}
 #[test]
 fn shell_runtime_preserves_leader_resolution() {
     let config = Config::default();

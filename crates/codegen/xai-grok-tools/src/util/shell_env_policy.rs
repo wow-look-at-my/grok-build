@@ -53,6 +53,30 @@ pub struct ShellEnvironmentPolicy {
     #[serde(deserialize_with = "deserialize_patterns")]
     #[schemars(with = "Vec<String>")]
     pub include_only: Vec<EnvironmentVariablePattern>,
+    /// The environment `inherit` starts from. `None` is this process's own.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub base_env: Option<BaseEnv>,
+}
+
+/// An environment that stands in for this process's own. `Debug` prints the size only, because the values hold credentials.
+#[derive(Clone, PartialEq)]
+pub struct BaseEnv(std::sync::Arc<HashMap<String, String>>);
+
+impl BaseEnv {
+    pub fn new(vars: HashMap<String, String>) -> Self {
+        Self(std::sync::Arc::new(vars))
+    }
+
+    pub fn vars(&self) -> &HashMap<String, String> {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for BaseEnv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "BaseEnv({} variables)", self.0.len())
+    }
 }
 
 impl Default for ShellEnvironmentPolicy {
@@ -63,18 +87,43 @@ impl Default for ShellEnvironmentPolicy {
             exclude: Vec::new(),
             set: HashMap::new(),
             include_only: Vec::new(),
+            base_env: None,
         }
     }
 }
 
 impl ShellEnvironmentPolicy {
-    /// True when the policy leaves the inherited environment untouched.
-    pub fn is_noop(&self) -> bool {
+    /// A policy that changes nothing but the environment children start from.
+    pub fn with_base_env(policy: Option<Self>, base_env: Option<BaseEnv>) -> Option<Self> {
+        match (policy, base_env) {
+            (policy, None) => policy,
+            (policy, Some(base_env)) => Some(Self {
+                base_env: Some(base_env),
+                ..policy.unwrap_or_default()
+            }),
+        }
+    }
+
+    /// True when the policy filters or adds nothing. It can still name a `base_env`.
+    pub fn filters_nothing(&self) -> bool {
         self.inherit == ShellEnvironmentPolicyInherit::All
             && self.ignore_default_excludes
             && self.exclude.is_empty()
             && self.set.is_empty()
             && self.include_only.is_empty()
+    }
+
+    /// True when the policy leaves the inherited environment untouched.
+    pub fn is_noop(&self) -> bool {
+        self.filters_nothing() && self.base_env.is_none()
+    }
+
+    /// Whether the environment `inherit` starts from has `name`.
+    pub fn base_has(&self, name: &str) -> bool {
+        match &self.base_env {
+            Some(base) => base.vars().contains_key(name),
+            None => std::env::var_os(name).is_some(),
+        }
     }
 
     /// True if `name` matches a built-in secret exclude and those are enabled.
@@ -164,9 +213,29 @@ const CORE_ENV_VARS: &[&str] = &[
 /// Build the child environment from `policy` and the process env. Uses `vars_os`
 /// and skips non-UTF-8 entries so a hostile variable cannot panic at spawn time.
 pub(crate) fn create_env(policy: &ShellEnvironmentPolicy) -> HashMap<String, String> {
+    if let Some(base) = &policy.base_env {
+        let vars = base.vars().iter().map(|(k, v)| (k.clone(), v.clone()));
+        return create_env_from_vars(vars, policy);
+    }
     let vars = std::env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
     create_env_from_vars(vars, policy)
+}
+
+/// Start `cmd` from the policy's `base_env`, unfiltered, in place of this process's environment. Does nothing without one.
+/// For a probe that reads the user's own shell setup, where the filters do not apply.
+pub(crate) fn install_base_env_unfiltered(
+    cmd: &mut tokio::process::Command,
+    policy: Option<&ShellEnvironmentPolicy>,
+) {
+    let Some(base) = policy.and_then(|p| p.base_env.as_ref()) else {
+        return;
+    };
+    let names: Vec<OsString> = std::env::vars_os().map(|(name, _)| name).collect();
+    for name in names {
+        cmd.env_remove(name);
+    }
+    cmd.envs(base.vars());
 }
 
 pub(crate) fn create_env_from_vars<I>(

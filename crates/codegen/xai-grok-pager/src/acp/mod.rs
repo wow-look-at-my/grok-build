@@ -370,6 +370,28 @@ pub(in crate::acp) fn warn_ignored_flags(flags: &[&'static str], reason: &str) {
         }
     });
 }
+/// The flags that set up this process's agent and that a shared leader cannot
+/// apply.
+///
+/// The leader's agent takes its setup when the leader starts, and the
+/// `initialize` values of the first client. So a process that passes one of
+/// these runs its own agent, unless `--leader` forces the leader.
+pub fn process_scoped_flags(flags: &ConnectFlags) -> Vec<&'static str> {
+    let mut out = unsupported_leader_flags(flags);
+    if flags.todo_gate {
+        out.push("--todo-gate");
+    }
+    if flags.system_prompt_override.is_some() {
+        out.push("--system-prompt-override");
+    }
+    if flags.rules.is_some() {
+        out.push("--rules");
+    }
+    if flags.reasoning_effort_override.is_some() {
+        out.push("--reasoning-effort");
+    }
+    out
+}
 fn unsupported_leader_flags(flags: &ConnectFlags) -> Vec<&'static str> {
     let mut out = Vec::new();
     if flags.disable_web_search {
