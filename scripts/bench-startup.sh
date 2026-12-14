@@ -93,7 +93,7 @@ pager_suite() {
 # A fixed, offline environment: no inherited GROK_* or endpoint settings reach the boot.
 boot_env() {
 	echo "env -i PATH=$PATH TERM=xterm-256color HOME=$sandbox/home GROK_HOME=$1 XAI_API_KEY=startup-bench" \
-		"GROK_TELEMETRY_ENABLED=false GROK_FEEDBACK_ENABLED=false GROK_PROMPT_SUGGESTIONS=false GROK_EXIT_AFTER_FIRST_RENDER=1"
+		"GROK_TELEMETRY_ENABLED=false GROK_FEEDBACK_ENABLED=false GROK_PROMPT_SUGGESTIONS=false GROK_USE_LEADER=0 GROK_EXIT_AFTER_FIRST_RENDER=1"
 }
 
 # The boot stops at the first confirmed frame. `script` gives it a pty, because hyperfine gives its command no terminal.
