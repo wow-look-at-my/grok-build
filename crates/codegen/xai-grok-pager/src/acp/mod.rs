@@ -4,6 +4,7 @@
 /// Shared plan-file size cap for the pager keep.
 pub(crate) const MAX_PLAN_FILE_BYTES: usize = 256 * 1024;
 pub mod leader_bridge;
+mod leader_notice;
 pub mod meta;
 pub mod model_state;
 pub(crate) mod skills_listing;
@@ -12,7 +13,6 @@ pub mod streaming_args;
 pub(crate) mod subagent_label_registry;
 mod subagent_message;
 pub mod tracker;
-mod leader_notice;
 mod version_mismatch;
 pub(crate) use leader_notice::leader_notice_banner;
 pub(crate) use version_mismatch::{is_version_mismatch_banner, version_mismatch_banner};
