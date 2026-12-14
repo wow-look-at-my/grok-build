@@ -862,6 +862,9 @@ pub struct MvpAgent {
     /// Lets tests observe a terminal demotion even though the `session_live_state` entry is dropped on removal (the map is kept bounded).
     #[cfg(test)]
     roster_delta_spy: RefCell<Vec<(String, SessionLiveState)>>,
+    /// Test-only record of every session the supervisor reported to its client as crashed.
+    #[cfg(test)]
+    session_crashed_spy: RefCell<Vec<String>>,
     /// Test-only counter of how many times the join-handle supervisor task was actually spawned.
     /// Asserts `ensure_session_supervisor` is idempotent.
     #[cfg(test)]

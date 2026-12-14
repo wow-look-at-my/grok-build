@@ -1402,6 +1402,13 @@ fn route_bwrap_startup<T>(
         None => BwrapStartup::Continue,
     }
 }
+/// The image that bwrap starts cannot read the key file, so the key rides in its environment.
+#[cfg(target_os = "linux")]
+fn carry_leader_share_key(cmd: &mut std::process::Command) {
+    if let Some(share) = xai_grok_sandbox::leader_share::loaded() {
+        cmd.env(xai_grok_sandbox::leader_share::KEY_ENV, share.key());
+    }
+}
 /// Resolve sandbox profile and apply OS-level enforcement. Called once at startup.
 /// `cli_profile` is the resumed/forced base profile (a resumed session's saved profile, or an explicit `--sandbox`).
 /// It wins over a fresh env/config read.
@@ -1443,6 +1450,8 @@ pub fn apply_sandbox(
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
     xai_grok_sandbox::set_confinement_root(&workspace);
+    // The key of this sandbox's shared leader is readable only now, before the confinement.
+    xai_grok_sandbox::leader_share::prepare(&sandbox_profile, &workspace);
     // Whether a bwrap re-exec follows decides how the worker's fd is handed over, so it is settled before the worker starts.
     #[cfg(target_os = "linux")]
     let reexec_follows = xai_grok_sandbox::bwrap_reexec_planned(&sandbox_profile, &workspace);
@@ -1475,6 +1484,7 @@ pub fn apply_sandbox(
         match route_bwrap_startup(command, xai_grok_sandbox::is_inside_bwrap(), requires_bwrap) {
             BwrapStartup::ReexecRequired(mut cmd) => {
                 use std::os::unix::process::CommandExt;
+                carry_leader_share_key(&mut cmd);
                 let err = cmd.exec();
                 refuse_unprotected(&format!(
                     "bwrap exec failed: {err}. Install bubblewrap with \
@@ -1484,6 +1494,7 @@ pub fn apply_sandbox(
             }
             BwrapStartup::ReexecOptional(mut cmd) => {
                 use std::os::unix::process::CommandExt;
+                carry_leader_share_key(&mut cmd);
                 let err = cmd.exec();
                 eprintln!(
                     "WARNING: bwrap exec failed: {err}. \
@@ -1554,8 +1565,15 @@ pub fn apply_sandbox(
         #[cfg(unix)]
         xai_grok_sandbox::jail::redirect_caches_in_place();
         let mut sandbox = xai_grok_sandbox::SandboxManager::new(sandbox_profile, &workspace);
-        if let Err(e) = sandbox.apply(&workspace) {
+        // A leader that a confined client started is confined already. Where the profile can be installed again, it is.
+        let inherits = std::env::var_os(xai_grok_sandbox::leader_share::INHERITED_ENV).is_some();
+        if !(inherits && cfg!(target_os = "macos"))
+            && let Err(e) = sandbox.apply(&workspace)
+        {
             eprintln!("warning: sandbox could not be applied: {e}");
+        }
+        if inherits {
+            sandbox.adopt_inherited(&workspace);
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {

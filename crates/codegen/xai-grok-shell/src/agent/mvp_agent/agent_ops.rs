@@ -2633,6 +2633,8 @@ impl MvpAgent {
             #[cfg(test)]
             roster_delta_spy: RefCell::new(Vec::new()),
             #[cfg(test)]
+            session_crashed_spy: RefCell::new(Vec::new()),
+            #[cfg(test)]
             supervisor_spawn_count: std::cell::Cell::new(0),
             #[cfg(test)]
             settings_reapply_spawn_count: std::cell::Cell::new(0),

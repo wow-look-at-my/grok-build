@@ -1011,6 +1011,8 @@ pub struct AppView {
     pub gate_verify_gen: u64,
     /// Whether a leader reconnect is in progress (blocks prompt submission).
     pub reconnect_pending: bool,
+    /// Agents whose session actor crashed. The event loop loads each session again.
+    pub crashed_session_reloads: Vec<super::agent::AgentId>,
     /// Structured startup warnings collected from the terminal diagnostics engine at launch.
     /// Empty when the environment is healthy.
     pub startup_warnings: Vec<crate::startup::StartupWarning>,
@@ -1538,6 +1540,7 @@ impl AppView {
             pending_gate_verification: None,
             gate_verify_gen: 0,
             reconnect_pending: false,
+            crashed_session_reloads: Vec::new(),
             startup_warnings: Vec::new(),
             is_api_key_auth: false,
             foreign_resume_launch_generation: 0,

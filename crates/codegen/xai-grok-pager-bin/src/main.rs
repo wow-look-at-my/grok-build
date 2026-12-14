@@ -1789,6 +1789,10 @@ fn dispatch_doctor_if_requested(args: &PagerArgs) -> bool {
     true
 }
 fn main() {
+    // A release build unwinds so that a session thread can end alone. A panic anywhere else still ends the process.
+    if !cfg!(debug_assertions) {
+        xai_spawn::panic_isolation::abort_on_unisolated_panic();
+    }
     xai_grok_pdf::install();
     // A `--sandbox` session starts on the host (outside the jail), where we
     // spawn an unsandboxed `gh` CI-status worker and hand its stream fd into

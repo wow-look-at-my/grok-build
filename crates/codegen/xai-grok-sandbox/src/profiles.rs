@@ -420,6 +420,8 @@ impl ProfileName {
     ) -> anyhow::Result<(SandboxProfile, Vec<PathBuf>)> {
         let mut profile = self.resolve(workspace, config)?;
         deny_gh_config_dir(&mut profile.deny, gh_config_dir());
+        // The keys of the shared sandbox leaders. A process reads its own key before it is confined.
+        deny_gh_config_dir(&mut profile.deny, Some(crate::leader_share::auth_dir()));
         let mut runtime_socket_denies = Vec::new();
         // Devbox keeps host D-Bus/systemd; container-runtime masks still follow `restrict_network`.
         let skip_dbus = match self {
@@ -439,6 +441,12 @@ impl ProfileName {
                 if !policy.contains(&path) {
                     policy.push(path);
                 }
+            }
+        }
+        // An unconfined leader runs commands outside every sandbox.
+        for path in crate::leader_share::unconfined_leader_sockets() {
+            if !policy.contains(&path) {
+                policy.push(path);
             }
         }
         crate::runtime_sockets::append_socket_denies(

@@ -70,6 +70,8 @@ fn drop_cli_catchall_allows(
 /// Only caps the blocking pool; pre-warming is reserved for process-lifetime runtimes (`xai_tty_utils::runtime`).
 pub(crate) fn build_session_runtime() -> std::io::Result<tokio::runtime::Runtime> {
     let mut builder = tokio::runtime::Builder::new_current_thread();
+    // A panic in the session's blocking work must reach the session as a join error, not end the process.
+    builder.on_thread_start(xai_spawn::panic_isolation::isolate_helper_thread);
     xai_tty_utils::runtime::apply_blocking_pool(builder.enable_all()).build()
 }
 fn configured_memory_retrieval_mode(
@@ -106,6 +108,28 @@ fn session_max_retries_source(
 ) -> Option<u32> {
     sampling_config_max_retries.or(spawn_max_retries)
 }
+/// Runs a session's actor on the calling thread. Returns true when a panic on that thread ended it.
+///
+/// tokio ends a panicked task alone and keeps the others. The actor cannot go on without one of its tasks, so the first panic stops all of it. The supervisor then reaps the finished thread.
+pub(crate) fn run_actor_until_panic(
+    local: &tokio::task::LocalSet,
+    rt: &tokio::runtime::Runtime,
+    panic_signal: xai_spawn::panic_isolation::PanicSignal,
+    actor_main: impl std::future::Future<Output = ()>,
+) -> bool {
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        local.block_on(rt, async {
+            tokio::select! {
+                () = actor_main => false,
+                () = panic_signal.panicked() => true,
+            }
+        })
+    }));
+    !matches!(run, Ok(false))
+}
+#[cfg(test)]
+#[path = "spawn_panic_isolation_tests.rs"]
+mod panic_isolation_tests;
 #[cfg(all(test, unix))]
 #[path = "spawn_runtime_containment_tests.rs"]
 mod runtime_containment_tests;
@@ -2767,6 +2791,7 @@ pub(crate) async fn spawn_session_on_thread(
         .name(thread_name)
         .stack_size(SESSION_THREAD_STACK_SIZE)
         .spawn(move || {
+            let panic_signal = xai_spawn::panic_isolation::isolate_current_thread();
             let _session_env_guard = session_env_guard;
             // This thread serves one session, so its client's environment answers every credential read made here.
             let _credentials_env =
@@ -2973,7 +2998,12 @@ pub(crate) async fn spawn_session_on_thread(
                 let _ = init_tx.send(Ok(init));
                 let _ = session_done_rx.await;
             };
-            local.block_on(&rt, actor_main);
+            if run_actor_until_panic(&local, &rt, panic_signal, actor_main) {
+                tracing::error!(
+                    session_id = %credentials_sid,
+                    "a panic on the session thread ended the session"
+                );
+            }
             rt.block_on(xai_grok_telemetry::session_ctx::drain_at_session_exit());
         });
     let join_handle = match join_handle {

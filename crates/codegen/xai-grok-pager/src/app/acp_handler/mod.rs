@@ -28,6 +28,7 @@ use xai_grok_shell::tools::todo::todo_item_from_plan_entry;
 use xai_grok_tools::notification::ScheduledTaskRemovedReason;
 use xai_grok_workspace::permission::bash_command_splitting::BashCommandHighlights;
 mod background;
+mod session_crashed;
 mod follow_ups;
 mod interactions;
 mod mcp;
@@ -689,6 +690,9 @@ fn handle_ext_notification(notif: &acp::ExtNotification, app: &mut AppView) -> b
         "example.invalid/git_head_changed" => handle_git_head_changed(notif, app),
         "example.invalid/leader/version_mismatch" => handle_version_mismatch(notif, app),
         "example.invalid/leader/notice" => handle_leader_notice(notif, app),
+        xai_grok_shell::session::SESSION_CRASHED_METHOD => {
+            session_crashed::handle_session_crashed(notif, app)
+        }
         "example.invalid/mcp/init_progress" => handle_mcp_init_progress(notif, app),
         "example.invalid/session/setup" => handle_session_setup_phase(notif, app),
         "example.invalid/mcp/tools_changed" | "example.invalid/mcp_initialized" => {
