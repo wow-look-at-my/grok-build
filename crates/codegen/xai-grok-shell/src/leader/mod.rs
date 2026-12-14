@@ -78,6 +78,7 @@ pub use protocol::{
     LEADER_PROTOCOL_VERSION, LeaderCapabilities, ShutdownReason,
 };
 use serde::{Deserialize, Serialize};
+pub(crate) use server::leader_notice;
 pub use server::{
     LeaderServerControlState, LeaderServerMetadata, ServerError, ServerHandle, run_leader_server,
     spawn_leader_server,

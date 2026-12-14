@@ -963,12 +963,21 @@ pub async fn run_leader(
             if session_pending {
                 let mint_auth_manager = auth_manager_for_mint;
                 let mint_cancel = cancel_clone.clone();
+                // The leader has no terminal. What the sign-in command prints goes to every attached client, or nobody sees its prompt.
+                let notice_tx = agent_to_ipc_tx.clone();
+                let on_stderr: xai_grok_login::StderrCallback = Box::new(move |line| {
+                    if let Some(notice) = crate::leader::leader_notice("Sign-in", line) {
+                        let _ = notice_tx.send(notice);
+                    }
+                });
                 xai_spawn::spawn_local(async move {
                     tokio::select! {
                         biased;
                         _ = mint_cancel.cancelled() => {}
-                        minted = xai_grok_login::mint_session_noninteractive(&mint_auth_manager)
-                            => match minted {
+                        minted = xai_grok_login::mint_session_noninteractive(
+                            &mint_auth_manager,
+                            Some(on_stderr),
+                        ) => match minted {
                             Some(session) => info!(
                                 is_xai = session.is_xai_auth(),
                                 "background cold-mint acquired a session post-readiness"

@@ -1284,6 +1284,11 @@ pub(crate) async fn run_shell_child(
         xai_grok_paths::AbsPathBuf::new(std::env::current_dir().unwrap_or_default())
             .expect("current_dir should be absolute")
     });
+    crate::leader::client_env::inherit_session(
+        child_session_id.0.as_ref(),
+        &ctx.parent_session_id,
+        child_cwd_abs.as_path().to_path_buf(),
+    );
     let mut tool_ctx = ToolContext::with_preloaded_env(
         child_cwd_abs,
         Some(gateway.clone()),
@@ -2465,6 +2470,7 @@ pub(crate) async fn run_shell_child(
     }
     ctx.workspace_ops
         .end_local_session(child_session_id.0.as_ref());
+    xai_grok_tools::util::session_base_env::unbind(child_session_id.0.as_ref());
     let mut disposed_snapshot_ref: Option<String> = None;
     let mut worktree_removed = false;
     if let Some(ref wt_path) = worktree_path {

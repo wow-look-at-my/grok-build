@@ -71,6 +71,11 @@ impl BaseEnv {
     pub fn vars(&self) -> &HashMap<String, String> {
         &self.0
     }
+
+    /// Whether both are the one shared map, not equal ones.
+    pub fn same_as(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl std::fmt::Debug for BaseEnv {

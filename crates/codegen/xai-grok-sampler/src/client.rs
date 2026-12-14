@@ -1087,7 +1087,7 @@ impl SamplingClient {
         // Resolve here, not into `extra_headers`, so an env-sourced secret stays out of persisted state
         apply_env_http_headers(
             &config.env_http_headers,
-            |var| std::env::var(var).ok(),
+            crate::env_source::var,
             &mut headers,
         );
 

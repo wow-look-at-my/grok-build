@@ -684,7 +684,10 @@ fn expired_refreshable_session(auth_manager: &AuthManager) -> Option<GrokAuth> {
 }
 /// Cold-start mint via non-interactive providers (external command, devbox); `None` when none is available. Persists the result into `auth_manager` (disk and in-memory) so per-request `auth()` self-heals.
 /// Carries no timeout of its own: the readiness-path caller imposes `STARTUP_AUTH_TIMEOUT`. The leader's background re-mint runs uncapped (only the provider's ~300s ceiling).
-pub async fn mint_session_noninteractive(auth_manager: &Arc<AuthManager>) -> Option<GrokAuth> {
+pub async fn mint_session_noninteractive(
+    auth_manager: &Arc<AuthManager>,
+    on_stderr: Option<StderrCallback>,
+) -> Option<GrokAuth> {
     let grok_com_config = auth_manager.grok_com_config();
     if !ActiveAuthBackend::default().is_xai_authority() {
         return None;
@@ -696,7 +699,7 @@ pub async fn mint_session_noninteractive(auth_manager: &Arc<AuthManager>) -> Opt
         return None;
     }
     if let Some(cmd) = grok_com_config.auth_provider_command.as_deref() {
-        match run_external_auth_provider(cmd, auth_manager, false, None).await {
+        match run_external_auth_provider(cmd, auth_manager, false, on_stderr).await {
             Ok((auth, _)) => return Some(auth),
             Err(e) => {
                 tracing::debug!(error = %e, "mint_session_noninteractive: external provider failed");

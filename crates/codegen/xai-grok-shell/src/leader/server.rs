@@ -494,7 +494,25 @@ fn is_machine_wide_broadcast_notification(json: &serde_json::Value) -> bool {
                 | "example.invalid/models/update"
                 | "example.invalid/mcp/servers_updated"
                 | "example.invalid/announcements/update"
+                | LEADER_NOTICE_METHOD
         )
+    )
+}
+/// A line the leader has for the people at its clients. The leader's own stderr is a log file nobody watches.
+pub(crate) const LEADER_NOTICE_METHOD: &str = "example.invalid/leader/notice";
+/// The notification that carries `text` to every client, or `None` for a blank line.
+pub(crate) fn leader_notice(source: &str, text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some(
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": LEADER_NOTICE_METHOD,
+            "params": { "source": source, "message": text }
+        })
+        .to_string(),
     )
 }
 /// The namespaced method a leader payload carries, normalizing both ext wire

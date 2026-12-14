@@ -795,7 +795,17 @@ pub(crate) async fn spawn_session_actor(
             grep_ugrep,
         }
     };
-    let resolve_policy = || crate::util::config::resolve_shell_env_policy(effective_cfg.as_ref());
+    // In a shared leader the session runs in its own client's environment, not in the leader's.
+    let session_base_env = tool_context
+        .session_id
+        .as_ref()
+        .and_then(|sid| crate::leader::client_env::base_env_for_session(sid.0.as_ref()));
+    let resolve_policy = || {
+        xai_grok_tools::util::ShellEnvironmentPolicy::with_base_env(
+            crate::util::config::resolve_shell_env_policy(effective_cfg.as_ref()),
+            session_base_env.clone(),
+        )
+    };
     let terminal_backend: std::sync::Arc<dyn xai_grok_tools::computer::types::TerminalBackend> =
         match terminal_backend_kind {
             TerminalBackendKind::ReuseParent => parent_terminal_backend
@@ -2746,6 +2756,8 @@ pub(crate) async fn spawn_session_on_thread(
         None => sid.as_str(),
     };
     let thread_name = format!("ses-{sid_prefix}");
+    let session_env_guard = xai_grok_tools::util::session_base_env::guard(&sid);
+    let credentials_sid = sid.clone();
     const SESSION_THREAD_STACK_SIZE: usize = 8 * 1024 * 1024;
     let history_load_span = match spawn_trace.as_ref() {
         Some(ctx) => tracing::info_span!(parent: &ctx.parent, "spawn.history_load"),
@@ -2755,6 +2767,10 @@ pub(crate) async fn spawn_session_on_thread(
         .name(thread_name)
         .stack_size(SESSION_THREAD_STACK_SIZE)
         .spawn(move || {
+            let _session_env_guard = session_env_guard;
+            // This thread serves one session, so its client's environment answers every credential read made here.
+            let _credentials_env =
+                crate::leader::client_env::credentials_for_session(&credentials_sid);
             let (initial_last_compaction, initial_prompt_texts) = {
                 let _history_load_span = history_load_span.entered();
                 let session_dir = crate::session::persistence::session_dir(

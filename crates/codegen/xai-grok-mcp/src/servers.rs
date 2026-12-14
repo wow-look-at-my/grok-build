@@ -4910,6 +4910,8 @@ pub async fn start_mcp_server(
                     });
                 let mut cmd = Command::new(&program);
                 cmd.kill_on_drop(true).args(&spawn_args);
+                // In a shared leader the server starts in its session's environment and folder, not in the leader's.
+                xai_grok_tools::util::session_base_env::apply(&mut cmd, ctx.session_id);
                 apply_stdio_env(&mut cmd, &env, ctx.session_id);
                 apply_sandbox_runner_cache_env(&mut cmd, command_str.as_str());
                 xai_grok_tools::util::detach_command(&mut cmd);
