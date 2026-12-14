@@ -416,9 +416,19 @@ fn seed_remote_ui_caches(remote_settings: Option<&xai_grok_shell::util::config::
     );
     xai_grok_shell::util::config::set_remote_campaigns_from_settings(remote_settings);
 }
+/// Turns the shared leader on or off for every `grok` this environment starts. A flag wins over it, and it wins over the config.
+pub const USE_LEADER_ENV: &str = "GROK_USE_LEADER";
+/// `Some` for a value that reads as on or off. Any other value, and no value, leaves the decision to the config.
+pub fn use_leader_from_env(value: Option<&str>) -> Option<bool> {
+    match value?.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => None,
+    }
+}
 /// Resolve leader mode, reporting both why it is off and what turned it off.
 ///
-/// Precedence, highest first: `--no-leader`, `--leader`, eligibility, local config `use_leader`, remote `leader_mode` (release-dist), default on.
+/// Precedence, highest first: `--no-leader`, `--leader`, eligibility, `GROK_USE_LEADER`, local config `use_leader`, remote `leader_mode` (release-dist), default on.
 /// `requested_confinement` then vetoes leader use when `Some` (in-process tools stay under the OS sandbox) without reclaiming a shared leader.
 /// `policy_disable_reason` is `Some("config"|"remote")` only when leader mode is *definitively* off by policy.
 /// Never reclaim a leader on an unknown signal.
@@ -440,6 +450,10 @@ pub fn resolve_leader_mode<'p>(
         }
         if !eligible {
             break 'policy (false, None, false);
+        }
+        // An environment answer is one shell's choice, not a policy, so it reclaims no leader.
+        if let Some(v) = use_leader_from_env(std::env::var(USE_LEADER_ENV).ok().as_deref()) {
+            break 'policy (v, None, v);
         }
         if let Some(v) = config::use_leader_from_toml_opt(raw_config) {
             break 'policy (v, (!v).then_some("config"), v);
@@ -1674,6 +1688,19 @@ mod tests {
             ..Default::default()
         };
         assert!(leader_serves_these_flags(false, false, &yolo));
+    }
+    #[test]
+    fn leader_env_switch_reads_on_off_and_nothing_else() {
+        for on in ["1", "true", "ON", " yes "] {
+            assert_eq!(use_leader_from_env(Some(on)), Some(true), "{on:?}");
+        }
+        for off in ["0", "false", "Off", "no"] {
+            assert_eq!(use_leader_from_env(Some(off)), Some(false), "{off:?}");
+        }
+        for other in ["", "maybe", "2"] {
+            assert_eq!(use_leader_from_env(Some(other)), None, "{other:?}");
+        }
+        assert_eq!(use_leader_from_env(None), None);
     }
     #[test]
     fn default_is_on() {

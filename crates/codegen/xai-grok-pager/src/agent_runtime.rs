@@ -77,7 +77,12 @@ fn agent_asks_for_leader(args: &AgentArgs, config: &Config, raw_config: &toml::V
             .remote_settings
             .as_ref()
             .is_some_and(|s| s.leader_mode.is_some());
-    xai_grok_shell::util::config::use_leader_from_toml_opt(raw_config).is_some() || remote_names_it
+    let env_names_it =
+        crate::app::use_leader_from_env(std::env::var(crate::app::USE_LEADER_ENV).ok().as_deref())
+            .is_some();
+    env_names_it
+        || xai_grok_shell::util::config::use_leader_from_toml_opt(raw_config).is_some()
+        || remote_names_it
 }
 #[cfg(test)]
 #[path = "agent_runtime_tests.rs"]

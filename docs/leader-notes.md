@@ -1,6 +1,7 @@
 # Leader notes
 
-- The TUI attaches to the shared leader by default (`resolve_leader_mode` in `xai-grok-pager/src/app/mod.rs`). `--no-leader` or `cli.use_leader = false` gives a session its own agent.
+- The TUI attaches to the shared leader by default (`resolve_leader_mode` in `xai-grok-pager/src/app/mod.rs`). `--no-leader`, `GROK_USE_LEADER=0` or `cli.use_leader = false` gives a session its own agent.
+- The test sandbox sets `GROK_USE_LEADER=0` (`xai-grok-test-support/src/sandbox.rs`). A leader never exits by itself, so the default leaves one process behind per sandbox. A leader test passes `--leader`.
 - `grok agent` does not take that default (`agent_asks_for_leader` in `agent_runtime.rs`). An SDK or an editor owns that process and sets it up through `initialize`. The first client of a leader sets those values for every later client.
 - A flag that sets up one process keeps the agent in that process (`leader_serves_these_flags`, `process_scoped_flags`). The leader never saw the flag. `--leader` forces the leader, and `connect_via_leader` then warns about each flag it drops.
 - A sandboxed session runs its own agent. Only the process they run in confines its tools. The shared leader is not confined. The startup note about it shows only when a flag or the config asked for the leader.

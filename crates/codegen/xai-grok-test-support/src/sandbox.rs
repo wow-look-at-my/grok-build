@@ -350,6 +350,8 @@ fn baseline_env_from_parent(
         env.insert(key.into(), value.as_os_str().to_owned());
     }
     for (key, value) in [
+        // A test asks for the shared leader with `--leader`. The TUI default would leave one leader process behind per sandbox, and none of them exits.
+        ("GROK_USE_LEADER", "0"),
         ("GROK_TELEMETRY_ENABLED", "false"),
         // A test that re-enables the mode must still have no production sink: the pager bakes in the analytics token and events URL.
         ("GROK_TELEMETRY_MIXPANEL_ENABLED", "false"),
