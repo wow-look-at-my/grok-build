@@ -280,7 +280,8 @@ impl SessionActor {
             crate::session::mcp_servers::OauthInteractivity::Interactive,
             self.tool_context.process_scope.as_ref(),
         )
-        .with_oauth_discovery(discovery);
+        .with_oauth_discovery(discovery)
+        .sharing_stdio_servers();
         let new_client = crate::session::mcp_servers::start_mcp_server(
             server_config.clone(),
             Some(cwd),
@@ -474,7 +475,8 @@ impl SessionActor {
             &spawn_writer,
             OauthInteractivity::from_non_interactive(self.attach_non_interactive.get()),
             self.tool_context.process_scope.as_ref(),
-        );
+        )
+        .sharing_stdio_servers();
         let results = crate::session::mcp_servers::start_mcp_servers(
             configs,
             Some(cwd),
@@ -1027,7 +1029,8 @@ impl SessionActor {
             &event_writer,
             OauthInteractivity::from_non_interactive(self.attach_non_interactive.get()),
             self.tool_context.process_scope.as_ref(),
-        );
+        )
+        .sharing_stdio_servers();
         let new_client = crate::session::mcp_servers::start_mcp_server(
             server_config.clone(),
             Some(cwd),
@@ -1392,7 +1395,8 @@ impl SessionActor {
             &spawn_writer,
             OauthInteractivity::from_non_interactive(self.attach_non_interactive.get()),
             self.tool_context.process_scope.as_ref(),
-        );
+        )
+        .sharing_stdio_servers();
         let Ok(mcp_results) = generation
             .or_cancel(build_pending_clients(
                 &self.mcp_state,

@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, LazyLock, Weak};
 
-use sha2::{Digest, Sha256};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use super::{ClientState, McpClient, McpClientEvent, McpError, SharedEventTx};
@@ -202,7 +201,6 @@ pub(super) fn enabled() -> bool {
 /// Sessions that ask for one key at the same time wait for the first one's spawn and then share it.
 pub(super) async fn acquire<F, Fut>(
     key: String,
-    advertise_elicitation: bool,
     spawn: F,
 ) -> Result<Arc<PooledCore>, McpError>
 where
@@ -232,7 +230,7 @@ where
         .home
         .spawn(async move {
             let fresh = spawn().await?;
-            Ok::<_, McpError>(fresh.into_pooled_core(advertise_elicitation))
+            Ok::<_, McpError>(fresh.into_pooled_core(true))
         })
         .await
         .map_err(|error| {
@@ -247,7 +245,7 @@ where
 /// What decides whether sessions start the same server the same way.
 pub(super) struct Launch<'a> {
     pub(super) name: &'a str,
-    pub(super) program: &'a str,
+    pub(super) program: String,
     pub(super) args: &'a [String],
     /// The `env` block of the server's config.
     pub(super) configured_env: Vec<(&'a str, &'a str)>,
@@ -255,21 +253,20 @@ pub(super) struct Launch<'a> {
     pub(super) base_env: HashMap<String, String>,
     pub(super) cwd: Option<std::path::PathBuf>,
     pub(super) share: McpServerShare,
-    pub(super) advertise_elicitation: bool,
 }
 
 impl Launch<'_> {
-    /// Equal keys mean one process can serve both sessions.
+    /// Equal keys mean one process can serve both sessions. The key holds the environment, so it stays in this process and is never logged.
     pub(super) fn key(&self) -> String {
-        let mut hasher = Sha256::new();
+        let mut key = String::new();
         let mut field = |label: &str, value: &str| {
-            hasher.update(label.as_bytes());
-            hasher.update([0]);
-            hasher.update(value.as_bytes());
-            hasher.update([0]);
+            key.push_str(label);
+            key.push('\0');
+            key.push_str(value);
+            key.push('\0');
         };
         field("name", self.name);
-        field("program", self.program);
+        field("program", &self.program);
         for arg in self.args {
             field("arg", arg);
         }
@@ -293,15 +290,7 @@ impl Launch<'_> {
             let cwd = self.cwd.as_deref().map(std::path::Path::to_string_lossy);
             field("cwd", cwd.as_deref().unwrap_or(""));
         }
-        field(
-            "elicitation",
-            if self.advertise_elicitation { "1" } else { "0" },
-        );
-        hasher
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        key
     }
 }
 
