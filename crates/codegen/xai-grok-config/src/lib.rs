@@ -123,7 +123,7 @@ pub use managed_policy_trust::ManagedPolicyTrust;
 pub use mcp_bearer_token_file::{BearerTokenPath, BearerTokenPathError};
 pub use mcp_server_config::{
     KNOWN_MCP_SERVER_FIELDS, McpConfig, McpJsonOAuthBlock, McpOAuthConfig, McpOAuthConfigMap,
-    McpPreferenceSource, McpPreferencesFile, McpServerConfig, McpServerConfigProblem,
+    McpPreferenceSource, McpPreferencesFile, McpServerConfig, McpServerConfigProblem, McpServerShare,
     McpServerPreferences, McpServerProblemSeverity, McpServerTransportConfig, McpSetupConfig,
     McpSetupDerivedValue, McpSetupField, McpSetupFieldType, McpSetupOption, McpSetupResolution,
     McpTransportConfigError,
