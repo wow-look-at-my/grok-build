@@ -1157,7 +1157,7 @@ mod tests {
         let mgr = Arc::new(
             AuthManager::new(dir.path(), cfg.clone()).with_proxy_base_url(&dead_proxy_url()),
         );
-        let auth = mint_session_noninteractive(&mgr).await;
+        let auth = mint_session_noninteractive(&mgr, None).await;
         assert_eq!(auth.map(|a| a.key), Some("xai-ext-token".to_string()));
     }
     #[tokio::test]
