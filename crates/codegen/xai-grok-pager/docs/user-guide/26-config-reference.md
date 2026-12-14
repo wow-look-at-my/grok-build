@@ -90,7 +90,7 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `cli.session_picker_grouped` | `boolean` | `yes` | `user` | Group sessions by repo in the picker and CLI listings. |
 | `cli.session_registry` | `boolean` | `yes` | `user` | Participate in the cross-process session registry. |
 | `cli.show_tips` | `boolean` | `pin` | `user` | Startup tips. |
-| `cli.use_leader` | `boolean` | `pin` | `user` | Use the leader process for config reload and MCP watches. |
+| `cli.use_leader` | `boolean` | `pin` | `user` | Share one agent process between every Grok session on this machine. On by default for the TUI. `false` gives each session its own agent. `grok agent` shares only when this is `true`. |
 | `cli.worktree_type` | `string` | `yes` | `user` | Creation-mode when set to `linked`, `standalone`, or `git`. The spellings `grove`, `grove-fuse`, `grove-nfs`, `nfs`, and `copy` also feed the session / `-w` Grove gate (same as `cli.grove_worktree`); they are not creation-mode values. |
 
 ### `endpoints`

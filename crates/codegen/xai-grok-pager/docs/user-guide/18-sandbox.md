@@ -220,7 +220,7 @@ The sandbox is applied to the **entire grok process** at startup using kernel pr
 
 When a non-`off` sandbox profile is **requested** (CLI, `GROK_SANDBOX`, config, or a managed requirement):
 
-- The agent runs **in-process**, not through the shared leader, so tool calls stay in this process when the profile is enforced. If leader mode would otherwise have been on, a one-line note at startup says so
+- The agent runs **in-process**, not through the shared leader, so tool calls stay in this process when the profile is enforced. If `--leader` or `cli.use_leader` asked for the leader, a one-line note at startup says so
 - If a built-in profile fails to apply, Grok warns and continues without enforcement (see [Platform Support](#platform-support)), but still refuses the leader so tools are not delegated elsewhere
 - `grok workspace start`, `restart`, and `resume` are unavailable; `pause`, `stop`, and `status` still work
 
