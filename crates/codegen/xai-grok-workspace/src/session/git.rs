@@ -640,22 +640,16 @@ fn status_entries(
         rewrites: None,
         thread_limit: Some(xai_gix_status::compute_gix_status_thread_limit()),
     };
-    // The built-in submodule status reads `.gitmodules`, which can mean peeling HEAD.
+    // The built-in submodule status runs a nested scan with no thread limit, so the scan takes none.
+    worktree_status_entries(repo, &index, NoSubmoduleStatus, options, &mut entries)?;
+    // The submodule read needs `.gitmodules`, which can mean peeling HEAD.
     // When that fails, gitlinks report no change, the same as with submodules ignored.
-    let builtin = (!ignore_submodules)
-        .then(|| {
-            gix::status::index_worktree::BuiltinSubmoduleStatus::new(
-                repo.clone().into_sync(),
-                gix::status::Submodule::AsConfigured { check_dirty: false },
-            )
-            .ok()
-        })
-        .flatten();
-    match builtin {
-        Some(submodules) => {
-            worktree_status_entries(repo, &index, submodules, options, &mut entries)?
+    if !ignore_submodules && let Ok(submodules) = xai_gix_status::submodule_dirtiness(repo) {
+        for (path, dirty) in submodules {
+            if dirty.map_err(|e| anyhow::anyhow!("read the status of submodule {path}: {e}"))? {
+                entries.entry(path.to_string()).or_default().unstaged = Some(ChangeType::Edit);
+            }
         }
-        None => worktree_status_entries(repo, &index, NoSubmoduleStatus, options, &mut entries)?,
     }
     Ok(entries)
 }

@@ -4717,3 +4717,67 @@ async fn hunks_survive_rebase_and_refresh_all_baselines() {
         "unchanged git state must skip"
     );
 }
+
+/// A dirty submodule is in the git dirty cache. A scope takes it only at or above its path.
+#[tokio::test]
+async fn test_dirty_submodule_is_in_the_git_dirty_cache() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    let root = tmp.path().join("root");
+    for dir in [&source, &root] {
+        std::fs::create_dir_all(dir).unwrap();
+        git(dir, &["init"]);
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-m", "seed"]);
+    }
+    let url = source.to_str().unwrap();
+    git(
+        &root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            url,
+            "sub",
+        ],
+    );
+    git(&root, &["commit", "-m", "sub"]);
+
+    let (_cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let (event_tx, _event_rx) = mpsc::unbounded_channel();
+    let mut actor = HunkTrackerActor::new(
+        "test-session".to_string(),
+        root.clone(),
+        cmd_rx,
+        event_tx,
+        TrackingMode::AgentOnly,
+        tokio_util::sync::CancellationToken::new(),
+    );
+    let sub = Path::new("sub");
+    actor.refresh_git_dirty_cache(None).await;
+    assert!(
+        !actor.git_dirty_cache.contains(sub),
+        "a clean submodule is not dirty"
+    );
+
+    std::fs::write(root.join("sub/a.txt"), "one\ntwo\n").unwrap();
+    std::fs::write(root.join("a.txt"), "one\ntwo\n").unwrap();
+    actor.refresh_git_dirty_cache(None).await;
+    assert!(actor.git_dirty_cache.contains(sub));
+
+    actor
+        .refresh_git_dirty_cache(Some(vec![PathBuf::from("a.txt")]))
+        .await;
+    assert!(actor.git_dirty_cache.contains(Path::new("a.txt")));
+    assert!(
+        !actor.git_dirty_cache.contains(sub),
+        "a scope on another path leaves the submodule out"
+    );
+
+    actor
+        .refresh_git_dirty_cache(Some(vec![PathBuf::from("sub")]))
+        .await;
+    assert!(actor.git_dirty_cache.contains(sub));
+}
