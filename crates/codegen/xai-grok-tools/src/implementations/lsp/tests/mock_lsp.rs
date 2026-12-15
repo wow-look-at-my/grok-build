@@ -1,7 +1,7 @@
 //! Mock language servers used by the LSP tests.
 
 use std::ffi::OsStr;
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

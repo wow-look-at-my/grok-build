@@ -279,6 +279,7 @@ check() {
 }
 
 # Keep these cases in sync with the README.
+# shellcheck disable=SC2016
 self_test() {
 	TOTAL=0
 	FAILURES=0
