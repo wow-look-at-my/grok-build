@@ -1668,7 +1668,8 @@ pub(crate) mod tests {
                 }
                 _ => continue,
             };
-            let response = serde_json::json!({"jsonrpc": "2.0", "id": msg.get("id"), "result": reply});
+            let response =
+                serde_json::json!({"jsonrpc": "2.0", "id": msg.get("id"), "result": reply});
             let mut out = std::io::stdout().lock();
             writeln!(out, "{response}").expect("write the reply");
             out.flush().expect("flush the reply");
