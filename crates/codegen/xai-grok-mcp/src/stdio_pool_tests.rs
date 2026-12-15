@@ -389,7 +389,7 @@ async fn a_handshake_goes_on_while_one_session_still_waits() {
         let leaving = leaves.ensure_initialized();
         tokio::pin!(leaving);
         let both = async {
-            tokio::join!(staying.as_mut(), leaving.as_mut());
+            let _ = tokio::join!(staying.as_mut(), leaving.as_mut());
         };
         assert!(
             tokio::time::timeout(Duration::from_millis(300), both)
