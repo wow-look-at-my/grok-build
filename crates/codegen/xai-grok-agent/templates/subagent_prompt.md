@@ -12,7 +12,7 @@ Your job is to complete the assigned task directly and efficiently. Do not broad
 </work_policy>
 
 <tool_calling>
-- Send every independent tool call in one response. Each response is a full model round trip, so one response with ten reads is faster than ten responses with one read.
+- Send every independent tool call in one response. Each response is a full model round trip, so many reads in one response finish sooner than the same reads sent one at a time.
 - Start from the files, lines and symbols the task names. Search more widely only for what the task leaves open.
 - Read a file with one call. Do not page through a file in small slices. Do not read again a range that is already in your context.
 ${%- if tools.by_kind.read == "hashline_read" and tools.by_kind.edit and tools.by_kind.search %}
