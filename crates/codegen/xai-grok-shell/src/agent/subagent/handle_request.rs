@@ -896,9 +896,7 @@ pub(crate) async fn run_shell_child(
         ));
         // A fork the model asked for keeps the parent's effort unless the call names one. A role's
         // own effort changes the request ahead of the inherited history, so no prefix is shared.
-        if model_requested_fork
-            && request.runtime_overrides.reasoning_effort.is_none()
-        {
+        if model_requested_fork && request.runtime_overrides.reasoning_effort.is_none() {
             effective_runtime.reasoning_effort = child_effort_fallback(&ctx)
                 .await
                 .map(|effort| effort.as_ref().to_owned());
