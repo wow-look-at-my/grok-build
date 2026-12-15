@@ -294,7 +294,7 @@ pub fn write_workspace_sandbox_mode_in(
     // Writers of one folder's file take turns: `replace` takes another writer's rename landing
     // between its own and its check for a swap, and removes that file
     #[cfg(unix)]
-    dir.lock(MODE_LOCK_WAIT)
+    dir.lock(mode_lock_wait())
         .map_err(|source| SandboxModeWriteError::Write {
             path: path.clone(),
             source,
@@ -328,10 +328,26 @@ pub fn write_workspace_sandbox_mode_in(
 }
 
 /// How long a mode write waits for another writer of the same folder's file before it fails.
-#[cfg(all(unix, not(test)))]
+#[cfg(unix)]
 const MODE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[cfg(unix)]
+fn mode_lock_wait() -> std::time::Duration {
+    #[cfg(test)]
+    {
+        if let Some(wait) = TEST_MODE_LOCK_WAIT.get() {
+            return wait;
+        }
+    }
+    MODE_LOCK_WAIT
+}
+
 #[cfg(all(unix, test))]
-const MODE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+thread_local! {
+    /// A shorter wait for the calling thread, for a test that expects the wait to run out.
+    static TEST_MODE_LOCK_WAIT: std::cell::Cell<Option<std::time::Duration>> =
+        const { std::cell::Cell::new(None) };
+}
 
 #[cfg(test)]
 type CheckHook = Option<Box<dyn FnMut()>>;
