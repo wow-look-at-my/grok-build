@@ -44,7 +44,9 @@ const V2_DREAM_SYSTEM_PROMPT: &str = "Consolidate only the supplied claimed obse
     When an observation contradicts a fact, replace that fact, and never keep both. When \
     observations disagree, the newest one holds. Retire a fact only when an observation says \
     it is finished or wrong, or says that the user wants it forgotten. An observation that only \
-    asks to forget a fact adds no fact.The host refuses a plan that retires many facts. \
+    asks to forget a fact adds no fact. A retired fact leaves nothing behind: never add a fact \
+    that says another fact was removed or changed. A fact that tells the reader when to act \
+    keeps the condition its observation gives. The host refuses a plan that retires many facts. \
     Return one JSON object with an `operations` array. \
     Every operation must have an `op` field identifying its type: add, replace, retire, move, \
     topic, merge, or no_change. Use exactly the fields listed for each type; do not add other \

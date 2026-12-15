@@ -423,7 +423,11 @@ const EXTRACTION_SYSTEM_PROMPT: &str = "You maintain the long-term memory of a c
     time. A limit that the user set for this one request (\"do not run it \
     now\", \"leave that file alone this time\") is not a preference and is not a fact: do not \
     record it, also not as a clause, a note or a reason inside another observation. Record \
-    the other fact without it. Do not repeat a fact that `recorded_memory_index` already lists. \
+    the other fact without it. A rule about when to act keeps its condition: when the user \
+    asked for an action in one situation, record \"do X when Y\", and never a bare \"always do \
+    X\". A rule with no condition is followed where it does harm. Do not record how the \
+    memory system itself works or looks. Do not repeat a fact that `recorded_memory_index` \
+    already lists. \
     When the turn changes or contradicts a listed fact, record the new fact and name what it \
     replaces. When the user asks to forget a listed fact, record that the user wants it \
     forgotten, and name the fact.A preference that disagrees with a heading in `standing_instructions` is not \

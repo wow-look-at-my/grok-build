@@ -236,6 +236,8 @@ mod memory_control;
 mod memory_forget;
 #[path = "acp_session_impl/memory_recall.rs"]
 mod memory_recall;
+#[path = "acp_session_impl/memory_recall_judge.rs"]
+mod memory_recall_judge;
 #[path = "acp_session_impl/v2_memory_dream.rs"]
 mod v2_memory_dream;
 pub(crate) use goal_support::*;

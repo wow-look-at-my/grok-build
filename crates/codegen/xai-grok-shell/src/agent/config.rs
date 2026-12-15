@@ -451,6 +451,9 @@ pub struct ModelsConfig {
     /// Idle-turn laziness classifier.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub laziness_classifier: Option<String>,
+    /// The judge of which stored notes a prompt gets to see.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_recall: Option<String>,
     /// Context-window compaction summarizer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compaction: Option<String>,
@@ -2540,6 +2543,7 @@ impl Config {
             "prompt_suggestion" => m.prompt_suggestion.clone(),
             "permission_classifier" => m.permission_classifier.clone(),
             "laziness_classifier" => m.laziness_classifier.clone(),
+            "memory_recall" => m.memory_recall.clone(),
             "compaction" => m.compaction.clone(),
             "recap" => m.recap.clone(),
             "turn_summary" => m.turn_summary.clone(),

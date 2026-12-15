@@ -320,6 +320,68 @@ async fn finish_chunk_with_no_delta_completes_the_turn() {
     assert_eq!(a.content.as_ref(), "hello from the gateway");
 }
 
+/// Gemini sends thought summaries only on request, and writes them into the
+/// answer text between tags. The request must ask, and the tagged text must
+/// arrive as reasoning.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gemini_thoughts_are_requested_and_arrive_as_reasoning() {
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let seen_by_server = Arc::clone(&seen);
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+            *seen_by_server.lock().unwrap() = Some(body);
+            async {
+                let events = vec![
+                    text_chunk_event("<thou", false),
+                    text_chunk_event("ght>weigh the two ", false),
+                    text_chunk_event("options</thought>The ", false),
+                    text_chunk_event("answer.", false),
+                    text_chunk_event("", true),
+                ];
+                Sse::new(stream::iter(
+                    events.into_iter().map(Ok::<_, std::convert::Infallible>),
+                ))
+            }
+        }),
+    );
+    let server = MockServer::spawn(app).await;
+    let (event_tx, _event_rx) = mpsc::unbounded_channel();
+    let cfg = test_config(server.base_url(), "gemini-4-neon");
+    let handle = SamplerActor::spawn(cfg, RetryPolicy::default(), event_tx);
+
+    let mut request = user_request("hi");
+    request.reasoning_effort = Some(xai_grok_sampling_types::ReasoningEffort::High);
+    let (response, _metrics) = handle
+        .submit_and_collect(RequestId::from("req-gemini-thoughts"), request)
+        .await
+        .expect("the turn completes");
+    server.shutdown();
+
+    let body = seen
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the server saw a request");
+    assert_eq!(
+        body.pointer("/extra_body/google/thinking_config"),
+        Some(&json!({ "include_thoughts": true, "thinking_level": "high" })),
+        "{body:#}"
+    );
+    assert!(
+        body.get("reasoning_effort").is_none(),
+        "Gemini refuses reasoning_effort beside a thinking_config: {body:#}"
+    );
+
+    let a = response.assistant().expect("assistant item present");
+    assert_eq!(a.content.as_ref(), "The answer.");
+    let reasoning = serde_json::to_string(&response.reasoning_items().collect::<Vec<_>>()).unwrap();
+    assert!(
+        reasoning.contains("weigh the two options"),
+        "the thought text must arrive as reasoning: {reasoning}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Cancellation
 // ---------------------------------------------------------------------------

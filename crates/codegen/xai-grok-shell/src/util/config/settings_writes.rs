@@ -546,6 +546,7 @@ pub(crate) fn apply_harness_model(
         "prompt_suggestion" => m.prompt_suggestion = value,
         "permission_classifier" => m.permission_classifier = value,
         "laziness_classifier" => m.laziness_classifier = value,
+        "memory_recall" => m.memory_recall = value,
         "compaction" => m.compaction = value,
         "recap" => m.recap = value,
         "turn_summary" => m.turn_summary = value,

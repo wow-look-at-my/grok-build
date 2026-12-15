@@ -73,7 +73,7 @@ async fn a_search_result_says_which_named_paths_are_gone() {
     let found = fixture.backend().search("planner", 6, 0.0).await.unwrap();
     let snippet = &found.first().unwrap().snippet;
     assert!(
-        snippet.contains("Not in the workspace now: `src/gone.rs`."),
+        snippet.contains("Not found in this workspace: `src/gone.rs`."),
         "{snippet}"
     );
     assert!(!snippet.contains("`src/lib.rs`."), "{snippet}");
@@ -84,15 +84,25 @@ fn only_a_relative_path_that_is_missing_is_reported() {
     let fixture = Fixture::new();
     let text = "Run `cargo test -p core`. See `src/lib.rs:12`, `src/gone.rs`, `docs/old/`, \
         `https://example.com/a/b`, `../outside/file`, `/etc/hosts`, `a/*.rs` and `--flag/x y`.";
-    assert_eq!(
-        missing_paths(text, &fixture.project),
-        ["docs/old/", "src/gone.rs"]
-    );
+    assert_eq!(missing_paths(text, &fixture.project), ["src/gone.rs"]);
     assert_eq!(
         missing_paths_note("`src/lib.rs` is the entry.", &fixture.project),
         None
     );
     assert!(missing_paths(text, &fixture.project.join("no-such-root")).is_empty());
+}
+
+/// A note names many things with a slash in them. Only a file whose own
+/// directory is in the workspace can be said to be gone from it.
+#[test]
+fn a_name_with_a_slash_that_is_not_a_file_here_is_not_reported() {
+    let fixture = Fixture::new();
+    let text = "Branches `feature/new-parser`, `origin/release/2.8` and `user/sam/`. The key \
+        `render/max_distance_m`, the formula `tap/tools/widget`, the flag `-k/opt/data/Assets.bin` \
+        and the file `viewer/src/main.ts` of another checkout. Also `src/moved.rs`.";
+    assert_eq!(missing_paths(text, &fixture.project), ["src/moved.rs"]);
+    // A directory that is no checkout holds none of the files a note names.
+    assert!(missing_paths(text, fixture._temp.path()).is_empty());
 }
 
 #[test]
