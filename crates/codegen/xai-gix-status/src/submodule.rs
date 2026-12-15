@@ -174,6 +174,34 @@ mod tests {
             .collect()
     }
 
+    /// [`builtin`], for a scan that takes the literal pathspec `spec`.
+    fn builtin_in(root: &Path, spec: &str) -> BTreeSet<String> {
+        use gix::status::index_worktree::Item;
+        use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
+        let repo = gix::open(root).unwrap();
+        repo.status(gix::progress::Discard)
+            .unwrap()
+            .into_index_worktree_iter(vec![BString::from(format!(":(top,literal){spec}"))])
+            .unwrap()
+            .filter_map(|item| match item.unwrap() {
+                Item::Modification {
+                    rela_path,
+                    status: EntryStatus::Change(Change::SubmoduleModification(_)),
+                    ..
+                } => Some(rela_path.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_pathspec_takes_a_submodule_at_or_below_it() {
+        let (_tmp, root) = fixture();
+        assert_eq!(builtin_in(&root, "edited"), names(&["edited"]));
+        assert_eq!(builtin_in(&root, "edited/a.txt"), BTreeSet::new());
+        assert_eq!(builtin_in(&root, "a.txt"), BTreeSet::new());
+    }
+
     fn names(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
     }
