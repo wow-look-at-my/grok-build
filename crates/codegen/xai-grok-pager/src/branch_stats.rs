@@ -88,31 +88,17 @@ where
     entry.in_flight = true;
     drop(cache);
 
-    let mut refresh = Refresh {
+    let refresh = Refresh {
         cwd: cwd.to_path_buf(),
         started: now,
         stats: None,
     };
-    // An own thread, not the blocking pool: an unprivileged thread cannot raise its priority again.
-    // A pool thread would keep the low priority for unrelated work.
+    // An own thread, not the blocking pool: an unprivileged thread cannot
+    // raise its priority again.
     let run = move || {
         let _runtime = handle.enter();
         lower_thread_priority();
-        let _gate = COMPUTE_GATE
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        refresh.started = Instant::now();
-        let stats =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compute(&refresh.cwd)));
-        match stats {
-            Ok(Ok(stats)) => refresh.stats = stats,
-            Ok(Err(e)) => {
-                tracing::warn!(cwd = %refresh.cwd.display(), error = %e, "branch stats refresh failed");
-            }
-            Err(_) => {
-                tracing::error!(cwd = %refresh.cwd.display(), "branch stats refresh panicked");
-            }
-        }
+        refresh.run(compute);
     };
     // A failed start drops `run`, and that drop ends the refresh.
     if let Err(e) = std::thread::Builder::new()
@@ -131,6 +117,28 @@ struct Refresh {
     /// The start of the compute, after the wait for the gate.
     started: Instant,
     stats: Option<BranchStats>,
+}
+
+impl Refresh {
+    fn run<F>(mut self, compute: F)
+    where
+        F: FnOnce(&Path) -> anyhow::Result<Option<BranchStats>>,
+    {
+        let _gate = COMPUTE_GATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.started = Instant::now();
+        let stats = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compute(&self.cwd)));
+        match stats {
+            Ok(Ok(stats)) => self.stats = stats,
+            Ok(Err(e)) => {
+                tracing::warn!(cwd = %self.cwd.display(), error = %e, "branch stats refresh failed");
+            }
+            Err(_) => {
+                tracing::error!(cwd = %self.cwd.display(), "branch stats refresh panicked");
+            }
+        }
+    }
 }
 
 impl Drop for Refresh {

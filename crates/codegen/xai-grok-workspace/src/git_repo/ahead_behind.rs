@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use gix::revwalk::graph::Commit;
 
 /// The most commits one count reads. A count that needs more gives [`AheadBehind::OverBudget`].
-pub const COMMIT_BUDGET: usize = 2_000_000;
+pub const COMMIT_BUDGET: usize = 1_000_000;
 
 /// The divergence between a local commit and its upstream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
