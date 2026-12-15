@@ -9,71 +9,139 @@ use std::time::{Duration, Instant};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BranchStats {
     pub ahead_behind: Option<(usize, usize)>,
+    /// The base is more commits away than the count reads. `ahead_behind` is `None`.
+    pub ahead_behind_uncounted: bool,
     pub base: Option<String>,
     pub insertions: usize,
     pub deletions: usize,
 }
 
-type CacheEntry = (Option<BranchStats>, Instant);
-static CACHE: LazyLock<Mutex<HashMap<PathBuf, CacheEntry>>> =
+/// The stats of one directory and the state of its refresh.
+struct Entry {
+    stats: Option<BranchStats>,
+    /// A refresh thread owns the next update. No second thread starts for this directory.
+    in_flight: bool,
+    /// No refresh starts before this time.
+    next_refresh: Instant,
+    read_at: Instant,
+}
+
+static CACHE: LazyLock<Mutex<HashMap<PathBuf, Entry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-const REFRESH_TTL: Duration = Duration::from_secs(5);
+/// One refresh computes at a time in the process. A scan uses several threads.
+static COMPUTE_GATE: Mutex<()> = Mutex::new(());
+
+/// The shortest wait between the end of one refresh and the start of the next.
+const REFRESH_COOLDOWN: Duration = Duration::from_secs(5);
+/// A refresh waits this many times its own run time, so a slow scan runs a small part of the time.
+const COOLDOWN_FACTOR: u32 = 4;
+const MAX_COOLDOWN: Duration = Duration::from_secs(300);
 const CACHE_CAP: usize = 64;
 
-/// Cached stats for `cwd`. Starts an off-thread refresh when the entry is
-/// missing or older than [`REFRESH_TTL`]. Never blocks.
+fn cooldown_after(took: Duration) -> Duration {
+    took.saturating_mul(COOLDOWN_FACTOR)
+        .clamp(REFRESH_COOLDOWN, MAX_COOLDOWN)
+}
+
+fn lock_cache() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Entry>> {
+    CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Cached stats for `cwd`. Starts an off-thread refresh when none runs for `cwd`
+/// and the cooldown of the last one is over. Never blocks.
 pub fn branch_stats_lazy(cwd: &Path) -> Option<BranchStats> {
-    let mut cache = CACHE.lock().ok()?;
-    let (cached, needs_refresh) = match cache.get(cwd) {
-        Some((stats, ts)) => (stats.clone(), ts.elapsed() >= REFRESH_TTL),
-        None => (None, true),
-    };
-    if needs_refresh {
-        insert(
-            &mut cache,
+    lazy_with(cwd, |cwd| compute(cwd, LineStats::Cached))
+}
+
+/// [`branch_stats_lazy`] with the work of a refresh given by the caller.
+fn lazy_with<F>(cwd: &Path, compute: F) -> Option<BranchStats>
+where
+    F: FnOnce(&Path) -> anyhow::Result<Option<BranchStats>> + Send + 'static,
+{
+    let now = Instant::now();
+    let mut cache = lock_cache();
+    if !cache.contains_key(cwd) {
+        evict_for_insert(&mut cache);
+        cache.insert(
             cwd.to_path_buf(),
-            (cached.clone(), Instant::now()),
+            Entry {
+                stats: None,
+                in_flight: false,
+                next_refresh: now,
+                read_at: now,
+            },
         );
-        drop(cache);
-        spawn_refresh(cwd.to_path_buf());
+    }
+    let entry = cache.get_mut(cwd)?;
+    entry.read_at = now;
+    let cached = entry.stats.clone();
+    if entry.in_flight || now < entry.next_refresh {
+        return cached;
+    }
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        entry.next_refresh = now + REFRESH_COOLDOWN;
+        return cached;
+    };
+    entry.in_flight = true;
+    drop(cache);
+
+    let mut refresh = Refresh {
+        cwd: cwd.to_path_buf(),
+        started: now,
+        stats: None,
+    };
+    // An own thread, not the blocking pool: an unprivileged thread cannot raise its priority again.
+    // A pool thread would keep the low priority for unrelated work.
+    let run = move || {
+        let _runtime = handle.enter();
+        lower_thread_priority();
+        let _gate = COMPUTE_GATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        refresh.started = Instant::now();
+        let stats =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compute(&refresh.cwd)));
+        match stats {
+            Ok(Ok(stats)) => refresh.stats = stats,
+            Ok(Err(e)) => {
+                tracing::warn!(cwd = %refresh.cwd.display(), error = %e, "branch stats refresh failed");
+            }
+            Err(_) => {
+                tracing::error!(cwd = %refresh.cwd.display(), "branch stats refresh panicked");
+            }
+        }
+    };
+    // A failed start drops `run`, and that drop ends the refresh.
+    if let Err(e) = std::thread::Builder::new()
+        .name("branch-stats".into())
+        .spawn(run)
+    {
+        tracing::warn!(error = %e, "branch stats: cannot start the refresh thread");
     }
     cached
 }
 
-fn spawn_refresh(cwd: PathBuf) {
-    let Ok(handle) = tokio::runtime::Handle::try_current() else {
-        return;
-    };
-    // An own thread, not the blocking pool: an unprivileged thread cannot raise its priority again.
-    // A pool thread would keep the low priority for unrelated work.
-    let refresh = move || {
-        let _runtime = handle.enter();
-        lower_thread_priority();
-        // A panic in the git read must not take down the pager.
-        let stats = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            compute(&cwd, LineStats::Cached)
-        }));
-        let stats = match stats {
-            Ok(Ok(stats)) => stats,
-            Ok(Err(e)) => {
-                tracing::warn!(cwd = %cwd.display(), error = %e, "branch stats refresh failed");
-                None
-            }
-            Err(_) => {
-                tracing::error!(cwd = %cwd.display(), "branch stats refresh panicked");
-                None
-            }
-        };
-        if let Ok(mut cache) = CACHE.lock() {
-            insert(&mut cache, cwd, (stats, Instant::now()));
+/// One refresh in flight. The drop ends it on each path: a result, an error,
+/// a panic, and a thread that did not start.
+struct Refresh {
+    cwd: PathBuf,
+    /// The start of the compute, after the wait for the gate.
+    started: Instant,
+    stats: Option<BranchStats>,
+}
+
+impl Drop for Refresh {
+    fn drop(&mut self) {
+        let now = Instant::now();
+        let mut cache = lock_cache();
+        if let Some(entry) = cache.get_mut(&self.cwd) {
+            entry.stats = self.stats.take();
+            entry.in_flight = false;
+            entry.next_refresh = now + cooldown_after(now.duration_since(self.started));
         }
-    };
-    if let Err(e) = std::thread::Builder::new()
-        .name("branch-stats".into())
-        .spawn(refresh)
-    {
-        tracing::warn!(error = %e, "branch stats: cannot start the refresh thread");
     }
 }
 
@@ -100,17 +168,17 @@ fn lower_thread_priority() {
     }
 }
 
-fn insert(cache: &mut HashMap<PathBuf, CacheEntry>, key: PathBuf, entry: CacheEntry) {
+/// Make room for one more entry. An entry in flight stays, because its thread reports to it.
+fn evict_for_insert(cache: &mut HashMap<PathBuf, Entry>) {
     if cache.len() >= CACHE_CAP
-        && !cache.contains_key(&key)
         && let Some(oldest) = cache
             .iter()
-            .min_by_key(|(_, (_, ts))| *ts)
+            .filter(|(_, entry)| !entry.in_flight)
+            .min_by_key(|(_, entry)| entry.read_at)
             .map(|(k, _)| k.clone())
     {
         cache.remove(&oldest);
     }
-    cache.insert(key, entry);
 }
 
 /// Compute the stats for the repository that contains `cwd`. `Ok(None)` means
@@ -145,10 +213,10 @@ fn compute(cwd: &Path, line_stats: LineStats) -> anyhow::Result<Option<BranchSta
 
     let mut stats = BranchStats::default();
     if let Some((base_ref, base_oid)) = resolve_base(&repo, head_ref.as_deref()) {
-        stats.ahead_behind = Some(
-            xai_grok_workspace::git_repo::graph_ahead_behind(&repo, head_commit.id, base_oid)
-                .ok_or_else(|| anyhow::anyhow!("cannot walk the commit graph"))?,
-        );
+        let counted =
+            xai_grok_workspace::git_repo::graph_ahead_behind(&repo, head_commit.id, base_oid)?;
+        stats.ahead_behind = counted.counts();
+        stats.ahead_behind_uncounted = stats.ahead_behind.is_none();
         stats.base = Some(short_ref_name(&base_ref).to_string());
     }
 
@@ -184,6 +252,8 @@ fn worktree_line_stats(
         ))
         .head_tree(head_tree)
         .tree_index_track_renames(gix::status::tree_index::TrackRenames::Disabled)
+        // A submodule adds no lines. Its own status is a second scan with no thread limit.
+        .index_worktree_submodules(None::<gix::status::Submodule>)
         .index_worktree_rewrites(None)
         .untracked_files(gix::status::UntrackedFiles::Files);
     let platform = xai_gix_status::with_budgeted_thread_limit(platform);
@@ -441,6 +511,9 @@ fn short_ref_name(full: &str) -> &str {
 /// Status-bar parts in the order `↑ahead ↓behind +ins -del`, without the zeros.
 pub fn format_parts(stats: &BranchStats) -> Vec<(StatKind, String)> {
     let mut parts = Vec::new();
+    if stats.ahead_behind_uncounted {
+        parts.push((StatKind::Uncounted, "↑↓?".to_string()));
+    }
     if let Some((ahead, behind)) = stats.ahead_behind {
         if ahead > 0 {
             parts.push((StatKind::Ahead, format!("↑{ahead}")));
@@ -462,6 +535,8 @@ pub fn format_parts(stats: &BranchStats) -> Vec<(StatKind, String)> {
 pub enum StatKind {
     Ahead,
     Behind,
+    /// The base is too far from HEAD to count.
+    Uncounted,
     Insertions,
     Deletions,
 }
@@ -537,6 +612,217 @@ mod tests {
             "a thread it starts, as gix does for the scan, inherits nice 19"
         );
         assert_ne!(this_thread_nice(), 19, "the caller's priority is untouched");
+    }
+
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    fn stats_with(insertions: usize) -> BranchStats {
+        BranchStats {
+            insertions,
+            ..BranchStats::default()
+        }
+    }
+
+    fn refresh_in_flight(cwd: &Path) -> bool {
+        lock_cache().get(cwd).is_some_and(|entry| entry.in_flight)
+    }
+
+    fn next_refresh(cwd: &Path) -> Instant {
+        lock_cache().get(cwd).unwrap().next_refresh
+    }
+
+    fn end_cooldown(cwd: &Path) {
+        lock_cache().get_mut(cwd).unwrap().next_refresh = Instant::now();
+    }
+
+    async fn refresh_ended(cwd: &Path) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while refresh_in_flight(cwd) {
+            assert!(Instant::now() < deadline, "the refresh never ended");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// A refresh that counts its start, then holds until `release` is set.
+    fn held_refresh(
+        starts: &Arc<AtomicUsize>,
+        release: &Arc<AtomicBool>,
+        result: BranchStats,
+    ) -> impl FnOnce(&Path) -> anyhow::Result<Option<BranchStats>> + Send + 'static {
+        let (starts, release) = (starts.clone(), release.clone());
+        move |_| {
+            starts.fetch_add(1, Ordering::SeqCst);
+            while !release.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Ok(Some(result))
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_held_refresh_starts_no_second_refresh_and_readers_get_the_last_stats() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path();
+        let starts = Arc::new(AtomicUsize::new(0));
+        let open = Arc::new(AtomicBool::new(true));
+        assert_eq!(
+            lazy_with(cwd, held_refresh(&starts, &open, stats_with(1))),
+            None
+        );
+        refresh_ended(cwd).await;
+        end_cooldown(cwd);
+
+        let release = Arc::new(AtomicBool::new(false));
+        let reads = Instant::now();
+        for _ in 0..500 {
+            let read = lazy_with(cwd, held_refresh(&starts, &release, stats_with(2)));
+            assert_eq!(read, Some(stats_with(1)), "a reader gets the last stats");
+            end_cooldown(cwd);
+        }
+        assert!(
+            reads.elapsed() < Duration::from_secs(5),
+            "a read waited for the refresh: {:?}",
+            reads.elapsed()
+        );
+        assert!(refresh_in_flight(cwd));
+        assert_eq!(
+            starts.load(Ordering::SeqCst),
+            2,
+            "one refresh ran before, and one runs now"
+        );
+
+        release.store(true, Ordering::SeqCst);
+        refresh_ended(cwd).await;
+        let read = lazy_with(cwd, held_refresh(&starts, &release, stats_with(3)));
+        assert_eq!(read, Some(stats_with(2)));
+        assert_eq!(
+            starts.load(Ordering::SeqCst),
+            2,
+            "the cooldown holds the next refresh"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refresh_that_panics_ends_and_the_next_one_starts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path();
+        lazy_with(cwd, |_| panic!("a refresh that panics"));
+        refresh_ended(cwd).await;
+        assert!(
+            next_refresh(cwd) > Instant::now(),
+            "a panic starts the cooldown too"
+        );
+
+        end_cooldown(cwd);
+        lazy_with(cwd, |_| Ok(Some(stats_with(7))));
+        refresh_ended(cwd).await;
+        assert_eq!(lazy_with(cwd, |_| Ok(None)), Some(stats_with(7)));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refresh_that_fails_ends_and_clears_the_stats() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path();
+        lazy_with(cwd, |_| Ok(Some(stats_with(7))));
+        refresh_ended(cwd).await;
+        end_cooldown(cwd);
+        lazy_with(cwd, |_| anyhow::bail!("a refresh that fails"));
+        refresh_ended(cwd).await;
+        assert_eq!(lazy_with(cwd, |_| Ok(None)), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_cooldown_starts_when_the_refresh_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path();
+        let starts = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(AtomicBool::new(false));
+        lazy_with(cwd, held_refresh(&starts, &release, stats_with(1)));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let released = Instant::now();
+        release.store(true, Ordering::SeqCst);
+        refresh_ended(cwd).await;
+
+        assert!(
+            next_refresh(cwd) >= released + REFRESH_COOLDOWN,
+            "the cooldown counts from the end of the refresh, not from its start"
+        );
+        lazy_with(cwd, held_refresh(&starts, &release, stats_with(2)));
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_slow_refresh_waits_longer_before_the_next_one() {
+        assert_eq!(cooldown_after(Duration::from_millis(20)), REFRESH_COOLDOWN);
+        assert_eq!(
+            cooldown_after(Duration::from_secs(30)),
+            Duration::from_secs(120)
+        );
+        assert_eq!(cooldown_after(Duration::from_secs(3600)), MAX_COOLDOWN);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let cwd = tmp.path().to_path_buf();
+        let now = Instant::now();
+        lock_cache().insert(
+            cwd.clone(),
+            Entry {
+                stats: None,
+                in_flight: true,
+                next_refresh: now,
+                read_at: now,
+            },
+        );
+        drop(Refresh {
+            cwd: cwd.clone(),
+            started: now.checked_sub(Duration::from_secs(30)).unwrap(),
+            stats: Some(stats_with(1)),
+        });
+        assert!(!refresh_in_flight(&cwd));
+        let wait = next_refresh(&cwd).duration_since(now);
+        assert!(
+            wait >= Duration::from_secs(120) && wait < Duration::from_secs(130),
+            "a refresh of 30 s waits 120 s, not {wait:?}"
+        );
+    }
+
+    #[test]
+    fn a_dirty_submodule_adds_no_lines() {
+        let tmp = repo_on_master();
+        let dir = tmp.path();
+        let inner = repo_on_master();
+        let url = inner.path().to_str().unwrap();
+        git(
+            dir,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                url,
+                "sub",
+            ],
+        );
+        git(dir, &["commit", "-qm", "sub"]);
+        std::fs::write(dir.join("sub/a.txt"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(dir.join("sub/new.txt"), "x\n").unwrap();
+        std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+
+        let stats = compute_branch_stats(dir).unwrap().unwrap();
+        assert_eq!((stats.insertions, stats.deletions), (1, 0));
+    }
+
+    #[test]
+    fn an_uncounted_divergence_is_shown() {
+        let stats = BranchStats {
+            ahead_behind_uncounted: true,
+            base: Some("master".into()),
+            insertions: 2,
+            ..BranchStats::default()
+        };
+        let text: Vec<String> = format_parts(&stats).into_iter().map(|(_, s)| s).collect();
+        assert_eq!(text, ["↑↓?", "+2"]);
     }
 
     async fn cached(dir: &Path) -> (BranchStats, u64) {
