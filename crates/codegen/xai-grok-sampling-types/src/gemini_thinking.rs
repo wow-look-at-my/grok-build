@@ -118,6 +118,74 @@ pub fn request_thoughts(body: &mut Value) -> bool {
     true
 }
 
+/// The signature Gemini documents for a function call it did not make.
+const SKIP_SIGNATURE: &str = "skip_thought_signature_validator";
+
+fn has_thought_signature(call: &Value) -> bool {
+    [
+        "/extra_content/google/thought_signature",
+        "/provider_specific_fields/thought_signature",
+    ]
+    .iter()
+    .any(|path| {
+        call.pointer(path)
+            .and_then(Value::as_str)
+            .is_some_and(|signature| !signature.is_empty())
+    })
+}
+
+/// Give the first tool call of each assistant message a thought signature when
+/// it has none. A call from another model, or one this client wrote into the
+/// history, has none. Returns the number of calls it changed.
+pub fn fill_thought_signatures(body: &mut Value) -> usize {
+    let model = body
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !matches!(gemini_major(model), Some(major) if major.is_none_or(|major| major >= 3)) {
+        return 0;
+    }
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return 0;
+    };
+    let mut filled = 0;
+    for message in messages {
+        let Some(call) = message
+            .get_mut("tool_calls")
+            .and_then(Value::as_array_mut)
+            .and_then(|calls| calls.first_mut())
+        else {
+            continue;
+        };
+        if has_thought_signature(call) {
+            continue;
+        }
+        let Some(call) = call.as_object_mut() else {
+            continue;
+        };
+        let extra = call
+            .entry("extra_content")
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !extra.is_object() {
+            *extra = Value::Object(Map::new());
+        }
+        let google = extra
+            .as_object_mut()
+            .expect("set to an object above")
+            .entry("google")
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !google.is_object() {
+            *google = Value::Object(Map::new());
+        }
+        google
+            .as_object_mut()
+            .expect("set to an object above")
+            .insert("thought_signature".into(), json!(SKIP_SIGNATURE));
+        filled += 1;
+    }
+    filled
+}
+
 /// One piece of streamed text, split into its thought part and its answer part.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct SplitText {
@@ -349,6 +417,54 @@ mod tests {
             body.pointer("/extra_body/google/thinking_config"),
             Some(&json!({ "include_thoughts": true }))
         );
+    }
+
+    #[test]
+    fn a_tool_call_with_no_signature_gets_the_skip_signature() {
+        let real = json!({ "google": { "thought_signature": "CpcHAdHtim9" } });
+        let mut body = json!({ "model": "google/gemini-3-pro-preview", "messages": [
+            { "role": "user", "content": "hi" },
+            { "role": "assistant", "content": "", "tool_calls": [
+                { "id": "a", "type": "function", "function": { "name": "f", "arguments": "{}" } },
+                { "id": "b", "type": "function", "function": { "name": "f", "arguments": "{}" } },
+            ] },
+            { "role": "tool", "tool_call_id": "a", "content": "ok" },
+            { "role": "assistant", "content": "", "tool_calls": [
+                { "id": "c", "type": "function", "function": { "name": "f", "arguments": "{}" },
+                  "extra_content": real },
+            ] },
+            { "role": "assistant", "content": "", "tool_calls": [
+                { "id": "d", "type": "function", "function": { "name": "f", "arguments": "{}" },
+                  "provider_specific_fields": { "thought_signature": "sig" } },
+            ] },
+        ] });
+        assert_eq!(fill_thought_signatures(&mut body), 1);
+        assert_eq!(
+            body.pointer("/messages/1/tool_calls/0/extra_content/google/thought_signature"),
+            Some(&json!(SKIP_SIGNATURE))
+        );
+        // Gemini signs only the first call of a parallel step.
+        assert_eq!(body.pointer("/messages/1/tool_calls/1/extra_content"), None);
+        assert_eq!(
+            body.pointer("/messages/3/tool_calls/0/extra_content"),
+            Some(&real)
+        );
+        assert_eq!(body.pointer("/messages/4/tool_calls/0/extra_content"), None);
+    }
+
+    #[test]
+    fn only_gemini_3_and_later_get_the_skip_signature() {
+        for model in ["gpt-5", "gemini-2.5-pro", "claude-opus-4-6"] {
+            let body = json!({ "model": model, "messages": [
+                { "role": "assistant", "content": "", "tool_calls": [
+                    { "id": "a", "type": "function",
+                      "function": { "name": "f", "arguments": "{}" } },
+                ] },
+            ] });
+            let mut sent = body.clone();
+            assert_eq!(fill_thought_signatures(&mut sent), 0, "{model}");
+            assert_eq!(sent, body);
+        }
     }
 
     #[test]

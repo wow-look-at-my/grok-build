@@ -1576,9 +1576,15 @@ impl SamplingClient {
             builder,
             sent_bearer,
         } = self.post(self.endpoint("chat/completions"));
-        let built_request = self
-            .build_json_request(grok_headers.apply(builder), &payload)
-            .await?;
+        let http_request = grok_headers.apply(builder);
+        let built_request = if xai_grok_sampling_types::gemini_thinking::is_gemini_model(&model_id)
+        {
+            let mut body = serde_json::to_value(&payload).map_err(SamplingError::Serialization)?;
+            xai_grok_sampling_types::gemini_thinking::fill_thought_signatures(&mut body);
+            self.build_json_request(http_request, &body).await?
+        } else {
+            self.build_json_request(http_request, &payload).await?
+        };
         let response = self.send(built_request).await?;
         let sent_bearer = wire_fragment(&response, sent_bearer);
 
@@ -1858,6 +1864,11 @@ impl SamplingClient {
             xai_grok_sampling_types::merge_extra_body(&mut body, &self.extra_body);
             // After the merge, so a `thinking_config` from the config wins.
             gemini_thoughts = xai_grok_sampling_types::gemini_thinking::request_thoughts(&mut body);
+            let filled =
+                xai_grok_sampling_types::gemini_thinking::fill_thought_signatures(&mut body);
+            if filled > 0 {
+                tracing::debug!(filled, "tool calls sent with the skip thought signature");
+            }
             self.build_json_request(http_request, &body).await?
         };
 
