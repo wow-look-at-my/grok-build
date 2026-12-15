@@ -2570,7 +2570,27 @@ impl SessionActor {
         }
         Ok(())
     }
-    /// Record the current model for model-switch detection on the next turn.
+    /// Run before every model request of a turn. A model switch can land
+    /// between requests of one turn, and the new model must not get the
+    /// history.
+    pub(crate) async fn compact_for_model_switch_before_request(
+        self: &Arc<Self>,
+    ) -> Result<(), acp::Error> {
+        // No token refresh on a request with no switch: a parked turn counts its refreshes.
+        let previous = self.compaction.previous_model.take();
+        let current = self.chat_state_handle.get_sampling_config().await;
+        let switched = match (&previous, &current) {
+            (Some(previous), Some(current)) => previous.model_slug != current.model,
+            _ => false,
+        };
+        self.compaction.previous_model.set(previous);
+        if switched {
+            self.maybe_compact_on_model_switch().await?;
+        }
+        self.record_turn_model().await;
+        Ok(())
+    }
+    /// Record the current model for model-switch detection on the next request.
     pub(crate) async fn record_turn_model(&self) {
         if let Some(cfg) = self.chat_state_handle.get_sampling_config().await {
             self.compaction.previous_model.set(Some(
