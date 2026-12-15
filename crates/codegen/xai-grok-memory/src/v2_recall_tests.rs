@@ -183,6 +183,7 @@ async fn an_observation_of_the_asking_session_is_never_returned() {
         session_id: Some(session_id),
         conversation_start: None,
         mid_task: false,
+        judged: false,
         loaded: None,
     };
 
@@ -215,6 +216,7 @@ async fn a_topic_written_since_the_conversation_began_is_never_returned() {
         session_id: Some("sess-asking"),
         conversation_start: Some(conversation_start),
         mid_task: false,
+        judged: false,
         loaded: None,
     };
     let recall = fixture.recall(V2RecallConfig::default());

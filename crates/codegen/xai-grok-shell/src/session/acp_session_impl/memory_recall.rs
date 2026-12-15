@@ -375,8 +375,22 @@ impl SessionActor {
             .get_or_insert_with(|| {
                 let agent = self.agent.borrow();
                 let files = &agent.prompt_context().agents_md_files;
+                // The memory index in the system prompt lists the pending notes in full.
+                let index = match conversation.first() {
+                    Some(ConversationItem::System(system)) => system
+                        .content
+                        .find(xai_chat_state::MEMORY_CONTEXT_OPEN_TAG)
+                        .and_then(|start| system.content.get(start..))
+                        .map(|index| {
+                            index
+                                .split(xai_chat_state::MEMORY_CONTEXT_CLOSE_TAG)
+                                .next()
+                                .unwrap_or(index)
+                        }),
+                    _ => None,
+                };
                 Arc::new(xai_grok_memory::V2LoadedText::new(
-                    files.iter().map(|file| file.content.as_str()),
+                    files.iter().map(|file| file.content.as_str()).chain(index),
                 ))
             })
             .clone();

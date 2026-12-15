@@ -8,10 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use xai_grok_tools::types::memory_backend::{MemoryBackend, MemorySearchResult};
 
 use crate::v2::V2MemoryScope;
-use crate::v2_recall::{V2Recall, V2RecallConfig};
+use crate::v2_recall::{V2Recall, V2RecallConfig, V2RecallQuery};
 
 /// A search that the model asks for returns up to this many notes.
 const ON_DEMAND_MAX_HITS: usize = 8;
+/// A search result needs this share of the best result's score.
+const ON_DEMAND_MIN_SHARE: f64 = 0.5;
 /// A note names at most this many paths that are checked.
 const MAX_CHECKED_PATHS: usize = 16;
 const MAX_GET_BYTES: u64 = crate::MAX_MANUAL_OBSERVATION_BYTES as u64;
@@ -89,6 +91,7 @@ pub struct V2RecallBackend {
     recall: V2Recall,
     scope_dirs: [PathBuf; 2],
     project_root: Option<PathBuf>,
+    session_id: Option<String>,
     corpus_chunks: AtomicUsize,
 }
 
@@ -111,8 +114,16 @@ impl V2RecallBackend {
             recall: V2Recall::new(global_dir.clone(), workspace_dir.clone(), config),
             scope_dirs: [global_dir, workspace_dir],
             project_root,
+            session_id: None,
             corpus_chunks: AtomicUsize::new(0),
         }
+    }
+
+    /// Name the session that searches. Its own pending notes repeat its conversation, so a
+    /// search leaves them out.
+    pub fn for_session(mut self, session_id: impl Into<String>) -> Self {
+        self.session_id = Some(session_id.into());
+        self
     }
 }
 
@@ -124,13 +135,22 @@ impl MemoryBackend for V2RecallBackend {
         max_results: usize,
         min_score: f64,
     ) -> Result<Vec<MemorySearchResult>, BackendError> {
+        let query = V2RecallQuery {
+            session_id: self.session_id.as_deref(),
+            ..V2RecallQuery::from(query)
+        };
         let outcome = self.recall.recall(query, None, &HashSet::new()).await?;
         self.corpus_chunks
             .store(outcome.corpus_chunks, Ordering::Relaxed);
+        // A hit far under the best one only shares a word with the query.
+        let floor = outcome
+            .hits
+            .first()
+            .map_or(0.0, |best| best.score * ON_DEMAND_MIN_SHARE);
         Ok(outcome
             .hits
             .into_iter()
-            .filter(|hit| hit.score >= min_score)
+            .filter(|hit| hit.score >= min_score && hit.score >= floor)
             .take(max_results)
             .map(|hit| {
                 let mut snippet = hit.snippet;

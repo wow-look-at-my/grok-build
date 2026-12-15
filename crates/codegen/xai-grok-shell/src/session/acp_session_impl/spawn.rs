@@ -1236,11 +1236,14 @@ pub(crate) async fn spawn_session_actor(
             .map(|storage| {
                 let backend: std::sync::Arc<
                     dyn xai_grok_tools::types::memory_backend::MemoryBackend,
-                > = std::sync::Arc::new(xai_grok_memory::V2RecallBackend::new(
-                    storage.global_dir(),
-                    storage.workspace_dir(),
-                    Some(std::path::PathBuf::from(session_info.cwd.as_str())),
-                ));
+                > = std::sync::Arc::new(
+                    xai_grok_memory::V2RecallBackend::new(
+                        storage.global_dir(),
+                        storage.workspace_dir(),
+                        Some(std::path::PathBuf::from(session_info.cwd.as_str())),
+                    )
+                    .for_session(session_info.id.to_string()),
+                );
                 backend
             })
     };
