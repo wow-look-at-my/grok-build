@@ -16,8 +16,6 @@ pub struct ResourceLockConfig {
     pub enabled: bool,
     /// Whether a colliding spawn may be moved into its own temporary worktree instead of waiting.
     pub allow_separate_worktree: bool,
-    /// How long a colliding spawn waits for the holder to release before it fails outright.
-    pub wait_budget: Duration,
 }
 
 impl Default for ResourceLockConfig {
@@ -25,7 +23,6 @@ impl Default for ResourceLockConfig {
         Self {
             enabled: true,
             allow_separate_worktree: true,
-            wait_budget: Duration::from_secs(30),
         }
     }
 }
@@ -149,7 +146,8 @@ impl ResourceLockRegistry {
     }
 }
 
-/// A spawn parked because the resource it declared is already held.
+/// A spawn parked because the resource it declared is already held. The wait
+/// has no time limit: it ends when the holder releases or the spawn is cancelled.
 pub(super) struct LockWaiter {
     pub(super) request: Box<SubagentRequest>,
     pub(super) spawn_reply: Option<oneshot::Sender<SubagentResult>>,
@@ -162,8 +160,6 @@ pub(super) struct LockWaiter {
     pub(super) queued_for: Option<Duration>,
     /// The caller's foreground await deadline, carried through the wait.
     pub(super) foreground_deadline: Option<tokio::time::Instant>,
-    /// When the bounded lock wait gives up and the spawn fails.
-    pub(super) deadline: tokio::time::Instant,
     pub(super) key: ResourceKey,
     /// The lock owner the spawn will hold the key for.
     pub(super) owner: String,
