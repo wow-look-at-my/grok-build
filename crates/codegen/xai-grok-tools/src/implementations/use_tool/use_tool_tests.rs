@@ -735,11 +735,11 @@ fn steer_names_only_installed_tools() {
         cut: None,
     };
     let steer = McpDumpKind::LongLineText.steer("bash", tools);
+    assert!(steer.contains("`sed`"), "names the present sed: {steer}");
     assert!(
-        steer.contains("`sed`"),
-        "names the present sed: {steer}"
+        !steer.contains("`cut`"),
+        "must not name absent cut: {steer}"
     );
-    assert!(!steer.contains("`cut`"), "must not name absent cut: {steer}");
     assert!(
         !steer.contains("if available"),
         "no hedge once presence is known: {steer}"

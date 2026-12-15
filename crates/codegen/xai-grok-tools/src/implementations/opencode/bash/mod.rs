@@ -60,8 +60,8 @@ Before executing the command, please follow these steps:
    - Examples of proper quoting:
      - mkdir "/Users/name/My Documents" (correct)
      - mkdir /Users/name/My Documents (incorrect - will fail)
-     - python "/path/with spaces/script.py" (correct)
-     - python /path/with spaces/script.py (incorrect - will fail)
+     - sh "/path/with spaces/script.sh" (correct)
+     - sh /path/with spaces/script.sh (incorrect - will fail)
    - After ensuring proper quoting, execute the command.
    - Capture the output of the command.
 
