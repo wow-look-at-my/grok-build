@@ -9,6 +9,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use super::{ClientState, McpClient, McpClientEvent, McpError, SharedEventTx};
 use xai_grok_config::McpServerShare;
+use xai_grok_tools::util::{ProcessGroup, ProcessScope};
 
 /// `0` gives every session its own server processes again.
 const SHARE_ENV: &str = "GROK_MCP_SHARE";
@@ -87,6 +88,34 @@ pub(super) struct PooledCore {
     sinks: EventSinks,
     /// Whether the handshake offers the server `elicitation`. A request reaches the session whose call raised it.
     pub(super) advertise_elicitation: bool,
+    handshake_waiters: parking_lot::Mutex<HandshakeWaiters>,
+    /// The server's process group, to stop it when its last session leaves.
+    process_group: Option<Arc<ProcessGroup>>,
+    leases: parking_lot::Mutex<Leases>,
+}
+
+/// The sessions that use a connection.
+#[derive(Default)]
+struct Leases {
+    next_id: u64,
+    /// Each lease with the process scope of its session. A session that leaves closes its scope.
+    held: Vec<(u64, Option<ProcessScope>)>,
+    /// Set when the last lease goes. The process is stopped then, and no new session takes this connection.
+    retired: bool,
+}
+
+/// One session's use of a pooled connection. The connection's process stops when its last lease goes.
+pub(super) struct Lease {
+    core: Weak<PooledCore>,
+    id: u64,
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if let Some(core) = self.core.upgrade() {
+            core.end_leases(|(id, _)| *id == self.id);
+        }
+    }
 }
 
 impl PooledCore {
@@ -97,6 +126,7 @@ impl PooledCore {
         init_done: Arc<tokio::sync::Notify>,
         request_tracker: Arc<crate::elicitation::RequestTracker>,
         advertise_elicitation: bool,
+        process_group: Option<Arc<ProcessGroup>>,
     ) -> Arc<Self> {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let sinks = EventSinks::default();
@@ -110,7 +140,64 @@ impl PooledCore {
             fanout: Arc::new(parking_lot::Mutex::new(Some(tx))),
             sinks,
             advertise_elicitation,
+            handshake_waiters: parking_lot::Mutex::default(),
+            process_group,
+            leases: parking_lot::Mutex::default(),
         })
+    }
+
+    /// A lease for one more session, or `None` when the connection is retired.
+    fn try_lease(self: &Arc<Self>, scope: Option<ProcessScope>) -> Option<Lease> {
+        let mut leases = self.leases.lock();
+        if leases.retired {
+            return None;
+        }
+        let id = leases.next_id;
+        leases.next_id += 1;
+        leases.held.push((id, scope));
+        Some(Lease {
+            core: Arc::downgrade(self),
+            id,
+        })
+    }
+
+    /// Ends the leases that `ended` names. The process stops with the last one.
+    ///
+    /// A client `Arc` can outlive its session. So the process does not wait for the last `Arc` to go.
+    fn end_leases(&self, ended: impl Fn(&(u64, Option<ProcessScope>)) -> bool) {
+        let mut leases = self.leases.lock();
+        if leases.retired {
+            return;
+        }
+        let before = leases.held.len();
+        leases.held.retain(|lease| !ended(lease));
+        if leases.held.len() == before || !leases.held.is_empty() {
+            return;
+        }
+        leases.retired = true;
+        drop(leases);
+        if let Some(group) = &self.process_group
+            && let Err(error) = group.kill()
+        {
+            tracing::warn!(%error, "a shared MCP server process did not stop");
+        }
+    }
+
+    fn is_retired(&self) -> bool {
+        self.leases.lock().retired
+    }
+
+    /// Registers the caller as a session that waits for the handshake `task` runs.
+    pub(super) fn wait_for_handshake(
+        self: &Arc<Self>,
+        task: tokio::task::AbortHandle,
+    ) -> HandshakeWaiter {
+        let mut waiting = self.handshake_waiters.lock();
+        waiting.count += 1;
+        waiting.tasks.push(task);
+        HandshakeWaiter {
+            core: Arc::clone(self),
+        }
     }
 
     /// Sends every later event of the connection to `slot` too, while its client lives.
@@ -122,6 +209,9 @@ impl PooledCore {
 
     /// Whether a new session can still use this connection. A failed handshake and a closed transport both need a new process.
     async fn is_usable(&self) -> bool {
+        if self.is_retired() {
+            return false;
+        }
         match &*self.state.lock().await {
             ClientState::Pending(_) | ClientState::Initializing => true,
             ClientState::Ready { service, .. } => !service.is_transport_closed(),
@@ -153,6 +243,8 @@ type Entry = Arc<tokio::sync::Mutex<Weak<PooledCore>>>;
 struct Pool {
     home: tokio::runtime::Handle,
     entries: parking_lot::Mutex<HashMap<String, Entry>>,
+    /// Every connection that may still hold a lease.
+    cores: parking_lot::Mutex<Vec<Weak<PooledCore>>>,
 }
 
 static POOL: LazyLock<Option<Pool>> = LazyLock::new(|| {
@@ -160,6 +252,7 @@ static POOL: LazyLock<Option<Pool>> = LazyLock::new(|| {
     Some(Pool {
         home,
         entries: parking_lot::Mutex::new(HashMap::new()),
+        cores: parking_lot::Mutex::new(Vec::new()),
     })
 });
 
@@ -191,15 +284,52 @@ fn start_runtime() -> Option<tokio::runtime::Handle> {
     handle_rx.recv().ok()
 }
 
-/// Whether servers are shared in this process. When they are not, every session starts its own.
-pub(super) fn enabled() -> bool {
-    !std::env::var(SHARE_ENV).is_ok_and(|value| value.trim() == "0") && POOL.is_some()
+static DISABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turns sharing off for the rest of this process.
+pub(super) fn disable() {
+    DISABLED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// The connection for `key`: the live one, or a new one that `spawn` starts on the pool's runtime.
+/// Whether servers are shared in this process. When they are not, every session starts its own.
+pub(super) fn enabled() -> bool {
+    !DISABLED.load(std::sync::atomic::Ordering::SeqCst)
+        && !std::env::var(SHARE_ENV).is_ok_and(|value| value.trim() == "0")
+        && POOL.is_some()
+}
+
+/// Counts the sessions that wait for a connection's handshake. It stops the handshake when the last one leaves.
+pub(super) struct HandshakeWaiter {
+    core: Arc<PooledCore>,
+}
+
+impl Drop for HandshakeWaiter {
+    fn drop(&mut self) {
+        let mut waiting = self.core.handshake_waiters.lock();
+        waiting.count = waiting.count.saturating_sub(1);
+        if waiting.count == 0 {
+            // A task that already ended ignores the abort.
+            for task in waiting.tasks.drain(..) {
+                task.abort();
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct HandshakeWaiters {
+    count: usize,
+    tasks: Vec<tokio::task::AbortHandle>,
+}
+
+/// The connection for `key`, and the caller's lease on it. It is the live connection, or a new one that `spawn` starts on the pool's runtime.
 ///
-/// Sessions that ask for one key at the same time wait for the first one's spawn and then share it.
-pub(super) async fn acquire<F, Fut>(key: String, spawn: F) -> Result<Arc<PooledCore>, McpError>
+/// Sessions that ask for one key at the same time wait for the first spawn and then share it. `scope` is the caller's process scope.
+pub(super) async fn acquire<F, Fut>(
+    key: String,
+    scope: Option<ProcessScope>,
+    spawn: F,
+) -> Result<(Arc<PooledCore>, Lease), McpError>
 where
     F: FnOnce() -> Fut + Send + 'static,
     Fut: Future<Output = Result<McpClient, McpError>> + Send + 'static,
@@ -220,8 +350,9 @@ where
     let mut current = entry.lock().await;
     if let Some(core) = current.upgrade()
         && core.is_usable().await
+        && let Some(lease) = core.try_lease(scope.clone())
     {
-        return Ok(core);
+        return Ok((core, lease));
     }
     let started = pool
         .home
@@ -235,8 +366,25 @@ where
                 "the shared MCP server spawn did not finish: {error}"
             ))
         })??;
+    let lease = started.try_lease(scope).ok_or_else(|| {
+        McpError::ClientError("a new shared MCP server was retired before its first use".to_owned())
+    })?;
     *current = Arc::downgrade(&started);
-    Ok(started)
+    let mut cores = pool.cores.lock();
+    cores.retain(|core| core.strong_count() > 0);
+    cores.push(Arc::downgrade(&started));
+    Ok((started, lease))
+}
+
+/// Ends the leases of every session that left. A session that leaves closes its process scope.
+pub(super) fn reap_closed_scopes() {
+    let Some(pool) = POOL.as_ref() else {
+        return;
+    };
+    let cores: Vec<Arc<PooledCore>> = pool.cores.lock().iter().filter_map(Weak::upgrade).collect();
+    for core in cores {
+        core.end_leases(|(_, scope)| scope.as_ref().is_some_and(ProcessScope::is_closed));
+    }
 }
 
 /// What decides whether sessions start the same server the same way.

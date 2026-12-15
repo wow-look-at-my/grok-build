@@ -3063,7 +3063,8 @@ impl McpClientEvent {
 struct InitGuard<'a> {
     state: &'a Mutex<ClientState>,
     init_done: &'a Notify,
-    /// `Some` until [`Self::disarm`] is called.
+    /// False after [`Self::disarm`].
+    armed: bool,
     /// Holds the restorable transport (HTTP / HttpAuth) or `None` for Stdio (whose child process is consumed by `client.serve` and cannot be reused).
     restore: Option<PendingTransport>,
 }
@@ -3072,21 +3073,25 @@ impl InitGuard<'_> {
     /// Mark the guard as having published a result.
     /// Subsequent `Drop` becomes a no-op so it doesn't fight the holder's own state store under the lock or wake waiters twice.
     fn disarm(&mut self) {
-        self.restore = None;
+        self.armed = false;
     }
 }
 
 impl Drop for InitGuard<'_> {
     fn drop(&mut self) {
-        let Some(restore) = self.restore.take() else {
+        if !self.armed {
             return;
-        };
+        }
         // Best-effort restore: `try_lock` cannot block the runtime from inside Drop
         // On contention the slot stays Initializing and the inflight-wait timeout becomes the recovery path
         if let Ok(mut guard) = self.state.try_lock()
             && matches!(&*guard, ClientState::Initializing)
         {
-            *guard = ClientState::Pending(restore);
+            // A Stdio process is gone with its handshake. `Empty` tells the next caller to start a new one.
+            *guard = match self.restore.take() {
+                Some(restore) => ClientState::Pending(restore),
+                None => ClientState::Empty,
+            };
         }
         // Notify whether or not we managed to restore
         // Parked waiters need to wake up and either retry against the restored transport or hit the wait-timeout error path
@@ -3119,6 +3124,18 @@ fn restorable_transport(pending: &PendingTransport) -> Option<PendingTransport> 
 /// Process-global so every client instance (including test stubs) gets a unique identity.
 #[path = "stdio_pool.rs"]
 mod stdio_pool;
+
+/// Gives every session its own stdio server processes for the rest of this
+/// process.
+#[doc(hidden)]
+pub fn disable_stdio_sharing_for_tests() {
+    stdio_pool::disable();
+}
+
+/// Stops each shared stdio server whose last session left. Call it after a session's process scope closes.
+pub fn reap_shared_stdio_servers() {
+    stdio_pool::reap_closed_scopes();
+}
 
 static NEXT_CLIENT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -3168,6 +3185,10 @@ pub struct McpClient {
     /// `Some` after [`Self::arm_liveness_watcher`] succeeds; `None` initially.
     /// `parking_lot::Mutex` is sufficient because the lock is only ever held for the duration of a slot swap.
     liveness_handle: Arc<parking_lot::Mutex<Option<crate::liveness::TransportLivenessHandle>>>,
+    /// Whether this view of a pooled connection told its session that the server is ready.
+    ready_announced: std::sync::atomic::AtomicBool,
+    /// This session's use of a pooled connection.
+    pool_lease: Option<stdio_pool::Lease>,
 }
 
 /// Shared sender slot: the same Arc lives on the [`McpClient`] and the [`GrokClientHandler`] it constructs during [`McpClient::try_handshake`].
@@ -3284,18 +3305,33 @@ impl McpClient {
             elicitation_tx: Arc::new(parking_lot::Mutex::new(None)),
             request_tracker: Arc::default(),
             liveness_handle: Arc::new(parking_lot::Mutex::new(None)),
+            ready_announced: std::sync::atomic::AtomicBool::new(false),
+            pool_lease: None,
         }
     }
 
     /// Turns a freshly spawned stdio client into the connection that pooled clients share. Call it on the pool's runtime.
     fn into_pooled_core(self, advertise_elicitation: bool) -> Arc<stdio_pool::PooledCore> {
+        let process_group = match self.state.try_lock().as_deref() {
+            Ok(ClientState::Pending(PendingTransport::Stdio(process))) => {
+                process.process_group.clone()
+            }
+            _ => None,
+        };
         stdio_pool::PooledCore::new(
             self.client_id,
             self.state,
             self.init_done,
             self.request_tracker,
             advertise_elicitation,
+            process_group,
         )
+    }
+
+    /// Keeps the pooled connection's process alive while this client lives.
+    fn holding(mut self, lease: stdio_pool::Lease) -> Self {
+        self.pool_lease = Some(lease);
+        self
     }
 
     /// One session's client over a pooled connection. Its name, timeouts and event sender are the session's own.
@@ -3329,6 +3365,8 @@ impl McpClient {
             elicitation_tx: Arc::new(parking_lot::Mutex::new(None)),
             request_tracker: Arc::clone(&core.request_tracker),
             liveness_handle: Arc::new(parking_lot::Mutex::new(None)),
+            ready_announced: std::sync::atomic::AtomicBool::new(false),
+            pool_lease: None,
         }
     }
 
@@ -3354,6 +3392,8 @@ impl McpClient {
             elicitation_tx: Arc::new(parking_lot::Mutex::new(None)),
             request_tracker: Arc::clone(&core.request_tracker),
             liveness_handle: Arc::new(parking_lot::Mutex::new(None)),
+            ready_announced: std::sync::atomic::AtomicBool::new(false),
+            pool_lease: None,
         }
     }
 
@@ -3718,20 +3758,56 @@ impl McpClient {
         else {
             return self.ensure_initialized_here().await;
         };
+        let outcome = self.pooled_handshake(core).await;
+        self.announce_pooled_outcome(&outcome);
+        outcome
+    }
+
+    /// Runs a pooled connection's handshake on the pool's runtime and waits for it here.
+    /// The protocol loop belongs to the runtime that runs the handshake. A session's runtime ends with the session.
+    async fn pooled_handshake(
+        &self,
+        core: &Arc<stdio_pool::PooledCore>,
+    ) -> Result<McpService, McpError> {
         if let ClientState::Ready { service, .. } = &*self.state.lock().await {
             return Ok(service.clone());
         }
-        // The protocol loop belongs to the runtime that runs the handshake. A session's runtime ends with the session.
         let view = self.handshake_view(core);
-        core.home
-            .spawn(async move { view.ensure_initialized_here().await })
-            .await
-            .map_err(|error| {
-                McpError::ClientError(format!(
-                    "MCP client {} handshake did not finish: {error}",
-                    self.server_name
-                ))
-            })?
+        let task = core
+            .home
+            .spawn(async move { view.ensure_initialized_here().await });
+        // The handshake stops when no session waits for it any more. That frees the server process at once.
+        let _waiter = core.wait_for_handshake(task.abort_handle());
+        task.await.map_err(|error| {
+            McpError::ClientError(format!(
+                "MCP client {} handshake did not finish: {error}",
+                self.server_name
+            ))
+        })?
+    }
+
+    /// Tells this session how the handshake ended, before the caller goes on. A session hears `Ready` one time for each view.
+    fn announce_pooled_outcome(&self, outcome: &Result<McpService, McpError>) {
+        use std::sync::atomic::Ordering;
+        let Some(tx) = self.event_tx_clone() else {
+            return;
+        };
+        match outcome {
+            Ok(_) => {
+                if !self.ready_announced.swap(true, Ordering::SeqCst) {
+                    let _ = tx.send(McpClientEvent::Ready {
+                        server: self.server_name.clone(),
+                    });
+                }
+            }
+            Err(error) => {
+                self.ready_announced.store(false, Ordering::SeqCst);
+                let _ = tx.send(McpClientEvent::HandshakeFailed {
+                    server: self.server_name.clone(),
+                    reason: error.to_string(),
+                });
+            }
+        }
     }
 
     async fn ensure_initialized_here(&self) -> Result<McpService, McpError> {
@@ -3807,6 +3883,7 @@ impl McpClient {
         let mut init_guard = InitGuard {
             state: &self.state,
             init_done: &self.init_done,
+            armed: true,
             restore: restore_for_guard,
         };
 
@@ -3863,7 +3940,12 @@ impl McpClient {
 
         // Snapshot the event sender before we commit Ready/Pending/Empty under the lock
         // That way a `state.lock().await` inside the dispatcher (should one ever exist; none today) can't deadlock
-        let event_tx = self.event_tx_clone();
+        // A pooled handshake reports to no one here. Each waiting session reports the outcome to itself, see [`Self::ensure_initialized`].
+        let event_tx = if self.pooled.is_some() {
+            None
+        } else {
+            self.event_tx_clone()
+        };
 
         let outcome = {
             let mut guard = self.state.lock().await;
@@ -5171,8 +5253,9 @@ pub async fn start_mcp_server(
                 event_writer: xai_grok_session_events::EventWriter::noop(),
                 ..spawn
             };
-            let core = stdio_pool::acquire(key, move || pooled_spawn.run()).await?;
-            Ok(McpClient::pooled_view(&core, name, overrides, meta_config))
+            let (core, lease) =
+                stdio_pool::acquire(key, ctx.scope.cloned(), move || pooled_spawn.run()).await?;
+            Ok(McpClient::pooled_view(&core, name, overrides, meta_config).holding(lease))
         }
         acp::McpServer::Http(acp::McpServerHttp {
             name,

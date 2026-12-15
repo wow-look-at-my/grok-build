@@ -5180,6 +5180,7 @@ impl MvpAgent {
         let displaced_existing = if let Some(old) = displaced {
             if let Some(scope) = &old.tool_context.process_scope {
                 scope.kill_all();
+                xai_grok_mcp::servers::reap_shared_stdio_servers();
             }
             true
         } else {

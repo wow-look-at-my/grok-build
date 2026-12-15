@@ -204,6 +204,7 @@ impl MvpAgent {
             && let Some(scope) = &handle.tool_context.process_scope
         {
             scope.kill_all();
+            xai_grok_mcp::servers::reap_shared_stdio_servers();
         }
         handle
     }
@@ -298,6 +299,7 @@ impl MvpAgent {
     fn shutdown_install(&self, installed: SessionHandle) {
         if let Some(scope) = &installed.tool_context.process_scope {
             scope.kill_all();
+            xai_grok_mcp::servers::reap_shared_stdio_servers();
         }
         let _ = installed
             .cmd_tx

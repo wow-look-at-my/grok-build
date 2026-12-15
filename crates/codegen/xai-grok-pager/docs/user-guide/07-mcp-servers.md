@@ -518,6 +518,8 @@ See the [MCP Server Registry](https://github.com/modelcontextprotocol/servers) f
 
 Sessions that run in one agent process share a stdio server process. That is every tab of one `grok`, and every session that uses the shared leader. Sessions share a process when they start the server the same way: the same name, command, arguments, folder and environment. Variables that only name a terminal, such as `TERM_SESSION_ID` or `TMUX_PANE`, do not count.
 
+The process stops when the last session that uses it ends.
+
 The `share` key on a server sets how far that goes.
 
 | `share` | Sessions that use one process |
