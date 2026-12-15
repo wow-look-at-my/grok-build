@@ -40,10 +40,10 @@ allowed.
 ```sh
 mkdir -p ~/.grok/hooks/bin
 cp examples/hooks/no-recursive-grep.json ~/.grok/hooks/
-cp examples/hooks/bin/no-recursive-grep-guard.py ~/.grok/hooks/bin/
-chmod +x ~/.grok/hooks/bin/no-recursive-grep-guard.py
+cp examples/hooks/bin/no-recursive-grep-guard.sh ~/.grok/hooks/bin/
+chmod +x ~/.grok/hooks/bin/no-recursive-grep-guard.sh
 ```
-(Requires `python3` on `PATH`.)
+(Requires `bash` and `jq` on `PATH`.)
 
 ### 3. Session Audit Log (`session-log.json`)
 
