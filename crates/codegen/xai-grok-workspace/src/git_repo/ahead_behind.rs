@@ -229,8 +229,11 @@ mod tests {
             "commit refs/heads/{branch}\ncommitter t <t@t> {time} +0000\ndata 1\nc\n"
         ));
         for (n, parent) in parents.iter().enumerate() {
-            let verb = if n == 0 { "from" } else { "merge" };
-            stream.push_str(&format!("{verb} refs/heads/{parent}\n"));
+            if n > 0 {
+                stream.push_str(&format!("merge refs/heads/{parent}\n"));
+            } else if *parent != branch {
+                stream.push_str(&format!("from refs/heads/{parent}\n"));
+            }
         }
         stream.push('\n');
     }
