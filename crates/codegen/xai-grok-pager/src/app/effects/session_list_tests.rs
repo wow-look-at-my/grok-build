@@ -24,6 +24,19 @@ fn conversation_row(id: &str) -> Value {
         "_meta": { "example.invalid/session": { "kind": "chat" } }
     })
 }
+/// A stored chat session has the kind `chat` and the source `local`.
+/// It must stay a local row: a `conversation` row cannot be deleted or resumed from disk.
+#[test]
+fn a_stored_chat_session_stays_a_local_row() {
+    let mut stored_chat = row("chat-on-disk", "local");
+    stored_chat["_meta"] = serde_json::json!({ "example.invalid/session": { "kind": "chat" } });
+    stored_chat["sessionKind"] = serde_json::json!("chat");
+    let entries = parse(serde_json::json!({ "sessions": [stored_chat] }));
+    let [entry] = entries.as_slice() else {
+        panic!("expected one row, got {entries:?}");
+    };
+    assert_eq!(entry.source, "local");
+}
 #[test]
 fn picker_keeps_conversation_with_empty_cwd_and_missing_updated_at() {
     let payload = serde_json::json!({

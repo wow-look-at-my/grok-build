@@ -2597,7 +2597,7 @@ fn to_meta_always_emits_yolo_mode_explicitly() {
     }
 }
 #[test]
-fn to_meta_chat_mode_stamps_kind_and_omits_agent_profile() {
+fn to_meta_chat_mode_stamps_kind_and_keeps_the_agent_profile() {
     let flags = SessionFlags {
         chat_mode: true,
         plan_mode: true,
@@ -2607,17 +2607,18 @@ fn to_meta_chat_mode_stamps_kind_and_omits_agent_profile() {
     };
     let meta = flags.to_meta().expect("chat_mode must emit meta");
     assert_eq!(j(j(&meta, "example.invalid/session"), "kind"), "chat");
-    assert!(
-            meta.get("agentProfile").is_none(),
-            "K12: chat mode must omit Build agentProfile"
-        );
+    assert_eq!(
+        j(&meta, "agentProfile"),
+        "grok-build-plan",
+        "a chat session runs the same agent as a Build session"
+    );
     assert_chat_meta_has_no_workspace_bind_keys(
         &serde_json::Value::Object(meta.clone()),
     );
 }
-/// Load meta merge: explicit `chat_kind` alone (no process-wide chat_mode) stamps kind and strips agentProfile, the conversation-resume case.
+/// Load meta merge: explicit `chat_kind` alone (no process-wide chat_mode) stamps the kind and keeps the agent profile.
 #[test]
-fn load_meta_chat_kind_alone_stamps_kind_and_strips_profile() {
+fn load_meta_chat_kind_alone_stamps_kind_and_keeps_the_profile() {
     let flags = SessionFlags {
         chat_mode: false,
         plan_mode: true,
@@ -2633,10 +2634,7 @@ fn load_meta_chat_kind_alone_stamps_kind_and_strips_profile() {
     }
     let meta = meta.expect("chat_kind must produce meta");
     assert_eq!(j(j(&meta, "example.invalid/session"), "kind"), "chat");
-    assert!(
-            meta.get("agentProfile").is_none(),
-            "entry chat_kind must strip Build agentProfile"
-        );
+    assert_eq!(j(&meta, "agentProfile"), "grok-build-plan");
     assert_chat_meta_has_no_workspace_bind_keys(
         &serde_json::Value::Object(meta.clone()),
     );

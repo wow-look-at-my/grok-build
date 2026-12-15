@@ -1738,6 +1738,46 @@ fn chat_mode_new_session_creates_with_chat_kind() {
         "sticky --chat NewSession must stamp conversation_entry for rename kind"
     );
 }
+/// `/chat` creates one chat session in a process that is not in chat mode. It runs from the home directory.
+/// The next `/new` is a Build session again, back in the launch directory.
+#[test]
+fn slash_chat_creates_one_chat_session_in_the_home_directory() {
+    let mut app = test_app();
+    assert!(!app.chat_mode);
+    let launch_dir = app.cwd.clone();
+    let home = crate::app::session_startup::chat_session_dir().expect("a home directory");
+    assert_ne!(
+        launch_dir, home,
+        "the test needs a launch directory that is not home"
+    );
+    let created = |effects: &[Effect]| {
+        effects.iter().find_map(|e| match e {
+            Effect::CreateSession { chat_kind, cwd, .. } => Some((*chat_kind, cwd.clone())),
+            _ => None,
+        })
+    };
+
+    let effects = dispatch(Action::NewChatSession, &mut app);
+    assert_eq!(
+        created(&effects),
+        Some((true, home.clone())),
+        "/chat must create a chat session in the home directory, got {effects:?}"
+    );
+    assert!(
+        !app.deferred_startup.pending_chat,
+        "the one-shot chat intent must be consumed"
+    );
+    let chat_agents: Vec<_> = app.agents.values().filter(|a| a.chat_kind).collect();
+    assert_eq!(chat_agents.len(), 1);
+    assert_eq!(chat_agents[0].session.cwd, home);
+
+    let effects = dispatch(Action::NewSession, &mut app);
+    assert_eq!(
+        created(&effects),
+        Some((false, launch_dir)),
+        "the session after a /chat must be a Build session in the launch directory, got {effects:?}"
+    );
+}
 /// `drain_startup_actions` replays the highest-priority intent and leaves NO `startup_*` field set, so no stale intent can fire on a later drain.
 /// Here several intents coexist: a CLI `--resume` plus an incidental `Ctrl+N` deferred during the trust question.
 #[test]

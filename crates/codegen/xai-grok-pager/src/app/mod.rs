@@ -1980,10 +1980,10 @@ mod tests {
         assert_eq!(args.session_to_resume(), None);
         assert!(!args.chat());
     }
-    /// Without the optional feature the flag must not exist at all: a stable binary given that flag fails clap parsing instead of silently ignoring.
     #[test]
-    fn cli_chat_flag_rejected_without_feature() {
-        assert!(try_parse_pager(&["grok-pager", "--chat"]).is_err());
+    fn cli_chat_flag_turns_chat_mode_on() {
+        let args = try_parse_pager(&["grok-pager", "--chat"]).unwrap();
+        assert!(args.chat());
     }
     #[cfg(feature = "local-workspace")]
     #[test]

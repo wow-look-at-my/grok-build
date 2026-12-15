@@ -123,6 +123,10 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 [docs/shift-tab-mode-ring-notes.md](docs/shift-tab-mode-ring-notes.md) holds this section.
 
+## Chat-mode notes
+
+[docs/chat-mode-notes.md](docs/chat-mode-notes.md) holds this section. It covers `--chat` and `/chat`: a session that belongs to no project and runs from the home directory. It also covers how a stored chat session is listed and reloaded.
+
 ## `/goal` role-model notes
 
 [docs/goal-role-model-notes.md](docs/goal-role-model-notes.md) holds this section.

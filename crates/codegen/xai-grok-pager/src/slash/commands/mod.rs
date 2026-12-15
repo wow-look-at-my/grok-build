@@ -4,6 +4,7 @@ pub mod announcements;
 pub mod auto;
 pub mod btw;
 pub mod cd;
+pub mod chat;
 pub mod compact;
 pub mod compact_mode;
 pub mod config_agents;
@@ -90,6 +91,7 @@ pub fn builtin_commands() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(model_agent::ModelAgentCommand::new("opus")),
         Arc::new(voice::VoiceCommand),
         Arc::new(new::NewCommand),
+        Arc::new(chat::ChatCommand),
         // Per turn.
         Arc::new(effort::EffortCommand),
         Arc::new(context_window::ContextWindowCommand),
@@ -288,6 +290,16 @@ mod tests {
         let cmd = new::NewCommand;
         let result = cmd.run(&mut ctx, "");
         assert!(matches!(result, CommandResult::Action(Action::NewSession)));
+    }
+    #[test]
+    fn chat_returns_new_chat_session_action() {
+        let models = ModelState::default();
+        let mut ctx = make_ctx(&models);
+        let result = chat::ChatCommand.run(&mut ctx, "");
+        assert!(matches!(
+            result,
+            CommandResult::Action(Action::NewChatSession)
+        ));
     }
     #[test]
     fn home_returns_exit_session_action() {

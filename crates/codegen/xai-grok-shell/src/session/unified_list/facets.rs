@@ -33,7 +33,7 @@ pub struct NormalizedItem {
 impl NormalizedItem {
     pub(crate) fn from_merged(m: &MergedSession) -> Self {
         Self {
-            kind: SessionKind::Build,
+            kind: super::stored_session_kind(m.session_kind.as_deref()),
             cwd: m.cwd.clone(),
             repo_name: m.repo_name.clone(),
             branch: m.branch.clone(),

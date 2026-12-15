@@ -128,6 +128,25 @@ pub(crate) fn apply_deferred_switch_outcome(
     }
     outcome.switch
 }
+/// `/chat`: one chat session in the current cwd. It asks no worktree question, because a chat reads no repository.
+pub(in crate::app::dispatch) fn dispatch_new_chat_session(app: &mut AppView) -> Vec<Effect> {
+    app.deferred_startup.pending_chat = true;
+    if !app.session_startup_allowed() {
+        app.deferred_startup.new_session = true;
+        return vec![];
+    }
+    let from_welcome = matches!(app.active_view, ActiveView::Welcome);
+    let mut effects = if from_welcome {
+        abandon_unused_home_session(app)
+    } else {
+        vec![]
+    };
+    effects.extend(dispatch_new_session_from_tab(app));
+    if from_welcome && let ActiveView::Agent(id) = app.active_view {
+        take_welcome_composer_onto_agent(app, id);
+    }
+    effects
+}
 /// `Always` skips the popup and creates a worktree, `Never` stays in-cwd, `Ask` opens the worktree question modal (as `/fork` does).
 /// Otherwise proceeds directly via [`dispatch_new_session_from_tab`].
 /// The persisted `Always` / `Never` modes therefore still take effect.
@@ -370,6 +389,10 @@ pub(in crate::app::dispatch) fn dispatch_new_session_inner_with_id(
     stay_on_welcome: bool,
 ) -> (AgentId, Vec<Effect>) {
     let (previous_session_id, effective_cwd, inherit_worktree) = match get_active_agent(app) {
+        // A session started from a `/chat` session goes back to the launch directory, not to the chat's home directory.
+        Some(a) if a.chat_kind && !app.chat_mode => {
+            (a.session.session_id.clone(), app.cwd.clone(), false)
+        }
         Some(a) => (
             a.session.session_id.clone(),
             a.session.cwd.clone(),
@@ -377,6 +400,14 @@ pub(in crate::app::dispatch) fn dispatch_new_session_inner_with_id(
         ),
         None => (None, app.cwd.clone(), false),
     };
+    // A `/chat` session is not tied to the project of the session it starts from. It runs from the home directory.
+    // Under `--chat` the whole process already runs there, or where `--cwd` put it.
+    let one_shot_chat = !stay_on_welcome && app.deferred_startup.pending_chat && !app.chat_mode;
+    let (effective_cwd, inherit_worktree) =
+        match crate::app::session_startup::chat_session_dir().filter(|_| one_shot_chat) {
+            Some(home) => (home, false),
+            None => (effective_cwd, inherit_worktree),
+        };
     let mut effects = unregister_session_effect(previous_session_id);
     reseed_tip_for_new_session(app);
     let agent_id = AgentId(app.next_agent_id);

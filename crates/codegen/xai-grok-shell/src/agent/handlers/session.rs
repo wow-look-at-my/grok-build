@@ -255,11 +255,11 @@ async fn handle_session_list(
 ) -> Result<acp::ExtResponse, acp::Error> {
     use crate::session::unified_list;
 
-    // Under chat mode `parse_list_req` rewrites `kind` to conversations unless `local-workspace` is compiled in and the client sent chat or build
+    // Under chat mode `parse_list_req` sets `kind` to chat unless the client sent a kind of its own.
     let req = unified_list::parse_list_req(args.params.get())
         .map_err(|e| acp::Error::invalid_params().data(format!("invalid params: {e}")))?;
     tracing::debug!(
-        chat_mode_forced_kind = crate::agent::chat_modes::process_chat_mode_enabled(),
+        chat_mode_forced_kind = crate::agent::chat_mode::process_chat_mode_enabled(),
         "session/list"
     );
 
@@ -277,18 +277,13 @@ async fn handle_session_list(
         .map_err(|e| acp::Error::internal_error().data(e.to_string()))
 }
 
-/// Build sessions in exactly the requested directory.
+/// Build sessions in exactly the requested directory. A chat-mode process lists its chat sessions instead.
 /// A page walk cannot reach past `over_fetch(limit)` rows per cwd: the local scan re-reads that window each page instead of seeking to the cursor.
 pub(crate) async fn handle_list_sessions(
     agent: &MvpAgent,
     args: acp::ListSessionsRequest,
 ) -> Result<acp::ListSessionsResponse, acp::Error> {
     use crate::session::unified_list;
-
-    // Chat mode also withholds the session capabilities at initialize, so refuse the method here to match
-    if crate::agent::chat_modes::process_chat_mode_enabled() {
-        return Err(acp::Error::method_not_found());
-    }
 
     let additional_directories = args.additional_directories.len();
     let cwd = args.cwd.map(|p| p.to_string_lossy().into_owned());
@@ -299,7 +294,12 @@ pub(crate) async fn handle_list_sessions(
         cwd_scope: unified_list::CwdScope::Only,
         ..Default::default()
     };
-    unified_list::force_kind(&mut req, unified_list::SessionKind::Build);
+    let kind = if crate::agent::chat_mode::process_chat_mode_enabled() {
+        unified_list::SessionKind::Chat
+    } else {
+        unified_list::SessionKind::Build
+    };
+    unified_list::force_kind(&mut req, kind);
 
     let registry_client = agent.session_registry_client();
     let conversations_client = agent.conversations_client();

@@ -252,25 +252,9 @@ pub(crate) struct SessionSpawnOptions<'a> {
     pub prompt_display_cwd: Option<String>,
     /// Persisted visibility of this Build session for roster snapshots/deltas.
     pub is_headless: bool,
-    /// Sticky chat product kind for ACU / product skills sourcing.
+    /// A chat session (`--chat`, `/chat`). It runs the same agent as a Build session and is stored with the chat kind.
     pub is_chat_kind: bool,
     pub prefetch: Option<crate::session::session_create_prefetch::SessionCreatePrefetch>,
-}
-#[derive(Clone, Copy)]
-#[allow(dead_code)]
-pub(crate) enum BridgeAttach {
-    /// No session handle, or no gateway URL and no pre-existing bridge.
-    NotAttached,
-    /// A bridge already existed; the caller's options (including any `initial_model` seed) were dropped.
-    AlreadyAttached,
-    /// This call spawned the bridge; its options took effect.
-    Spawned,
-}
-impl BridgeAttach {
-    #[allow(dead_code)]
-    pub(crate) fn attached(self) -> bool {
-        !matches!(self, Self::NotAttached)
-    }
 }
 /// Parse `_meta["example.invalid/session"].kind` into [`SessionKind`]; absent, unknown, or malformed maps to `Build`.
 fn parse_session_kind(
@@ -283,122 +267,16 @@ fn parse_session_kind(
         .and_then(|k| SessionKind::deserialize(k).ok())
         .unwrap_or(SessionKind::Build)
 }
-/// Whether meta requests chat kind (ignores whether the binary supports it).
-fn wants_chat_session_kind(meta: Option<&acp::Meta>) -> bool {
+/// Whether the request asks for a chat session. It is read at `session/new` only.
+/// A session that exists keeps the kind it was created with.
+pub(crate) fn wants_chat_session_kind(meta: Option<&acp::Meta>) -> bool {
     matches!(
         parse_session_kind(meta),
         crate::session::unified_list::SessionKind::Chat
     )
 }
-use crate::session::unified_list::SessionKind;
-/// A chat-kind assertion from a request; only a claim until checked.
-/// Always false without the `chat` feature.
-#[derive(Clone, Copy)]
-pub(crate) struct ChatKindClaim(bool);
-impl ChatKindClaim {
-    pub(crate) fn from_meta(meta: Option<&acp::Meta>) -> Self {
-        {
-            let _ = meta;
-            Self(false)
-        }
-    }
-    /// Which pipeline owns this id.
-    /// The session decides; the claim answers only for an id the registry has never seen.
-    pub(crate) fn resolve(self, agent: &MvpAgent, id: &acp::SessionId) -> SessionKind {
-        let _ = (agent, id);
-        self.declared()
-    }
-    /// What the request asked to create; authoritative only at `session/new`.
-    pub(crate) fn declared(self) -> SessionKind {
-        if self.0 { SessionKind::Chat } else { SessionKind::Build }
-    }
-}
-/// Fail closed when a client requests `kind: "chat"` on a build-only binary.
-fn reject_chat_kind_without_feature(meta: Option<&acp::Meta>) -> Result<(), acp::Error> {
-    {
-        if wants_chat_session_kind(meta) {
-            return Err(
-                acp::Error::invalid_params()
-                    .data("session kind \"chat\" requires a chat-enabled binary"),
-            );
-        }
-        Ok(())
-    }
-}
-fn chat_initial_model(
-    is_chat_kind: bool,
-    custom_model_id: Option<&str>,
-) -> Option<String> {
-    if is_chat_kind { custom_model_id.map(str::to_owned) } else { None }
-}
-fn chat_new_session_model_state(
-    mut state: acp::SessionModelState,
-    requested: Option<String>,
-) -> acp::SessionModelState {
-    let Some(requested) = requested else {
-        return state;
-    };
-    if !state.available_models.is_empty()
-        && !state.available_models.iter().any(|m| m.model_id.0.as_ref() == requested)
-    {
-        tracing::warn!(
-            requested_model = %requested,
-            "chat session/new _meta.modelId not in the /rest/modes catalog; \
-             reporting it as current anyway (picker may diverge from catalog)"
-        );
-    }
-    state.current_model_id = acp::ModelId::new(requested);
-    state
-}
 /// `initialize` response `_meta` key advertising `pluginDirs` support.
 pub(crate) const SESSION_PLUGIN_DIRS_CAPABILITY_KEY: &str = "example.invalid/pluginDirs";
-/// Thin chat-kind profile shared by [`MvpAgent::load_chat_session`] and chat-kind `session/new`.
-/// Noop persistence, no MCP, no client FS / terminal / code-nav.
-/// Keeps spawn options from drifting between new and load.
-pub(crate) fn chat_session_spawn_options<'a>(
-    session_info: SessionInfo,
-    cwd: AbsPathBuf,
-    session_meta: Option<&'a acp::Meta>,
-    model_agent_type: Option<&'a str>,
-    session_model_id: acp::ModelId,
-    session_yolo_mode: bool,
-) -> SessionSpawnOptions<'a> {
-    SessionSpawnOptions {
-        session_info,
-        cwd,
-        mcp_servers: Vec::new(),
-        initial_client_mcp_servers: Vec::new(),
-        mcp_meta_config_map: Default::default(),
-        persistence: crate::session::persistence::PersistenceHandle::noop(),
-        root_identity: None,
-        attach_waiter: None,
-        chat_history: Vec::new(),
-        rewind_points_file_path: None,
-        initial_total_tokens: 0,
-        origin_client: None,
-        client_code_nav_enabled: false,
-        client_terminal: false,
-        client_fs_read: false,
-        client_fs_write: false,
-        envrc: None,
-        persisted_signals: None,
-        persisted_plan_mode: None,
-        persisted_goal_mode: None,
-        persisted_workflow_runs: Vec::new(),
-        persisted_announcement_state: None,
-        session_meta,
-        persisted_agent_profile: None,
-        model_agent_type,
-        session_model_id,
-        initial_reasoning_effort: None,
-        session_yolo_mode,
-        session_auto_mode: false,
-        prompt_display_cwd: None,
-        is_headless: false,
-        is_chat_kind: true,
-        prefetch: None,
-    }
-}
 /// `_meta.noReplay` skips gateway replay (client already has the transcript).
 fn parse_no_replay(meta: Option<&acp::Meta>) -> bool {
     meta.and_then(|m| m.get("noReplay")).and_then(|v| v.as_bool()).unwrap_or(false)
@@ -682,8 +560,6 @@ pub struct MvpAgent {
     pub(crate) sampling_config: RefCell<SamplingConfig>,
     pub(crate) auth_manager: Arc<AuthManager>,
     pub(crate) models_manager: crate::agent::remote_config::ModelsManager,
-    /// grok.invalid chat-product catalog (`/rest/modes`) for chat sessions; distinct from `models_manager` (the build `/v1/models` catalog).
-    pub(crate) chat_modes: crate::agent::chat_modes::ChatModesManager,
     /// Single-flight guard for interactive login (device poll / loopback wait).
     pub(crate) interactive_auth: xai_grok_login::single_flight::AuthSingleFlight,
     /// Client type. LEADER-SAFE(init-once): set once during `initialize` from `_meta.clientIdentifier` (injected by the IPC server in leader mode).

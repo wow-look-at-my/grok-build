@@ -596,21 +596,12 @@ impl acp::Agent for MvpAgent {
                 "startup.acp_initialize.model_state",
             );
             let _s = region!("startup.acp_initialize.model_state", Parent::Inherit);
-            if crate::agent::chat_modes::process_chat_mode_enabled() {
-                self.chat_modes.model_state().await
-            } else {
-                self.model_state(None)
-            }
+            self.model_state(None)
         };
         let session_capabilities = acp::SessionCapabilities::new()
-            .close(acp::SessionCloseCapabilities::new());
-        let session_capabilities = if crate::agent::chat_modes::process_chat_mode_enabled() {
-            session_capabilities
-        } else {
-            session_capabilities
-                    .list(acp::SessionListCapabilities::new())
-                    .resume(acp::SessionResumeCapabilities::new())
-        };
+            .close(acp::SessionCloseCapabilities::new())
+            .list(acp::SessionListCapabilities::new())
+            .resume(acp::SessionResumeCapabilities::new());
         Ok(
             acp::InitializeResponse::new(acp::ProtocolVersion::V1)
                 .agent_capabilities(
@@ -761,9 +752,6 @@ impl acp::Agent for MvpAgent {
                 self.set_auth_method(arguments.method_id.clone());
                 self.sync_process_static_api_key(None);
                 self.ensure_telemetry_client();
-                if crate::agent::chat_modes::process_chat_mode_enabled() {
-                    self.chat_modes.warm_in_background();
-                }
                 emit_login_span(true, "api_key", None, None);
                 log_event(xai_grok_telemetry::events::Login {
                     auth_method: "api_key".to_string(),
@@ -865,9 +853,6 @@ impl acp::Agent for MvpAgent {
                 }
                 self.set_auth_method(arguments.method_id.clone());
                 self.ensure_telemetry_client();
-                if crate::agent::chat_modes::process_chat_mode_enabled() {
-                    self.chat_modes.warm_in_background();
-                }
                 let uid = self.auth_manager.current().map(|a| a.user_id);
                 emit_login_span(true, "cached_token", uid.as_deref(), None);
                 log_event(xai_grok_telemetry::events::Login {
@@ -1010,9 +995,6 @@ impl acp::Agent for MvpAgent {
                 );
                 self.set_auth_method(arguments.method_id.clone());
                 self.models_manager.on_auth_changed().await;
-                if crate::agent::chat_modes::process_chat_mode_enabled() {
-                    self.chat_modes.warm_in_background();
-                }
                 emit_login_span(
                     true,
                     arguments.method_id.0.as_ref(),

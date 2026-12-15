@@ -611,7 +611,7 @@ async fn reset_rejects_nonempty_title() {
 
 #[tokio::test]
 #[serial_test::serial]
-async fn reset_rejects_chat_kind() {
+async fn reset_of_a_chat_session_takes_the_local_path() {
     let _home = isolate_grok_home();
     let cwd = "/tmp/reset-chat";
     let sid = acp::SessionId::new("reset-chat-sid");
@@ -626,32 +626,29 @@ async fn reset_rejects_chat_kind() {
         .unwrap();
 
     let agent = build_minimal_agent_for_tests();
-    let (persistence_tx, mut persistence_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (persistence_tx, _persistence_rx) = tokio::sync::mpsc::unbounded_channel();
     let mut handle = make_test_handle("test-model", false, None);
     handle.persistence_tx = persistence_tx;
     handle.info = info.clone();
     agent.insert_resident(&sid, handle);
 
-    let err = drive_reset(
+    // The backend conversations lane is off, so a chat-kind id names a stored session.
+    drive_reset(
         &agent,
         sid.0.as_ref(),
         cwd,
         serde_json::json!({ "kind": "chat" }),
     )
     .await
-    .expect_err("chat resetToAuto must be refused");
-    let msg = format!("{err:?}");
-    assert!(
-        msg.contains("chat conversations have no auto-title to restore"),
-        "got {msg}"
-    );
-    assert!(persistence_rx.try_recv().is_err());
+    .expect("a stored chat session must take the local reset");
     let after = JsonlStorageAdapter::new()
         .load_summary(&info)
         .await
         .unwrap();
-    assert_eq!(after.display_title(), "Manual");
-    assert!(after.title_is_manual);
+    assert!(
+        !after.title_is_manual,
+        "the reset must restore the automatic title"
+    );
 }
 
 #[tokio::test]

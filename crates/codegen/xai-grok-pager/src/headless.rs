@@ -536,9 +536,10 @@ async fn open_session(
         }
         anyhow::bail!("Session does not exist");
     }
-    let mut meta = serde_json::json!({ "sessionKind": "headless" })
-        .as_object()
-        .cloned();
+    let mut meta = new_session_meta(
+        None,
+        xai_grok_shell::agent::chat_mode::process_chat_mode_enabled(),
+    );
     crate::app::session_startup::stamp_phase_traceparent(&mut meta);
     let new_resp: acp::NewSessionResponse = acp_send(
         acp::NewSessionRequest::new(cwd.to_path_buf())
@@ -553,6 +554,21 @@ async fn open_session(
         cwd: cwd.to_path_buf(),
     })
 }
+/// The `_meta` of a headless `session/new`. With `chat` (`--chat`), it asks for a chat session.
+fn new_session_meta(session_id: Option<&str>, chat: bool) -> Option<acp::Meta> {
+    let mut meta = acp::Meta::new();
+    meta.insert("sessionKind".into(), serde_json::json!("headless"));
+    if let Some(session_id) = session_id {
+        meta.insert("sessionId".into(), serde_json::json!(session_id));
+    }
+    if chat {
+        meta.insert(
+            "example.invalid/session".into(),
+            serde_json::json!({ "kind": "chat" }),
+        );
+    }
+    Some(meta)
+}
 async fn open_session_with_id(
     acp_tx: &AcpAgentTx,
     cwd: &Path,
@@ -562,9 +578,10 @@ async fn open_session_with_id(
     crate::app::session_startup::ensure_session_id_available(session_id, &cwd_str)?;
     let mcp_servers =
         cli_config::load_mcp_servers(cwd, &xai_grok_tools::types::compat::CompatConfig::default());
-    let mut meta = serde_json::json!({ "sessionId": session_id, "sessionKind": "headless" })
-        .as_object()
-        .cloned();
+    let mut meta = new_session_meta(
+        Some(session_id),
+        xai_grok_shell::agent::chat_mode::process_chat_mode_enabled(),
+    );
     crate::app::session_startup::stamp_phase_traceparent(&mut meta);
     let new_resp: acp::NewSessionResponse = acp_send(
         acp::NewSessionRequest::new(cwd.to_path_buf())
@@ -782,7 +799,7 @@ async fn apply_headless_model_and_effort(
     );
     Ok(())
 }
-/// Startup-materialization context for headless (`-p`) runs; never chat mode.
+/// Startup-materialization context for headless (`-p`) runs.
 fn headless_materialize_ctx(
     resume_title_pinned: bool,
     restore_code: bool,
@@ -792,7 +809,7 @@ fn headless_materialize_ctx(
         has_worktree,
         allow_remote_restore:
             crate::app::session_startup::MaterializeCtx::default_allow_remote_restore(),
-        chat_mode: false,
+        chat_mode: xai_grok_shell::agent::chat_mode::process_chat_mode_enabled(),
         title_resolution: if resume_title_pinned {
             crate::app::session_startup::TitleResolution::PinnedPreSandbox
         } else {

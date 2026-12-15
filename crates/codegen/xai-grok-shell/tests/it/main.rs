@@ -27,6 +27,7 @@ mod subagent_bootstrap_regression;
 mod test_ai_proxy_delta_e2e;
 mod test_auth_provider_command_e2e;
 mod test_bootstrap_subphase_timings;
+mod test_chat_mode_e2e;
 mod test_config_update_isolation;
 mod test_image_strip_recovery;
 mod test_leader_cursor_worker;

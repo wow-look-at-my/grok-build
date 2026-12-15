@@ -1,6 +1,5 @@
 //! Remote storage client for the backend.
 pub mod agent;
-pub(crate) mod chat_models_client;
 pub mod client;
 pub mod conversations_client;
 pub(crate) mod local_runtime;
@@ -20,9 +19,6 @@ pub use agent::{
     SandboxMode, SandboxPreinstalledPackage, SandboxRestoreRequest, SandboxRestoreResponse,
     SandboxSecretInput, SandboxStartRequest, SandboxStartResponse, SandboxStatusResponse,
     SandboxTerminateRequest, SandboxUpdateEnvironmentRequest,
-};
-pub use chat_models_client::{
-    ChatModelsClient, ChatModelsError, ListModesResponse, Mode, ModeAvailability,
 };
 pub use client::{
     BackendClient, BackendError, FetchModelsResult, FetchedBundle, fetch_bundle,

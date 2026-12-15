@@ -39,17 +39,17 @@ pub(crate) fn facet_registry() -> &'static FacetRegistry {
 pub(crate) fn conversations_lane_enabled() -> bool {
     false
 }
-/// Env lane (desktop `GROK_SESSION_LIST_CONVERSATIONS`) OR process-wide `--chat` (`GROK_CHAT_MODE`); hard-off in release builds.
 /// The single predicate `MvpAgent::conversations_client()` keys on.
+/// Chat mode does not turn it on: a chat session is a local session, not a backend conversation.
 pub fn conversations_lane_active() -> bool {
-    conversations_lane_enabled() || crate::agent::chat_modes::process_chat_mode_enabled()
+    conversations_lane_enabled()
 }
-/// Parse `example.invalid/session/list` params and, under process-wide chat mode, force the conversations-only `kind` facet.
+/// Parse `example.invalid/session/list` params and, under process-wide chat mode, force the chat-only `kind` facet.
 /// Client-sent `kind` of `chat`/`build` is honored only behind `feature = "local-workspace"` (pager welcome Local history).
-/// Chat-only Desktop/ACP agents keep the force-rewrite so `kind: ["build"]` cannot surface Build rows.
+/// Any other chat-mode process keeps the force-rewrite so `kind: ["build"]` cannot surface Build rows.
 pub fn parse_list_req(raw: &str) -> Result<ListReq, serde_json::Error> {
     let mut req: ListReq = serde_json::from_str(raw)?;
-    if crate::agent::chat_modes::process_chat_mode_enabled() {
+    if crate::agent::chat_mode::process_chat_mode_enabled() {
         let honor_client_kind = cfg!(feature = "local-workspace") && client_sent_kind_filter(&req);
         if !honor_client_kind {
             force_kind_chat(&mut req);
@@ -210,7 +210,7 @@ pub async fn build_unified_list(
     conversations_client: Option<&ConversationsClient>,
     mut req: ListReq,
 ) -> UnifiedListResult {
-    if crate::agent::chat_modes::process_chat_mode_enabled() && !client_sent_kind_filter(&req) {
+    if crate::agent::chat_mode::process_chat_mode_enabled() && !client_sent_kind_filter(&req) {
         force_kind_chat(&mut req);
     }
     let reg = facet_registry();
@@ -226,7 +226,7 @@ pub async fn build_unified_list(
     reg.apply_pushdown(&facet_filters, &mut source_query);
     let headless = HeadlessPolicy::from_wire(req.headless.as_deref());
     let exclude_conversations = excludes_conversations(&facet_filters, headless);
-    let exclude_build = excludes_build(&facet_filters);
+    let exclude_local = excludes_local(&facet_filters);
     let over = crate::session::merge::over_fetch(limit);
     let cwd_scope = req.cwd_scope;
     let can_relax = relax_eligible(RelaxGate {
@@ -236,7 +236,7 @@ pub async fn build_unified_list(
         is_search: query.is_some(),
     });
     let local_fut = async {
-        if exclude_build {
+        if exclude_local {
             return LocalLane::default();
         }
         let cwd = req.cwd.as_deref();
@@ -269,7 +269,7 @@ pub async fn build_unified_list(
                 }),
             }
         } else {
-            let merged = crate::session::merge::fetch_merged(
+            let mut lanes = crate::session::merge::fetch_lanes(
                 registry_client,
                 cwd,
                 cwd_scope,
@@ -278,6 +278,15 @@ pub async fn build_unified_list(
                 headless,
             )
             .await;
+            // `merge` truncates. A kind filter that ran after it finds no chat behind a full page of Build rows.
+            retain_listed_kinds(&mut lanes.local, &mut lanes.remote, &facet_filters);
+            let merged = crate::session::merge::merge(
+                lanes.remote,
+                lanes.local,
+                query.as_deref(),
+                &lanes.repo_urls,
+                over,
+            );
             LocalLane {
                 rows: to_rows(merged, reg),
                 relax: None,
@@ -343,7 +352,7 @@ pub async fn build_unified_list(
             ConvLane::Page { rows, .. } => ("ok", rows.len()),
         };
         tracing::debug!(
-            local_lane_skipped = exclude_build,
+            local_lane_skipped = exclude_local,
             local_rows = local_rows.len(),
             conv_lane = conv_lane_status,
             conv_rows,
@@ -477,26 +486,54 @@ fn relax_rows(
     );
     (!lane_has_no_messages(&rows)).then_some(rows)
 }
+/// Whether the `kind` allow-list admits `kind`. An absent or empty list admits every kind.
+fn kind_listed(filters: &BTreeMap<String, Vec<serde_json::Value>>, kind: SessionKind) -> bool {
+    match filters.get(KIND_FACET_KEY) {
+        Some(allowed) if !allowed.is_empty() => {
+            allowed.iter().any(|v| v.as_str() == Some(kind.as_ref()))
+        }
+        _ => true,
+    }
+}
 fn excludes_conversations(
     filters: &BTreeMap<String, Vec<serde_json::Value>>,
     headless: HeadlessPolicy,
 ) -> bool {
-    headless == HeadlessPolicy::Only
-        || match filters.get(KIND_FACET_KEY) {
-            Some(allowed) if !allowed.is_empty() => !allowed
-                .iter()
-                .any(|v| v.as_str() == Some(SessionKind::Chat.as_ref())),
-            _ => false,
-        }
+    headless == HeadlessPolicy::Only || !kind_listed(filters, SessionKind::Chat)
 }
-/// Mirror of [`excludes_conversations`]: `true` when a non-empty `kind` allow-list does not include `"build"`, so the local lane can be skipped.
-fn excludes_build(filters: &BTreeMap<String, Vec<serde_json::Value>>) -> bool {
-    match filters.get(KIND_FACET_KEY) {
-        Some(allowed) if !allowed.is_empty() => !allowed
-            .iter()
-            .any(|v| v.as_str() == Some(SessionKind::Build.as_ref())),
-        _ => false,
+/// The local lane holds Build sessions and chat sessions. It can be skipped only when the `kind` allow-list admits neither.
+fn excludes_local(filters: &BTreeMap<String, Vec<serde_json::Value>>) -> bool {
+    !kind_listed(filters, SessionKind::Build) && !kind_listed(filters, SessionKind::Chat)
+}
+/// The list kind of a stored session.
+pub(crate) fn stored_session_kind(session_kind: Option<&str>) -> SessionKind {
+    if session_kind == Some(crate::session::persistence::CHAT_SESSION_KIND) {
+        SessionKind::Chat
+    } else {
+        SessionKind::Build
     }
+}
+/// Drop the sessions whose kind the `kind` allow-list leaves out.
+/// A registry row has no kind of its own: it takes the kind of the local session with its id, else Build.
+fn retain_listed_kinds(
+    local: &mut Vec<crate::session::persistence::Summary>,
+    remote: &mut Vec<crate::agent::session_registry_client::SessionRecord>,
+    filters: &BTreeMap<String, Vec<serde_json::Value>>,
+) {
+    let local_chat_ids: std::collections::HashSet<String> = local
+        .iter()
+        .filter(|s| stored_session_kind(s.session_kind.as_deref()) == SessionKind::Chat)
+        .map(|s| s.info.id.0.to_string())
+        .collect();
+    local.retain(|s| kind_listed(filters, stored_session_kind(s.session_kind.as_deref())));
+    remote.retain(|r| {
+        let kind = if local_chat_ids.contains(&r.session_id) {
+            SessionKind::Chat
+        } else {
+            SessionKind::Build
+        };
+        kind_listed(filters, kind)
+    });
 }
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct ExtListResponse {
@@ -773,34 +810,104 @@ mod tests {
         assert!(excludes_conversations(&filters, HeadlessPolicy::Only));
     }
     #[test]
-    fn excludes_build_mirrors_excludes_conversations() {
-        assert!(excludes_build(&kind_filter(&["chat"])));
+    fn a_kind_filter_skips_only_the_lanes_it_leaves_out() {
+        // The local lane holds both kinds, so a filter that names either still reads it.
+        assert!(!excludes_local(&kind_filter(&["chat"])));
         assert!(!excludes_conversations(
             &kind_filter(&["chat"]),
             HeadlessPolicy::Exclude,
         ));
-        assert!(!excludes_build(&kind_filter(&["build"])));
+        assert!(!excludes_local(&kind_filter(&["build"])));
         assert!(excludes_conversations(
             &kind_filter(&["build"]),
             HeadlessPolicy::Exclude,
         ));
-        assert!(!excludes_build(&kind_filter(&["build", "chat"])));
+        assert!(!excludes_local(&kind_filter(&["build", "chat"])));
         assert!(!excludes_conversations(
             &kind_filter(&["build", "chat"]),
             HeadlessPolicy::Exclude,
         ));
-        assert!(!excludes_build(&kind_filter(&[])));
+        assert!(excludes_local(&kind_filter(&["other"])));
+        assert!(!excludes_local(&kind_filter(&[])));
         assert!(!excludes_conversations(
             &kind_filter(&[]),
             HeadlessPolicy::Exclude,
         ));
-        assert!(!excludes_build(&BTreeMap::new()));
+        assert!(!excludes_local(&BTreeMap::new()));
         assert!(!excludes_conversations(
             &BTreeMap::new(),
             HeadlessPolicy::Exclude,
         ));
     }
-    /// The forced `kind` REPLACES a client-sent `kind: ["build"]` (never unions), so the local lane stays excluded.
+    fn stored(id: &str, kind: Option<&str>) -> crate::session::persistence::Summary {
+        let info = crate::session::info::Info {
+            id: acp::SessionId::new(id.to_owned()),
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+        };
+        let mut summary =
+            crate::session::persistence::Summary::new(&info, acp::ModelId::new("m".to_owned()))
+                .expect("build a summary");
+        summary.session_kind = kind.map(str::to_owned);
+        summary
+    }
+    /// The kind filter runs on the stored sessions, before `merge` cuts the list to a page.
+    /// A registry row follows the local session with its id.
+    #[test]
+    fn a_kind_filter_keeps_only_the_stored_sessions_of_that_kind() {
+        let all = || {
+            vec![
+                stored("chat-1", Some("chat")),
+                stored("build-1", None),
+                stored("headless-1", Some("headless")),
+            ]
+        };
+        let remote_twins = || {
+            vec![
+                crate::agent::session_registry_client::SessionRecord::from(stored(
+                    "chat-1",
+                    Some("chat"),
+                )),
+                crate::agent::session_registry_client::SessionRecord::from(stored(
+                    "remote-only",
+                    None,
+                )),
+            ]
+        };
+        let kept = |kinds: &[&str]| {
+            let (mut local, mut remote) = (all(), remote_twins());
+            let filters = if kinds.is_empty() {
+                BTreeMap::new()
+            } else {
+                kind_filter(kinds)
+            };
+            retain_listed_kinds(&mut local, &mut remote, &filters);
+            let ids = |ids: Vec<String>| ids.join(",");
+            (
+                ids(local.iter().map(|s| s.info.id.0.to_string()).collect()),
+                ids(remote.into_iter().map(|r| r.session_id).collect()),
+            )
+        };
+        assert_eq!(kept(&["chat"]), ("chat-1".into(), "chat-1".into()));
+        assert_eq!(
+            kept(&["build"]),
+            ("build-1,headless-1".into(), "remote-only".into())
+        );
+        assert_eq!(
+            kept(&[]),
+            (
+                "chat-1,build-1,headless-1".into(),
+                "chat-1,remote-only".into()
+            )
+        );
+    }
+    #[test]
+    fn a_stored_session_is_a_chat_row_only_when_its_kind_says_chat() {
+        assert_eq!(stored_session_kind(Some("chat")), SessionKind::Chat);
+        for build in [None, Some("headless"), Some("worktree"), Some("fork")] {
+            assert_eq!(stored_session_kind(build), SessionKind::Build, "{build:?}");
+        }
+    }
+    /// The forced `kind` REPLACES a client-sent `kind: ["build"]` (never unions), so no Build row is listed.
     #[test]
     fn forced_kind_replaces_client_build_filter() {
         let mut req = ListReq {
@@ -816,7 +923,7 @@ mod tests {
             Some(&vec![serde_json::json!("chat")]),
             "forced kind must replace the client filter, not union with it"
         );
-        assert!(excludes_build(&parsed.facet_filters));
+        assert!(!kind_listed(&parsed.facet_filters, SessionKind::Build));
         assert!(!excludes_conversations(
             &parsed.facet_filters,
             HeadlessPolicy::Exclude,
@@ -969,7 +1076,7 @@ mod tests {
         );
         assert!(result.rows.is_empty());
     }
-    /// Desktop env lane stays env-gated; process chat mode is feature-gated.
+    /// The desktop env lane is off in this build, whatever the env says.
     #[test]
     #[serial_test::serial]
     fn conversations_lane_env_gating_matrix() {
@@ -986,11 +1093,11 @@ mod tests {
             assert!(!conversations_lane_enabled());
         }
     }
-    /// Truth table for `conversations_lane_active`: desktop env lane OR process chat mode, hard-off in release builds.
+    /// Chat mode lists local chat sessions. It never turns the backend conversations lane on.
     #[test]
     #[serial_test::serial]
     fn conversations_lane_active_truth_table() {
-        use crate::agent::chat_modes::GROK_CHAT_MODE_ENV;
+        use crate::agent::chat_mode::GROK_CHAT_MODE_ENV;
         let _chat_off = xai_grok_test_support::EnvGuard::unset(GROK_CHAT_MODE_ENV);
         let _desktop_off =
             xai_grok_test_support::EnvGuard::unset("GROK_SESSION_LIST_CONVERSATIONS");
@@ -1008,20 +1115,44 @@ mod tests {
             assert_eq!(
                 conversations_lane_active(),
                 false,
-                "process chat mode must enable the lane (chat feature only)"
+                "process chat mode must not enable the backend lane"
             );
         }
     }
-    /// `parse_list_req` never rewrites the client's facets in this build. The
-    /// `kind` force-rewrite is reachable only under process chat mode, and
-    /// [`crate::agent::chat_modes::process_chat_mode_enabled`] returns
-    /// `false` unconditionally here -- setting `GROK_CHAT_MODE` does not turn
-    /// it back on. So every request passes through byte-for-byte, whatever
-    /// `kind` says.
+    /// A chat-mode process lists chat sessions only: every `kind` a client sends becomes `["chat"]`.
+    /// The other facets pass through.
+    #[cfg(not(feature = "local-workspace"))]
+    #[test]
+    #[serial_test::serial]
+    fn parse_list_req_forces_the_chat_kind_under_chat_mode() {
+        use crate::agent::chat_mode::GROK_CHAT_MODE_ENV;
+        let _chat = xai_grok_test_support::EnvGuard::set(GROK_CHAT_MODE_ENV, "1");
+        for sent in [
+            serde_json::json!({ "kind": ["build"], "starred": [true] }),
+            serde_json::json!({ "starred": [true] }),
+            serde_json::json!({ "kind": ["build", "chat"], "starred": [true] }),
+        ] {
+            let raw = serde_json::json!({ "_meta": { "example.invalid/facetFilters": sent } })
+                .to_string();
+            let req = parse_list_req(&raw).expect("parse");
+            let parsed = ParsedMeta::parse(req.meta.as_ref());
+            assert_eq!(
+                parsed.facet_filters.get(KIND_FACET_KEY),
+                Some(&vec![serde_json::json!("chat")]),
+                "the kind must be forced to chat: {raw}"
+            );
+            assert_eq!(
+                parsed.facet_filters.get("starred"),
+                Some(&vec![serde_json::json!(true)]),
+                "other facets pass through: {raw}"
+            );
+        }
+    }
+    /// Outside chat mode `parse_list_req` rewrites nothing: every request passes through as sent.
     #[test]
     #[serial_test::serial]
     fn parse_list_req_passes_every_kind_through_untouched() {
-        use crate::agent::chat_modes::{GROK_CHAT_MODE_ENV, process_chat_mode_enabled};
+        use crate::agent::chat_mode::{GROK_CHAT_MODE_ENV, process_chat_mode_enabled};
 
         for (label, _env) in [
             (
@@ -1029,13 +1160,13 @@ mod tests {
                 xai_grok_test_support::EnvGuard::unset(GROK_CHAT_MODE_ENV),
             ),
             (
-                "chat mode env set",
-                xai_grok_test_support::EnvGuard::set(GROK_CHAT_MODE_ENV, "1"),
+                "chat mode env set to 0",
+                xai_grok_test_support::EnvGuard::set(GROK_CHAT_MODE_ENV, "0"),
             ),
         ] {
             assert!(
                 !process_chat_mode_enabled(),
-                "{label}: chat mode is hard-off in this build"
+                "{label}: chat mode must be off"
             );
 
             let raw = serde_json::json!({

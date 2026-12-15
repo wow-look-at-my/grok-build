@@ -1150,24 +1150,9 @@ fn product_skills_cache_lookup(
     }
     None
 }
-/// Skill source for `available_commands_update` given sticky session kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AcuSkillSource {
-    /// Product REST catalog (`kind: chat`).
-    Product,
-    /// Disk / plugin skills via `SkillManager` (Build).
-    Disk,
-}
-pub(crate) fn acu_skill_source(is_chat_kind: bool) -> AcuSkillSource {
-    if is_chat_kind {
-        AcuSkillSource::Product
-    } else {
-        AcuSkillSource::Disk
-    }
-}
 /// `None`: builtins plus global (User-scoped) skills only.
-/// `kind == Some("chat")` (feature `chat` only): product Skills REST catalog (same as grok-web) plus builtins, not Build disk skills.
-/// Product REST failure still advertises builtins only (empty product skills).
+/// `kind == Some("chat")`: product Skills REST catalog (same as grok-web) plus builtins, not Build disk skills.
+/// Without xAI credentials, or when the product REST call fails, it advertises builtins only.
 pub(crate) async fn list_commands(
     cwd: Option<&str>,
     skills_config: &xai_grok_agent::prompt::skills::SkillsConfig,
@@ -1179,10 +1164,6 @@ pub(crate) async fn list_commands(
     auth: Option<std::sync::Arc<xai_grok_login::AuthManager>>,
 ) -> Result<ListCommandsResponse, acp::Error> {
     if kind == Some("chat") {
-        {
-            return Err(acp::Error::invalid_params()
-                .data("commands/list kind=\"chat\" requires a chat-enabled binary"));
-        }
         let skills = product_skill_infos(auth).await.unwrap_or_default();
         return Ok(ListCommandsResponse {
             commands: available_commands(&skills, availability, &[]),

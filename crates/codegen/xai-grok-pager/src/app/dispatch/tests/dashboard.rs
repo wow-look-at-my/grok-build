@@ -3298,7 +3298,6 @@ fn dashboard_slash_usage_opens_dashboard_modal() {
     assert_eq!(modal.fetch_nonce, *nonce);
     assert!(modal.ctx.session_id.is_none());
     assert!(modal.ctx.usage_visible);
-    assert!(!modal.ctx.chat_kind);
     assert!(modal.billing_loading);
     for agent in app.agents.values() {
         assert!(
@@ -3444,21 +3443,19 @@ fn dashboard_slash_usage_team_account_skips_billing_fetch() {
     assert!(!modal.billing_loading);
     assert_eq!(modal.fetch_nonce, 0);
 }
-/// `--chat` processes carry `chat_kind` on every session; the dashboard modal follows so it hides Build coding credits the same way.
+/// A chat session spends the same credits as a Build session, so a `--chat` process shows the same billing.
 #[serial_test::serial(GROK_AGENT_DASHBOARD)]
 #[test]
-fn dashboard_slash_usage_in_chat_mode_marks_modal_chat_kind() {
+fn dashboard_slash_usage_in_chat_mode_fetches_billing() {
     let mut app = three_agent_app();
     app.chat_mode = true;
     open_dashboard(&mut app);
     let effects = dispatch_dashboard_dispatch_slash(&mut app, "/usage".into());
     assert!(
-        effects.is_empty(),
-        "chat kind never fetches Build billing, got: {effects:?}"
+        matches!(effects.as_slice(), [Effect::FetchAppBilling { .. }]),
+        "chat mode must refresh the account allowance, got: {effects:?}"
     );
-    let modal = dashboard_usage_modal(&app);
-    assert!(modal.ctx.chat_kind);
-    assert!(!modal.billing_loading);
+    assert!(dashboard_usage_modal(&app).billing_loading);
 }
 #[serial_test::serial(GROK_AGENT_DASHBOARD)]
 #[test]

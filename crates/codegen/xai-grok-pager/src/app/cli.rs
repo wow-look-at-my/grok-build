@@ -566,6 +566,9 @@ pub struct PagerArgs {
     /// Disable plan mode.
     #[arg(long = "no-plan")]
     pub no_plan: bool,
+    /// Start in chat mode: sessions run from your home directory, not from the current directory. `--cwd` still picks another one.
+    #[arg(long = "chat")]
+    pub chat: bool,
     /// Own a local `workspace_server` (replaces remote sandbox). Requires `--chat`.
     ///
     /// Compiled only with `--features local-workspace` (not implied by `chat`).
@@ -786,12 +789,22 @@ impl PagerArgs {
             std::env::set_current_dir(cwd).map_err(|e| {
                 anyhow::anyhow!("Failed to set working directory to {:?}: {}", cwd, e)
             })?;
+        } else if self.chat {
+            // A chat session is not tied to the launch directory. `--cwd` still wins.
+            let home = crate::app::session_startup::chat_session_dir().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "--chat runs from your home directory, and none was found; pass --cwd <dir>"
+                )
+            })?;
+            std::env::set_current_dir(&home).map_err(|e| {
+                anyhow::anyhow!("Failed to set working directory to {:?}: {}", home, e)
+            })?;
         }
         Ok(self)
     }
-    /// Optional-flag accessor; always `false` in builds without the optional feature, so call sites need no `cfg` of their own.
+    /// Whether the process runs in chat mode (`--chat`).
     pub fn chat(&self) -> bool {
-        false
+        self.chat
     }
     /// `--local-workspace[=cwd]` own-mode flag.
     #[cfg(feature = "local-workspace")]
