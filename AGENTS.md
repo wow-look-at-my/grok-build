@@ -61,6 +61,11 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 - `git_gate` joins same status and diff walks and keeps the result for `SNAPSHOT_TTL`.
 - Each snapshot records the root's `xai_fsnotify::ChangeCounter` count from before its walk. While the count is unchanged, the snapshot serves requests up to `WATCHED_SNAPSHOT_MAX_AGE`. The first walk of a root waits for its watcher to start, so a poll right after it reuses that walk. `with_config` turns the reuse off, so the older gate tests keep their TTL semantics.
 
+## Submodules in a status scan
+
+- A gix status scan reads each submodule with a nested scan that takes no thread limit. It starts one worker for each core. Every scan turns that off (`index_worktree_submodules(None)`, or `NoSubmoduleStatus`).
+- `xai_gix_status::submodule_dirtiness` reads the submodules after the scan, one at a time, with the status thread budget. Its tests compare it with the built-in status. The status-bar line count needs no submodule and calls neither.
+
 ## CI pipeline notes: the `gh` host worker, the `ci` tool, and the CI stop gate
 
 [docs/ci-pipeline-notes-the-gh-host-worker-the-ci-tool-and-the-ci-stop-gate.md](docs/ci-pipeline-notes-the-gh-host-worker-the-ci-tool-and-the-ci-stop-gate.md) holds this section.
