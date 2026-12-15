@@ -33,7 +33,7 @@ pub struct NormalizedItem {
 impl NormalizedItem {
     pub(crate) fn from_merged(m: &MergedSession) -> Self {
         Self {
-            kind: SessionKind::Build,
+            kind: super::stored_session_kind(m.session_kind.as_deref()),
             cwd: m.cwd.clone(),
             repo_name: m.repo_name.clone(),
             branch: m.branch.clone(),
@@ -110,7 +110,7 @@ impl FacetProvider for CwdFacet {
         CWD_FACET_KEY
     }
     fn applies_to(&self) -> &'static [SessionKind] {
-        &[SessionKind::Build]
+        &[SessionKind::Build, SessionKind::Chat]
     }
     fn extract(&self, item: &NormalizedItem) -> Option<FacetValue> {
         if item.cwd.is_empty() {
@@ -176,7 +176,7 @@ impl FacetProvider for RepoFacet {
         REPO_FACET_KEY
     }
     fn applies_to(&self) -> &'static [SessionKind] {
-        &[SessionKind::Build]
+        &[SessionKind::Build, SessionKind::Chat]
     }
     fn extract(&self, item: &NormalizedItem) -> Option<FacetValue> {
         string_facet(item.repo_name.as_deref())
@@ -190,7 +190,7 @@ impl FacetProvider for BranchFacet {
         BRANCH_FACET_KEY
     }
     fn applies_to(&self) -> &'static [SessionKind] {
-        &[SessionKind::Build]
+        &[SessionKind::Build, SessionKind::Chat]
     }
     fn extract(&self, item: &NormalizedItem) -> Option<FacetValue> {
         string_facet(item.branch.as_deref())
@@ -204,7 +204,7 @@ impl FacetProvider for WorktreeFacet {
         WORKTREE_FACET_KEY
     }
     fn applies_to(&self) -> &'static [SessionKind] {
-        &[SessionKind::Build]
+        &[SessionKind::Build, SessionKind::Chat]
     }
     fn extract(&self, item: &NormalizedItem) -> Option<FacetValue> {
         string_facet(item.worktree_label.as_deref())
@@ -218,7 +218,7 @@ impl FacetProvider for GitRootFacet {
         GIT_ROOT_FACET_KEY
     }
     fn applies_to(&self) -> &'static [SessionKind] {
-        &[SessionKind::Build]
+        &[SessionKind::Build, SessionKind::Chat]
     }
     fn extract(&self, item: &NormalizedItem) -> Option<FacetValue> {
         string_facet(item.git_root_dir.as_deref())
@@ -232,7 +232,7 @@ impl FacetProvider for SourceWorkspaceFacet {
         SOURCE_WORKSPACE_FACET_KEY
     }
     fn applies_to(&self) -> &'static [SessionKind] {
-        &[SessionKind::Build]
+        &[SessionKind::Build, SessionKind::Chat]
     }
     fn extract(&self, item: &NormalizedItem) -> Option<FacetValue> {
         string_facet(item.source_workspace_dir.as_deref())

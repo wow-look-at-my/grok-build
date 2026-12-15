@@ -10,8 +10,6 @@ use super::*;
 use crate::agent::session_metrics::SessionStartKind;
 use crate::sampling::EffortTarget;
 /// Refusals resume must give verbatim, so a test cannot mistake some other `invalid_params` for the guard it is pinning.
-pub(super) const RESUME_REFUSES_CHAT: &str =
-    "session/resume is not supported for chat sessions; use session/load";
 pub(super) const RESUME_REFUSES_EXTRA_DIRS: &str =
     "session/resume does not support additionalDirectories";
 const TOOL_OVERRIDES_ECHO_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
@@ -390,7 +388,6 @@ impl MvpAgent {
         arguments: acp::NewSessionRequest,
     ) -> Result<acp::NewSessionResponse, acp::Error> {
         let session_started_at = std::time::Instant::now();
-        reject_chat_kind_without_feature(arguments.meta.as_ref())?;
         tracing::debug!(
             config = %super::log_safe::sampler_config(&*self.sampling_config.borrow()),
             "Received new session request {}",
@@ -451,8 +448,7 @@ impl MvpAgent {
         }
         #[allow(unused_variables)]
         let session_computer_sessions = resolve_session_computer_sessions(arguments.meta.as_ref())?;
-        let is_chat_kind =
-            ChatKindClaim::from_meta(arguments.meta.as_ref()).declared() == SessionKind::Chat;
+        let is_chat_kind = wants_chat_session_kind(arguments.meta.as_ref());
         let session_yolo_mode = arguments
             .meta
             .as_ref()
@@ -517,17 +513,12 @@ impl MvpAgent {
         let mut model_agent_type: Option<String> = None;
         let mut session_sampling_override: Option<SamplingConfig> = None;
         let mut disallowed_custom: Option<String> = None;
-        let session_initial_model = chat_initial_model(is_chat_kind, custom_model_id);
-        let build_custom_model_id = if is_chat_kind { None } else { custom_model_id };
-        let campaign_nudge = if is_chat_kind {
-            None
-        } else {
-            crate::util::config::campaign_driven_models_default().filter(|c| {
-                build_custom_model_id.is_none()
-                    || build_custom_model_id == c.pre_campaign.as_deref()
-                    || build_custom_model_id == Some(c.value.as_str())
-            })
-        };
+        let build_custom_model_id = custom_model_id;
+        let campaign_nudge = crate::util::config::campaign_driven_models_default().filter(|c| {
+            build_custom_model_id.is_none()
+                || build_custom_model_id == c.pre_campaign.as_deref()
+                || build_custom_model_id == Some(c.value.as_str())
+        });
         let campaign_nudged = campaign_nudge.is_some();
         if let Some(c) = &campaign_nudge {
             tracing::info!(
@@ -622,17 +613,16 @@ impl MvpAgent {
         spawn_sampler_transport_prewarm(&session_sampling.base_url);
         let (summary_client, summary_model) = self.build_summary_client(&session_sampling)?;
         let relay_sync = self.start_relay_sync(&session_id, &session_info);
-        let model_id = match &session_initial_model {
-            Some(chat_model) => acp::ModelId::new(chat_model.clone()),
-            None => resolved_custom_model
-                .map(acp::ModelId::new)
-                .unwrap_or_else(|| self.models_manager.current_model_id()),
-        };
+        let model_id = resolved_custom_model
+            .map(acp::ModelId::new)
+            .unwrap_or_else(|| self.models_manager.current_model_id());
         let session_model_id = model_id.clone();
         self.report_setup_phase(SessionSetupPhase::PersistenceInit);
-        let (persistence, root_identity) = if is_chat_kind {
-            (crate::session::persistence::PersistenceHandle::noop(), None)
-        } else {
+        // A chat session is stored like any session. Its kind is what lists and reloads it as a chat.
+        let persisted_session_kind = client_session_kind.or_else(|| {
+            is_chat_kind.then(|| crate::session::persistence::CHAT_SESSION_KIND.to_string())
+        });
+        let (persistence, root_identity) = {
             let _timer = crate::instrumentation_timer!("session.persistence_init");
             let registry_title_sync = self.registry_title_sync();
             crate::session::persistence::new(
@@ -647,7 +637,7 @@ impl MvpAgent {
                     session_summary_model: summary_model,
                     registry_title_sync,
                     search_index: self.search_index_cell(),
-                    session_kind: client_session_kind,
+                    session_kind: persisted_session_kind,
                 },
             )
             .await
@@ -666,57 +656,49 @@ impl MvpAgent {
         let spawn_res = {
             let mut timer = crate::instrumentation_timer!("session.spawn_session_actor");
             timer.with_field("session_id", session_id.0.as_ref());
-            let mut spawn_opts = if is_chat_kind {
-                chat_session_spawn_options(
-                    session_info.clone(),
-                    cwd.clone(),
-                    arguments.meta.as_ref(),
-                    model_agent_type.as_deref(),
-                    session_model_id,
-                    session_yolo_mode,
-                )
-            } else {
-                SessionSpawnOptions {
-                    session_info: session_info.clone(),
-                    cwd: cwd.clone(),
-                    mcp_servers,
-                    initial_client_mcp_servers,
-                    mcp_meta_config_map,
-                    persistence,
-                    root_identity: root_identity.and_then(|identity| {
-                        super::agent_directory::PendingRootIdentity::parse(
-                            identity,
-                            crate::agent::roster::RosterOrigin::Local,
-                        )
-                    }),
-                    attach_waiter: None,
-                    chat_history,
-                    rewind_points_file_path: None,
-                    initial_total_tokens: 0,
-                    origin_client: origin_client.clone(),
-                    client_code_nav_enabled,
-                    client_terminal,
-                    client_fs_read,
-                    client_fs_write,
-                    envrc: None,
-                    persisted_signals: None,
-                    persisted_plan_mode: None,
-                    persisted_goal_mode: None,
-                    persisted_workflow_runs: Vec::new(),
-                    persisted_announcement_state: None,
-                    session_meta: arguments.meta.as_ref(),
-                    persisted_agent_profile: None,
-                    prefetch: None,
-                    model_agent_type: model_agent_type.as_deref(),
-                    session_model_id,
-                    initial_reasoning_effort: spawn_effort,
-                    session_yolo_mode,
-                    session_auto_mode: session_auto_mode && !session_yolo_mode,
-                    prompt_display_cwd: None,
-                    is_headless,
-                    is_chat_kind: false,
-                }
+            let mut spawn_opts = SessionSpawnOptions {
+                session_info: session_info.clone(),
+                cwd: cwd.clone(),
+                mcp_servers,
+                initial_client_mcp_servers,
+                mcp_meta_config_map,
+                persistence,
+                root_identity: root_identity.and_then(|identity| {
+                    super::agent_directory::PendingRootIdentity::parse(
+                        identity,
+                        crate::agent::roster::RosterOrigin::Local,
+                    )
+                }),
+                attach_waiter: None,
+                chat_history,
+                rewind_points_file_path: None,
+                initial_total_tokens: 0,
+                origin_client: origin_client.clone(),
+                client_code_nav_enabled,
+                client_terminal,
+                client_fs_read,
+                client_fs_write,
+                envrc: None,
+                persisted_signals: None,
+                persisted_plan_mode: None,
+                persisted_goal_mode: None,
+                persisted_workflow_runs: Vec::new(),
+                persisted_announcement_state: None,
+                session_meta: arguments.meta.as_ref(),
+                persisted_agent_profile: None,
+                prefetch: None,
+                model_agent_type: model_agent_type.as_deref(),
+                session_model_id,
+                initial_reasoning_effort: spawn_effort,
+                session_yolo_mode,
+                session_auto_mode: session_auto_mode && !session_yolo_mode,
+                prompt_display_cwd: None,
+                is_headless,
+                is_chat_kind: false,
             };
+            if is_chat_kind {
+                spawn_opts = spawn_opts.into_chat();
+            }
             spawn_opts.prefetch = Some(prefetch);
             let mut spawn_timer = crate::instrumentation_timer!("session.spawn");
             spawn_timer.with_field("session_id", session_id.0.as_ref());
@@ -752,7 +734,6 @@ impl MvpAgent {
             cwd.as_path(),
             remote_settings.as_ref(),
         );
-        let bridge_attach = BridgeAttach::NotAttached;
         let product_analytics = self.product_analytics_enabled();
         if product_analytics || xai_grok_telemetry::external::is_active() {
             let sid = session_id.0.to_string();
@@ -873,14 +854,7 @@ impl MvpAgent {
             Some(serde_json::json!({"cwd": cwd.as_str()})),
         );
         self.report_setup_phase(SessionSetupPhase::FinalizeResponse);
-        let models = if is_chat_kind {
-            chat_new_session_model_state(
-                self.chat_modes.model_state().await,
-                session_initial_model.filter(|_| matches!(bridge_attach, BridgeAttach::Spawned)),
-            )
-        } else {
-            self.model_state(Some(&session_id))
-        };
+        let models = self.model_state(Some(&session_id));
         self.report_setup_phase(SessionSetupPhase::ToolOverrides);
         let echo_timer = crate::instrumentation_timer!("session.new_session.tool_overrides_echo");
         let applied_tool_overrides = match self.session_handle_waiting_for_load(&session_id).await {
@@ -945,7 +919,6 @@ impl MvpAgent {
     ) -> Result<acp::LoadSessionResponse, acp::Error> {
         let attach_started_at = std::time::Instant::now();
         let load_guard = self.begin_session_load(&arguments.session_id);
-        reject_chat_kind_without_feature(arguments.meta.as_ref())?;
         let live_cwd = AbsPathBuf::new(arguments.cwd.clone())
             .map_err(|e| acp::Error::invalid_params().data(e.to_string()))?;
         let session_info = session_info_for(&arguments.session_id, &live_cwd);
@@ -1250,44 +1223,49 @@ impl MvpAgent {
                         .map(|m| m.info().agent_type.clone()),
                 ),
             };
+            let mut spawn_opts = SessionSpawnOptions {
+                session_info: session_info.clone(),
+                cwd: cwd.clone(),
+                mcp_servers,
+                initial_client_mcp_servers,
+                mcp_meta_config_map,
+                persistence,
+                root_identity: cold_root_identity,
+                attach_waiter: Some(&load_guard.rx),
+                chat_history,
+                rewind_points_file_path,
+                initial_total_tokens,
+                origin_client: origin_client.clone(),
+                client_code_nav_enabled,
+                client_terminal,
+                client_fs_read,
+                client_fs_write,
+                envrc,
+                persisted_signals,
+                persisted_plan_mode,
+                persisted_goal_mode: _persisted_goal_mode,
+                persisted_workflow_runs,
+                persisted_announcement_state,
+                session_meta: request_meta.as_ref(),
+                persisted_agent_profile: restore_profile,
+                model_agent_type: restore_model_agent_type.as_deref(),
+                session_model_id: summary.current_model_id.clone(),
+                initial_reasoning_effort: None,
+                session_yolo_mode,
+                session_auto_mode: session_auto_mode && !session_yolo_mode,
+                prompt_display_cwd,
+                is_headless: summary.is_headless(),
+                is_chat_kind: false,
+                prefetch: Some(prefetch),
+            };
+            // The stored session decides its kind. The request's meta does not.
+            if summary.is_chat() {
+                spawn_opts = spawn_opts.into_chat();
+            }
             let load_is_current = self
                 .spawn_and_register_session(
                     init,
-                    SessionSpawnOptions {
-                        session_info: session_info.clone(),
-                        cwd: cwd.clone(),
-                        mcp_servers,
-                        initial_client_mcp_servers,
-                        mcp_meta_config_map,
-                        persistence,
-                        root_identity: cold_root_identity,
-                        attach_waiter: Some(&load_guard.rx),
-                        chat_history,
-                        rewind_points_file_path,
-                        initial_total_tokens,
-                        origin_client: origin_client.clone(),
-                        client_code_nav_enabled,
-                        client_terminal,
-                        client_fs_read,
-                        client_fs_write,
-                        envrc,
-                        persisted_signals,
-                        persisted_plan_mode,
-                        persisted_goal_mode: _persisted_goal_mode,
-                        persisted_workflow_runs,
-                        persisted_announcement_state,
-                        session_meta: request_meta.as_ref(),
-                        persisted_agent_profile: restore_profile,
-                        model_agent_type: restore_model_agent_type.as_deref(),
-                        session_model_id: summary.current_model_id.clone(),
-                        initial_reasoning_effort: None,
-                        session_yolo_mode,
-                        session_auto_mode: session_auto_mode && !session_yolo_mode,
-                        prompt_display_cwd,
-                        is_headless: summary.is_headless(),
-                        is_chat_kind: false,
-                        prefetch: Some(prefetch),
-                    },
+                    spawn_opts,
                     Some(xai_grok_telemetry::startup::SpawnTraceContext::new(
                         spawn_timer.subphase_span(),
                         tracing::Span::current(),
@@ -2018,12 +1996,6 @@ impl MvpAgent {
         tracing::info!(session_id = %args.session_id.0, "session/resume");
         if !args.additional_directories.is_empty() {
             return Err(acp::Error::invalid_params().data(RESUME_REFUSES_EXTRA_DIRS));
-        }
-        if crate::agent::chat_modes::process_chat_mode_enabled()
-            || ChatKindClaim::from_meta(args.meta.as_ref()).resolve(self, &args.session_id)
-                == SessionKind::Chat
-        {
-            return Err(acp::Error::invalid_params().data(RESUME_REFUSES_CHAT));
         }
         let loaded = self
             .attach_session(load_request_for_resume(args), AttachOperation::Resume)

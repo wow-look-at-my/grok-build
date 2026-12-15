@@ -281,7 +281,7 @@ impl SessionActor {
             let mut conversation = self.chat_state_handle.get_conversation().await;
             for item in conversation.iter_mut() {
                 if let ConversationItem::System(sys) = item {
-                    if use_concise {
+                    if use_concise && !self.is_chat_kind {
                         sys.content = std::sync::Arc::<str>::from(
                             xai_grok_agent::prompt::template::COMPACT_SYSTEM_PROMPT,
                         );

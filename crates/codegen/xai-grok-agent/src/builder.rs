@@ -786,7 +786,7 @@ impl AgentBuilder {
         };
         let state_path = self.state_path.clone().unwrap_or_default();
         let mut tool_config = definition.tool_config.clone();
-        if !definition.inject_default_tools && tool_config.tools.is_empty() {
+        if !definition.inject_default_tools && tool_config.tools.is_empty() && !definition.is_tool_free() {
             return Err(AgentBuildError::InvalidConfig(format!(
                 "agent '{}' declares a curated toolset (inject_default_tools = false) \
                  but its tool list is empty; if the toolset is a registry preset \

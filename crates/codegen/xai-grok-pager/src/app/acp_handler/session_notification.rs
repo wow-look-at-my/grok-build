@@ -1252,7 +1252,7 @@ pub(super) fn handle_session_notification_with_origin(
             use xai_grok_shell::sampling::types::ReasoningEffort;
             let new_model_id = acp::ModelId::new(model_id.clone());
             if !agent.session.models.available.contains_key(&new_model_id) {
-                if xai_grok_shell::agent::chat_modes::process_chat_mode_enabled() {
+                if xai_grok_shell::agent::chat_mode::process_chat_mode_enabled() {
                     agent.session.models.available.insert(
                         new_model_id.clone(),
                         acp::ModelInfo::new(new_model_id.clone(), model_id.clone()),

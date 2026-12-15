@@ -1277,6 +1277,9 @@ pub struct Summary {
 /// `source_workspace_dir` is only ever set alongside this kind.
 pub(crate) const WORKTREE_SESSION_KIND: &str = "worktree";
 
+/// `Summary::session_kind` for a chat session (`grok --chat`, `/chat`).
+pub(crate) const CHAT_SESSION_KIND: &str = "chat";
+
 /// Current `grok_home` as a UTF-8 string, or `None` if the path isn't valid UTF-8.
 pub(crate) fn grok_home_string() -> Option<String> {
     crate::util::grok_home::grok_home()
@@ -1410,6 +1413,15 @@ impl Summary {
     /// Unstamped summaries (`session_kind` absent) are interactive, including pre-stamp one-shots and remote twins the registry has not classified.
     pub fn is_headless(&self) -> bool {
         self.session_kind.as_deref() == Some(crate::session::visibility::SESSION_KIND_HEADLESS)
+    }
+
+    /// Whether this is a chat session.
+    /// The agent name is read too, because a headless or worktree stamp takes the one `session_kind` slot.
+    pub fn is_chat(&self) -> bool {
+        self.session_kind.as_deref() == Some(CHAT_SESSION_KIND)
+            || self
+                .persisted_agent()
+                .is_some_and(|agent| xai_grok_agent::config::is_chat_agent_name(agent.name()))
     }
 
     /// Preferred display title: `generated_title` if non-empty, else `session_summary`.

@@ -87,12 +87,18 @@ struct SessionRenameRequest {
     reset_to_auto: bool,
 }
 
+/// A chat-kind id names a backend conversation only while the conversations
+/// lane is on.
+fn is_backend_conversation(kind: SessionKind) -> bool {
+    kind == SessionKind::Chat && crate::session::unified_list::conversations_lane_active()
+}
+
 /// Handles renaming a session. Relay-registered sessions (sidebar titles): the relay REST endpoint remains the sole title authority.
 /// This ACP method does not write through `relay_sync`; a rename that never reaches the relay reverts on the next sidebar refetch. Clients that own a relay lane must rename through the relay REST endpoint.
 /// Unpin (`resetToAuto`) has the same gap and cannot clear a relay sidebar title (the relay REST API can only set a title).
 async fn handle_session_rename(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
     let req: SessionRenameRequest = parse_params(args)?;
-    if req.reset_to_auto && req.kind == SessionKind::Chat {
+    if req.reset_to_auto && is_backend_conversation(req.kind) {
         return Err(
             acp::Error::invalid_request().data("chat conversations have no auto-title to restore")
         );
@@ -104,7 +110,7 @@ async fn handle_session_rename(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtR
         ValidatedRenameTitle::Manual(title) => title,
     };
 
-    if req.kind == SessionKind::Chat {
+    if is_backend_conversation(req.kind) {
         return rename_chat_conversation(agent, &req.session_id, &title).await;
     }
 
@@ -423,7 +429,7 @@ async fn handle_session_delete(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtR
 
     let req: DeleteRequest = parse_params(args)?;
 
-    if req.kind == SessionKind::Chat {
+    if is_backend_conversation(req.kind) {
         return soft_delete_chat_conversation(agent, &req.session_id).await;
     }
 
