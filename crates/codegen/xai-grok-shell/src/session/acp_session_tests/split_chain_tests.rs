@@ -123,3 +123,52 @@ async fn a_chain_runs_after_its_predecessor_and_beside_other_calls() {
         })
         .await;
 }
+
+/// The hooks of every chain member run together, one time each, before the chain starts.
+#[tokio::test(flavor = "current_thread")]
+async fn the_pre_tool_use_hooks_of_a_chain_run_at_the_same_time() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _gateway_rx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, _persistence_rx) =
+                tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let mut actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            *actor.agent.borrow_mut() = test_grok_build_agent_with_todo().await;
+            let dir = tempfile::tempdir().expect("tempdir");
+            let log = dir.path().join("hook.log");
+            let script = format!(
+                "echo start >> {log}; sleep 0.5; echo end >> {log}",
+                log = log.display()
+            );
+            install_pre_tool_use_hooks(
+                &mut actor,
+                vec![pre_tool_use_spec("test/slow", None, &script)],
+            );
+            actor
+                .execute_tool_calls_with_chains(
+                    vec![todo_call("h"), todo_call("h_split2"), todo_call("h_split3")],
+                    vec![chain(&[
+                        ("h", false),
+                        ("h_split2", false),
+                        ("h_split3", false),
+                    ])],
+                    None,
+                )
+                .await
+                .expect("execute_tool_calls_with_chains must not error");
+
+            let lines = std::fs::read_to_string(&log).expect("the hook wrote its log");
+            let lines: Vec<&str> = lines.lines().collect();
+            // One after another, the log would read start, end, start, end, start, end.
+            assert_eq!(
+                lines,
+                ["start", "start", "start", "end", "end", "end"],
+                "every hook starts before the first one ends, and none runs twice"
+            );
+            assert_eq!(tool_results(&actor).await.len(), 3);
+            assert!(actor.pre_tool_use_prefetch.borrow().is_empty());
+        })
+        .await;
+}
