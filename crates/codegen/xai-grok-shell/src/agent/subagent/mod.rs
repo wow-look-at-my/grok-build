@@ -1040,18 +1040,33 @@ fn forked_initial_context(
         verbatim_fork: false,
     }
 }
-/// A verbatim mirror requires a coherent tail: the conversation must end on a plain assistant text response (a clean turn boundary).
-/// A dangling assistant (unanswered tool calls), a trailing ToolResult (mid-turn), or a trailing user/reasoning means the prefix would be incoherent.
-/// The caller then falls back to the summarized path instead of partial-trimming.
+/// A verbatim mirror requires a coherent tail: a plain assistant text response, or tool results that answer every call.
+/// A trailing user or reasoning item means the prefix is incoherent. The caller then falls back to the summarized path.
 fn conversation_tail_is_complete(
     items: &[xai_grok_sampling_types::conversation::ConversationItem],
 ) -> bool {
-    matches!(
-        items.last(),
-        Some(ConversationItem::Assistant(a)) if a.tool_calls.is_empty()
-    )
+    match items.last() {
+        Some(ConversationItem::Assistant(a)) => a.tool_calls.is_empty(),
+        // A fork in the middle of a turn, after `complete_mid_turn_tail` answered every call.
+        Some(ConversationItem::ToolResult(_)) => {
+            !xai_grok_sampling_types::conversation::has_dangling_tool_calls(items)
+        }
+        _ => false,
+    }
 }
-/// Decide the live-fork context. Verbatim mirror (the cache-preserving path): keep the items BYTE-FOR-BYTE. It applies when the parent fits the fork's 80% guard and ends at a clean turn boundary.
+/// The result a forked child sees for a parent tool call that had none at the fork.
+const FORK_PENDING_TOOL_RESULT: &str = "This tool call had no result when this conversation was forked. Its result is not available here.";
+/// A spawn from inside a turn forks a parent whose last assistant message still waits for its tool
+/// results, the spawn call among them. Answer each such call, so the tail is one the API accepts
+/// and the items before it stay byte-for-byte.
+fn complete_mid_turn_tail(
+    items: &mut Vec<xai_grok_sampling_types::conversation::ConversationItem>,
+) -> usize {
+    xai_grok_sampling_types::conversation::repair_dangling_tool_calls_with(items, |_, _| {
+        FORK_PENDING_TOOL_RESULT.to_string()
+    })
+}
+/// Decide the live-fork context. Verbatim mirror (the cache-preserving path): keep the items BYTE-FOR-BYTE. It
 /// We deliberately do NOT run `fork_filter_chat` here. At planner spawn the conversation is between turns (the `/goal` user message is not yet pushed). (This is the ONLY path that filters; the verbatim path never does.)
 /// Input that is empty or only `System` item(s), before OR after filtering, inherited nothing, so it fails open to `New` rather than a hollow fork.
 fn verbatim_or_normalize_fork(
@@ -1071,6 +1086,8 @@ fn verbatim_or_normalize_fork(
             verbatim_fork: false,
         };
     }
+    let mut items = items;
+    complete_mid_turn_tail(&mut items);
     let estimated_tokens = xai_chat_state::estimate_conversation_tokens(&items);
     const SAFE_FORK_PERCENT: u64 = 80;
     let threshold = child_context_window * SAFE_FORK_PERCENT / 100;
