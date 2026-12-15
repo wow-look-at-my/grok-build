@@ -61,6 +61,8 @@ pub enum Action {
     QuitConfirmed,
     /// Create a new session from the welcome screen.
     NewSession,
+    /// Create a chat session (`/chat`): a conversation with no tools.
+    NewChatSession,
     /// Leave the welcome screen for the optimistic home session, or create one if none exists.
     LeaveHome,
     /// Ask whether the new session should use a git worktree.

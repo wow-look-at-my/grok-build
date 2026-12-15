@@ -2056,9 +2056,8 @@ pub(in crate::app::dispatch) fn set_default_model(
 
     // Persist the **model ID** (catalog key), not the display name.
     // would silently fail to resolve on the next startup.
-    // slugs that must not become the global Build `default_model`.
     let mut effects: Vec<Effect> = Vec::new();
-    if !xai_grok_shell::agent::chat_mode::process_chat_mode_enabled() {
+    {
         let new_id_str = new_id.0.to_string();
         let prev_id_str = prev_id
             .as_ref()

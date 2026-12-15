@@ -4,6 +4,7 @@ pub mod announcements;
 pub mod auto;
 pub mod btw;
 pub mod cd;
+pub mod chat;
 pub mod compact;
 pub mod compact_mode;
 pub mod config_agents;
@@ -90,6 +91,7 @@ pub fn builtin_commands() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(model_agent::ModelAgentCommand::new("opus")),
         Arc::new(voice::VoiceCommand),
         Arc::new(new::NewCommand),
+        Arc::new(chat::ChatCommand),
         // Per turn.
         Arc::new(effort::EffortCommand),
         Arc::new(context_window::ContextWindowCommand),

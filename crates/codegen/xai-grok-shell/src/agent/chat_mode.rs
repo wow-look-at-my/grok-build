@@ -1,22 +1,10 @@
 //! The process-wide chat-mode switch (`grok --chat`).
-use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Set to `1` or `true` to start an agent process in chat mode without the pager flag.
+/// The pager sets this to `1` when it is given `--chat`. An agent process started without the pager can set it too.
 pub const GROK_CHAT_MODE_ENV: &str = "GROK_CHAT_MODE";
-
-static PROCESS_CHAT_MODE: AtomicBool = AtomicBool::new(false);
-
-/// The pager calls this at startup when it is given `--chat`.
-pub fn set_process_chat_mode(enabled: bool) {
-    PROCESS_CHAT_MODE.store(enabled, Ordering::Relaxed);
-}
 
 /// True when every session list of this process shows chat sessions only.
 pub fn process_chat_mode_enabled() -> bool {
-    PROCESS_CHAT_MODE.load(Ordering::Relaxed) || env_enables_chat_mode()
-}
-
-fn env_enables_chat_mode() -> bool {
     std::env::var(GROK_CHAT_MODE_ENV).is_ok_and(|v| is_truthy(&v))
 }
 
@@ -41,17 +29,12 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn the_env_var_and_the_pager_switch_each_enable_chat_mode() {
-        let _unset = xai_grok_test_support::EnvGuard::unset(GROK_CHAT_MODE_ENV);
-        set_process_chat_mode(false);
-        assert!(!process_chat_mode_enabled());
+    fn the_env_var_enables_chat_mode() {
         {
-            let _env = xai_grok_test_support::EnvGuard::set(GROK_CHAT_MODE_ENV, "1");
-            assert!(process_chat_mode_enabled());
+            let _unset = xai_grok_test_support::EnvGuard::unset(GROK_CHAT_MODE_ENV);
+            assert!(!process_chat_mode_enabled());
         }
-        assert!(!process_chat_mode_enabled());
-        set_process_chat_mode(true);
+        let _set = xai_grok_test_support::EnvGuard::set(GROK_CHAT_MODE_ENV, "1");
         assert!(process_chat_mode_enabled());
-        set_process_chat_mode(false);
     }
 }

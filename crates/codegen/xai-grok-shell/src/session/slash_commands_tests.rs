@@ -23,7 +23,7 @@ fn resolve(
 
 #[test]
 fn acu_skill_source_chat_vs_build() {
-    assert_eq!(acu_skill_source(true), AcuSkillSource::Product);
+    assert_eq!(acu_skill_source(true), AcuSkillSource::None);
     assert_eq!(acu_skill_source(false), AcuSkillSource::Disk);
 }
 

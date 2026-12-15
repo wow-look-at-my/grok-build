@@ -566,6 +566,9 @@ pub struct PagerArgs {
     /// Disable plan mode.
     #[arg(long = "no-plan")]
     pub no_plan: bool,
+    /// Start in chat mode: every session is a chat with no tools, on the model providers you configured.
+    #[arg(long = "chat")]
+    pub chat: bool,
     /// Own a local `workspace_server` (replaces remote sandbox). Requires `--chat`.
     ///
     /// Compiled only with `--features local-workspace` (not implied by `chat`).
@@ -789,9 +792,9 @@ impl PagerArgs {
         }
         Ok(self)
     }
-    /// Optional-flag accessor; always `false` in builds without the optional feature, so call sites need no `cfg` of their own.
+    /// Whether the process runs in chat mode (`--chat`).
     pub fn chat(&self) -> bool {
-        false
+        self.chat
     }
     /// `--local-workspace[=cwd]` own-mode flag.
     #[cfg(feature = "local-workspace")]

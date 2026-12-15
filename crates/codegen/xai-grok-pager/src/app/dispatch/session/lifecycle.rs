@@ -128,6 +128,25 @@ pub(crate) fn apply_deferred_switch_outcome(
     }
     outcome.switch
 }
+/// `/chat`: one chat session in the current cwd. It asks no worktree question, because a chat reads no repository.
+pub(in crate::app::dispatch) fn dispatch_new_chat_session(app: &mut AppView) -> Vec<Effect> {
+    app.deferred_startup.pending_chat = true;
+    if !app.session_startup_allowed() {
+        app.deferred_startup.new_session = true;
+        return vec![];
+    }
+    let from_welcome = matches!(app.active_view, ActiveView::Welcome);
+    let mut effects = if from_welcome {
+        abandon_unused_home_session(app)
+    } else {
+        vec![]
+    };
+    effects.extend(dispatch_new_session_from_tab(app));
+    if from_welcome && let ActiveView::Agent(id) = app.active_view {
+        take_welcome_composer_onto_agent(app, id);
+    }
+    effects
+}
 /// `Always` skips the popup and creates a worktree, `Never` stays in-cwd, `Ask` opens the worktree question modal (as `/fork` does).
 /// Otherwise proceeds directly via [`dispatch_new_session_from_tab`].
 /// The persisted `Always` / `Never` modes therefore still take effect.
