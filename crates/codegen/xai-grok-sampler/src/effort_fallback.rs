@@ -40,7 +40,8 @@ fn bit(level: ReasoningEffort) -> u8 {
 
 /// The order to try levels in. The request's own level is first. The weaker
 /// levels come next, nearest first. The stronger levels come last, nearest
-/// first. `None` is never in the list, because it turns reasoning off.
+/// first. `None` is in the list only as the level the request asked for. No other
+/// level falls to it, because it turns reasoning off.
 fn candidates(requested: ReasoningEffort) -> Vec<ReasoningEffort> {
     let mut weaker: Vec<_> = LEVELS
         .into_iter()
@@ -67,9 +68,8 @@ pub(crate) async fn send<T, Fut>(
 where
     Fut: Future<Output = Result<T>>,
 {
-    let requested = match request.reasoning_effort {
-        Some(level) if level != ReasoningEffort::None => level,
-        _ => return send(request).await,
+    let Some(requested) = request.reasoning_effort else {
+        return send(request).await;
     };
     // A level the model took before needs no copy of the request for a resend.
     if seen_for(model).accepted & bit(requested) != 0 {
@@ -229,5 +229,37 @@ mod tests {
             candidates(Minimal),
             vec![Minimal, Low, Medium, High, Xhigh, Max]
         );
+        assert_eq!(
+            candidates(None),
+            vec![None, Minimal, Low, Medium, High, Xhigh, Max]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rejected_none_goes_up_to_the_weakest_level_the_model_takes() {
+        use ReasoningEffort::*;
+        let route = "test-route-no-none";
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let send_fn = provider(&[Low, High], sent.clone());
+        assert_eq!(send(route, request(None), &send_fn).await.unwrap(), Low);
+        assert_eq!(*sent.lock().unwrap(), vec![None, Minimal, Low]);
+
+        sent.lock().unwrap().clear();
+        assert_eq!(send(route, request(None), &send_fn).await.unwrap(), Low);
+        assert_eq!(*sent.lock().unwrap(), vec![Low], "the answer is remembered");
+    }
+
+    #[tokio::test]
+    async fn a_model_that_takes_none_gets_none() {
+        use ReasoningEffort::*;
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let send_fn = provider(&[None, Low], sent.clone());
+        assert_eq!(
+            send("test-route-takes-none", request(None), &send_fn)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(*sent.lock().unwrap(), vec![None]);
     }
 }

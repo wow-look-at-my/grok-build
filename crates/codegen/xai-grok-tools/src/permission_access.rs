@@ -313,6 +313,8 @@ mod tests {
                 resume_from: None,
                 cwd: None,
                 model: None,
+                reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             })),
@@ -364,6 +366,8 @@ mod tests {
             resume_from: None,
             cwd: None,
             model: None,
+            reasoning_effort: None,
+            fork_context: false,
             workspace: None,
             task_id: None,
         }));
