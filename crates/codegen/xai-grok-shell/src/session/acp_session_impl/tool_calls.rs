@@ -2943,9 +2943,6 @@ impl SessionActor {
         &self,
         path: &str,
     ) -> Option<xai_grok_tools::implementations::skills::types::SkillInfo> {
-        if self.is_chat_kind {
-            return None;
-        }
         let read_path = xai_grok_tools::types::resources::resolve_model_path(
             self.tool_context.cwd.as_path(),
             self.display_cwd.get().map(Path::new),

@@ -7,8 +7,6 @@ use xai_grok_test_support::*;
 const PROVIDER_KEY: &str = "chat-provider-key";
 const MODEL: &str = "chat-model";
 const REPLY: &str = "CHAT_REPLY_MARKER";
-/// A sentence of the chat agent's system prompt.
-const CHAT_PROMPT_MARKER: &str = "You have no tools in this conversation";
 
 /// Adds the provider to the endpoint allowlist the sandbox already carries.
 fn allow(sandbox: &mut TestSandbox, origin: &str) {
@@ -51,7 +49,12 @@ fn carries_tools(body: &serde_json::Value) -> bool {
         .is_some_and(|tools| !tools.is_empty())
 }
 
-async fn run(sandbox: &TestSandbox, extra: &[&str]) -> HeadlessResult {
+/// Runs one headless turn from `launch_dir`. No `--cwd` is passed, so the binary picks the session directory.
+async fn run(
+    sandbox: &TestSandbox,
+    launch_dir: &std::path::Path,
+    extra: &[&str],
+) -> HeadlessResult {
     let mut cmd = tokio::process::Command::new(grok_binary());
     cmd.args([
         "-p",
@@ -62,9 +65,7 @@ async fn run(sandbox: &TestSandbox, extra: &[&str]) -> HeadlessResult {
         "json",
     ])
     .args(extra)
-    .arg("--cwd")
-    .arg(sandbox.workspace())
-    .current_dir(sandbox.workspace())
+    .current_dir(launch_dir)
     .stdin(std::process::Stdio::null())
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::piped())
@@ -72,25 +73,46 @@ async fn run(sandbox: &TestSandbox, extra: &[&str]) -> HeadlessResult {
     run_headless_in_sandbox_borrowed(cmd, sandbox).await
 }
 
-/// Every model request of a chat turn has the chat prompt and no tool.
-fn assert_chat_requests(label: &str, provider: &MockInferenceServer, bodies: &[serde_json::Value]) {
-    assert!(
-        !bodies.is_empty(),
-        "{label}: the provider must receive a model request; log:\n{}",
-        provider.request_log_summary()
-    );
-    for body in bodies {
-        assert!(
-            !carries_tools(body),
-            "{label}: a chat request must carry no tool, got:\n{body:#}"
-        );
+/// One stored session: its id, the directory it runs in, its kind and its message count.
+#[derive(Debug)]
+struct Stored {
+    id: String,
+    cwd: std::path::PathBuf,
+    kind: Option<String>,
+    messages: u64,
+}
+
+/// Every session the sandbox stored, read from the `summary.json` files.
+fn stored_sessions(sandbox: &TestSandbox) -> Vec<Stored> {
+    let root = sandbox.grok_home().join("sessions");
+    let mut found = Vec::new();
+    for cwd_dir in std::fs::read_dir(&root).into_iter().flatten().flatten() {
+        for session_dir in std::fs::read_dir(cwd_dir.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let Ok(text) = std::fs::read_to_string(session_dir.path().join("summary.json")) else {
+                continue;
+            };
+            let summary: serde_json::Value =
+                serde_json::from_str(&text).expect("summary.json is JSON");
+            found.push(Stored {
+                id: summary["info"]["id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                cwd: summary["info"]["cwd"].as_str().unwrap_or_default().into(),
+                kind: summary["session_kind"].as_str().map(str::to_owned),
+                messages: summary["num_messages"].as_u64().unwrap_or(0),
+            });
+        }
     }
-    assert!(
-        bodies
-            .iter()
-            .any(|body| body.to_string().contains(CHAT_PROMPT_MARKER)),
-        "{label}: the chat prompt must reach the provider; bodies:\n{bodies:#?}"
-    );
+    found
+}
+
+fn canonical(path: &std::path::Path) -> std::path::PathBuf {
+    dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 async fn chat_round(api_backend: &str) {
@@ -114,10 +136,19 @@ async fn chat_round(api_backend: &str) {
     )
     .expect("write config.toml");
 
-    // A chat session.
-    let session_id = uuid::Uuid::now_v7().to_string();
+    let home = canonical(sandbox.home());
+    let project = canonical(sandbox.workspace());
+    assert_ne!(home, project);
+
+    // A chat session started inside a project runs from the home directory, with the agent's tools.
+    let chat_id = uuid::Uuid::now_v7().to_string();
     let label = format!("{api_backend} chat");
-    let result = run(&sandbox, &["--chat", "--session-id", &session_id]).await;
+    let result = run(
+        &sandbox,
+        &project,
+        &["--chat", "--yolo", "--session-id", &chat_id],
+    )
+    .await;
     assert_headless_success(&result, &label, Some(&provider));
     assert!(
         result.stdout.contains(REPLY),
@@ -125,44 +156,80 @@ async fn chat_round(api_backend: &str) {
         result.stdout
     );
     let chat_bodies = inference_bodies(&provider);
-    assert_chat_requests(&label, &provider, &chat_bodies);
-
-    // The stored session stays a chat when it is resumed without the flag.
-    let label = format!("{api_backend} resumed chat");
-    let result = run(&sandbox, &["--resume", &session_id]).await;
-    assert_headless_success(&result, &label, Some(&provider));
-    let resumed_bodies = inference_bodies(&provider).split_off(chat_bodies.len());
-    assert_chat_requests(&label, &provider, &resumed_bodies);
-
-    // A Build session of the same setup does carry tools, so the checks above can fail.
-    let label = format!("{api_backend} build");
-    let seen = chat_bodies.len() + resumed_bodies.len();
-    let result = run(&sandbox, &["--yolo"]).await;
-    assert_headless_success(&result, &label, Some(&provider));
-    let build_bodies = inference_bodies(&provider).split_off(seen);
     assert!(
-        build_bodies.iter().any(carries_tools),
-        "{label}: a Build request must carry tools; bodies:\n{build_bodies:#?}"
+        chat_bodies.iter().any(carries_tools),
+        "{label}: a chat session keeps the agent's tools; bodies:\n{chat_bodies:#?}"
+    );
+    let stored = stored_sessions(&sandbox);
+    let [chat] = stored.as_slice() else {
+        panic!("{label}: expected one stored session, got {stored:#?}");
+    };
+    assert_eq!(chat.id, chat_id);
+    assert_eq!(
+        canonical(&chat.cwd),
+        home,
+        "{label}: a chat session must run from the home directory, not the launch directory"
+    );
+    assert_eq!(chat.kind.as_deref(), Some("chat"));
+    let first_turn_messages = chat.messages;
+
+    // `--chat -c` finds that chat from any directory, because no chat belongs to a project.
+    let elsewhere = project.join("some").join("subdirectory");
+    std::fs::create_dir_all(&elsewhere).expect("create a second launch directory");
+    let label = format!("{api_backend} continued chat");
+    let result = run(&sandbox, &elsewhere, &["--chat", "--yolo", "--continue"]).await;
+    assert_headless_success(&result, &label, Some(&provider));
+    let stored = stored_sessions(&sandbox);
+    let [chat] = stored.as_slice() else {
+        panic!("{label}: the turn must go to the same session, got {stored:#?}");
+    };
+    assert_eq!(chat.id, chat_id);
+    assert!(
+        chat.messages > first_turn_messages,
+        "{label}: the continued turn must be stored in the same session: {chat:?}"
+    );
+
+    // A Build session of the same setup runs in the launch directory and is not a chat.
+    let build_id = uuid::Uuid::now_v7().to_string();
+    let label = format!("{api_backend} build");
+    let result = run(&sandbox, &project, &["--yolo", "--session-id", &build_id]).await;
+    assert_headless_success(&result, &label, Some(&provider));
+    let stored = stored_sessions(&sandbox);
+    let build = stored
+        .iter()
+        .find(|s| s.id == build_id)
+        .unwrap_or_else(|| panic!("{label}: the Build session must be stored: {stored:#?}"));
+    assert_eq!(canonical(&build.cwd), project);
+    assert_ne!(build.kind.as_deref(), Some("chat"));
+
+    // Chat mode does not open a Build session.
+    let label = format!("{api_backend} chat refuses build");
+    let result = run(&sandbox, &project, &["--chat", "--resume", &build_id]).await;
+    assert!(
+        !result.status.success(),
+        "{label}: resuming a Build session under --chat must fail; stdout:\n{}",
+        result.stdout
     );
     assert!(
-        !build_bodies
-            .iter()
-            .any(|body| body.to_string().contains(CHAT_PROMPT_MARKER)),
-        "{label}: a Build session must not get the chat prompt"
+        result
+            .stderr
+            .contains("cannot open a local Build session while --chat is active"),
+        "{label}: the refusal must say why; stderr:\n{}",
+        result.stderr
     );
 }
 
 #[tokio::test]
-async fn chat_mode_sends_no_tools_on_chat_completions() {
+async fn a_chat_session_runs_from_home_on_chat_completions() {
     chat_round("chat_completions").await;
 }
 
 #[tokio::test]
-async fn chat_mode_sends_no_tools_on_messages() {
+async fn a_chat_session_runs_from_home_on_messages() {
     chat_round("messages").await;
 }
 
 #[tokio::test]
-async fn chat_mode_sends_no_tools_on_responses() {
+async fn a_chat_session_runs_from_home_on_responses() {
     chat_round("responses").await;
 }

@@ -252,24 +252,9 @@ pub(crate) struct SessionSpawnOptions<'a> {
     pub prompt_display_cwd: Option<String>,
     /// Persisted visibility of this Build session for roster snapshots/deltas.
     pub is_headless: bool,
-    /// A chat session runs the tool-free chat agent. Use [`Self::into_chat`] to set it.
+    /// A chat session (`--chat`, `/chat`). It runs the same agent as a Build session and is stored with the chat kind.
     pub is_chat_kind: bool,
     pub prefetch: Option<crate::session::session_create_prefetch::SessionCreatePrefetch>,
-}
-impl SessionSpawnOptions<'_> {
-    /// The options of a chat session: no MCP server, and no client file, terminal or code-nav access.
-    /// Each of those gives the model a tool, and a chat request must carry none.
-    pub(crate) fn into_chat(mut self) -> Self {
-        self.mcp_servers.clear();
-        self.initial_client_mcp_servers.clear();
-        self.mcp_meta_config_map = Default::default();
-        self.client_code_nav_enabled = false;
-        self.client_terminal = false;
-        self.client_fs_read = false;
-        self.client_fs_write = false;
-        self.is_chat_kind = true;
-        self
-    }
 }
 /// Parse `_meta["example.invalid/session"].kind` into [`SessionKind`]; absent, unknown, or malformed maps to `Build`.
 fn parse_session_kind(
@@ -783,15 +768,10 @@ pub fn warm_async_http_client() {
         let _ = crate::http::shared_client();
     });
 }
-/// The agent a session needs on a model. A chat session keeps the chat agent on every model.
-/// Without that, a model switch rebuilds the session as the model's own Build agent.
 pub(crate) fn resolve_required_agent_type(
     model_agent_type: Option<&str>,
     session_default: &str,
 ) -> String {
-    if xai_grok_agent::config::is_chat_agent_name(session_default) {
-        return session_default.to_owned();
-    }
     model_agent_type.unwrap_or(session_default).to_owned()
 }
 /// The harness template a profile should adopt from the model it pins, or `None` to leave it unchanged. Lets a profile keep its own identity/prompt/toolset while adopting the template its pinned model needs.

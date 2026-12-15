@@ -786,10 +786,7 @@ impl AgentBuilder {
         };
         let state_path = self.state_path.clone().unwrap_or_default();
         let mut tool_config = definition.tool_config.clone();
-        if !definition.inject_default_tools
-            && tool_config.tools.is_empty()
-            && !definition.is_tool_free()
-        {
+        if !definition.inject_default_tools && tool_config.tools.is_empty() {
             return Err(AgentBuildError::InvalidConfig(format!(
                 "agent '{}' declares a curated toolset (inject_default_tools = false) \
                  but its tool list is empty; if the toolset is a registry preset \
@@ -2427,38 +2424,6 @@ mod tests {
                 )
             }
         }
-    }
-    /// The chat agent is the one curated toolset that is empty on purpose.
-    /// Its request must carry no tool, so a model that takes no tool calls can answer it.
-    #[tokio::test]
-    async fn the_chat_agent_builds_with_no_tools_and_its_own_prompt() {
-        use xai_grok_tools::computer::local::LocalTerminalBackend;
-        use xai_grok_tools::notification::ToolNotificationHandle;
-        let agent = AgentBuilder::new(
-            std::env::temp_dir(),
-            Arc::new(LocalTerminalBackend::new()),
-            ToolNotificationHandle::noop(),
-        )
-        .from_definition(crate::config::AgentDefinition::chat())
-        .build()
-        .await
-        .expect("the chat agent must build");
-        let tools: Vec<String> = agent
-            .tool_bridge()
-            .tool_definitions()
-            .await
-            .into_iter()
-            .map(|tool| tool.function.name)
-            .collect();
-        assert!(
-            tools.is_empty(),
-            "a chat agent must have no tool: {tools:?}"
-        );
-        let prompt = agent.system_prompt();
-        assert!(
-            prompt.contains("You have no tools in this conversation"),
-            "the chat prompt must be the system prompt:\n{prompt}"
-        );
     }
     #[tokio::test]
     async fn plan_mode_injected_ask_user_question_receives_params() {

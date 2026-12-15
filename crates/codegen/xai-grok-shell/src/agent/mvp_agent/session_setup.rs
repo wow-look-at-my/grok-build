@@ -618,10 +618,12 @@ impl MvpAgent {
             .unwrap_or_else(|| self.models_manager.current_model_id());
         let session_model_id = model_id.clone();
         self.report_setup_phase(SessionSetupPhase::PersistenceInit);
-        // A chat session is stored like any session. Its kind is what lists and reloads it as a chat.
-        let persisted_session_kind = client_session_kind.or_else(|| {
-            is_chat_kind.then(|| crate::session::persistence::CHAT_SESSION_KIND.to_string())
-        });
+        // The kind is what lists a chat session as a chat. It wins over `headless`, so `--chat` lists a headless chat too.
+        let persisted_session_kind = if is_chat_kind {
+            Some(crate::session::persistence::CHAT_SESSION_KIND.to_string())
+        } else {
+            client_session_kind
+        };
         let (persistence, root_identity) = {
             let _timer = crate::instrumentation_timer!("session.persistence_init");
             let registry_title_sync = self.registry_title_sync();
@@ -638,7 +640,6 @@ impl MvpAgent {
                     registry_title_sync,
                     search_index: self.search_index_cell(),
                     session_kind: persisted_session_kind,
-                    chat: is_chat_kind,
                 },
             )
             .await
@@ -695,11 +696,8 @@ impl MvpAgent {
                 session_auto_mode: session_auto_mode && !session_yolo_mode,
                 prompt_display_cwd: None,
                 is_headless,
-                is_chat_kind: false,
+                is_chat_kind,
             };
-            if is_chat_kind {
-                spawn_opts = spawn_opts.into_chat();
-            }
             spawn_opts.prefetch = Some(prefetch);
             let mut spawn_timer = crate::instrumentation_timer!("session.spawn");
             spawn_timer.with_field("session_id", session_id.0.as_ref());
@@ -1037,7 +1035,6 @@ impl MvpAgent {
                 registry_title_sync,
                 search_index: self.search_index_cell(),
                 session_kind: None,
-                chat: false,
             },
         )
         .await
@@ -1225,7 +1222,7 @@ impl MvpAgent {
                         .map(|m| m.info().agent_type.clone()),
                 ),
             };
-            let mut spawn_opts = SessionSpawnOptions {
+            let spawn_opts = SessionSpawnOptions {
                 session_info: session_info.clone(),
                 cwd: cwd.clone(),
                 mcp_servers,
@@ -1257,13 +1254,9 @@ impl MvpAgent {
                 session_auto_mode: session_auto_mode && !session_yolo_mode,
                 prompt_display_cwd,
                 is_headless: summary.is_headless(),
-                is_chat_kind: false,
+                is_chat_kind: summary.is_chat(),
                 prefetch: Some(prefetch),
             };
-            // The stored session decides its kind. The request's meta does not.
-            if summary.is_chat() {
-                spawn_opts = spawn_opts.into_chat();
-            }
             let load_is_current = self
                 .spawn_and_register_session(
                     init,

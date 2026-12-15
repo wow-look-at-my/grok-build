@@ -25,8 +25,6 @@ pub(crate) struct SummaryConfig {
     /// Channel back to the persistence actor for sequential storage writes.
     /// Weak: a strong sender here would keep the actor's own channel and task alive.
     pub(crate) persistence_tx: mpsc::WeakUnboundedSender<PersistenceMsg>,
-    /// A chat session's title comes from a plain-text reply. The other path forces a tool call, and a chat model may take none.
-    pub(crate) plain_text: bool,
 }
 
 /// Created once per persistence actor. The only public method is [`update`], which is called from the `ContentChunk` handler.
@@ -83,7 +81,6 @@ impl SummaryGenerator {
                 let sampling_client = self.title_client();
                 let model = self.config.model.clone();
                 let persistence_tx = self.config.persistence_tx.clone();
-                let plain_text = self.config.plain_text;
 
                 // Spawn title generation as a background task so the
                 // persistence actor can continue processing messages
@@ -92,14 +89,6 @@ impl SummaryGenerator {
                     "session title generation",
                     async move {
                         let mut title = match sampling_client {
-                            Some(client) if plain_text => {
-                                crate::session::helpers::session_summary::generate_plain_session_title(
-                                    content.clone(),
-                                    client,
-                                    &model,
-                                )
-                                .await
-                            }
                             Some(client) => {
                                 generate_session_summary(content.clone(), client, &model).await
                             }
@@ -294,7 +283,6 @@ mod tests {
             }),
             model: String::new(),
             persistence_tx: tx.downgrade(),
-            plain_text: false,
         });
         assert!(generator.is_idle());
         generator.mark_done();

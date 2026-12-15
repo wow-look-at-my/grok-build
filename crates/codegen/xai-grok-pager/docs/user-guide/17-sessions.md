@@ -61,28 +61,30 @@ This clears the current context and begins a new conversation. Alias: `/clear`.
 
 ### Chat sessions
 
-A chat session is a plain conversation. The model gets no tools. It cannot read files, run commands or change anything. It works with every model provider you configured, including a model that takes no tool calls.
+A chat session is a session that belongs to no project. It runs from your home directory, wherever you start it. It has the same agent, tools and model providers as any other session.
 
 ```bash
 grok --chat                 # every session of this run is a chat
 grok --chat -p "question"   # one headless chat turn
+grok --chat --cwd ~/notes   # run the chats from another directory
 ```
 
 ```
 /chat
 ```
 
-`/chat` starts one chat session from inside a normal run.
+`/chat` starts one chat session from inside a normal run. The next `/new` is a normal session in the directory you launched from.
 
-A chat session is stored like any session. You can resume it:
+A chat session is stored like any session. Because every chat runs from the same directory, you find your chats from anywhere:
 
 ```bash
-grok -r <id>        # resume one chat session
-grok --chat -c      # continue the most recent chat of this directory
+grok --chat -c      # continue the most recent chat
+grok --chat -r      # pick a chat from the list
+grok -r <id>        # resume one chat session by id
 ```
 
-- `/model` and `/effort` work as usual. The session stays a chat on every model.
 - Under `--chat`, the session picker lists chat sessions only, and a Build session does not open.
+- A chat session has no project around it: no repository, and only the instruction files of your home directory.
 
 `--chat` refuses the flags that only make sense for a Build session:
 

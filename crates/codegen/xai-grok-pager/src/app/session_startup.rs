@@ -310,6 +310,10 @@ impl PagerArgs {
         })
     }
 }
+/// The directory a chat session runs from: the user's home directory.
+pub fn chat_session_dir() -> Option<PathBuf> {
+    xai_dirs::home_dir()
+}
 /// User-facing refusal when process-wide `--chat` would open a local Build disk row.
 pub const CHAT_MODE_LOCAL_BUILD_REFUSAL: &str = "cannot open a local Build session while --chat is active; \
 resume a chat session or start a new chat (/chat)";

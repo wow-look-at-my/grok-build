@@ -125,7 +125,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Chat-mode notes
 
-[docs/chat-mode-notes.md](docs/chat-mode-notes.md) holds this section. `--chat` and `/chat`, the tool-free chat agent that runs on every provider, and how a stored chat session is listed and reloaded.
+[docs/chat-mode-notes.md](docs/chat-mode-notes.md) holds this section. It covers `--chat` and `/chat`: a session that belongs to no project and runs from the home directory. It also covers how a stored chat session is listed and reloaded.
 
 ## `/goal` role-model notes
 

@@ -42,7 +42,6 @@ fn test_actor_inner(
             }),
             model: String::new(),
             persistence_tx: tx.downgrade(),
-            plain_text: false,
         });
     if mark_summary_done {
         summary.mark_done();

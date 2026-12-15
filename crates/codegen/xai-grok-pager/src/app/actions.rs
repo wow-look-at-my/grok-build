@@ -61,7 +61,7 @@ pub enum Action {
     QuitConfirmed,
     /// Create a new session from the welcome screen.
     NewSession,
-    /// Create a chat session (`/chat`): a conversation with no tools.
+    /// Create a chat session (`/chat`): a session that runs from the home directory and belongs to no project.
     NewChatSession,
     /// Leave the welcome screen for the optimistic home session, or create one if none exists.
     LeaveHome,

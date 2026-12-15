@@ -77,12 +77,6 @@ impl SessionActor {
         prompt: &str,
     ) -> Result<ModelMentionSpawn, String> {
         let family = family.to_ascii_lowercase();
-        // The child is a general-purpose agent with tools, which a chat session must not start.
-        if self.is_chat_kind {
-            return Err(format!(
-                "@{family} starts an agent with tools. A chat session has none. Use it in a Build session."
-            ));
-        }
         if !MODEL_MENTION_FAMILIES.contains(&family.as_str()) {
             return Err(format!(
                 "@{family} is not a model family. Use @{}.",

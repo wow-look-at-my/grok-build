@@ -72,15 +72,6 @@ fn registered_public_toolset_preset_names() -> Vec<String> {
         .map(|(name, _)| name.clone())
         .collect()
 }
-/// The whole system prompt of the chat agent. It names no tool, because the agent has none.
-const CHAT_PROMPT_BODY: &str = "\
-You are a helpful assistant in a terminal chat. Answer the user directly and accurately.
-
-You have no tools in this conversation. You cannot read files, run commands, browse the web \
-or change anything on the user's machine. Do not claim that you did. When an answer needs \
-something you cannot see, say what you need and ask the user to paste it.
-
-Format answers in Markdown. Put code in fenced code blocks with a language tag.";
 /// Orchestrator-specific prompt body appended to the standard GrokBuild system prompt (`prompt.md`).
 /// The orchestrator has no file-reading, listing, searching, or execution tools, so it must delegate.
 const ORCHESTRATOR_PROMPT_BODY: &str = "\
@@ -681,7 +672,6 @@ pub enum BuiltinAgentName {
     BrowserUse,
     #[strum(serialize = "grok-build-orchestrator")]
     GrokBuildOrchestrator,
-    GrokChat,
 }
 /// Resolves via `BuiltinAgentName` and delegates to [`AgentDefinition::is_strict_harness`].
 /// Unknown names return `false`: never enforce a harness we can't verify.
@@ -691,10 +681,6 @@ pub fn is_strict_harness_agent_type(name: &str) -> bool {
     BuiltinAgentName::from_str(name)
         .map(|b| b.definition().is_strict_harness())
         .unwrap_or(false)
-}
-/// Whether `name` is the chat agent's. A chat session keeps that agent on every model.
-pub fn is_chat_agent_name(name: &str) -> bool {
-    name == BuiltinAgentName::GrokChat.as_ref()
 }
 impl BuiltinAgentName {
     pub fn definition(self) -> AgentDefinition {
@@ -710,7 +696,6 @@ impl BuiltinAgentName {
             Self::Plan => AgentDefinition::plan(),
             Self::BrowserUse => AgentDefinition::browser_use(),
             Self::GrokBuildOrchestrator => AgentDefinition::grok_build_orchestrator(),
-            Self::GrokChat => AgentDefinition::chat(),
         }
     }
     /// Built-in agents available as subagents via the Task tool.
@@ -1605,27 +1590,6 @@ impl AgentDefinition {
             )
         }
     }
-    /// The chat-mode agent: a conversation with no tool.
-    /// Its request carries no tool list, so a model that takes no tools can answer it.
-    pub fn chat() -> Self {
-        Self {
-            prompt_mode: PromptMode::Full,
-            tool_config: ToolServerConfig {
-                tools: vec![],
-                behavior_preset: None,
-            },
-            inject_default_tools: false,
-            agents_md: false,
-            discover_skills: false,
-            mcp_inheritance: McpInheritance::None,
-            prompt_body: Some(CHAT_PROMPT_BODY.to_string()),
-            ..Self::base(BuiltinAgentName::GrokChat, "Chat agent with no tools.")
-        }
-    }
-    /// True for the chat agent. Its empty tool list is its contract, not a missing preset.
-    pub fn is_tool_free(&self) -> bool {
-        self.builtin_name == Some(BuiltinAgentName::GrokChat)
-    }
     /// Deserialize an agent definition from a JSON value (e.g. ACP `_meta.agentProfile`).
     /// Unlike `parse()`, this accepts a flat JSON object; `promptBody` is an explicit string field.
     pub fn from_json(value: &serde_json::Value) -> Result<Self, AgentBuildError> {
@@ -1868,8 +1832,7 @@ mod tests {
                 | BuiltinAgentName::Explore
                 | BuiltinAgentName::Plan
                 | BuiltinAgentName::BrowserUse
-                | BuiltinAgentName::GrokBuildOrchestrator
-                | BuiltinAgentName::GrokChat => false,
+                | BuiltinAgentName::GrokBuildOrchestrator => false,
             };
             assert_eq!(
                 contains_feedback(&builtin.definition().tool_config),
@@ -2013,7 +1976,7 @@ mod tests {
     /// Exhaustive match, so adding a new `BuiltinAgentName` won't compile until classified.
     fn expected_strict_harness(name: BuiltinAgentName) -> bool {
         match name {
-            BuiltinAgentName::GrokBuildOrchestrator | BuiltinAgentName::GrokChat => true,
+            BuiltinAgentName::GrokBuildOrchestrator => true,
             BuiltinAgentName::GrokBuild
             | BuiltinAgentName::GrokBuildConcise
             | BuiltinAgentName::GrokBuildPlan
@@ -2043,7 +2006,7 @@ mod tests {
     }
     #[test]
     fn is_strict_harness_agent_type_classifies_by_name() {
-        for strict in ["grok-build-orchestrator", "grok-chat"] {
+        for strict in ["grok-build-orchestrator"] {
             assert!(
                 is_strict_harness_agent_type(strict),
                 "{strict} should be strict"
@@ -2427,25 +2390,6 @@ completionRequirement:
         assert!(!def.agents_md);
     }
     #[test]
-    fn the_chat_agent_has_no_tool_source() {
-        let def = AgentDefinition::chat();
-        assert_eq!(def.name, "grok-chat");
-        assert!(is_chat_agent_name(&def.name));
-        assert!(!is_chat_agent_name("grok-build"));
-        assert!(def.is_tool_free());
-        assert!(def.tool_config.tools.is_empty());
-        assert!(!def.inject_default_tools);
-        assert!(!def.discover_skills);
-        assert!(!def.agents_md);
-        assert_eq!(def.prompt_mode, PromptMode::Full);
-        assert!(matches!(def.mcp_inheritance, McpInheritance::None));
-        assert!(!AgentDefinition::default_grok_build().is_tool_free());
-        assert_eq!(
-            crate::discovery::by_name("grok-chat").map(|d| d.name),
-            Some("grok-chat".to_owned())
-        );
-    }
-    #[test]
     fn test_default_tool_config_has_grok_build_tools() {
         let content = r#"---
 name: default-tools
@@ -2724,7 +2668,6 @@ description: Test default tool config
             ("explore", BuiltinAgentName::Explore),
             ("plan", BuiltinAgentName::Plan),
             ("browser-use", BuiltinAgentName::BrowserUse),
-            ("grok-chat", BuiltinAgentName::GrokChat),
         ] {
             let parsed = BuiltinAgentName::from_str(s).unwrap();
             assert_eq!(parsed, expected, "from_str failed for: {s}");

@@ -1150,21 +1150,6 @@ fn product_skills_cache_lookup(
     }
     None
 }
-/// Skill source for `available_commands_update` given sticky session kind.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AcuSkillSource {
-    /// No skill (`kind: chat`). The chat agent has no tool to read a `SKILL.md` with.
-    None,
-    /// Disk / plugin skills via `SkillManager` (Build).
-    Disk,
-}
-pub(crate) fn acu_skill_source(is_chat_kind: bool) -> AcuSkillSource {
-    if is_chat_kind {
-        AcuSkillSource::None
-    } else {
-        AcuSkillSource::Disk
-    }
-}
 /// `None`: builtins plus global (User-scoped) skills only.
 /// `kind == Some("chat")`: product Skills REST catalog (same as grok-web) plus builtins, not Build disk skills.
 /// Without xAI credentials, or when the product REST call fails, it advertises builtins only.

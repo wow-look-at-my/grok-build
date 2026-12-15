@@ -566,7 +566,7 @@ pub struct PagerArgs {
     /// Disable plan mode.
     #[arg(long = "no-plan")]
     pub no_plan: bool,
-    /// Start in chat mode: every session is a chat with no tools, on the model providers you configured.
+    /// Start in chat mode: sessions run from your home directory, not from the current directory. `--cwd` still picks another one.
     #[arg(long = "chat")]
     pub chat: bool,
     /// Own a local `workspace_server` (replaces remote sandbox). Requires `--chat`.
@@ -788,6 +788,16 @@ impl PagerArgs {
         if let Some(ref cwd) = self.cwd {
             std::env::set_current_dir(cwd).map_err(|e| {
                 anyhow::anyhow!("Failed to set working directory to {:?}: {}", cwd, e)
+            })?;
+        } else if self.chat {
+            // A chat session is not tied to the launch directory. `--cwd` still wins.
+            let home = crate::app::session_startup::chat_session_dir().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "--chat runs from your home directory, and none was found; pass --cwd <dir>"
+                )
+            })?;
+            std::env::set_current_dir(&home).map_err(|e| {
+                anyhow::anyhow!("Failed to set working directory to {:?}: {}", home, e)
             })?;
         }
         Ok(self)

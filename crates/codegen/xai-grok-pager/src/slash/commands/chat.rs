@@ -1,4 +1,4 @@
-//! `/chat`: start a chat session, a conversation with no tools.
+//! `/chat`: start a chat session, a session that runs from the home directory and belongs to no project.
 
 use crate::app::actions::Action;
 use crate::slash::command::{CommandExecCtx, CommandResult, SlashCommand, slash_meta};
@@ -8,7 +8,7 @@ pub struct ChatCommand;
 impl SlashCommand for ChatCommand {
     slash_meta! {
         name: "chat",
-        description: "Start a chat with no tools",
+        description: "Start a chat that is not tied to this directory",
         usage: "/chat",
     }
 

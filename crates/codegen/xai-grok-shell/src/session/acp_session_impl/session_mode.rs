@@ -86,16 +86,6 @@ impl SessionActor {
     }
     pub(super) async fn handle_session_mode(&self, session_mode_id: acp::SessionModeId) {
         use xai_grok_tools::types::SessionMode;
-        // A chat session has one agent and writes no plan. A mode would swap in an agent that has tools.
-        if self.is_chat_kind {
-            tracing::info!(
-                session_id = %self.session_info.id.0,
-                requested = %session_mode_id.0,
-                "mode change ignored: a chat session has no modes"
-            );
-            self.enqueue_current_mode_update(acp::SessionModeId::new(SessionMode::Default.as_id()));
-            return;
-        }
         let prompt_mode = prompt_mode_from_session_mode_id(&session_mode_id);
         *self.current_prompt_mode.lock() = prompt_mode;
         let mode = SessionMode::from_id(session_mode_id.0.as_ref());

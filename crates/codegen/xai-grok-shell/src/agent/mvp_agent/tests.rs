@@ -4545,26 +4545,6 @@ fn only_a_chat_kind_meta_asks_for_a_chat_session() {
     assert!(!wants_chat_session_kind(json!({}).as_object()));
     assert!(!wants_chat_session_kind(None));
 }
-/// A model switch asks for the model's own agent. A chat session keeps the chat agent instead.
-#[test]
-fn a_chat_session_keeps_the_chat_agent_on_every_model() {
-    assert_eq!(
-        resolve_required_agent_type(Some("grok-build"), "grok-chat"),
-        "grok-chat"
-    );
-    assert_eq!(
-        resolve_required_agent_type(Some("grok-build-orchestrator"), "grok-chat"),
-        "grok-chat"
-    );
-    assert_eq!(
-        resolve_required_agent_type(Some("grok-build-orchestrator"), "grok-build"),
-        "grok-build-orchestrator"
-    );
-    assert_eq!(
-        resolve_required_agent_type(None, "grok-build"),
-        "grok-build"
-    );
-}
 /// A valid `example.invalid/local_workspace` parses to ExistingWorkspace only.
 /// It never reads `envId` and never emits SandboxEnvironment.
 #[cfg(feature = "local-workspace")]
@@ -4903,42 +4883,6 @@ fn minimal_spawn_options(
         is_chat_kind: false,
         prefetch: None,
     }
-}
-/// Every tool source a client can hand a session is gone from a chat session's options.
-#[test]
-fn into_chat_removes_every_tool_source() {
-    let sid = acp::SessionId::new(std::sync::Arc::from("00000000-0000-0000-0000-000000000099"));
-    let cwd = xai_grok_paths::AbsPathBuf::new(std::env::temp_dir()).expect("temp cwd");
-    let mut opts = minimal_spawn_options(
-        SessionInfo {
-            id: sid,
-            cwd: cwd.as_str().to_owned(),
-        },
-        cwd,
-        acp::ModelId::new(std::sync::Arc::from("test-model")),
-    );
-    let server = || {
-        acp::McpServer::Stdio(acp::McpServerStdio::new(
-            "files",
-            std::path::PathBuf::from("/bin/true"),
-        ))
-    };
-    opts.mcp_servers.push(server());
-    opts.initial_client_mcp_servers.push(server());
-    opts.client_code_nav_enabled = true;
-    opts.client_terminal = true;
-    opts.client_fs_read = true;
-    opts.client_fs_write = true;
-    assert!(!opts.is_chat_kind);
-
-    let opts = opts.into_chat();
-    assert!(opts.mcp_servers.is_empty());
-    assert!(opts.initial_client_mcp_servers.is_empty());
-    assert!(!opts.client_code_nav_enabled);
-    assert!(!opts.client_terminal);
-    assert!(!opts.client_fs_read);
-    assert!(!opts.client_fs_write);
-    assert!(opts.is_chat_kind);
 }
 /// Drives the real `session/new` path so a later `load_session_inner` is a genuine attach.
 async fn new_root_session(agent: &MvpAgent, cwd: &std::path::Path) -> acp::SessionId {

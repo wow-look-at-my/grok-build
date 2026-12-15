@@ -389,6 +389,10 @@ pub(in crate::app::dispatch) fn dispatch_new_session_inner_with_id(
     stay_on_welcome: bool,
 ) -> (AgentId, Vec<Effect>) {
     let (previous_session_id, effective_cwd, inherit_worktree) = match get_active_agent(app) {
+        // A session started from a `/chat` session goes back to the launch directory, not to the chat's home directory.
+        Some(a) if a.chat_kind && !app.chat_mode => {
+            (a.session.session_id.clone(), app.cwd.clone(), false)
+        }
         Some(a) => (
             a.session.session_id.clone(),
             a.session.cwd.clone(),
@@ -396,6 +400,14 @@ pub(in crate::app::dispatch) fn dispatch_new_session_inner_with_id(
         ),
         None => (None, app.cwd.clone(), false),
     };
+    // A `/chat` session is not tied to the project of the session it starts from. It runs from the home directory.
+    // Under `--chat` the whole process already runs there, or where `--cwd` put it.
+    let one_shot_chat = !stay_on_welcome && app.deferred_startup.pending_chat && !app.chat_mode;
+    let (effective_cwd, inherit_worktree) =
+        match crate::app::session_startup::chat_session_dir().filter(|_| one_shot_chat) {
+            Some(home) => (home, false),
+            None => (effective_cwd, inherit_worktree),
+        };
     let mut effects = unregister_session_effect(previous_session_id);
     reseed_tip_for_new_session(app);
     let agent_id = AgentId(app.next_agent_id);

@@ -4488,18 +4488,12 @@ impl MvpAgent {
         let skills = self.cfg.borrow().skills.clone();
         let compat = self.cfg.borrow().compat_resolved;
         let paths_config = self.cfg.borrow().paths.clone();
-        // A chat session runs the chat agent whatever the request, the config or the model names.
-        let acp_agent_profile = if is_chat_kind {
-            Some(xai_grok_agent::AgentDefinition::chat())
-        } else {
-            parse_agent_profile_from_meta(session_meta).or(persisted_agent_profile)
-        };
+        let acp_agent_profile =
+            parse_agent_profile_from_meta(session_meta).or(persisted_agent_profile);
         let session_default_agent_profile = acp_agent_profile
             .as_ref()
             .map(|d| d.name.clone());
-        let mut agent_definition = if is_chat_kind {
-            xai_grok_agent::AgentDefinition::chat()
-        } else {
+        let mut agent_definition = {
             let cfg = self.cfg.borrow();
             Self::resolve_agent_definition(
                 cwd.as_path(),
