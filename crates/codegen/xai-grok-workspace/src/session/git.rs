@@ -863,7 +863,13 @@ fn compute_ahead_behind(repo: &gix::Repository) -> Option<(usize, usize)> {
         .target()
         .try_id()?
         .to_owned();
-    crate::git_repo::graph_ahead_behind(repo, local_oid, upstream_oid)
+    match crate::git_repo::graph_ahead_behind(repo, local_oid, upstream_oid) {
+        Ok(counted) => counted.counts(),
+        Err(e) => {
+            tracing::warn!(error = %e, "git.status: cannot count ahead/behind");
+            None
+        }
+    }
 }
 /// The hash stored in HEAD, as `git rev-parse HEAD` prints it.
 /// Never loads the object, so it may name one this repo does not have.
