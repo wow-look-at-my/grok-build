@@ -121,6 +121,7 @@ pub(crate) const DESCRIPTION_FULL: &str = r#"Read a file.
 Usage:
 - The ${{ params.read.target_file }} parameter can be a relative path in the workspace or an absolute path
 - By default, it reads up to {max_lines_read} lines starting from the beginning of the file${%- if whole_read.skill_markdown and whole_read.instruction_files %} (SKILL.md and AGENTS.md/CLAUDE.md files are always returned whole; ${{ params.read.offset }} and ${{ params.read.limit }} are ignored for them)${%- elif whole_read.skill_markdown %} (SKILL.md files are always returned whole; ${{ params.read.offset }} and ${{ params.read.limit }} are ignored for them)${%- elif whole_read.instruction_files %} (AGENTS.md/CLAUDE.md files are always returned whole; ${{ params.read.offset }} and ${{ params.read.limit }} are ignored for them)${%- endif %}
+- A read that stops before the last line ends with a note that gives the file's line count and the ${{ params.read.offset }} of the next line. No note means the read reached the end. Read the rest in one call, not in small slices
 - Line numbers (1-based) appear as anchors in the format LINE_NUMBER→LINE_CONTENT on the first returned line and on every 10th line of the file; the lines in between show content only. Count from the nearest anchor when referring to a specific line
 - This tool can read PDF files (.pdf), PowerPoint files (.pptx), Jupyter notebooks (.ipynb files), and image files (e.g. PNG, JPG, etc).
 - When reading an image file the contents are presented visually as this tool uses multimodal LLMs."#;
@@ -216,6 +217,27 @@ fn apply_byte_budget(
     bounded.content.push_str(&marker);
     bounded.content_concise.push_str(&marker);
     bounded
+}
+/// Marker for a window that stops before the last line. Without it the model cannot tell a file
+/// that ended from one that was cut, so it pages on in small slices.
+fn window_remainder_marker(
+    file_content: &str,
+    start_line: usize,
+    window: usize,
+    offset_param: &str,
+) -> Option<String> {
+    let file_lines = file_content.split_inclusive('\n').count();
+    let available = file_lines.checked_sub(start_line.checked_sub(1)?)?;
+    if window == 0 || window >= available {
+        return None;
+    }
+    let end_line = start_line + window - 1;
+    let next_offset = end_line + 1;
+    let more = available - window;
+    Some(format!(
+        "\n... [showing lines {start_line}-{end_line} of {file_lines}; {more} more; \
+         continue with {offset_param}={next_offset}] ..."
+    ))
 }
 /// Harness-compatible negative offset resolution (1-indexed start line). Negatives use the reference `split('\n')` field count plus a phantom
 /// field when the file is non-empty and has no trailing `\n`. Extraction still uses `split_inclusive`, so a start that lands on the
@@ -617,30 +639,42 @@ pub(crate) async fn run_read_file(
         candidate => candidate,
     };
     let windowed = whole_read.is_none();
-    let (mut extracted, stored_offset, stored_limit) = match whole_read {
+    let (mut extracted, stored_offset, stored_limit, mut remainder_marker) = match whole_read {
         Some(full) => {
             observed.note_whole_read(is_skill_markdown(&joined_path));
-            (full, None, None)
+            (full, None, None, None)
         }
         None => {
             let start_line = resolve_read_start_line(&file_content, input.offset);
             let remaining = total_lines.saturating_sub(start_line.saturating_sub(1));
-            let extracted = extract_file_content_lines(
-                &file_content,
-                input.offset,
-                Some(input.limit.unwrap_or(usize::MAX).min(max_lines)),
-                total_lines,
-            );
+            let window = input.limit.unwrap_or(usize::MAX).min(max_lines);
+            let extracted =
+                extract_file_content_lines(&file_content, input.offset, Some(window), total_lines);
             observed.note_window(
                 input.offset.is_some() || input.limit.is_some(),
                 input.limit,
                 remaining,
                 max_lines,
             );
-            (extracted, stored_read_offset(input.offset), input.limit)
+            let marker = window_remainder_marker(
+                &file_content,
+                start_line,
+                window,
+                invoking_param_names.resolve("offset"),
+            );
+            (
+                extracted,
+                stored_read_offset(input.offset),
+                input.limit,
+                marker,
+            )
         }
     };
     if windowed && let Some(budget) = max_output_bytes(&resources).await {
+        // The byte budget writes its own resume marker.
+        if extracted.content.len() > budget {
+            remainder_marker = None;
+        }
         observed.note_byte_budget(budget, extracted.content.len());
         extracted = apply_byte_budget(
             extracted,
@@ -703,6 +737,10 @@ pub(crate) async fn run_read_file(
     }
     if let Some(flag) = streamable_out {
         *flag = true;
+    }
+    if let Some(marker) = remainder_marker {
+        extracted.content.push_str(&marker);
+        extracted.content_concise.push_str(&marker);
     }
     let mut content = extracted.content;
     let mut content_concise = Some(extracted.content_concise);
@@ -1030,6 +1068,67 @@ mod tests {
         };
         assert_eq!(fc.content, "1→a\nb\nc\n");
         assert!(!fc.content.contains("truncated"));
+    }
+    async fn read_window(body: &str, offset: Option<i64>, limit: Option<usize>) -> FileContent {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("f.txt"), body).unwrap();
+        let mut ctx = test_ctx(budget_resources(tmp.path(), 1_000_000).into_shared());
+        ctx.extensions
+            .insert(crate::types::resources::InvokingToolParamNames(
+                [("offset".to_string(), "start_line".to_string())].into(),
+            ));
+        let input = ReadFileInput {
+            path: "f.txt".to_string(),
+            offset,
+            limit,
+            pages: None,
+            format: None,
+        };
+        let out = xai_tool_runtime::Tool::run(&ReadFileTool, ctx, input)
+            .await
+            .unwrap();
+        let ReadFileOutput::FileContent(fc) = out else {
+            panic!("expected FileContent, got {out:?}");
+        };
+        fc
+    }
+    #[tokio::test]
+    async fn a_window_that_stops_early_says_how_much_is_left() {
+        let body: String = (1..=30).map(|i| format!("line{i}\n")).collect();
+        let fc = read_window(&body, Some(11), Some(5)).await;
+        assert!(
+            fc.content.ends_with(
+                "\n... [showing lines 11-15 of 30; 15 more; continue with start_line=16] ..."
+            ),
+            "{}",
+            fc.content
+        );
+        assert_eq!(fc.content_concise.as_deref(), Some(fc.content.as_str()));
+        assert_eq!(fc.raw_output.lines().count(), 5);
+    }
+    #[tokio::test]
+    async fn a_window_that_reaches_the_last_line_has_no_marker() {
+        let body: String = (1..=30).map(|i| format!("line{i}\n")).collect();
+        for (offset, limit) in [(None, None), (Some(26), Some(5)), (Some(26), Some(50))] {
+            let fc = read_window(&body, offset, limit).await;
+            assert!(!fc.content.contains("showing lines"), "{}", fc.content);
+        }
+    }
+    #[tokio::test]
+    async fn the_default_window_marks_a_file_longer_than_it() {
+        let body: String = (1..=MAX_LINES_READ + 7)
+            .map(|i| format!("line{i}\n"))
+            .collect();
+        let fc = read_window(&body, None, None).await;
+        let total = MAX_LINES_READ + 7;
+        let next = MAX_LINES_READ + 1;
+        assert!(
+            fc.content.ends_with(&format!(
+                "[showing lines 1-{MAX_LINES_READ} of {total}; 7 more; continue with start_line={next}] ..."
+            )),
+            "{}",
+            &fc.content[fc.content.len().saturating_sub(200)..]
+        );
     }
     #[tokio::test]
     async fn max_output_bytes_exempts_skill_markdown() {

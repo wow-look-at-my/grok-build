@@ -183,6 +183,12 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 - The pager sends `example.invalid/model_agent`. The shell picks the newest eligible catalog model whose id names the family (`resolve_family_model` in `acp_session_impl/model_mention.rs`). It spawns a background `general-purpose` child with that model and effort and no owning prompt. A Stop does not cancel it. Its completion reaches the main agent like a background `task` child's.
 - No model of the family in the catalog is an error that lists the available ids. It never falls back to the parent model.
 
+## Subagent start-up cost
+
+- A child starts with none of the parent's conversation. The spawn tool's description says so, and asks the parent to name the files, the known facts and the form of the answer. `subagent_prompt.md` tells the child to start from the named files and to read a file in one call.
+- A windowed read that stops before the last line ends with a note (`window_remainder_marker` in `read_file/mod.rs`): the file's line count and the next offset. Without it a model cannot tell a cut file from one that ended, and pages on in small slices.
+- The spawn tool takes an optional `reasoning_effort`. It is the per-spawn override that `resolve_effective_overrides` ranks above the role and the persona. An omitted value inherits.
+
 ## `/todo` capture feature notes
 
 [docs/todo-capture-feature-notes.md](docs/todo-capture-feature-notes.md) holds this section.

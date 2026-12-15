@@ -262,6 +262,17 @@ pub struct TaskToolInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 
+    /// Reasoning effort for this subagent. Omitted inherits.
+    #[schemars(
+        description = "Optional reasoning effort for this subagent: \"low\", \"medium\" or \
+            \"high\". If omitted, the subagent inherits the session's effort. Set \"low\" or \
+            \"medium\" for a subagent that only finds, reads or lists things, or that makes a \
+            mechanical edit: each of its steps then returns sooner. Omit it for design, \
+            debugging and review."
+    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<SubagentReasoningEffort>,
+
     /// Optional id of the workspace the child runs in. Accepted on the wire
     /// and ignored locally; omitted from the derived schema, so hosts that
     /// support it advertise the property themselves.
@@ -301,6 +312,8 @@ struct TaskToolInputDe {
     cwd: Option<String>,
     #[serde(default)]
     model: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_spawn_effort")]
+    reasoning_effort: Option<SubagentReasoningEffort>,
     #[serde(default)]
     workspace: Option<String>,
     #[serde(default)]
@@ -324,6 +337,7 @@ impl Serialize for TaskToolInput {
             resume_from: self.resume_from.as_deref(),
             cwd: self.cwd.as_deref(),
             model: self.model.as_deref(),
+            reasoning_effort: self.reasoning_effort,
             workspace: self.workspace.as_deref(),
             task_id: self.task_id.as_deref(),
         }
@@ -346,6 +360,8 @@ struct TaskToolInputSer<'a> {
     cwd: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<SubagentReasoningEffort>,
     #[serde(skip_serializing_if = "Option::is_none")]
     workspace: Option<&'a str>,
     task_id: Option<&'a str>,
@@ -378,6 +394,7 @@ impl From<TaskToolInputDe> for TaskToolInput {
             resume_from: raw.resume_from,
             cwd: raw.cwd,
             model: raw.model,
+            reasoning_effort: raw.reasoning_effort,
             workspace: raw.workspace,
             task_id: raw.task_id,
         }
@@ -447,6 +464,48 @@ impl SubagentCapabilityMode {
             Self::Execute => "execute",
             Self::All => "all",
         }
+    }
+}
+
+/// Reasoning effort a caller may name for one subagent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SubagentReasoningEffort {
+    Low,
+    Medium,
+    High,
+}
+
+impl SubagentReasoningEffort {
+    /// Canonical wire string, which the shell parses as a reasoning effort.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
+/// A placeholder (`""`, `"null"`) reads as omitted. Any other unknown value is an error, so a
+/// misspelled effort does not run at the inherited one.
+fn deserialize_spawn_effort<'de, D>(
+    deserializer: D,
+) -> Result<Option<SubagentReasoningEffort>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+    let Some(raw) = sanitize_optional_arg(raw) else {
+        return Ok(None);
+    };
+    match raw.to_ascii_lowercase().as_str() {
+        "low" => Ok(Some(SubagentReasoningEffort::Low)),
+        "medium" => Ok(Some(SubagentReasoningEffort::Medium)),
+        "high" => Ok(Some(SubagentReasoningEffort::High)),
+        other => Err(serde::de::Error::custom(format!(
+            "reasoning_effort must be \"low\", \"medium\" or \"high\", got \"{other}\""
+        ))),
     }
 }
 
@@ -1277,8 +1336,8 @@ Guidelines:\
 ${%- if tools.by_kind.search and tools.by_kind.list %}
 - Use ${{ tools.by_kind.search }} or ${{ tools.by_kind.list }} for broad searches; ${{ tools.by_kind.read }} for known paths.\
 ${%- endif %}
-- Start broad and narrow down. Try multiple search strategies.
-- Be thorough: check multiple locations, consider different naming conventions.\
+- When the task leaves you to search, start broad and narrow down. Try multiple search strategies.
+- Before you report that something is absent, check multiple locations and consider different naming conventions.\
 ${%- if tools.by_kind.edit %}
 - NEVER create files unless absolutely necessary. Prefer editing existing files.
 - NEVER create documentation files (*.md) unless explicitly requested.\
@@ -1450,10 +1509,13 @@ pub fn build_task_description(naming: &TaskToolNaming) -> String {
          ## Usage notes\n\
          - When the agent is done, it returns a single message with its agent ID. Use that ID to resume the agent later for follow-up work.\n\
          - {run_in_background_param}: Returns immediately with a subagent_id. A completion message delivers the result; to wait for it, end your turn. {background_retrieval_tool} reads its output so far. This is set to true by default.\n\
-         - Subagents receive a compacted version of project instructions (AGENTS.md). If the task requires detailed conventions (e.g., build rules, testing patterns), include the relevant rules directly in the prompt.\n\
+         - The subagent sees none of this conversation. The prompt is all it knows of the task. Name the files, line ranges and symbols it needs. Say what you already found and what you ruled out. Say what form the answer must take. A subagent that is told none of this first reads again what you already read.\n\
+         - For parallel subagents on one area, put the facts they share in every prompt and give each subagent files of its own. Otherwise they all read the same files.\n\
+         - Subagents load the project instruction files (AGENTS.md) themselves. Do not copy them into the prompt.\n\
          - When launching independent subagents, you MUST incorporate the results into the task based on requirements BEFORE concluding.\n\n\
          Resuming a previous agent ({resume_from_param}):\n\
-         - Use {resume_from_param} to continue a previously completed subagent's conversation. Pass the subagent_id returned by a prior {task_tool} call. A resumed agent keeps its full transcript and tool state, so you only need to describe what changed since the last run — don't re-explain the original task.\n\n\
+         - Use {resume_from_param} to continue a previously completed subagent's conversation. Pass the subagent_id returned by a prior {task_tool} call. A resumed agent keeps its full transcript and tool state, so you only need to describe what changed since the last run — don't re-explain the original task.\n\
+         - For follow-up work in the same files, resume the subagent that read them. A new subagent reads them again.\n\n\
          Isolation mode:\n\
          - Use {isolation_param} to control the child's execution environment. With \"worktree\", the child runs in an isolated git worktree whose edits don't affect the parent workspace; the worktree is preserved after completion and its path is returned in the output."
     )
@@ -1820,6 +1882,7 @@ mod tests {
             resume_from: None,
             cwd: None,
             model: None,
+            reasoning_effort: None,
             workspace: None,
             task_id: None,
         };
