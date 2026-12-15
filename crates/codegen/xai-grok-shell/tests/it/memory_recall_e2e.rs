@@ -465,7 +465,7 @@ fn a_paraphrase_is_recalled_through_the_configured_embedding_endpoint() {
         );
 
         // The prompt shares no word with the topic, so only a vector can match it.
-        server.set_response("Noted.");
+        server.set_response(r#"{"show": [1]}"#);
         let prompt = "Tell me about a beacon that guides ships.";
         prompt_turn(&conn, &session_id, prompt).await;
         let bodies = turn_bodies(&server, prompt);
@@ -513,7 +513,7 @@ fn recall_uses_the_embedding_model_a_provider_lists_with_that_providers_key() {
         );
 
         // The prompt shares no word with the topic, so only a vector can match it.
-        server.set_response("Noted.");
+        server.set_response(r#"{"show": [1]}"#);
         let prompt = "Tell me about a beacon that guides ships.";
         prompt_turn(&conn, &session_id, prompt).await;
         let bodies = turn_bodies(&server, prompt);
