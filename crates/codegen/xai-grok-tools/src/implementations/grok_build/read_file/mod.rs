@@ -2451,7 +2451,8 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             ReadFileOutput::FileContent(fc) => {
                 assert_eq!((Some(3), Some(2)), (fc.offset, fc.limit));
                 let line = "x".repeat(200);
-                assert_eq!(format!("3→{line}\n{line}"), fc.content);
+                let window = format!("3→{line}\n{line}\n... [showing lines 3-4 of ");
+                assert!(fc.content.starts_with(&window), "{}", fc.content);
             }
             other => panic!("Expected FileContent, got {:?}", other),
         }
@@ -2553,7 +2554,11 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             instruction_files: true,
         };
         let whole = (None, None, "1→line1\nline2\nline3\nline4\nline5");
-        let windowed = (Some(3), Some(1), "3→line3");
+        let windowed = (
+            Some(3),
+            Some(1),
+            "3→line3\n... [showing lines 3-3 of 5; 2 more; continue with offset=4] ...",
+        );
         for (policy, rel_path, expected) in [
             (skill_only, ".grok/skills/s/SKILL.md", whole),
             (skill_only, "sub/AGENTS.md", windowed),
