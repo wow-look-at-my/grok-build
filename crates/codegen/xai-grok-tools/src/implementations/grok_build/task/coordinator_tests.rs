@@ -5189,7 +5189,7 @@ async fn a_blocking_grandchild_shares_its_callers_path_lock() {
 /// Sharing is only between children of one owner: a child its caller blocks
 /// on still waits on a path an independent child holds. An independent
 /// child still waits on a path a blocking child holds.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn path_lock_excludes_children_of_another_owner() {
     let mut harness = harness_with_config(false, resource_lock_config(false));
     let backend = harness.backend.clone();
@@ -5203,9 +5203,8 @@ async fn path_lock_excludes_children_of_another_owner() {
         .await
         .expect("independent child starts");
 
-    let (parked, blocked) =
-        spawn_noting_registration(backend.clone(), blocking_request("skeptic", "parent"));
-    parked.await.expect("blocking child parks");
+    let blocked = spawn_on(&backend, blocking_request("skeptic", "parent"));
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert!(
         harness.requests.try_recv().is_err(),
         "a blocking child of another owner must wait on the holder",
@@ -5219,8 +5218,8 @@ async fn path_lock_excludes_children_of_another_owner() {
 
     let mut late = request("late", false);
     late.cwd = Some("/repo".to_owned());
-    let (parked, late) = spawn_noting_registration(backend.clone(), late);
-    parked.await.expect("independent child parks");
+    let late = spawn_on(&backend, late);
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     assert!(
         harness.requests.try_recv().is_err(),
         "an independent child must wait on a blocking child's hold",
