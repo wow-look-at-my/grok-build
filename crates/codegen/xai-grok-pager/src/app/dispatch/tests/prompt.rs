@@ -6257,7 +6257,50 @@ fn action_slash_command_with_images_toasts() {
     assert!(agent.prompt.text().is_empty());
 }
 
+/// `/todo` keeps the composer images: they are part of the request.
+#[test]
+fn todo_slash_command_sends_its_images() {
+    for (typed, urgent, request) in [
+        ("/todo match this mock ", false, "[Image] match this mock"),
+        // The chip is the whole argument. That is a capture, not a pane toggle.
+        ("/todo ", false, "[Image]"),
+        ("/TODO ", true, "[Image]"),
+    ] {
+        let mut app = test_app_with_agent();
+        let id = AgentId(0);
+        {
+            let agent = app.agents.get_mut(&id).unwrap();
+            agent.prompt.set_text(typed);
+            agent.prompt.set_cursor(agent.prompt.text().len());
+            agent
+                .prompt
+                .insert_image(crate::app::agent_view::test_fixtures::test_pasted_image())
+                .unwrap();
+        }
+        let text = agent_ref(&app, id).prompt.text().to_string();
+
+        let effects = dispatch(Action::SendPrompt(text), &mut app);
+
+        let sent: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::SendTodo {
+                    request,
+                    urgent,
+                    images,
+                    ..
+                } => Some((request.as_str(), *urgent, images.len())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent, [(request, urgent, 1)], "{typed:?}: {effects:?}");
+        assert_eq!(toast_text(&app, id), None, "{typed:?} drops no image");
+        assert!(agent_ref(&app, id).prompt.images.is_empty());
+    }
+}
+
 /// A queued image whose file vanished sends without its block and tells the user which one.
+
 #[test]
 fn unloadable_image_toasts_on_drain() {
     use crate::app::dispatch::tests::enqueue_local;

@@ -967,6 +967,20 @@ pub(super) fn dispatch_send_prompt_submission(
             }
             other => other,
         };
+        // `/todo` with only an image: the chip strip left no text, but the image is the request.
+        let exec_result = match exec_result {
+            CommandResult::Action(Action::ToggleTodos) => match parse_invocation(trimmed) {
+                Some(invocation) if !invocation.args.trim().is_empty() => {
+                    CommandResult::Action(Action::SendTodo {
+                        request: String::new(),
+                        urgent: crate::slash::commands::todo::is_urgent_token(invocation.token),
+                        images: Vec::new(),
+                    })
+                }
+                _ => CommandResult::Action(Action::ToggleTodos),
+            },
+            other => other,
+        };
 
         // One snapshot re-binds orphan placeholders and then owns the chips and images; the composer's
         // image state is not read again below.
@@ -975,7 +989,9 @@ pub(super) fn dispatch_send_prompt_submission(
             .unwrap_or_default();
         let carries_images = matches!(
             exec_result,
-            CommandResult::Action(Action::SendFeedback { .. } | Action::SendBtw { .. })
+            CommandResult::Action(
+                Action::SendFeedback { .. } | Action::SendBtw { .. } | Action::SendTodo { .. }
+            )
         );
         let queues = matches!(
             exec_result,
@@ -985,8 +1001,11 @@ pub(super) fn dispatch_send_prompt_submission(
         );
         // The typed text reaches a model as a queued row or as the `/btw` side question; a feedback
         // report is not a model send.
-        let sends_typed_text =
-            queues || matches!(exec_result, CommandResult::Action(Action::SendBtw { .. }));
+        let sends_typed_text = queues
+            || matches!(
+                exec_result,
+                CommandResult::Action(Action::SendBtw { .. } | Action::SendTodo { .. })
+            );
         let mut chip_elements = Vec::new();
         if consume_input {
             // Read the placeholders before the snapshot drains the records they are checked against.
@@ -1048,7 +1067,7 @@ pub(super) fn dispatch_send_prompt_submission(
                         *images = std::mem::take(&mut submitted_images).into();
                     }
                     // Same as feedback: these images are the question, not leftover chips.
-                    Action::SendBtw { images, .. } => {
+                    Action::SendBtw { images, .. } | Action::SendTodo { images, .. } => {
                         *images = std::mem::take(&mut submitted_images);
                     }
                     _ => {}

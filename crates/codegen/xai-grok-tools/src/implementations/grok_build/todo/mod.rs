@@ -91,6 +91,10 @@ pub(crate) fn apply_merge(
     Ok(())
 }
 
+/// What the echo says before the paths of an open item's attached images.
+pub const ATTACHMENTS_ECHO_LABEL: &str =
+    "images the user attached (optional context, open one with the file read tool if it helps):";
+
 /// A finished item's echo is cut to this many characters of its first line.
 const FINISHED_ITEM_ECHO_CHARS: usize = 100;
 
@@ -124,6 +128,15 @@ pub(crate) fn summarize_todo_state(state: &TodoState) -> String {
                 writeln!(&mut out, "- {} {id}: {head}", t.status.tag()).ok();
             } else {
                 writeln!(&mut out, "- {} {id}: {}", t.status.tag(), t.content).ok();
+                let attachments = t.attachments();
+                if !attachments.is_empty() {
+                    writeln!(
+                        &mut out,
+                        "  {ATTACHMENTS_ECHO_LABEL} {}",
+                        attachments.join(", ")
+                    )
+                    .ok();
+                }
             }
         }
         out
@@ -460,6 +473,21 @@ pub struct TodoItem {
     pub archived: bool,
 }
 
+/// `TodoItem::meta` key that holds the paths of the images the user attached to the item.
+pub const ATTACHMENTS_META_KEY: &str = "attachments";
+
+impl TodoItem {
+    /// Paths of the images the user attached to this item.
+    pub fn attachments(&self) -> Vec<&str> {
+        self.meta
+            .as_ref()
+            .and_then(|meta| meta.get(ATTACHMENTS_META_KEY))
+            .and_then(serde_json::Value::as_array)
+            .map(|paths| paths.iter().filter_map(serde_json::Value::as_str).collect())
+            .unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TodoState {
     todos: IndexMap<TodoId, TodoItem>,
@@ -557,6 +585,25 @@ impl TodoState {
             return false;
         };
         todo.verification_passed = passed;
+        true
+    }
+
+    /// Attach image paths to an item. The paths join the ones it already has.
+    pub fn add_attachments(&mut self, id: &TodoId, paths: &[String]) -> bool {
+        let Some(todo) = self.todos.get_mut(id) else {
+            return false;
+        };
+        let mut all: Vec<String> = todo.attachments().into_iter().map(str::to_owned).collect();
+        for path in paths {
+            if !all.contains(path) {
+                all.push(path.clone());
+            }
+        }
+        let meta = todo.meta.get_or_insert_with(|| serde_json::json!({}));
+        if !meta.is_object() {
+            *meta = serde_json::json!({});
+        }
+        meta[ATTACHMENTS_META_KEY] = serde_json::json!(all);
         true
     }
 
@@ -1461,6 +1508,40 @@ mod tests {
             long_done,
             "the state keeps the full text"
         );
+    }
+
+    #[test]
+    fn an_open_item_echoes_its_attached_images_and_a_finished_one_does_not() {
+        let mut state = seed_state(&[
+            ("1", "match the mock", TodoStatus::Pending),
+            ("2", "old work", TodoStatus::Completed),
+            ("3", "no image", TodoStatus::Pending),
+        ]);
+        let paths = vec!["/s/assets/a.png".to_owned(), "/s/assets/b.png".to_owned()];
+        assert!(state.add_attachments(&"1".to_owned(), &paths));
+        assert!(state.add_attachments(&"2".to_owned(), &paths));
+        assert!(!state.add_attachments(&"missing".to_owned(), &paths));
+
+        let echo = summarize_todo_state(&state);
+        assert!(
+            echo.contains(&format!(
+                "- [pending] 1: match the mock\n  {ATTACHMENTS_ECHO_LABEL} /s/assets/a.png, /s/assets/b.png\n"
+            )),
+            "{echo}"
+        );
+        assert_eq!(echo.matches(ATTACHMENTS_ECHO_LABEL).count(), 1, "{echo}");
+    }
+
+    #[test]
+    fn attachments_join_the_meta_an_item_already_has() {
+        let mut state = seed_state(&[("1", "task", TodoStatus::Pending)]);
+        let id = "1".to_owned();
+        state.add_attachments(&id, &["/a.png".to_owned()]);
+        state.add_attachments(&id, &["/a.png".to_owned(), "/b.png".to_owned()]);
+        assert_eq!(get_item(&state, "1").attachments(), ["/a.png", "/b.png"]);
+        // A status update keeps them.
+        state.update(&id, None, Some(TodoStatus::InProgress));
+        assert_eq!(get_item(&state, "1").attachments(), ["/a.png", "/b.png"]);
     }
 
     fn get_item<'a>(state: &'a TodoState, id: &str) -> &'a TodoItem {

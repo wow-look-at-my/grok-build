@@ -777,6 +777,8 @@ pub enum Action {
         request: String,
         /// The user typed `/TODO`, so the items go to the top of the list.
         urgent: bool,
+        /// Composer attachments drained at submit. They reach the capture agent and are linked to the new items.
+        images: Vec<crate::prompt_images::PastedImage>,
     },
     /// Spawn a background subagent on a model family. Bypasses the queue, so it
     /// works while the agent is busy.
@@ -2140,6 +2142,9 @@ pub enum Effect {
         urgent: bool,
         /// Names the tasks-pane row opened for this capture, so the shell's progress updates can find it.
         capture_id: String,
+        /// Composer images. Encoded off the TUI thread. Empty keeps the text-only wire.
+        images: Vec<crate::prompt_images::PastedImage>,
+        cwd: std::path::PathBuf,
     },
     /// Spawn a model-family subagent via the `example.invalid/model_agent` ext method.
     SpawnModelAgent {
@@ -3156,6 +3161,8 @@ pub enum TaskResult {
         agent_id: AgentId,
         request: String,
         result: Result<Vec<String>, String>,
+        /// What became of the attached images: how many the items link, and any left out.
+        image_notice: Option<String>,
     },
     /// `example.invalid/model_agent` answered: the model the subagent runs on, or why no subagent started.
     ModelAgentSpawned {

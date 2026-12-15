@@ -20,6 +20,9 @@ pub async fn handle(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
         /// Names the client's task row for this capture, so progress updates reach it.
         #[serde(default)]
         capture_id: Option<String>,
+        /// Optional text and image blocks. Absent is the text-only wire.
+        #[serde(default)]
+        content: Vec<acp::ContentBlock>,
     }
 
     let req: TodoRequest = parse_params(args)?;
@@ -32,12 +35,20 @@ pub async fn handle(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
         );
     };
 
+    let (text_override, images) = super::content::split_content(req.content);
+    let (images, omitted) = super::btw::cap_side_question_images(images);
+    let mut request = text_override.unwrap_or(req.request);
+    if omitted > 0 {
+        request.push_str("\n\n");
+        request.push_str(&super::btw::side_question_omit_notice(omitted));
+    }
     let capture_id = req
         .capture_id
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let (tx, rx) = oneshot::channel();
     let _ = session.cmd_tx.send(SessionCommand::TodoCapture {
-        request: req.request,
+        request,
+        images,
         urgent: req.urgent,
         capture_id: capture_id.clone(),
         respond_to: tx,
@@ -85,6 +96,7 @@ pub async fn handle(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
             super::to_ext_response(Ok(serde_json::json!({
                 "added": outcome.added,
                 "toolsUsed": outcome.tools_used,
+                "attachments": outcome.attachments,
             })))
         }
         // Model errors take the canonical mapping so a rate limit keeps its

@@ -1418,6 +1418,7 @@ impl SessionActor {
                     false,
                     super::todo_capture::PLAN_SEED_ID_PREFIX,
                 ),
+                &[],
             )
             .await
         {

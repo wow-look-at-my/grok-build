@@ -2027,7 +2027,8 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             agent_id,
             request,
             result,
-        } => handle_todo_captured(app, agent_id, request, result),
+            image_notice,
+        } => handle_todo_captured(app, agent_id, request, result, image_notice),
         TaskResult::ModelAgentSpawned {
             agent_id,
             family,

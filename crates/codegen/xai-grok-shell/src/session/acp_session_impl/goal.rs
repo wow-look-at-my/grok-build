@@ -1384,7 +1384,10 @@ impl SessionActor {
         // No capture failure stops the goal: the objective itself is then the todo.
         if mode == crate::session::goal_tracker::GoalMode::Lite || !self.goal_planner_enabled {
             let capture_id = format!("goal-{}", uuid::Uuid::new_v4());
-            match self.run_todo_capture(objective, false, &capture_id).await {
+            match self
+                .run_todo_capture(objective, Vec::new(), false, &capture_id)
+                .await
+            {
                 Ok(_) => {}
                 // An agent with no todo tool cannot finish an item, so its goal runs with no list. The evaluator is the check.
                 Err(super::todo_capture::TodoCaptureError::NoTodoTool) => {

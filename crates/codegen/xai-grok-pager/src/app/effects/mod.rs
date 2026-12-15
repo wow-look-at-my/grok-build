@@ -4623,30 +4623,81 @@ pub(crate) fn execute(
                     }
                 });
         }
-        Effect::SendTodo { agent_id, session_id, request, urgent, capture_id } => {
+        Effect::SendTodo {
+            agent_id,
+            session_id,
+            request,
+            urgent,
+            capture_id,
+            images,
+            cwd,
+        } => {
             let tx = acp_tx.clone();
             let is_api_key_auth = session_flags.is_api_key_auth;
             tasks
                 .spawn(async move {
+                    let attached = images.len();
+                    let images = BtwSendImages(images);
+                    let encode_request = request.clone();
+                    let encode_session = session_id.clone();
+                    let encode_capture = capture_id.clone();
+                    let prepared = xai_spawn::spawn_blocking(move || {
+                            let mut encoded = crate::app::dispatch::notes::encode_btw_images(
+                                &encode_request,
+                                &images.0,
+                                &cwd,
+                            );
+                            let mut text = encode_request;
+                            let omitted = todo_image_omit_notice(encoded.omitted);
+                            if let Some(notice) = omitted.as_deref() {
+                                append_btw_notice(&mut text, encoded.blocks.as_mut(), notice);
+                            }
+                            let params = build_todo_params(
+                                &encode_session,
+                                &text,
+                                urgent,
+                                &encode_capture,
+                                encoded.blocks.as_deref(),
+                            );
+                            (params, omitted)
+                        })
+                        .await
+                        .unwrap_or_else(|e| {
+                            tracing::warn!("todo image encode task failed: {e}");
+                            let omitted = todo_image_omit_notice(attached);
+                            let mut text = request.clone();
+                            if let Some(notice) = omitted.as_deref() {
+                                append_btw_notice(&mut text, None, notice);
+                            }
+                            let params = build_todo_params(
+                                &session_id,
+                                &text,
+                                urgent,
+                                &capture_id,
+                                None,
+                            );
+                            (params, omitted)
+                        });
+                    let (params, omitted) = prepared;
                     let ext = acp::ExtRequest::new(
                         "example.invalid/todo",
-                        serde_json::value::to_raw_value(
-                                &serde_json::json!({
-                        "sessionId": session_id.0.to_string(),
-                        "request": &request,
-                        "urgent": urgent,
-                        "captureId": &capture_id,
-                    }),
-                            )
+                        serde_json::value::to_raw_value(&params)
                             .expect("serialize todo params")
                             .into(),
                     );
+                    let mut linked = 0usize;
                     let result = match acp_send(ext, &tx).await {
                         Ok(resp) => {
                             let parsed: serde_json::Value = serde_json::from_str(
                                     resp.0.get(),
                                 )
                                 .unwrap_or_default();
+                            linked = parsed
+                                .get("result")
+                                .and_then(|r| r.get("attachments"))
+                                .or_else(|| parsed.get("attachments"))
+                                .and_then(|a| a.as_array())
+                                .map_or(0, Vec::len);
                             let added = parsed
                                 .get("result")
                                 .and_then(|r| r.get("added"))
@@ -4667,10 +4718,16 @@ pub(crate) fn execute(
                         }
                         Err(e) => Err(format_acp_error(&e, is_api_key_auth)),
                     };
+                    let image_notice = todo_image_notice(
+                        attached,
+                        if result.is_ok() { linked } else { 0 },
+                        omitted,
+                    );
                     TaskResult::TodoCaptured {
                         agent_id,
                         request,
                         result,
+                        image_notice,
                     }
                 });
         }
@@ -5795,6 +5852,60 @@ fn build_btw_params(
             );
     }
     params
+}
+/// Build the `example.invalid/todo` params. `content` is left out when `None`, which is the text-only wire.
+#[expect(
+    clippy::expect_used,
+    reason = "ACP content blocks are always JSON-serializable; failure is a bug"
+)]
+fn build_todo_params(
+    session_id: &acp::SessionId,
+    request: &str,
+    urgent: bool,
+    capture_id: &str,
+    blocks: Option<&[acp::ContentBlock]>,
+) -> serde_json::Value {
+    let mut params = serde_json::json!({
+        "sessionId": session_id.0.to_string(),
+        "request": request,
+        "urgent": urgent,
+        "captureId": capture_id,
+    });
+    if let Some(blocks) = blocks && let Some(object) = params.as_object_mut() {
+        object
+            .insert(
+                "content".to_owned(),
+                serde_json::to_value(blocks).expect("serialize todo content"),
+            );
+    }
+    params
+}
+/// The line for attachments that did not reach the capture.
+fn todo_image_omit_notice(omitted: usize) -> Option<String> {
+    (omitted > 0)
+        .then(|| {
+            format!(
+                "{omitted} attached image(s) were not included (over the 50MB limit or could not be loaded)."
+            )
+        })
+}
+/// What the capture row says about the attached images. `None` when none were attached.
+fn todo_image_notice(
+    attached: usize,
+    linked: usize,
+    omitted: Option<String>,
+) -> Option<String> {
+    if attached == 0 {
+        return None;
+    }
+    let mut lines = Vec::new();
+    if linked > 0 {
+        lines.push(format!("{linked} attached image(s) linked to the added todo(s)."));
+    } else {
+        lines.push("No attached image is linked to a todo.".to_owned());
+    }
+    lines.extend(omitted);
+    Some(lines.join("\n"))
 }
 /// Send interjections oldest-first in one task so ACP order matches the effect vector.
 pub(crate) fn spawn_ordered_interjects(

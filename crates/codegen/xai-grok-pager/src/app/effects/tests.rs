@@ -188,6 +188,44 @@ fn interject_params_omit_content_when_no_blocks() {
     assert_eq!(j(&obj, "interjectionId"), "i1");
     assert_eq!(obj.len(), 3, "no extra keys on the legacy shape");
 }
+/// A text-only `/todo` keeps its wire shape. Images ride as `content` blocks.
+#[test]
+fn todo_params_carry_content_only_with_images() {
+    let sid = acp::SessionId::new("s1");
+    let params = build_todo_params(&sid, "fix it", true, "cap-1", None);
+    assert_eq!(
+        params,
+        serde_json::json!({
+            "sessionId": "s1",
+            "request": "fix it",
+            "urgent": true,
+            "captureId": "cap-1",
+        })
+    );
+    let blocks = vec![
+        acp::ContentBlock::Text(acp::TextContent::new("fix it")),
+        acp::ContentBlock::Image(acp::ImageContent::new("aGVsbG8=", "image/png")),
+    ];
+    let params = build_todo_params(&sid, "fix it", false, "cap-1", Some(&blocks));
+    let content = params["content"].as_array().expect("content blocks");
+    assert_eq!(content.len(), 2);
+    assert_eq!(content[1]["type"], "image");
+}
+#[test]
+fn todo_image_notice_reports_linked_and_omitted_images() {
+    assert_eq!(todo_image_notice(0, 0, None), None);
+    assert_eq!(
+        todo_image_notice(2, 2, None).as_deref(),
+        Some("2 attached image(s) linked to the added todo(s).")
+    );
+    let notice = todo_image_notice(2, 1, todo_image_omit_notice(1)).unwrap();
+    assert!(notice.starts_with("1 attached image(s) linked"), "{notice}");
+    assert!(notice.contains("1 attached image(s) were not included"), "{notice}");
+    assert_eq!(
+        todo_image_notice(1, 0, None).as_deref(),
+        Some("No attached image is linked to a todo.")
+    );
+}
 /// The agent serializes `ExtMethodResult<KillTaskResponse>`: the outcome lives at `result.outcome`.
 /// Probing the top level instead was why the tasks-pane ✗ never removed stale (`not_found`) rows after a session resume.
 #[test]
