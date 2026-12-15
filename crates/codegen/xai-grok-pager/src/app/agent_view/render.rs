@@ -1535,7 +1535,8 @@ impl AgentView {
             {
                 let fg = match kind {
                     crate::branch_stats::StatKind::Ahead
-                    | crate::branch_stats::StatKind::Behind => theme.gray_dim,
+                    | crate::branch_stats::StatKind::Behind
+                    | crate::branch_stats::StatKind::Uncounted => theme.gray_dim,
                     crate::branch_stats::StatKind::Insertions => theme.accent_success,
                     crate::branch_stats::StatKind::Deletions => theme.accent_error,
                 };
