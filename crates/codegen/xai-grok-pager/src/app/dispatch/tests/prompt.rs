@@ -6270,6 +6270,12 @@ fn todo_slash_command_sends_its_images() {
         let id = AgentId(0);
         {
             let agent = app.agents.get_mut(&id).unwrap();
+            // `/todo` needs the todo tool, and the registry hides it until the tool is advertised.
+            agent
+                .prompt
+                .slash_controller
+                .registry_mut()
+                .set_available_tools(std::iter::once("todo_write".to_string()).collect());
             agent.prompt.set_text(typed);
             agent.prompt.set_cursor(agent.prompt.text().len());
             agent
