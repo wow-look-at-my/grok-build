@@ -1475,6 +1475,83 @@ async fn the_compact_on_model_switch_setting_compacts_after_every_switch() {
         })
         .await;
 }
+/// A model switch that lands. This is in the middle of a turn compacts before
+/// the next request of that turn, not at the start of the next turn.
+#[tokio::test(flavor = "current_thread")]
+async fn a_model_switch_in_the_middle_of_a_turn_compacts_before_the_next_request() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _gateway_rx) = mpsc::unbounded_channel();
+            let (persistence_tx, _persistence_rx) = mpsc::unbounded_channel();
+            let actor =
+                Arc::new(create_test_actor(10_000, 200_000, 85, gateway_tx, persistence_tx).await);
+            let server = xai_grok_test_support::MockInferenceServer::start()
+                .await
+                .unwrap();
+            server.set_response("Summary of the work so far. ".repeat(20));
+            let mut cfg = actor.chat_state_handle.get_sampling_config().await.unwrap();
+            cfg.base_url = server.url();
+            actor.chat_state_handle.update_sampling_config(cfg.clone());
+            actor.chat_state_handle.replace_conversation(vec![
+                ConversationItem::system("sys"),
+                ConversationItem::user("hello"),
+                ConversationItem::assistant("hi"),
+                ConversationItem::user("next"),
+            ]);
+            {
+                let mut agent_slot = actor.agent.borrow_mut();
+                let agent = &*agent_slot;
+                let mut policy = agent.compaction_policy().clone();
+                policy.compact_on_model_switch = true;
+                *agent_slot = xai_grok_agent::Agent::new(
+                    agent.definition().clone(),
+                    agent.prompt_context().clone(),
+                    agent.system_prompt().to_string(),
+                    std::sync::Arc::clone(agent.tool_bridge()),
+                    agent.reminder_policy().clone(),
+                    policy,
+                    vec![],
+                    false,
+                );
+            }
+
+            // The first request of the turn: the model is the one the turn started with.
+            actor.record_turn_model().await;
+            actor
+                .compact_for_model_switch_before_request()
+                .await
+                .unwrap();
+            assert!(
+                server.requests().is_empty(),
+                "no switch happened, so nothing compacts"
+            );
+
+            // The user switches the model while the turn runs.
+            cfg.model = "the-model-after-the-switch".to_string();
+            actor.chat_state_handle.update_sampling_config(cfg);
+            actor
+                .compact_for_model_switch_before_request()
+                .await
+                .unwrap();
+            assert_eq!(
+                server.requests().len(),
+                1,
+                "the switch must compact before the next request of the same turn"
+            );
+
+            actor
+                .compact_for_model_switch_before_request()
+                .await
+                .unwrap();
+            assert_eq!(
+                server.requests().len(),
+                1,
+                "a later request to the same model must not compact again"
+            );
+        })
+        .await;
+}
 /// A reload that arrives while a turn holds the agent does not panic. The live
 /// agent takes the newest flags once the borrow ends.
 #[tokio::test(flavor = "current_thread")]

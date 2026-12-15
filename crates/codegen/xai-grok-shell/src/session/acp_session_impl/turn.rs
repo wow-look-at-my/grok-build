@@ -2979,6 +2979,7 @@ impl SessionActor {
             }
             // A `/compact` the user sent while this turn was running.
             self.run_pending_manual_compact().await;
+            self.compact_for_model_switch_before_request().await?;
             if self.tool_context.task_output_token_budget.is_none()
                 && !turn_parked.is_parked()
                 && !salvage.awaiting_continuation()
