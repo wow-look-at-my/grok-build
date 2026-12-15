@@ -2169,11 +2169,11 @@ pub(super) async fn run_session(
                                 let _ = respond_to.send(result);
                             });
                         }
-                        SessionCommand::TodoCapture { request, urgent, capture_id, respond_to } => {
+                        SessionCommand::TodoCapture { request, images, urgent, capture_id, respond_to } => {
                             let s = session.clone();
                             xai_spawn::spawn_local(async move {
                                 let result =
-                                    s.handle_todo_capture(&request, urgent, &capture_id).await;
+                                    s.handle_todo_capture(&request, images, urgent, &capture_id).await;
                                 let _ = respond_to.send(result);
                             });
                         }

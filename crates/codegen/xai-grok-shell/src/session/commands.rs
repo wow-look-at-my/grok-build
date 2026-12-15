@@ -954,6 +954,8 @@ pub enum SessionCommand {
     /// Capture a `/todo` request as items on the session's todo list.
     TodoCapture {
         request: String,
+        /// Images the user attached to the request.
+        images: Vec<acp::ImageContent>,
         /// `/TODO` rather than `/todo`.
         urgent: bool,
         /// Client-minted id for this capture. Names the task row the client opened, so progress updates reach it.

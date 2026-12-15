@@ -930,12 +930,21 @@ fn finish_todo_capture_ui(agent: &mut AgentView, ok: bool) {
 /// agent is mid-turn. Fires an ACP ext method. It leaves a running tool in the
 /// transcript plus a tasks-pane row, which [`handle_todo_captured`] replaces
 /// with what landed. On the list.
-pub(super) fn dispatch_send_todo(app: &mut AppView, request: String, urgent: bool) -> Vec<Effect> {
+pub(super) fn dispatch_send_todo(
+    app: &mut AppView,
+    request: String,
+    urgent: bool,
+    images: Vec<crate::prompt_images::PastedImage>,
+) -> Vec<Effect> {
+    // Drop deletes staged and session files. The shell saves its own copy for the todo items.
+    let images = BtwImages::new(images);
+    // Slash submit strips image chips before the command runs. Put `[Image]` back so the row shows the attachment.
+    let request = question_with_image_chips(&request, images.as_slice());
     let ActiveView::Agent(id) = app.active_view else {
         return vec![];
     };
     let capture_id = uuid::Uuid::new_v4().to_string();
-    let session_id = {
+    let (session_id, cwd) = {
         let Some(agent) = app.agents.get_mut(&id) else {
             return vec![];
         };
@@ -946,7 +955,7 @@ pub(super) fn dispatch_send_todo(app: &mut AppView, request: String, urgent: boo
         agent.prompt.set_text("");
         // Repeated `/todo`s are independent captures, so each gets its own block; only the newest id is tracked.
         begin_todo_capture_ui(agent, &request, &capture_id);
-        session_id
+        (session_id, std::path::PathBuf::from(&agent.session.cwd))
     };
 
     vec![Effect::SendTodo {
@@ -955,6 +964,8 @@ pub(super) fn dispatch_send_todo(app: &mut AppView, request: String, urgent: boo
         request,
         urgent,
         capture_id,
+        images: images.into_inner(),
+        cwd,
     }]
 }
 
@@ -965,12 +976,13 @@ pub(super) fn handle_todo_captured(
     agent_id: AgentId,
     request: String,
     result: Result<Vec<String>, String>,
+    image_notice: Option<String>,
 ) -> Vec<Effect> {
     let Some(agent) = app.agents.get_mut(&agent_id) else {
         return vec![];
     };
     finish_todo_capture_ui(agent, result.is_ok());
-    let block = match result {
+    let mut block_text = match result {
         Ok(added) => {
             let mut text = format!(
                 "Added {} {} to the todo list:",
@@ -981,11 +993,15 @@ pub(super) fn handle_todo_captured(
                 text.push_str("\n  - ");
                 text.push_str(item);
             }
-            RenderBlock::system(text)
+            text
         }
-        Err(error) => RenderBlock::system(format!("Couldn't capture \"{request}\": {error}")),
+        Err(error) => format!("Couldn't capture \"{request}\": {error}"),
     };
-    agent.scrollback.push_block(block);
+    if let Some(notice) = image_notice {
+        block_text.push('\n');
+        block_text.push_str(&notice);
+    }
+    agent.scrollback.push_block(RenderBlock::system(block_text));
     vec![]
 }
 

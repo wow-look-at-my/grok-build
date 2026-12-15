@@ -28,6 +28,46 @@ pub struct TodoCaptureOutcome {
     pub tools_used: usize,
     /// The "the user assigned this" text to start a turn with, when no turn was running and nothing was put in front of the agent.
     pub wake_reminder: Option<String>,
+    /// Paths of the request's images, as saved and linked to the added items.
+    pub attachments: Vec<String>,
+}
+
+/// What the images of one `/todo` request became.
+#[derive(Default)]
+struct CaptureImages {
+    /// Images the capture agent's request carries inline.
+    inline: Vec<acp::ImageContent>,
+    /// Where the images are saved. Every added item links these paths.
+    paths: Vec<String>,
+    /// Text for the end of the capture agent's request.
+    note: String,
+}
+
+/// What the capture agent is told about the request's images.
+fn capture_images_note(saved: usize, inline: bool) -> String {
+    let seen = if inline {
+        "You can see them above."
+    } else {
+        "This session cannot show them to you."
+    };
+    format!(
+        "\n\nThe user attached {saved} image(s) to this request. {seen} They are saved, and every \
+         item you add links them, so the main agent can open them later. It may not open them: \
+         write each item so it stands without the image, and say what in the image matters."
+    )
+}
+
+/// The ids of the items in append-only `todo_write` arguments.
+fn todo_ids_in_args(args: &serde_json::Value) -> Vec<String> {
+    args.get("todos")
+        .and_then(serde_json::Value::as_array)
+        .map(|todos| {
+            todos
+                .iter()
+                .filter_map(|t| t.get("id")?.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// What one capture run appended, before anyone is told about it.
@@ -39,6 +79,8 @@ pub(super) struct CapturedTodos {
     pub tools_used: usize,
     /// The name the session gives the todo tool.
     pub todo_tool: String,
+    /// Paths of the request's images, linked to every added item.
+    pub attachments: Vec<String>,
 }
 
 /// Failure surface of a `/todo` capture run. Typed to the ACP boundary so
@@ -59,6 +101,8 @@ pub enum TodoCaptureError {
     NothingAdded { reason: String, transcript: String },
     #[error("adding the todo failed: {0}")]
     TodoWriteFailed(String),
+    #[error("the attached image(s) could not be saved, so nothing was added: {0}")]
+    SaveImages(String),
 }
 
 /// Tool kinds the capture agent may run. Narrower than the main turn's
@@ -163,6 +207,34 @@ pub(super) fn add_only_todo_args_with_prefix(
     serde_json::json!({ "merge": true, "prepend": urgent, "todos": todos })
 }
 
+/// [`captured_todos_reminder_text`], plus where the images of the request are.
+fn captured_todos_reminder(
+    urgent: bool,
+    todo_tool: &str,
+    added: &[String],
+    attachments: &[String],
+) -> String {
+    let mut text = captured_todos_reminder_text(urgent, todo_tool, added);
+    if attachments.is_empty() {
+        return text;
+    }
+    if urgent {
+        text.push_str(
+            "\nThe user attached image(s) to the request. Open one with the file read tool if \
+             you need it:",
+        );
+        for path in attachments {
+            text.push_str("\n- ");
+            text.push_str(path);
+        }
+    } else {
+        text.push_str(
+            " The user attached image(s) to the request. The list names their paths under each \
+             item, and you can open one with the file read tool if you need it.",
+        );
+    }
+    text
+}
 /// What the main agent is told after a capture lands. The model treats an
 /// item it did not write as somebody else's idea, and cancels it as out of
 /// scope. Nothing on the list carries who put it there. The correction has to
@@ -172,7 +244,7 @@ pub(super) fn add_only_todo_args_with_prefix(
 /// onto work the user deferred. It reports the count and points at the list.
 /// `/TODO` is "next", so the items ride along and the agent needs no second
 /// call to know what it is about to do.
-fn captured_todos_reminder(urgent: bool, todo_tool: &str, added: &[String]) -> String {
+fn captured_todos_reminder_text(urgent: bool, todo_tool: &str, added: &[String]) -> String {
     let one = added.len() == 1;
     if urgent {
         let todo = if one { "a todo" } else { "todos" };
@@ -399,6 +471,7 @@ impl SessionActor {
     pub(super) async fn handle_todo_capture(
         &self,
         request: &str,
+        images: Vec<acp::ImageContent>,
         urgent: bool,
         capture_id: &str,
     ) -> Result<TodoCaptureOutcome, TodoCaptureError> {
@@ -406,9 +479,12 @@ impl SessionActor {
             added,
             tools_used,
             todo_tool,
-        } = self.run_todo_capture(request, urgent, capture_id).await?;
+            attachments,
+        } = self
+            .run_todo_capture(request, images, urgent, capture_id)
+            .await?;
         // The list alone does not say who wrote an item.
-        let reminder = captured_todos_reminder(urgent, &todo_tool, &added);
+        let reminder = captured_todos_reminder(urgent, &todo_tool, &added, &attachments);
         let wake_reminder = if self.turn_is_running() {
             self.deliver_reminder_to_main_agent(reminder);
             None
@@ -419,6 +495,50 @@ impl SessionActor {
             added,
             tools_used,
             wake_reminder,
+            attachments,
+        })
+    }
+
+    /// Normalize the request's images, save them under the session's assets
+    /// directory, and say what the capture agent is told about them.
+    async fn prepare_capture_images(
+        &self,
+        images: Vec<acp::ImageContent>,
+    ) -> Result<CaptureImages, TodoCaptureError> {
+        if images.is_empty() {
+            return Ok(CaptureImages::default());
+        }
+        use crate::session::image_normalize;
+        let is_cursor = self.is_cursor_harness();
+        let norm = image_normalize::normalize_images(images, is_cursor).await;
+        let mut note = String::new();
+        if let Some((notice, notes)) = image_normalize::dropped_to_envelope(norm.dropped, is_cursor)
+        {
+            note.push_str(&notice);
+            self.send_xai_notification(
+                crate::extensions::notification::SessionUpdate::ImageDropped { notes },
+            )
+            .await;
+        }
+        if norm.images.is_empty() {
+            return Ok(CaptureImages {
+                note,
+                ..CaptureImages::default()
+            });
+        }
+        let session_dir = crate::session::persistence::session_dir(&self.session_info);
+        let paths: Vec<String> =
+            crate::session::image_describe::persist_user_images(&session_dir, &norm.images)
+                .map_err(|e| TodoCaptureError::SaveImages(e.to_string()))?
+                .into_iter()
+                .map(|image| image.path.to_string_lossy().into_owned())
+                .collect();
+        note.push_str(&capture_images_note(paths.len(), !is_cursor));
+        Ok(CaptureImages {
+            // Cursor cannot take an inline image.
+            inline: if is_cursor { Vec::new() } else { norm.images },
+            paths,
+            note,
         })
     }
 
@@ -426,11 +546,19 @@ impl SessionActor {
     pub(super) async fn run_todo_capture(
         &self,
         request: &str,
+        images: Vec<acp::ImageContent>,
         urgent: bool,
         capture_id: &str,
     ) -> Result<CapturedTodos, TodoCaptureError> {
         let bridge = self.agent.borrow().tool_bridge().clone();
         let todo_tool = self.resolve_capture_todo_tool(&bridge).await?;
+        let CaptureImages {
+            inline: inline_images,
+            paths: attachments,
+            note: images_note,
+        } = self.prepare_capture_images(images).await?;
+        let request = format!("{request}{images_note}");
+        let request = request.as_str();
 
         // A pinned `todo_capture` slot brings its own client and its own
         // window, so the capture reaches the endpoint that serves it.
@@ -458,6 +586,12 @@ impl SessionActor {
             strip_reasoning,
             context_window.saturating_sub(LOOP_GROWTH_RESERVE_TOKENS),
         );
+        // The instruction is the last item. The images ride on it, so the parent conversation stays as it was.
+        if let Some(instruction) = items.last_mut() {
+            for image in &inline_images {
+                instruction.add_image(super::prompt_build::pick_user_image_url(image));
+            }
+        }
         if items.len() == 1 {
             // Only the instruction survived the budget.
             tracing::warn!(
@@ -553,7 +687,7 @@ impl SessionActor {
             let mut refused_only = true;
             for call in &calls {
                 let outcome = self
-                    .run_capture_tool(call, &todo_tool, dispatch_used, urgent)
+                    .run_capture_tool(call, &todo_tool, dispatch_used, urgent, &attachments)
                     .await;
                 if outcome.spent_a_read {
                     tools_used += 1;
@@ -617,6 +751,7 @@ impl SessionActor {
             added,
             tools_used,
             todo_tool,
+            attachments,
         })
     }
 
@@ -672,6 +807,7 @@ impl SessionActor {
         todo_tool: &str,
         tools_used: usize,
         urgent: bool,
+        attachments: &[String],
     ) -> CaptureToolOutcome {
         let args = parse_tool_arguments(&call.arguments);
         let kind = self.agent.borrow().tool_bridge().tool_kind(&call.name);
@@ -690,6 +826,7 @@ impl SessionActor {
                         todo_tool,
                         &call.id,
                         add_only_todo_args(&contents, urgent),
+                        attachments,
                     )
                     .await
                 {
@@ -775,20 +912,59 @@ impl SessionActor {
         todo_tool: &str,
         call_id: &str,
         args: serde_json::Value,
+        attachments: &[String],
     ) -> Result<String, xai_tool_runtime::ToolError> {
         use xai_grok_tools::types::tool::ToolNamespace;
         let namespace = self.agent.borrow().tool_bridge().tool_namespace(todo_tool);
-        if namespace != Some(ToolNamespace::GrokBuild) {
-            return Ok(self.append_todos_to_state(&args).await);
+        let ids = todo_ids_in_args(&args);
+        let mut text = if namespace != Some(ToolNamespace::GrokBuild) {
+            self.append_todos_to_state(&args).await
+        } else {
+            let result = self
+                .workspace_ops
+                .call_tool(todo_tool, args, call_id, Some(&self.session_info.id.0))
+                .await?;
+            if let Some(plan) = crate::session::acp_conversion::acp_plan_update(&result.output) {
+                self.send_update(acp::SessionUpdate::Plan(plan), None).await;
+            }
+            result.prompt_text
+        };
+        if !attachments.is_empty() {
+            self.attach_images_to_todos(&ids, attachments).await;
+            text.push_str(&format!(
+                "\nLinked {} attached image(s) to the added item(s).",
+                attachments.len()
+            ));
         }
-        let result = self
-            .workspace_ops
-            .call_tool(todo_tool, args, call_id, Some(&self.session_info.id.0))
-            .await?;
-        if let Some(plan) = crate::session::acp_conversion::acp_plan_update(&result.output) {
-            self.send_update(acp::SessionUpdate::Plan(plan), None).await;
-        }
-        Ok(result.prompt_text)
+        Ok(text)
+    }
+
+    /// Link saved image paths to the items with `ids`. The model cannot set
+    /// the link: no todo tool input carries it. The state is saved and the
+    /// client gets the new list, because no tool call does so here.
+    async fn attach_images_to_todos(&self, ids: &[String], attachments: &[String]) {
+        use crate::tools::todo::{TodoState, plan_entry_from_todo_item};
+        use xai_grok_tools::types::resources::State;
+        let bridge = self.agent.borrow().tool_bridge().clone();
+        let shared = bridge.shared_resources().await;
+        let entries: Vec<acp::PlanEntry> = {
+            let mut res = shared.lock().await;
+            let state = res.get_or_default::<State<TodoState>>();
+            for id in ids {
+                if !state.0.add_attachments(id, attachments) {
+                    tracing::error!(%id, "todo capture: no item to link the attached images to");
+                }
+            }
+            state
+                .0
+                .todo_items()
+                .cloned()
+                .map(plan_entry_from_todo_item)
+                .collect()
+        };
+        bridge.persist_state().await;
+        self.send_update(acp::SessionUpdate::Plan(acp::Plan::new(entries)), None)
+            .await;
     }
 
     /// Put `objective` on the todo list as one item, with no model call. A
@@ -805,6 +981,7 @@ impl SessionActor {
             &todo_tool,
             &call_id,
             add_only_todo_args(&[objective.trim().to_owned()], false),
+            &[],
         )
         .await
         .map(|_| ())
@@ -1173,10 +1350,10 @@ mod tests {
     fn both_reminders_name_the_user_and_defer_to_the_current_work() {
         let added = ["add a second remote".to_owned(), "document it".to_owned()];
         for urgent in [false, true] {
-            let text = captured_todos_reminder(urgent, TODO_WRITE, &added);
+            let text = captured_todos_reminder_text(urgent, TODO_WRITE, &added);
             assert!(text.starts_with("The user "), "{text}");
         }
-        let calm = captured_todos_reminder(false, TODO_WRITE, &added);
+        let calm = captured_todos_reminder_text(false, TODO_WRITE, &added);
         assert!(calm.contains("has assigned new todos"), "{calm}");
         assert!(
             calm.contains("*after* you've finished what you're currently working on"),
@@ -1186,7 +1363,7 @@ mod tests {
             calm.contains(TODO_WRITE),
             "the calm notice must say how to read the list: {calm}"
         );
-        let urgent = captured_todos_reminder(true, TODO_WRITE, &added);
+        let urgent = captured_todos_reminder_text(true, TODO_WRITE, &added);
         assert!(
             urgent.contains("do not interrupt/abandon your current unit of work"),
             "{urgent}"
@@ -1202,7 +1379,7 @@ mod tests {
     /// cannot see it and must not be told to send it.
     #[test]
     fn the_calm_read_back_names_only_advertised_arguments() {
-        let calm = captured_todos_reminder(false, TODO_WRITE, &["only one".to_owned()]);
+        let calm = captured_todos_reminder_text(false, TODO_WRITE, &["only one".to_owned()]);
         let tool_at = calm.find(TODO_WRITE).expect("names the tool");
         assert!(calm[tool_at..].contains("empty `todos`"), "{calm}");
         assert!(!calm.contains("merge"), "{calm}");
@@ -1216,16 +1393,35 @@ mod tests {
     fn only_the_urgent_reminder_carries_the_items() {
         let added = ["add a second remote".to_owned()];
         assert!(
-            !captured_todos_reminder(false, TODO_WRITE, &added).contains("add a second remote")
+            !captured_todos_reminder_text(false, TODO_WRITE, &added)
+                .contains("add a second remote")
         );
-        assert!(captured_todos_reminder(true, TODO_WRITE, &added).contains("add a second remote"));
+        assert!(
+            captured_todos_reminder_text(true, TODO_WRITE, &added).contains("add a second remote")
+        );
+    }
+
+    #[test]
+    fn a_reminder_says_where_the_attached_images_are() {
+        let added = ["match the mock".to_owned()];
+        let paths = ["/s/assets/image-1.png".to_owned()];
+        let urgent = captured_todos_reminder(true, TODO_WRITE, &added, &paths);
+        assert!(urgent.contains("\n- /s/assets/image-1.png"), "{urgent}");
+        let calm = captured_todos_reminder(false, TODO_WRITE, &added, &paths);
+        assert!(calm.contains("The list names their paths"), "{calm}");
+        assert!(!calm.contains("image-1.png"), "{calm}");
+        assert_eq!(
+            captured_todos_reminder(false, TODO_WRITE, &added, &[]),
+            captured_todos_reminder_text(false, TODO_WRITE, &added),
+            "no image, no extra text"
+        );
     }
 
     #[test]
     fn one_captured_item_reads_as_singular() {
-        let calm = captured_todos_reminder(false, TODO_WRITE, &["only one".to_owned()]);
+        let calm = captured_todos_reminder_text(false, TODO_WRITE, &["only one".to_owned()]);
         assert!(calm.contains("has assigned a new todo,"), "{calm}");
-        let urgent = captured_todos_reminder(true, TODO_WRITE, &["only one".to_owned()]);
+        let urgent = captured_todos_reminder_text(true, TODO_WRITE, &["only one".to_owned()]);
         assert!(urgent.contains("added a todo they want you"), "{urgent}");
     }
 

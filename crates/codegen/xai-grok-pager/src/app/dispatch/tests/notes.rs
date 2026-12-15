@@ -2242,6 +2242,7 @@ fn todo_capture_requests_and_shows_a_running_block() {
         Action::SendTodo {
             request: "push to 2 git repos".into(),
             urgent: false,
+            images: Vec::new(),
         },
         &mut app,
     );
@@ -2310,6 +2311,7 @@ fn captured_todos_replace_the_running_block_with_what_landed() {
         Action::SendTodo {
             request: "push to 2 git repos".into(),
             urgent: false,
+            images: Vec::new(),
         },
         &mut app,
     );
@@ -2324,6 +2326,7 @@ fn captured_todos_replace_the_running_block_with_what_landed() {
                 "Add a second remote to the push script".into(),
                 "Cover the two-remote push in ci/push.sh".into(),
             ]),
+            image_notice: Some("1 attached image is linked to the added todos.".into()),
         }),
         &mut app,
     );
@@ -2361,6 +2364,35 @@ fn captured_todos_replace_the_running_block_with_what_landed() {
         text.contains("Cover the two-remote push in ci/push.sh"),
         "{text}"
     );
+    assert!(
+        text.ends_with("\n1 attached image is linked to the added todos."),
+        "the row says what became of the attached images: {text}"
+    );
+}
+
+/// The effect carries the composer images, and the row shows that the request had one.
+#[test]
+fn a_todo_capture_carries_its_images_to_the_effect() {
+    let mut app = test_app_with_agent();
+    let image = crate::app::agent_view::test_fixtures::test_pasted_image();
+    let effects = dispatch(
+        Action::SendTodo {
+            request: "match this mock".into(),
+            urgent: false,
+            images: vec![image],
+        },
+        &mut app,
+    );
+    let [
+        Effect::SendTodo {
+            request, images, ..
+        },
+    ] = effects.as_slice()
+    else {
+        panic!("expected SendTodo effect, got {effects:?}");
+    };
+    assert_eq!(request, "[Image] match this mock");
+    assert_eq!(images.len(), 1, "the image reaches the send effect");
 }
 
 /// A capture that adds nothing must say so in the transcript. A silent
@@ -2373,6 +2405,7 @@ fn a_failed_capture_reports_instead_of_vanishing() {
         Action::SendTodo {
             request: "look into the flaky test".into(),
             urgent: false,
+            images: Vec::new(),
         },
         &mut app,
     );
@@ -2384,6 +2417,7 @@ fn a_failed_capture_reports_instead_of_vanishing() {
             agent_id: id,
             request: "look into the flaky test".into(),
             result: Err("the capture agent added no todo".into()),
+            image_notice: None,
         }),
         &mut app,
     );
@@ -2413,6 +2447,7 @@ fn an_urgent_capture_carries_the_flag_to_the_shell() {
         Action::SendTodo {
             request: "the build is broken on master".into(),
             urgent: true,
+            images: Vec::new(),
         },
         &mut app,
     );
@@ -2433,6 +2468,7 @@ fn todo_capture_without_a_session_says_so_and_fires_nothing() {
         Action::SendTodo {
             request: "anything".into(),
             urgent: false,
+            images: Vec::new(),
         },
         &mut app,
     );

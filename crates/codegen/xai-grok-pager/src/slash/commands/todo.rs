@@ -12,7 +12,7 @@ impl SlashCommand for TodoCommand {
     }
 
     fn description(&self) -> &str {
-        "Show the todo list, or add to it without interrupting"
+        "Show the todo list, or add to it (images too) without interrupting"
     }
 
     fn session_scoped(&self) -> bool {
@@ -49,6 +49,7 @@ impl SlashCommand for TodoCommand {
         CommandResult::Action(Action::SendTodo {
             request: request.to_string(),
             urgent: false,
+            images: Vec::new(),
         })
     }
 
@@ -60,13 +61,14 @@ impl SlashCommand for TodoCommand {
         CommandResult::Action(Action::SendTodo {
             request: request.to_string(),
             urgent: true,
+            images: Vec::new(),
         })
     }
 }
 
 /// Whether the typed name asks for an urgent capture. Exactly `TODO`, all
 /// caps, with nothing else to it.
-fn is_urgent_token(token: &str) -> bool {
+pub(crate) fn is_urgent_token(token: &str) -> bool {
     token.trim_start_matches('/') == "TODO"
 }
 
@@ -140,7 +142,9 @@ mod tests {
         let models = ModelState::default();
         let bundle = BundleState::default();
         match cmd.run(&mut todo_ctx(&models, &bundle), "  sweep the prose  ") {
-            CommandResult::Action(Action::SendTodo { request, urgent }) => {
+            CommandResult::Action(Action::SendTodo {
+                request, urgent, ..
+            }) => {
                 assert_eq!(request, "sweep the prose");
                 assert!(!urgent);
             }

@@ -1138,7 +1138,11 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
         Action::SendRememberNote(text) => dispatch_send_remember_note(app, text),
         Action::SaveRememberNoteFromModal => dispatch_save_remember_note_from_modal(app),
         Action::SendBtw { question, images } => dispatch_send_btw(app, question, images),
-        Action::SendTodo { request, urgent } => dispatch_send_todo(app, request, urgent),
+        Action::SendTodo {
+            request,
+            urgent,
+            images,
+        } => dispatch_send_todo(app, request, urgent, images),
         Action::SpawnModelAgent {
             family,
             effort,

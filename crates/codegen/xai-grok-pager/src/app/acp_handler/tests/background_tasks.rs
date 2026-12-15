@@ -869,7 +869,11 @@
         let mut app = make_app_with_agent("sess-1");
         let id = AgentId(0);
         dispatch(
-            Action::SendTodo { request: "check the flaky test".into(), urgent: false },
+            Action::SendTodo {
+                request: "check the flaky test".into(),
+                urgent: false,
+                images: Vec::new(),
+            },
             &mut app,
         );
         let task_id = app.agents[&id].pending_todo_task_id.clone().unwrap();

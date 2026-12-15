@@ -124,6 +124,7 @@ async fn a_capture_appends_and_cannot_touch_the_main_agent_s_items() {
                 Duration::from_secs(60),
                 actor.handle_todo_capture(
                     "add a way to push changes to 2 git repos",
+                    Vec::new(),
                     false,
                     "cap-1",
                 ),
@@ -243,7 +244,7 @@ async fn a_capture_leaves_the_parent_conversation_alone() {
             let before = actor.chat_state_handle.get_conversation().await;
             let outcome = tokio::time::timeout(
                 Duration::from_secs(60),
-                actor.handle_todo_capture("push to two remotes", false, "cap-2"),
+                actor.handle_todo_capture("push to two remotes", Vec::new(), false, "cap-2"),
             )
             .await
             .expect("capture must finish within timeout")
@@ -348,7 +349,7 @@ async fn an_urgent_capture_lands_at_the_top_without_disturbing_the_list() {
 
             let outcome = tokio::time::timeout(
                 Duration::from_secs(60),
-                actor.handle_todo_capture("push to two remotes", true, "cap-urgent"),
+                actor.handle_todo_capture("push to two remotes", Vec::new(), true, "cap-urgent"),
             )
             .await
             .expect("capture must finish within timeout")
@@ -451,7 +452,7 @@ async fn a_capture_lands_through_a_todo_tool_that_carries_no_ids() {
                 .expect("seed the list");
 
             let outcome = actor
-                .handle_todo_capture("add a second remote", true, "cap-3")
+                .handle_todo_capture("add a second remote", Vec::new(), true, "cap-3")
                 .await
                 .expect("a todo tool without item ids must not stop a capture");
             assert_eq!(outcome.added, vec![CAPTURED.to_string()]);
@@ -495,7 +496,7 @@ async fn a_session_with_no_task_list_tool_is_refused() {
 
             // No model is configured. A run that reached one fails with another error.
             let err = actor
-                .handle_todo_capture("add something", false, "cap-4")
+                .handle_todo_capture("add something", Vec::new(), false, "cap-4")
                 .await
                 .expect_err("no task-list tool means no capture");
             assert!(matches!(err, TodoCaptureError::NoTodoTool), "got {err:?}");
@@ -580,6 +581,184 @@ async fn the_pane_list_matches_the_agent_list_after_every_write() {
                 verified.2,
                 crate::tools::todo::TodoStatus::Completed,
                 "the refused completion must not stand on either side: {agent:?}"
+            );
+        })
+        .await;
+}
+
+fn png_image_content() -> acp::ImageContent {
+    use base64::Engine as _;
+    use image::{ImageBuffer, Rgba};
+    let img: ImageBuffer<Rgba<u8>, Vec<u8>> =
+        ImageBuffer::from_pixel(64, 64, Rgba([200, 30, 30, 255]));
+    let mut bytes = Vec::new();
+    img.write_to(
+        &mut std::io::Cursor::new(&mut bytes),
+        image::ImageFormat::Png,
+    )
+    .expect("encode png");
+    acp::ImageContent::new(
+        base64::engine::general_purpose::STANDARD.encode(bytes),
+        "image/png",
+    )
+}
+
+/// An image on a `/todo` request reaches the capture agent, is saved, and is
+/// linked to the new item only. The list echo names the path, so the main
+/// agent can open the file and does not have to.
+#[tokio::test(flavor = "current_thread")]
+async fn a_capture_with_an_image_links_the_saved_file_to_the_new_item() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let server = MockInferenceServer::start()
+                .await
+                .expect("mock inference server");
+            server.enqueue_response(
+                "/v1/responses",
+                ScriptedResponse::sse(responses_api_reasoning_then_tool_call_events(
+                    "the screenshot shows the red badge",
+                    "call_capture_1",
+                    "todo_write",
+                    r#"{"todos":[{"id":"x","content":"Make the badge match the screenshot"}]}"#,
+                    "test",
+                )),
+            );
+
+            let (gateway_tx, gateway_rx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            drain_gateway(gateway_rx);
+            let (persistence_tx, persistence_rx) =
+                tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            drain_persistence(persistence_rx);
+
+            let mut actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            *actor.agent.borrow_mut() = test_grok_build_agent_with_todo().await;
+
+            let mut cfg = actor
+                .chat_state_handle
+                .get_sampling_config()
+                .await
+                .expect("test actor has sampling config");
+            cfg.base_url = server.url();
+            cfg.api_backend = xai_grok_sampling_types::ApiBackend::Responses;
+            cfg.model = "test".to_string();
+            actor.chat_state_handle.update_sampling_config(cfg);
+            let mut creds = actor.chat_state_handle.get_credentials().await;
+            creds.api_key = Some("test-key".to_string());
+            actor.chat_state_handle.update_credentials(creds);
+
+            actor
+                .workspace_ops
+                .bind_local_session(
+                    &actor.session_id_string(),
+                    actor.tool_context.cwd.as_path().to_path_buf(),
+                    actor.tool_context.hunk_tracker_handle.clone(),
+                    actor.agent.borrow().tool_bridge().toolset(),
+                    None,
+                )
+                .expect("bind_local_session");
+
+            actor
+                .workspace_ops
+                .call_tool(
+                    "todo_write",
+                    serde_json::from_str(SEED_TODO_ARGS).unwrap(),
+                    "seed",
+                    Some(&actor.session_info.id.0),
+                )
+                .await
+                .expect("seed todo");
+
+            let outcome = tokio::time::timeout(
+                Duration::from_secs(60),
+                actor.handle_todo_capture(
+                    "make the badge look like this",
+                    vec![png_image_content()],
+                    false,
+                    "cap-image",
+                ),
+            )
+            .await
+            .expect("capture must finish within timeout")
+            .expect("capture must succeed");
+
+            let [path] = outcome.attachments.as_slice() else {
+                panic!(
+                    "one image in, one saved path out: {:?}",
+                    outcome.attachments
+                );
+            };
+            let saved = std::fs::read(path).expect("the attachment is a file on disk");
+            let _ = std::fs::remove_file(path);
+            assert!(
+                image::load_from_memory(&saved).is_ok(),
+                "the saved attachment is an image the read tool can open"
+            );
+
+            let bodies = server.request_bodies();
+            let sent = serde_json::to_string(&bodies).unwrap();
+            assert!(
+                sent.contains("data:image/png;base64,"),
+                "the capture agent's request carries the image inline"
+            );
+            assert!(
+                sent.contains("The user attached 1 image(s) to this request."),
+                "the capture agent is told the images get linked"
+            );
+
+            use crate::tools::todo::TodoState;
+            use xai_grok_tools::types::resources::State;
+            let state = actor
+                .agent
+                .borrow()
+                .tool_bridge()
+                .read_resource::<State<TodoState>>()
+                .await
+                .expect("todo state");
+            let attached: Vec<(String, Vec<String>)> = state
+                .0
+                .todo_items_with_ids()
+                .map(|(id, item)| {
+                    (
+                        id.clone(),
+                        item.attachments().into_iter().map(str::to_owned).collect(),
+                    )
+                })
+                .collect();
+            assert_eq!(attached.len(), 2, "{attached:?}");
+            assert_eq!(attached[0].0, "t1");
+            assert!(
+                attached[0].1.is_empty(),
+                "the main agent's item gets no attachment: {attached:?}"
+            );
+            assert_eq!(attached[1].1, vec![path.clone()], "{attached:?}");
+
+            // What the main agent sees when it reads the list.
+            let echo = actor
+                .workspace_ops
+                .call_tool(
+                    "todo_write",
+                    serde_json::json!({ "todos": [] }),
+                    "read-list",
+                    Some(&actor.session_info.id.0),
+                )
+                .await
+                .expect("read the list")
+                .prompt_text;
+            assert!(
+                echo.contains(
+                    xai_grok_tools::implementations::grok_build::todo::ATTACHMENTS_ECHO_LABEL
+                ) && echo.contains(path.as_str()),
+                "the list names the image path under the item: {echo}"
+            );
+
+            let notice = outcome
+                .wake_reminder
+                .expect("an idle session gets a reminder");
+            assert!(
+                notice.contains("The user attached image(s) to the request"),
+                "{notice}"
             );
         })
         .await;
