@@ -1,6 +1,6 @@
 //! `$PATH`-aware helper for steering messages that suggest shell tools.
 //!
-//! Hints that recommend concrete binaries (`jq`, `python3`, `sed`, …) must
+//! Hints that recommend concrete binaries (`jq`, `sed`, …) must
 //! only name tools that actually exist on the tool server, with no
 //! "if available" hedge. Consumers call [`QueryTools::detect`] once and build
 //! an example clause via [`examples_clause`]; when nothing relevant is
@@ -15,8 +15,6 @@
 pub(crate) struct QueryTools {
     /// `jq`, if present.
     pub(crate) jq: Option<&'static str>,
-    /// Resolved python interpreter (`python3` preferred), if any.
-    pub(crate) python: Option<&'static str>,
     /// `sed`, if present.
     pub(crate) sed: Option<&'static str>,
     /// `cut`, if present.
@@ -33,7 +31,6 @@ impl QueryTools {
             let present = |name: &'static str| is_command_available(name).then_some(name);
             Self {
                 jq: present("jq"),
-                python: present("python3").or_else(|| present("python")),
                 sed: present("sed"),
                 cut: present("cut"),
             }
@@ -42,18 +39,18 @@ impl QueryTools {
 
     /// Backtick-wrapped tools for querying structured JSON, preference order.
     pub(crate) fn json_tools(self) -> Vec<String> {
-        Self::wrap([self.jq, self.python])
+        Self::wrap([self.jq])
     }
 
     /// Backtick-wrapped tools for slicing/searching a long-line text file.
     pub(crate) fn text_tools(self) -> Vec<String> {
-        Self::wrap([self.python, self.sed, self.cut])
+        Self::wrap([self.sed, self.cut])
     }
 
     /// Backtick-wrapped tools that can script an in-place file edit
     /// (`cut` is excluded: it slices, it does not edit).
     pub(crate) fn edit_tools(self) -> Vec<String> {
-        Self::wrap([self.python, self.sed])
+        Self::wrap([self.sed])
     }
 
     /// Backtick-wrap the tools that are present, dropping absent ones.
@@ -66,7 +63,7 @@ impl QueryTools {
     }
 }
 
-/// `" (e.g. `jq` or `python3`)"` for the present tools, or `""` when none were
+/// `" (e.g. `jq` or `sed`)"` for the present tools, or `""` when none were
 /// detected — so a steer never names a tool that isn't installed.
 pub(crate) fn examples_clause(tools: &[String]) -> String {
     match tools {
@@ -84,7 +81,6 @@ mod tests {
     fn all() -> QueryTools {
         QueryTools {
             jq: Some("jq"),
-            python: Some("python3"),
             sed: Some("sed"),
             cut: Some("cut"),
         }
@@ -95,12 +91,12 @@ mod tests {
         assert_eq!(examples_clause(&[]), "");
         assert_eq!(examples_clause(&["`jq`".into()]), " (e.g. `jq`)");
         assert_eq!(
-            examples_clause(&["`jq`".into(), "`python3`".into()]),
-            " (e.g. `jq` or `python3`)"
+            examples_clause(&["`jq`".into(), "`sed`".into()]),
+            " (e.g. `jq` or `sed`)"
         );
         assert_eq!(
-            examples_clause(&["`python3`".into(), "`sed`".into(), "`cut`".into()]),
-            " (e.g. `python3`, `sed`, or `cut`)"
+            examples_clause(&["`jq`".into(), "`sed`".into(), "`cut`".into()]),
+            " (e.g. `jq`, `sed`, or `cut`)"
         );
     }
 
@@ -108,13 +104,12 @@ mod tests {
     /// (these are the invariants every consumer steer relies on).
     #[test]
     fn tool_sets_membership_and_order() {
-        assert_eq!(all().json_tools(), vec!["`jq`", "`python3`"]);
-        assert_eq!(all().text_tools(), vec!["`python3`", "`sed`", "`cut`"]);
-        assert_eq!(all().edit_tools(), vec!["`python3`", "`sed`"]);
+        assert_eq!(all().json_tools(), vec!["`jq`"]);
+        assert_eq!(all().text_tools(), vec!["`sed`", "`cut`"]);
+        assert_eq!(all().edit_tools(), vec!["`sed`"]);
 
         let partial = QueryTools {
             jq: None,
-            python: None,
             sed: Some("sed"),
             cut: Some("cut"),
         };
@@ -128,10 +123,20 @@ mod tests {
         assert!(none.edit_tools().is_empty());
     }
 
+    /// No steer tells the model to use Python.
+    #[test]
+    fn no_tool_set_names_python() {
+        let named = [all().json_tools(), all().text_tools(), all().edit_tools()].concat();
+        assert!(
+            !named.iter().any(|tool| tool.contains("python")),
+            "{named:?}"
+        );
+    }
+
     /// `cut` can slice but not edit in place — it must never be suggested for
     /// editing a file.
     #[test]
     fn edit_tools_exclude_cut() {
-        assert_eq!(all().edit_tools(), vec!["`python3`", "`sed`"]);
+        assert_eq!(all().edit_tools(), vec!["`sed`"]);
     }
 }

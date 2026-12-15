@@ -68,8 +68,8 @@ rustflags = ["-C", "force-unwind-tables=yes", "-C", "target-feature=+crt-static"
 
 [env]
 SYSTEM_DEPS_DAV1D_BUILD_INTERNAL = "auto"
-# rusty_ffmpeg (rsmpeg): link the hermetic static FFmpeg staged by
-# third_party/ffmpeg/fetch_local.py and use the pregenerated bindings
+# rusty_ffmpeg (rsmpeg): link the hermetic static FFmpeg staged in
+# third_party/ffmpeg/local and use the pregenerated bindings
 # for that exact build, so cargo never runs pkg-config or bindgen. Bazel wires
 # the same two inputs through the rusty_ffmpeg annotation in MODULE.bazel.
 FFMPEG_BINDING_PATH = { value = "third_party/ffmpeg/binding.rs", relative = true }
