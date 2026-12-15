@@ -110,7 +110,7 @@ impl FacetProvider for CwdFacet {
         CWD_FACET_KEY
     }
     fn applies_to(&self) -> &'static [SessionKind] {
-        &[SessionKind::Build, SessionKind::Chat]
+        &[SessionKind::Build]
     }
     fn extract(&self, item: &NormalizedItem) -> Option<FacetValue> {
         if item.cwd.is_empty() {
@@ -176,7 +176,7 @@ impl FacetProvider for RepoFacet {
         REPO_FACET_KEY
     }
     fn applies_to(&self) -> &'static [SessionKind] {
-        &[SessionKind::Build, SessionKind::Chat]
+        &[SessionKind::Build]
     }
     fn extract(&self, item: &NormalizedItem) -> Option<FacetValue> {
         string_facet(item.repo_name.as_deref())
@@ -190,7 +190,7 @@ impl FacetProvider for BranchFacet {
         BRANCH_FACET_KEY
     }
     fn applies_to(&self) -> &'static [SessionKind] {
-        &[SessionKind::Build, SessionKind::Chat]
+        &[SessionKind::Build]
     }
     fn extract(&self, item: &NormalizedItem) -> Option<FacetValue> {
         string_facet(item.branch.as_deref())
@@ -204,7 +204,7 @@ impl FacetProvider for WorktreeFacet {
         WORKTREE_FACET_KEY
     }
     fn applies_to(&self) -> &'static [SessionKind] {
-        &[SessionKind::Build, SessionKind::Chat]
+        &[SessionKind::Build]
     }
     fn extract(&self, item: &NormalizedItem) -> Option<FacetValue> {
         string_facet(item.worktree_label.as_deref())
@@ -218,7 +218,7 @@ impl FacetProvider for GitRootFacet {
         GIT_ROOT_FACET_KEY
     }
     fn applies_to(&self) -> &'static [SessionKind] {
-        &[SessionKind::Build, SessionKind::Chat]
+        &[SessionKind::Build]
     }
     fn extract(&self, item: &NormalizedItem) -> Option<FacetValue> {
         string_facet(item.git_root_dir.as_deref())
@@ -232,7 +232,7 @@ impl FacetProvider for SourceWorkspaceFacet {
         SOURCE_WORKSPACE_FACET_KEY
     }
     fn applies_to(&self) -> &'static [SessionKind] {
-        &[SessionKind::Build, SessionKind::Chat]
+        &[SessionKind::Build]
     }
     fn extract(&self, item: &NormalizedItem) -> Option<FacetValue> {
         string_facet(item.source_workspace_dir.as_deref())
