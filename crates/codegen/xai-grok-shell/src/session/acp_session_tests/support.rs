@@ -1281,6 +1281,8 @@ pub(crate) async fn actor_with_mcp(
     initialized: bool,
     initializing: Vec<String>,
 ) -> SessionActor {
+    // These tests drive one session on a controlled clock and count its own processes.
+    xai_grok_mcp::servers::disable_stdio_sharing_for_tests();
     let a = plain_actor().await;
     {
         let mut st = a.mcp_state.lock().await;

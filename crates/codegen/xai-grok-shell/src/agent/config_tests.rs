@@ -826,6 +826,8 @@ fn shell_environment_policy_known_keys_track_the_policy_struct() {
         exclude: _,
         set: _,
         include_only: _,
+        // Set by a shared leader for each session. No config key names it.
+        base_env: _,
     } = xai_grok_tools::util::ShellEnvironmentPolicy::default();
     let ShellEnvironmentPolicyKnownKeys {
         inherit: _,

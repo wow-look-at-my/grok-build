@@ -648,11 +648,68 @@ fn host_stream(fd: i32) -> Option<HostStream> {
     Some(Arc::clone(stream))
 }
 
+/// A sandbox's shared leader talks to the worker of the client that started it. A file lock gives the connection to one process for one request and its answer.
+#[cfg(unix)]
+fn shared_connection_turn() -> Option<std::fs::File> {
+    use fs2::FileExt as _;
+    let share = crate::leader_share::usable()?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(share.dir().join("host.lock"))
+        .ok()?;
+    file.lock_exclusive().ok()?;
+    Some(file)
+}
+
+/// Give the worker's connection to the leader that `cmd` starts. The leader inherits the fd and reads its number from the environment.
+#[cfg(unix)]
+pub fn hand_to_leader(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt as _;
+    let Some(fd) = ci_host_fd() else {
+        return;
+    };
+    cmd.env(CI_HOST_FD_ENV, fd.to_string());
+    // SAFETY: the closure runs in the child before exec and makes one async-signal-safe call on an fd the child owns.
+    unsafe {
+        cmd.pre_exec(move || {
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags >= 0 {
+                libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Take the connection that [`hand_to_leader`] gave this process. The fd stays here: no child inherits it, and no child reads its number.
+#[cfg(unix)]
+pub fn adopt_handed_fd() {
+    let Some(fd) = std::env::var(CI_HOST_FD_ENV)
+        .ok()
+        .and_then(|raw| raw.parse::<i32>().ok())
+    else {
+        return;
+    };
+    // SAFETY: fcntl on an fd this process inherited; F_GETFD and F_SETFD only touch its flags.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 {
+        return;
+    }
+    // SAFETY: as above.
+    unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) };
+    let _ = SESSION_CI_HOST_FD.set(fd);
+    // SAFETY: this runs on the startup path, before a session exists.
+    unsafe { std::env::remove_var(CI_HOST_FD_ENV) };
+}
+
 /// Send one request line over the host connection and read its single-line
 /// answer. `None` on any transport failure and on the `.` sentinel, so every
 /// caller degrades rather than trusting a half-read answer.
 #[cfg(unix)]
 fn exchange(fd: i32, request: &str) -> Option<Vec<u8>> {
+    let _turn = shared_connection_turn();
     let stream = host_stream(fd)?;
     // As above: a poisoned stream is one more transport failure.
     #[allow(clippy::disallowed_methods)]

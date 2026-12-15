@@ -17,6 +17,7 @@ pub(crate) mod query_tools;
 pub mod read_policy;
 pub mod remap;
 pub mod serde_base64;
+pub mod session_base_env;
 pub(crate) mod shared_http;
 pub mod shell_env_policy;
 pub mod spawn;
@@ -36,7 +37,7 @@ pub use grok_home::{grok_application, grok_home};
 pub use path_suggestions::format_not_found_error;
 pub use remap::{remap_json_keys, remap_schema_properties, reverse_map};
 pub use shell_env_policy::{
-    EnvironmentVariablePattern, ShellEnvironmentPolicy, ShellEnvironmentPolicyInherit,
+    BaseEnv, EnvironmentVariablePattern, ShellEnvironmentPolicy, ShellEnvironmentPolicyInherit,
     apply_shell_environment_policy,
 };
 pub use spawn::{

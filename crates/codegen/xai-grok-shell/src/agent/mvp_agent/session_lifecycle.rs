@@ -204,6 +204,7 @@ impl MvpAgent {
             && let Some(scope) = &handle.tool_context.process_scope
         {
             scope.kill_all();
+            xai_grok_mcp::servers::reap_shared_stdio_servers();
         }
         handle
     }
@@ -298,6 +299,7 @@ impl MvpAgent {
     fn shutdown_install(&self, installed: SessionHandle) {
         if let Some(scope) = &installed.tool_context.process_scope {
             scope.kill_all();
+            xai_grok_mcp::servers::reap_shared_stdio_servers();
         }
         let _ = installed
             .cmd_tx
@@ -507,6 +509,23 @@ impl MvpAgent {
     pub(super) fn reap_dead_session(&self, id: &acp::SessionId) {
         self.remove_session_terminal(id, SessionLiveState::DeadFailed);
     }
+    /// Tells the session's client that the actor is gone. The client loads the session again from disk.
+    /// Send it before the reap, while the session still routes to its client.
+    fn emit_session_crashed(&self, id: &acp::SessionId) {
+        #[cfg(test)]
+        self.session_crashed_spy.borrow_mut().push(id.0.to_string());
+        let payload = serde_json::json!({
+            "sessionId": id.0.as_ref(),
+            "message": crate::session::SESSION_CRASHED_MESSAGE,
+        });
+        if let Ok(params) = serde_json::value::to_raw_value(&payload) {
+            self.gateway
+                .forward_fire_and_forget(acp::ExtNotification::new(
+                    crate::session::SESSION_CRASHED_METHOD,
+                    params.into(),
+                ));
+        }
+    }
     /// Reap finished actor threads.
     /// Resident and finished is a crash (`DeadFailed`); non-resident and finished is the expected clean exit, dropped without demotion.
     /// `is_finished()` alone cannot tell them apart, which is why residency decides.
@@ -524,6 +543,7 @@ impl MvpAgent {
                     session_id = %id.0,
                     "Resident session actor exited unexpectedly; reaping as DeadFailed"
                 );
+                self.emit_session_crashed(&id);
                 self.reap_dead_session(&id);
             } else {
                 self.session_registry.clear_exited_thread(&id);

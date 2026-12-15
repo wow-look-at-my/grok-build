@@ -50,7 +50,9 @@
 //!     println!("Got response: {}", response);
 //! }
 //! ```
+pub(crate) mod admission;
 mod client;
+pub(crate) mod client_env;
 #[path = "cursor_worker_stub.rs"]
 pub(crate) mod cursor_worker;
 #[cfg(feature = "test-support")]
@@ -64,6 +66,7 @@ pub(crate) mod test_support;
 mod transport;
 use crate::env::GrokBuildEnvironment;
 pub use client::{ClientError, DisconnectReason, LeaderClient, LeaderRegistration};
+pub use client_env::ClientEnv;
 pub use lock::{
     LEADER_SOCKET_ENV, LeaderLock, LockError, SLOT_DIR_ENV, compute_ws_url_suffix,
     lock_path_for_ws_url, lock_path_for_ws_url_in, socket_path_for_ws_url,
@@ -76,6 +79,7 @@ pub use protocol::{
     LEADER_PROTOCOL_VERSION, LeaderCapabilities, ShutdownReason,
 };
 use serde::{Deserialize, Serialize};
+pub(crate) use server::leader_notice;
 pub use server::{
     LeaderServerControlState, LeaderServerMetadata, ServerError, ServerHandle, run_leader_server,
     spawn_leader_server,
@@ -102,16 +106,32 @@ const EVICT_WAIT_TIMEOUT: Duration = Duration::from_secs(8);
 /// How long the SAME live grok flock-holder may stay unconnectable before
 /// `connect_or_spawn` treats it as a "zombie leader" and evicts it.
 const ZOMBIE_EVICT_DEADLINE: Duration = Duration::from_secs(30);
-/// Whether `leader_version` is a strictly-older parseable semver than `baseline`.
-/// Unparseable versions (e.g. dev `"unknown"`) return `false`, so they are left alone.
-pub fn leader_is_older_than(leader_version: &str, baseline: &str) -> bool {
-    match (
-        semver::Version::parse(leader_version),
-        semver::Version::parse(baseline),
-    ) {
-        (Ok(leader), Ok(baseline)) => leader < baseline,
-        _ => false,
+/// A version this binary can report. A released binary carries a bare build number (`1088`). A local build reports its crate semver.
+#[derive(Debug, PartialEq, Eq)]
+enum BinaryVersion {
+    Release(u64),
+    Semver(semver::Version),
+}
+impl BinaryVersion {
+    fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) {
+            return text.parse().ok().map(Self::Release);
+        }
+        semver::Version::parse(text).ok().map(Self::Semver)
     }
+}
+/// Order a couple of versions of the same kind. A build number and a semver have no order, and neither does an unparseable version.
+pub fn compare_binary_versions(left: &str, right: &str) -> Option<std::cmp::Ordering> {
+    match (BinaryVersion::parse(left)?, BinaryVersion::parse(right)?) {
+        (BinaryVersion::Release(l), BinaryVersion::Release(r)) => Some(l.cmp(&r)),
+        (BinaryVersion::Semver(l), BinaryVersion::Semver(r)) => Some(l.cmp(&r)),
+        _ => None,
+    }
+}
+/// Whether `leader_version` is strictly older than `baseline`.
+pub fn leader_is_older_than(leader_version: &str, baseline: &str) -> bool {
+    compare_binary_versions(leader_version, baseline) == Some(std::cmp::Ordering::Less)
 }
 /// Evict a discovered leader only if it runs a strictly-older parseable version than this client.
 /// A newer client replaces an older leader, never the reverse, so the machine converges to the newest version without thrash.
@@ -828,6 +848,8 @@ pub enum ConnectionError {
          requirement)"
     )]
     SandboxConfinement(&'static str),
+    #[error("the leader at this socket does not run in this client's sandbox")]
+    WrongConfinement,
 }
 /// Handle for a connection to the leader process.
 /// Provides send/receive methods for ACP message payloads.
@@ -851,6 +873,11 @@ impl LeaderConnection {
             .send_control(command)
             .await
             .map_err(ConnectionError::Client)
+    }
+    /// End the connection now. A dropped handle leaves its tasks and its
+    /// socket open for the life of this process.
+    pub fn close(self) {
+        self.client.cancel();
     }
     /// Returns the negotiated registration metadata for this connection.
     pub fn registration(&self) -> &LeaderRegistration {
@@ -1095,12 +1122,53 @@ fn should_evict_conn(conn: &LeaderConnection) -> bool {
         client_leader_version(),
     )
 }
-/// Ask a stale leader to vacate so it releases the flock: SIGTERM its pid.
+/// How long a stale leader gets to answer `Retire` before it is signalled instead.
+const RETIRE_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+/// Ask a stale leader to retire: it gives up the socket and the flock and keeps the sessions it runs.
+/// `false` when the leader cannot retire, or did not answer in time.
+async fn retire_leader(conn: &LeaderConnection) -> bool {
+    let can_retire = conn
+        .registration()
+        .leader_capabilities
+        .as_ref()
+        .is_some_and(|caps| caps.retire);
+    if !can_retire {
+        return false;
+    }
+    match tokio::time::timeout(
+        RETIRE_REPLY_TIMEOUT,
+        conn.send_control(ControlCommand::Retire),
+    )
+    .await
+    {
+        Ok(Ok(Ok(ControlPayload::Retired { .. }))) => true,
+        Ok(Ok(Ok(other))) => {
+            warn!(?other, "Stale leader answered Retire with another payload");
+            false
+        }
+        Ok(Ok(Err(e))) => {
+            warn!(error = %e, "Stale leader refused to retire");
+            false
+        }
+        Ok(Err(e)) => {
+            warn!(error = %e, "Failed to ask the stale leader to retire");
+            false
+        }
+        Err(_) => {
+            warn!("Stale leader did not answer Retire in time");
+            false
+        }
+    }
+}
+/// Ask a stale leader to vacate so it releases the flock. A leader that can retire keeps its sessions. Any other gets SIGTERM.
 /// Best-effort and non-waiting; the caller retries the spawn loop, where the replacement is created under the flock.
-async fn request_leader_vacate(conn: &LeaderConnection, pid: Option<u32>) {
+/// Returns `true` when the leader retired, so its pid stays alive.
+async fn request_leader_vacate(conn: &LeaderConnection, pid: Option<u32>) -> bool {
     let leader_version = conn.registration().leader_binary_version.clone();
-    let method = "sigterm";
+    let retired = retire_leader(conn).await;
+    let method = if retired { "retire" } else { "sigterm" };
     let outcome = match pid {
+        _ if retired => "retired",
         Some(pid) => match crate::util::kill_process_by_pid(pid) {
             Ok(()) => "signaled",
             Err(e) => {
@@ -1121,6 +1189,7 @@ async fn request_leader_vacate(conn: &LeaderConnection, pid: Option<u32>) {
             "client_version": client_leader_version(),
         })),
     );
+    retired
 }
 /// Evict a below-floor leader that holds the socket but NOT the flock (the caller
 /// MUST hold the flock, so this teardown is serialized against other clients).
@@ -1128,10 +1197,12 @@ async fn request_leader_vacate(conn: &LeaderConnection, pid: Option<u32>) {
 async fn evict_leader(conn: LeaderConnection, lock: &LeaderLock) {
     let pid = lock.read_pid();
     let leader_version = conn.registration().leader_binary_version.clone();
-    request_leader_vacate(&conn, pid).await;
-    drop(conn);
+    let retired = request_leader_vacate(&conn, pid).await;
+    conn.close();
     let wait_start = std::time::Instant::now();
-    let outcome = if let Some(pid) = pid {
+    let outcome = if retired {
+        "retired"
+    } else if let Some(pid) = pid {
         wait_for_pid_exit(pid, EVICT_WAIT_TIMEOUT).await;
         if !crate::util::is_process_alive(pid) {
             "exited"
@@ -1313,7 +1384,28 @@ fn is_connect_level_failure(error: &ConnectionError) -> bool {
 }
 /// Policy refusals that can never succeed on reconnect retry (not zombie-evictable).
 fn is_terminal_refusal(error: &ConnectionError) -> bool {
-    matches!(error, ConnectionError::SandboxConfinement(_))
+    matches!(
+        error,
+        ConnectionError::SandboxConfinement(_)
+            | ConnectionError::WrongConfinement
+            | ConnectionError::Client(ClientError::Refused(_))
+    )
+}
+/// The sandbox profile that keeps this process off every shared leader.
+pub fn confinement_without_leader() -> Option<&'static str> {
+    let profile = xai_grok_sandbox::requested_confinement_profile()?;
+    xai_grok_sandbox::leader_share::usable()
+        .is_none()
+        .then_some(profile)
+}
+/// A client and its leader must run in the same sandbox, or both in none.
+fn leader_matches_this_confinement(registration: &client::LeaderRegistration) -> bool {
+    let ours = xai_grok_sandbox::leader_share::usable().map(|share| share.id());
+    let theirs = registration
+        .leader_capabilities
+        .as_ref()
+        .and_then(|caps| caps.sandbox_share.as_deref());
+    ours == theirs
 }
 /// Evict a suspected zombie leader (holds the flock but is not connectable).
 /// SIGTERM, wait, then escalate to SIGKILL if it overran the grace window.
@@ -1362,7 +1454,7 @@ pub async fn connect_or_spawn(
     env_urls: &LeaderEnvUrls,
     capabilities: ClientCapabilities,
 ) -> Result<LeaderConnection, ConnectionError> {
-    if let Some(profile) = xai_grok_sandbox::requested_confinement_profile() {
+    if let Some(profile) = confinement_without_leader() {
         return Err(ConnectionError::SandboxConfinement(profile));
     }
     let start = std::time::Instant::now();
@@ -1392,7 +1484,7 @@ pub async fn connect_or_spawn(
                         );
                         return Ok(conn);
                     }
-                    drop(conn);
+                    conn.close();
                     replacing_stale = true;
                 }
                 Err(e) => {
@@ -1507,7 +1599,7 @@ pub async fn connect_or_spawn(
                     return Ok(conn);
                 }
                 request_leader_vacate(&conn, lock.read_pid()).await;
-                drop(conn);
+                conn.close();
                 replacing_stale = true;
                 tokio::time::sleep(SPAWN_POLL_INTERVAL).await;
                 continue;
@@ -1606,17 +1698,40 @@ fn open_leader_log(log_path: &Path) -> std::io::Result<std::fs::File> {
 /// Fallback leader RUST_LOG when neither GROK_LEADER_LOG nor RUST_LOG is set.
 /// Crates that took code out of `xai_grok_shell` are listed so their events keep reaching the leader log.
 const LEADER_DEFAULT_LOG_DIRECTIVES: &str = "xai_grok_shell=info,xai_grok_gateway=info,xai_grok_config=info,xai_grok_cloud_config=info,xai_grok_agent_config=info,xai_grok_external_agent_migration=info,xai_grok_login=info,xai_acp_lib=warn,xai_grok_mcp=warn";
+/// Makes the leader that `cmd` starts the leader of this process's sandbox.
+/// The kernel gives a child the confinement of its parent. These settings make the leader record that confinement and serve its sandbox only.
+fn confine_leader_like_this_process(
+    cmd: &mut Command,
+    share: &xai_grok_sandbox::leader_share::LeaderShare,
+) {
+    use xai_grok_sandbox::leader_share::{INHERITED_ENV, KEY_ENV};
+    cmd.env(KEY_ENV, share.key());
+    cmd.env(INHERITED_ENV, "1");
+    cmd.env(crate::leader::LEADER_SOCKET_ENV, share.socket_path());
+    if let Some(profile) = xai_grok_sandbox::configured_profile_name() {
+        cmd.env("GROK_SANDBOX", profile);
+    }
+    if let Some(root) = xai_grok_sandbox::confinement_root() {
+        cmd.current_dir(root);
+    }
+    #[cfg(unix)]
+    xai_grok_sandbox::ci_host::hand_to_leader(cmd);
+}
 fn spawn_leader_subprocess(env_urls: &LeaderEnvUrls) -> Result<u32, ConnectionError> {
     let exe = resolve_exe_for_spawn()?;
     let mut cmd = Command::new(exe);
     cmd.arg("agent").arg("leader");
-    cmd.arg("--no-exit-on-disconnect");
+    // The leader of a sandbox is confined like this client. It serves that sandbox only, and it ends with its last client.
+    let share = xai_grok_sandbox::leader_share::usable();
+    match share {
+        Some(share) => confine_leader_like_this_process(&mut cmd, share),
+        None => {
+            cmd.arg("--no-exit-on-disconnect");
+        }
+    }
     cmd.arg(RELAY_ON_DEMAND_FLAG);
     cmd.arg("--grok-ws-url").arg(&env_urls.grok_ws_url);
     cmd.arg("--grok-ws-origin").arg(&env_urls.grok_ws_origin);
-    if let Some(socket) = std::env::var_os(crate::leader::LEADER_SOCKET_ENV) {
-        cmd.env(crate::leader::LEADER_SOCKET_ENV, socket);
-    }
     for key in [
         "GROK_DEBUG_LOG",
         "GROK_HOOKS_LOG",
@@ -1629,7 +1744,10 @@ fn spawn_leader_subprocess(env_urls: &LeaderEnvUrls) -> Result<u32, ConnectionEr
     }
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null());
-    let log_path = crate::util::grok_home::grok_home().join("leader.log");
+    let log_path = share.map_or_else(
+        || crate::util::grok_home::grok_home().join("leader.log"),
+        xai_grok_sandbox::leader_share::LeaderShare::log_path,
+    );
     match open_leader_log(&log_path) {
         Ok(log_file) => {
             info!("Leader stderr → log file");
@@ -1674,6 +1792,10 @@ async fn connect_to_leader(
 ) -> Result<LeaderConnection, ConnectionError> {
     let client =
         LeaderClient::connect(sock_path.to_path_buf(), client_type, mode, capabilities).await?;
+    if !leader_matches_this_confinement(client.registration()) {
+        client.cancel();
+        return Err(ConnectionError::WrongConfinement);
+    }
     Ok(LeaderConnection { client })
 }
 /// Wait for socket to appear and successfully connect.
@@ -1976,6 +2098,25 @@ mod tests {
         assert!(!leader_is_older_than("0.2.0", "0.2.0"));
         assert!(!leader_is_older_than("unknown", "0.2.0"));
         assert!(!leader_is_older_than("0.1.0", "not-a-version"));
+    }
+    /// A released binary reports a bare build number, which is not a semver.
+    #[test]
+    fn leader_is_older_than_orders_release_build_numbers() {
+        assert!(leader_is_older_than("1080", "1088"));
+        assert!(leader_is_older_than("999", "1000"));
+        assert!(!leader_is_older_than("1088", "1088"));
+        assert!(!leader_is_older_than("1090", "1088"));
+        assert!(should_evict(Some("1080"), "1088"));
+        assert!(!should_evict(Some("1090"), "1088"));
+    }
+    /// A local build and a release have no order, so neither replaces the other.
+    #[test]
+    fn leader_is_older_than_keeps_mixed_version_kinds() {
+        assert!(!leader_is_older_than("1.0.45", "1088"));
+        assert!(!leader_is_older_than("1088", "1.0.45"));
+        assert!(!leader_is_older_than("", "1088"));
+        assert!(!leader_is_older_than("-1", "1088"));
+        assert_eq!(compare_binary_versions("1088", "1.0.45"), None);
     }
     /// Evicted only when strictly older than the client (anti-thrash).
     #[test]

@@ -416,12 +416,23 @@ fn seed_remote_ui_caches(remote_settings: Option<&xai_grok_shell::util::config::
     );
     xai_grok_shell::util::config::set_remote_campaigns_from_settings(remote_settings);
 }
+/// Turns the shared leader on or off for every `grok` this environment starts. A flag wins over it, and it wins over the config.
+pub const USE_LEADER_ENV: &str = "GROK_USE_LEADER";
+/// `Some` for a value that reads as on or off. Any other value, and no value, leaves the decision to the config.
+pub fn use_leader_from_env(value: Option<&str>) -> Option<bool> {
+    match value?.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => None,
+    }
+}
 /// Resolve leader mode, reporting both why it is off and what turned it off.
 ///
-/// Precedence, highest first: `--no-leader`, `--leader`, eligibility, local config `use_leader`, remote `leader_mode` (release-dist), default off.
+/// Precedence, highest first: `--no-leader`, `--leader`, eligibility, `GROK_USE_LEADER`, local config `use_leader`, remote `leader_mode` (release-dist), default on.
 /// `requested_confinement` then vetoes leader use when `Some` (in-process tools stay under the OS sandbox) without reclaiming a shared leader.
 /// `policy_disable_reason` is `Some("config"|"remote")` only when leader mode is *definitively* off by policy.
 /// Never reclaim a leader on an unknown signal.
+/// `disabled_by_confinement` names the profile only when a flag, the config or remote settings asked for the leader. The default asks for nothing, so a sandboxed start stays silent.
 pub fn resolve_leader_mode<'p>(
     leader_flag: bool,
     no_leader_flag: bool,
@@ -430,30 +441,34 @@ pub fn resolve_leader_mode<'p>(
     eligible: bool,
     requested_confinement: Option<&'p str>,
 ) -> LeaderMode<'p> {
-    let (use_leader, policy_disable_reason) = 'policy: {
+    let (use_leader, policy_disable_reason, asked_for) = 'policy: {
         if no_leader_flag {
-            break 'policy (false, None);
+            break 'policy (false, None, false);
         }
         if leader_flag {
-            break 'policy (true, None);
+            break 'policy (true, None, true);
         }
         if !eligible {
-            break 'policy (false, None);
+            break 'policy (false, None, false);
+        }
+        // An environment answer is one shell's choice, not a policy, so it reclaims no leader.
+        if let Some(v) = use_leader_from_env(std::env::var(USE_LEADER_ENV).ok().as_deref()) {
+            break 'policy (v, None, v);
         }
         if let Some(v) = config::use_leader_from_toml_opt(raw_config) {
-            break 'policy (v, (!v).then_some("config"));
+            break 'policy (v, (!v).then_some("config"), v);
         }
         #[cfg(feature = "release-dist")]
         if let Some(remote_val) = _remote_settings.and_then(|s| s.leader_mode) {
-            break 'policy (remote_val, (!remote_val).then_some("remote"));
+            break 'policy (remote_val, (!remote_val).then_some("remote"), remote_val);
         }
-        (false, None)
+        (true, None, false)
     };
     if let Some(profile) = requested_confinement {
         return LeaderMode {
             use_leader: false,
             policy_disable_reason,
-            disabled_by_confinement: use_leader.then_some(profile),
+            disabled_by_confinement: asked_for.then_some(profile),
         };
     }
     LeaderMode {
@@ -461,6 +476,26 @@ pub fn resolve_leader_mode<'p>(
         policy_disable_reason,
         disabled_by_confinement: None,
     }
+}
+/// Whether the shared leader can serve this launch's flags. A flag for one process keeps the agent in this process, where it applies.
+/// `--leader` keeps the leader, and `connect_via_leader` then warns about each flag it drops.
+fn leader_serves_these_flags(
+    leader_forced: bool,
+    hunk_tracker_flag: bool,
+    flags: &crate::acp::ConnectFlags,
+) -> bool {
+    if leader_forced {
+        return true;
+    }
+    let mut scoped = crate::acp::process_scoped_flags(flags);
+    if hunk_tracker_flag {
+        scoped.push("--hunk-tracker-mode");
+    }
+    if scoped.is_empty() {
+        return true;
+    }
+    tracing::info!(flags = ?scoped, "per-process flags: this session runs its own agent, not the shared leader");
+    false
 }
 /// Leader mode as resolved, plus the sandbox profile that overrode it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -711,7 +746,7 @@ pub async fn run(mut args: PagerArgs) -> anyhow::Result<()> {
         xai_grok_shell::config::MemoryConfig::resolve(&raw_config, remote_settings.as_ref()).mode,
     );
     let prefetch_elapsed = startup_start.elapsed();
-    let requested_confinement = xai_grok_sandbox::requested_confinement_profile();
+    let requested_confinement = xai_grok_shell::leader::confinement_without_leader();
     let LeaderMode {
         use_leader,
         policy_disable_reason,
@@ -721,7 +756,8 @@ pub async fn run(mut args: PagerArgs) -> anyhow::Result<()> {
         args.no_leader,
         &raw_config,
         remote_settings.as_ref(),
-        true,
+        // Chat mode has no leader path. It runs in-process unless `--leader` asks for the conflict error.
+        !args.chat(),
         requested_confinement,
     );
     tracing::info!(
@@ -935,6 +971,12 @@ pub async fn run(mut args: PagerArgs) -> anyhow::Result<()> {
             })),
         );
     }
+    let use_leader = use_leader
+        && leader_serves_these_flags(
+            args.leader,
+            args.hunk_tracker_mode.is_some(),
+            &connect_flags,
+        );
     let fallback_flags = use_leader.then(|| connect_flags.clone());
     let primary_target = if use_leader {
         crate::acp::AgentKind::Leader
@@ -1599,11 +1641,72 @@ mod tests {
         assert!(!use_leader);
         assert_eq!(reason, Some("config"));
     }
+    /// A flag for one process keeps the agent in that process. The leader never saw the flag, so it cannot apply it.
     #[test]
-    fn default_is_false() {
+    fn per_process_flag_keeps_the_agent_in_process() {
+        let plain = crate::acp::ConnectFlags::default();
+        assert!(leader_serves_these_flags(false, false, &plain));
+        assert!(!leader_serves_these_flags(false, true, &plain));
+        for flags in [
+            crate::acp::ConnectFlags {
+                no_subagents: true,
+                ..Default::default()
+            },
+            crate::acp::ConnectFlags {
+                disable_web_search: true,
+                ..Default::default()
+            },
+            crate::acp::ConnectFlags {
+                todo_gate: true,
+                ..Default::default()
+            },
+            crate::acp::ConnectFlags {
+                storage_mode: Some("local".into()),
+                ..Default::default()
+            },
+            crate::acp::ConnectFlags {
+                system_prompt_override: Some("p".into()),
+                ..Default::default()
+            },
+            crate::acp::ConnectFlags {
+                rules: Some("r".into()),
+                ..Default::default()
+            },
+        ] {
+            assert!(
+                !leader_serves_these_flags(false, false, &flags),
+                "{flags:?}"
+            );
+            assert!(
+                leader_serves_these_flags(true, false, &flags),
+                "--leader: {flags:?}"
+            );
+        }
+        // The permission mode travels with each session, so it does not hold a launch back.
+        let yolo = crate::acp::ConnectFlags {
+            default_yolo_mode: true,
+            ..Default::default()
+        };
+        assert!(leader_serves_these_flags(false, false, &yolo));
+    }
+    #[test]
+    fn leader_env_switch_reads_on_off_and_nothing_else() {
+        for on in ["1", "true", "ON", " yes "] {
+            assert_eq!(use_leader_from_env(Some(on)), Some(true), "{on:?}");
+        }
+        for off in ["0", "false", "Off", "no"] {
+            assert_eq!(use_leader_from_env(Some(off)), Some(false), "{off:?}");
+        }
+        for other in ["", "maybe", "2"] {
+            assert_eq!(use_leader_from_env(Some(other)), None, "{other:?}");
+        }
+        assert_eq!(use_leader_from_env(None), None);
+    }
+    #[test]
+    fn default_is_on() {
         let (use_leader, reason) =
             resolve_use_leader(false, false, &empty_config(), None, true, None);
-        assert!(!use_leader);
+        assert!(use_leader);
         assert_eq!(reason, None);
     }
     #[test]
@@ -1646,6 +1749,7 @@ mod tests {
             assert_eq!(resolved.use_leader, expect_leader, "{label}");
             assert_eq!(resolved.disabled_by_confinement, None, "{label}");
         }
+        // The default turns the leader on without anyone asking for it, so a sandbox takes nothing the user chose.
         for (label, leader_flag, no_leader_flag, cfg, eligible) in [
             ("config off", false, false, &off, true),
             ("--no-leader over config on", false, true, &on, true),
@@ -1751,7 +1855,7 @@ mod tests {
     fn remote_settings_none_falls_through_to_default() {
         let (use_leader, reason) =
             resolve_use_leader(false, false, &empty_config(), None, true, None);
-        assert!(!use_leader);
+        assert!(use_leader);
         assert_eq!(reason, None);
     }
     #[cfg(feature = "release-dist")]
@@ -1787,7 +1891,7 @@ mod tests {
         };
         let (use_leader, reason) =
             resolve_use_leader(false, false, &empty_config(), Some(&rs), true, None);
-        assert!(!use_leader);
+        assert!(use_leader);
         assert_eq!(reason, None);
     }
     #[cfg(feature = "release-dist")]

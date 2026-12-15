@@ -549,7 +549,12 @@ impl MvpAgent {
                     let origin_client = self
                         .origin_client_info_from_meta(arguments.meta.as_ref());
                     session_sampling_override = Some(
-                        self.prepare_sampling_config_for_model(&model, origin_client),
+                        {
+                            let _env = crate::leader::client_env::credentials_for_meta(
+                                arguments.meta.as_ref(),
+                            );
+                            self.prepare_sampling_config_for_model(&model, origin_client)
+                        },
                     );
                     Some(custom_model)
                 }
@@ -588,6 +593,7 @@ impl MvpAgent {
         }
         let origin_client = self.origin_client_info_from_meta(arguments.meta.as_ref());
         let mut session_sampling = session_sampling_override.unwrap_or_else(|| {
+            let _env = crate::leader::client_env::credentials_for_meta(arguments.meta.as_ref());
             self.resolve_sampling_config_for_model(
                 &self.models_manager.current_model_id(),
                 origin_client.clone(),
@@ -1016,10 +1022,13 @@ impl MvpAgent {
         }
         let initial_reasoning_effort = parse_reasoning_effort_meta(request_meta.as_ref());
         let origin_client = self.origin_client_info_from_meta(request_meta.as_ref());
-        let mut load_session_sampling = self.resolve_sampling_config_for_model(
-            &self.models_manager.current_model_id(),
-            origin_client.clone(),
-        );
+        let mut load_session_sampling = {
+            let _env = crate::leader::client_env::credentials_for_meta(request_meta.as_ref());
+            self.resolve_sampling_config_for_model(
+                &self.models_manager.current_model_id(),
+                origin_client.clone(),
+            )
+        };
         self.models_manager.apply_supported_effort(
             &mut load_session_sampling,
             initial_reasoning_effort,

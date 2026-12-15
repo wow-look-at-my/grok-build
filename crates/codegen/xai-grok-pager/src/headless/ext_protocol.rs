@@ -109,6 +109,12 @@ pub(crate) fn handle_ext_notification(
         "example.invalid/task_backgrounded" => decode_task_backgrounded(method, params),
         "example.invalid/task_completed" => decode_task_completed(method, params),
         "example.invalid/monitor_event" => ExtEvent::MonitorEvent,
+        "example.invalid/leader/notice" => {
+            if let Some(banner) = crate::acp::leader_notice_banner(params) {
+                tracing::warn!(%banner, "example.invalid/leader/notice");
+            }
+            ExtEvent::None
+        }
         "example.invalid/leader/version_mismatch" => {
             match crate::acp::version_mismatch_banner(params) {
                 Some(banner) => tracing::warn!(%banner, "example.invalid/leader/version_mismatch"),

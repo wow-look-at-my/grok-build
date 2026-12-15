@@ -3,6 +3,7 @@ pub mod announcement_state;
 pub mod auto_mode;
 pub mod commands;
 pub(crate) mod compaction_config;
+pub mod crashed;
 pub(crate) mod doom_loop_telemetry;
 pub(crate) mod fork_status;
 pub mod handle;
@@ -19,6 +20,7 @@ pub mod visibility;
 pub use self::acp_session::*;
 pub use self::acp_types::*;
 pub use self::commands::*;
+pub use self::crashed::{SESSION_CRASHED_MESSAGE, SESSION_CRASHED_METHOD};
 pub use self::fork::{ForkSessionRequest, ForkSessionResponse, fork_session};
 pub use self::handle::*;
 pub use self::persistence::{

@@ -439,16 +439,16 @@ fn concurrent_mode_writers_take_turns_and_the_file_survives() {
     let path = write(SandboxMode::Observe).unwrap();
     let holder = std::fs::File::open(ws.join(".grok")).unwrap();
     fs2::FileExt::lock_exclusive(&holder).unwrap();
+    // Only this write must run out of time. The writers below keep the real wait, because a slow disk can hold one of them for a long time.
+    super::TEST_MODE_LOCK_WAIT.set(Some(std::time::Duration::from_millis(250)));
     let started = std::time::Instant::now();
     let held = write(SandboxMode::Enforce).unwrap_err();
+    super::TEST_MODE_LOCK_WAIT.set(None);
     assert!(
         matches!(&held, super::SandboxModeWriteError::Write { source, .. } if source.kind() == std::io::ErrorKind::TimedOut),
         "{held}"
     );
-    assert!(
-        started.elapsed() < super::MODE_LOCK_WAIT * 4,
-        "bounded wait"
-    );
+    assert!(started.elapsed() < super::MODE_LOCK_WAIT, "bounded wait");
     assert!(
         std::fs::read_to_string(&path)
             .unwrap()

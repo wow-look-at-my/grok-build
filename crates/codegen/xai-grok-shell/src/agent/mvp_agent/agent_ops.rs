@@ -2633,6 +2633,8 @@ impl MvpAgent {
             #[cfg(test)]
             roster_delta_spy: RefCell::new(Vec::new()),
             #[cfg(test)]
+            session_crashed_spy: RefCell::new(Vec::new()),
+            #[cfg(test)]
             supervisor_spawn_count: std::cell::Cell::new(0),
             #[cfg(test)]
             settings_reapply_spawn_count: std::cell::Cell::new(0),
@@ -4396,6 +4398,7 @@ impl MvpAgent {
             }
             _ => None,
         };
+        crate::leader::client_env::bind_session(session_info.id.0.as_ref(), session_meta, cwd.as_path());
         let session_env_timer = crate::instrumentation_timer!("session.spawn_and_register.session_env");
         let mut session_env = xai_grok_workspace::permission::claude_settings::load_claude_env_with_project(
             cwd.as_path(),
@@ -4454,8 +4457,10 @@ impl MvpAgent {
         let support_permission = self.cfg.borrow().features.support_permission;
         let telemetry_enabled = self.product_analytics_enabled();
         let origin_client = self.origin_client_info_from_meta(init.meta.as_ref());
-        let sampling_config = self
-            .resolve_sampling_config_for_model(&session_model_id, origin_client.clone());
+        let sampling_config = {
+            let _env = crate::leader::client_env::credentials_for_session(session_info.id.0.as_ref());
+            self.resolve_sampling_config_for_model(&session_model_id, origin_client.clone())
+        };
         if self.auth_method_id.load().is_none() {
             return Err(acp::Error::auth_required().data("no auth method id provided"));
         }
@@ -5175,6 +5180,7 @@ impl MvpAgent {
         let displaced_existing = if let Some(old) = displaced {
             if let Some(scope) = &old.tool_context.process_scope {
                 scope.kill_all();
+                xai_grok_mcp::servers::reap_shared_stdio_servers();
             }
             true
         } else {

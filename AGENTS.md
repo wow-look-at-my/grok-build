@@ -102,6 +102,14 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 [docs/memory-notes.md](docs/memory-notes.md) holds this section: capture after every turn, the global and workspace split, and automatic Dream on both scopes. It also covers recall of stored notes from the conversation, and the rule that memory has no switch. The database is the store. The Markdown files are a read-only mirror that no tool writes.
 
+## Leader notes
+
+[docs/leader-notes.md](docs/leader-notes.md) holds this section. The leader is the TUI default, a newer client retires an older leader, and each session runs in its own client's environment. Each sandbox has its own confined leader. A panic ends only the session it happens in.
+
+## MCP server sharing notes
+
+[docs/mcp-server-sharing-notes.md](docs/mcp-server-sharing-notes.md) holds this section. Sessions in one agent process share a process of the stdio MCP server, and `mcp.servers.<name>.share` sets how far.
+
 ## Keep-awake notes
 
 - `[ui.notifications].keep_awake` is `never` | `while_running` (default) | `always`. The old `sleep_prevention` bool still reads as an alias. A child process holds the lock: `caffeinate -i -w <pid>` on macOS, `systemd-inhibit --what=idle` on Linux (`notifications/sleep.rs`).

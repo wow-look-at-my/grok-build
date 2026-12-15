@@ -90,7 +90,7 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `cli.session_picker_grouped` | `boolean` | `yes` | `user` | Group sessions by repo in the picker and CLI listings. |
 | `cli.session_registry` | `boolean` | `yes` | `user` | Participate in the cross-process session registry. |
 | `cli.show_tips` | `boolean` | `pin` | `user` | Startup tips. |
-| `cli.use_leader` | `boolean` | `pin` | `user` | Use the leader process for config reload and MCP watches. |
+| `cli.use_leader` | `boolean` | `pin` | `user` | Share one agent process between every Grok session on this machine. On by default for the TUI. `false` gives each session its own agent. `grok agent` shares only when this is `true`. `GROK_USE_LEADER` set to `0` or `1` answers for one environment, and `--leader` or `--no-leader` for one launch. |
 | `cli.worktree_type` | `string` | `yes` | `user` | Creation-mode when set to `linked`, `standalone`, or `git`. The spellings `grove`, `grove-fuse`, `grove-nfs`, `nfs`, and `copy` also feed the session / `-w` Grove gate (same as `cli.grove_worktree`); they are not creation-mode values. |
 
 ### `endpoints`
@@ -242,6 +242,7 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `mcp.servers.<name>.oauth_scopes` | `string[]` | `yes` | `user` | `mcp.servers.<name>` `oauth_scopes` on a stdio or HTTP MCP server. |
 | `mcp.servers.<name>.oauth` | `table` | `yes` | `user` | `mcp.servers.<name>` `oauth` on a stdio or HTTP MCP server. |
 | `mcp.servers.<name>.setup` | `table` | `yes` | `user` | `mcp.servers.<name>` `setup` on a stdio or HTTP MCP server. |
+| `mcp.servers.<name>.share` | `string` | `yes` | `user` | Which sessions use one process of a stdio MCP server. |
 | `mcp.servers.<name>.startup_timeout_sec` | `number` | `yes` | `user` | `mcp.servers.<name>` `startup_timeout_sec` on a stdio or HTTP MCP server. |
 | `mcp.servers.<name>.tool_timeout_sec` | `number` | `yes` | `user` | `mcp.servers.<name>` `tool_timeout_sec` on a stdio or HTTP MCP server. |
 | `mcp.servers.<name>.tool_timeouts` | `table` | `yes` | `user` | `mcp.servers.<name>` `tool_timeouts` on a stdio or HTTP MCP server. |
