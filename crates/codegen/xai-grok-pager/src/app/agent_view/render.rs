@@ -1347,13 +1347,9 @@ impl AgentView {
             let window = (c.total > 0).then_some(c.total).or(model_window)?;
             Some(window.saturating_mul(u64::from(c.auto_compact_threshold_percent)) / 100)
         });
-        if let Some(ctx_line) = context_bar::context_bar_line_for_session(
-            ctx_used,
-            ctx_total,
-            self.hit_context.hovered,
-            &theme,
-            self.chat_kind,
-        ) {
+        if let Some(ctx_line) =
+            context_bar::context_bar_line(ctx_used, ctx_total, self.hit_context.hovered, &theme)
+        {
             status.push("context", ctx_line);
         }
         if let Some(line) = self
@@ -2448,11 +2444,10 @@ impl AgentView {
         }
         let multiline = self.multiline_mode;
         let warning = self.credit_balance.as_ref().and_then(|bal| {
-            crate::views::credit_bar::usage_warning_for_session(
+            crate::views::credit_bar::usage_warning(
                 bal,
                 self.auto_topup.as_ref(),
                 self.billing_surface_visible,
-                self.chat_kind,
             )
         });
         let usage_warning_text: Option<String> = warning.as_ref().map(|(t, _)| t.clone());

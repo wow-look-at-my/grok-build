@@ -75,8 +75,6 @@ pub struct UsageInfoContext {
     pub session_id: Option<String>,
     /// False for team/enterprise accounts, which have no consumer billing.
     pub usage_visible: bool,
-    /// True for gateway chat sessions, which have no Build coding credits.
-    pub chat_kind: bool,
     /// Remote-settings kill switch: link out instead of showing billing.
     pub billing_redirect_url: Option<String>,
     /// Plan name for the allowance header (e.g. "SuperGrok").
@@ -894,9 +892,7 @@ fn usage_limit_lines(
 
     let has_provider_usage = state.ctx.provider_usage_label.is_some();
     if !has_provider_usage {
-        if state.ctx.chat_kind {
-            // Gateway chat sessions have no Build coding credits to show.
-        } else if !state.ctx.usage_visible {
+        if !state.ctx.usage_visible {
             lines.push(muted_line(theme, "Usage limits are managed by your team."));
         } else if let Some(url) = &state.ctx.billing_redirect_url {
             lines.push(plain(theme, format!("Please check your usage on {url}")));
@@ -1169,7 +1165,6 @@ mod tests {
             UsageInfoContext {
                 session_id: Some("sid-123".to_string()),
                 usage_visible: true,
-                chat_kind: false,
                 billing_redirect_url: None,
                 subscription_tier: Some("SuperGrok".to_string()),
                 provider_usage_label: None,
@@ -1332,15 +1327,6 @@ mod tests {
             lines
                 .first()
                 .is_some_and(|l| l.to_string().contains("managed by your team"))
-        );
-
-        // Gateway chat sessions show no billing at all
-        state.ctx.chat_kind = true;
-        let lines = usage_limit_lines(&state, None, &theme);
-        assert!(
-            lines
-                .first()
-                .is_some_and(|l| l.to_string().contains("Loading session usage"))
         );
     }
 

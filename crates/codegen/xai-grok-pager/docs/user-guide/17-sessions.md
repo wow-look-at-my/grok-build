@@ -59,6 +59,37 @@ The TUI creates a new session each time you launch. To explicitly start fresh mi
 
 This clears the current context and begins a new conversation. Alias: `/clear`.
 
+### Chat sessions
+
+A chat session is a plain conversation. The model gets no tools. It cannot read files, run commands or change anything. It works with every model provider you configured, including a model that takes no tool calls.
+
+```bash
+grok --chat                 # every session of this run is a chat
+grok --chat -p "question"   # one headless chat turn
+```
+
+```
+/chat
+```
+
+`/chat` starts one chat session from inside a normal run.
+
+A chat session is stored like any session. You can resume it:
+
+```bash
+grok -r <id>        # resume one chat session
+grok --chat -c      # continue the most recent chat of this directory
+```
+
+- `/model` and `/effort` work as usual. The session stays a chat on every model.
+- Under `--chat`, the session picker lists chat sessions only, and a Build session does not open.
+
+`--chat` refuses the flags that only make sense for a Build session:
+
+```
+--leader   --fork-session   --restore-code
+```
+
 ### Exit
 
 End the session and quit Grok:

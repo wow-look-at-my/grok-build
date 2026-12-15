@@ -440,6 +440,19 @@ pub fn resolve_local_session(session_id: &str, cwd: &str) -> Option<String> {
     find_local_child_for_remote(session_id, cwd)
 }
 
+/// Whether the session that `session_id` resolves to under `cwd` is a chat session.
+/// False when no such session is stored or its summary cannot be read.
+pub fn local_session_is_chat(session_id: &str, cwd: &str) -> bool {
+    let Some(resolved) = resolve_local_session(session_id, cwd) else {
+        return false;
+    };
+    let session_dir = crate::util::grok_home::grok_home()
+        .join("sessions")
+        .join(crate::util::grok_home::encode_cwd_dirname(cwd))
+        .join(resolved);
+    read_summary_from_dir(&session_dir).is_ok_and(|summary| summary.is_chat())
+}
+
 // Repo-wide session resolution (for worktree resume)
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

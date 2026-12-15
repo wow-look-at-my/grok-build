@@ -81,17 +81,14 @@ pub(super) fn open_usage_info_modal(
         return vec![];
     }
 
-    let billing_reachable = usage_visible
-        && !agent.chat_kind
-        && redirect_url.is_none()
-        && provider_usage_label.is_none();
+    let billing_reachable =
+        usage_visible && redirect_url.is_none() && provider_usage_label.is_none();
     let nonce = next_usage_fetch_nonce();
     let mut state = UsageInfoModalState::new(
         tab,
         UsageInfoContext {
             session_id: session_id.as_ref().map(|s| s.0.to_string()),
             usage_visible,
-            chat_kind: agent.chat_kind,
             billing_redirect_url: redirect_url,
             subscription_tier: tier,
             provider_usage_label,
@@ -142,20 +139,16 @@ pub(super) fn open_usage_info_modal(
 }
 
 /// Session-less variant: no session tabs to fetch, so only the account allowance is refreshed (agent-less `FetchAppBilling`).
-/// `chat_kind` follows the process-wide `--chat` flag, which is what every session created from this dashboard would carry.
 fn open_dashboard_usage_modal(
     app: &mut AppView,
     tab: crate::views::usage_modal::UsageInfoTab,
 ) -> Vec<Effect> {
     use crate::views::usage_modal::{UsageInfoContext, UsageInfoModalState};
 
-    let chat_kind = app.chat_mode;
-    let billing_reachable =
-        app.usage_visible && !chat_kind && app.usage_billing_redirect_url.is_none();
+    let billing_reachable = app.usage_visible && app.usage_billing_redirect_url.is_none();
     let ctx = UsageInfoContext {
         session_id: None,
         usage_visible: app.usage_visible,
-        chat_kind,
         billing_redirect_url: app.usage_billing_redirect_url.clone(),
         subscription_tier: app.subscription_tier.clone(),
         provider_usage_label: None,

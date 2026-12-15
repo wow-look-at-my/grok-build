@@ -370,6 +370,8 @@ pub(crate) async fn spawn_session_actor(
             "max_turns must be greater than 0".to_string(),
         ));
     }
+    // A goal runs a planner and skeptics that have tools. A chat session has none, so it gets no goal.
+    let goal_enabled = goal_enabled && !is_chat_kind;
     let wf_sid: String = session_info.id.0.to_string();
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let mut mcp_servers = mcp_servers;

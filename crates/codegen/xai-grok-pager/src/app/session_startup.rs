@@ -312,9 +312,9 @@ impl PagerArgs {
 }
 /// User-facing refusal when process-wide `--chat` would open a local Build disk row.
 pub const CHAT_MODE_LOCAL_BUILD_REFUSAL: &str = "cannot open a local Build session while --chat is active; \
-resume a conversation or start a new chat (/chat)";
+resume a chat session or start a new chat (/chat)";
 /// User-facing error when `--chat` is combined with leader mode.
-pub const CHAT_MODE_LEADER_CONFLICT: &str = "gateway chat mode (--chat) cannot run with leader mode; \
+pub const CHAT_MODE_LEADER_CONFLICT: &str = "chat mode (--chat) cannot run with leader mode; \
 remove --leader";
 /// Startup guard used by TUI `run` (and unit-tested): sticky `--chat` + leader is invalid.
 #[inline]
@@ -645,21 +645,13 @@ pub fn probe_advertised_tool_ids() -> Option<Vec<String>> {
 fn local_workspace_ack_path() -> Option<std::path::PathBuf> {
     Some(xai_dirs::resolve_grok_home()?.join("local_workspace_ack"))
 }
-/// Conservative shape check for a chat-mode `--resume <id>` passthrough.
-/// The id skips disk and GCS resolution and flows to the gateway, but the local cwd-collision check also path-joins it.
-/// So reject path separators, dots, and anything outside the conversation-id alphabet before it leaves materialization.
-pub fn valid_conversation_id_shape(id: &str) -> bool {
-    !id.is_empty()
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-}
-/// True when `session_id` resolves under the **cwd-scoped** local Build sessions tree.
+/// True when `session_id` resolves to a Build session under the **cwd-scoped** local sessions tree.
+/// A stored chat session is not a Build session, so `--chat` may open it.
 /// Deliberately does **not** use `resolve_local_session_any_cwd`.
-/// A gateway conversation id colliding with a Build session under another cwd must not false-refuse CLI resume or non-entry loads under `--chat`.
 pub fn local_build_session_on_disk(session_id: &str, cwd: &Path) -> bool {
     let cwd_str = cwd.to_string_lossy();
     xai_grok_shell::session::resolve_local_session(session_id, &cwd_str).is_some()
+        && !xai_grok_shell::session::local_session_is_chat(session_id, &cwd_str)
 }
 /// Pure policy: process-wide `--chat` refuses a local Build disk row.
 /// The exception is a caller-marked explicit conversation entry (picker `source == "conversation"`).
@@ -791,20 +783,32 @@ pub fn effective_fork_new_cwd(process_cwd: &str, parent_cwd: Option<&Path>) -> S
         .unwrap_or_else(|| process_cwd.to_string())
 }
 pub use xai_grok_shell::session::persistence::RecentSessionSelection;
-/// Resolve most-recent session id for cwd, or error.
+/// Resolve most-recent session id for cwd, or error. With `chat_only`, only a chat session answers.
 async fn most_recent_session_id(
     cwd: &str,
     selection: RecentSessionSelection,
+    chat_only: bool,
 ) -> anyhow::Result<(String, Option<String>)> {
     let summaries = xai_grok_shell::session::persistence::list_summaries(Some(cwd)).await?;
     let first = summaries
         .iter()
-        .find(|summary| selection.admits(summary) && !summary.is_unused_optimistic_husk())
+        .find(|summary| {
+            selection.admits(summary)
+                && !summary.is_unused_optimistic_husk()
+                && (!chat_only || summary.is_chat())
+        })
         .ok_or_else(|| {
-            anyhow::anyhow!(
-                "No session found for current directory. \
-                 Use 'grok' to start a new session."
-            )
+            if chat_only {
+                anyhow::anyhow!(
+                    "No chat session found for current directory. \
+                     Use 'grok --chat' to start a new chat."
+                )
+            } else {
+                anyhow::anyhow!(
+                    "No session found for current directory. \
+                     Use 'grok' to start a new session."
+                )
+            }
         })?;
     Ok((first.info.id.to_string(), first.display_title_opt()))
 }
@@ -879,11 +883,9 @@ pub async fn materialize_startup_for_cwd(
             session_id: None,
             most_recent_for_cwd: true,
         } => {
-            if ctx.chat_mode {
-                anyhow::bail!("chat-mode resume requires a build with the `chat` cargo feature");
-            }
             let started = std::time::Instant::now();
-            let (id, title) = most_recent_session_id(cwd, ctx.recent_session_selection).await?;
+            let (id, title) =
+                most_recent_session_id(cwd, ctx.recent_session_selection, ctx.chat_mode).await?;
             tracing::info!(
                 source = "local",
                 elapsed_ms = started.elapsed().as_millis() as u64,
@@ -905,7 +907,8 @@ pub async fn materialize_startup_for_cwd(
             if let Some(ref nid) = new_session_id {
                 ensure_session_id_available(nid, cwd)?;
             }
-            let (id, title) = most_recent_session_id(cwd, ctx.recent_session_selection).await?;
+            let (id, title) =
+                most_recent_session_id(cwd, ctx.recent_session_selection, false).await?;
             Ok(MaterializedStartup::Fork {
                 parent_session_id: id,
                 parent_cwd: None,
@@ -918,19 +921,13 @@ pub async fn materialize_startup_for_cwd(
             session_id: Some(session_id),
             ..
         } => {
-            if ctx.chat_mode {
-                if !valid_conversation_id_shape(&session_id) {
-                    anyhow::bail!("invalid conversation id {session_id:?}");
-                }
-                return Ok(MaterializedStartup::Resume {
-                    session_id,
-                    original_cwd: None,
-                    title: None,
-                    deferred_local_miss: false,
-                    suppress_code_restore: false,
-                });
-            }
+            let chat_mode = ctx.chat_mode;
             let r = resolve_existing_session(ctx, &session_id, cwd).await?;
+            // The session may live under another cwd, so the kind is read where it was found.
+            let found_in = r.original_cwd.as_deref().unwrap_or(Path::new(cwd));
+            if chat_mode && local_build_session_on_disk(&r.id, found_in) {
+                anyhow::bail!("{CHAT_MODE_LOCAL_BUILD_REFUSAL} (session id: {})", r.id);
+            }
             Ok(MaterializedStartup::Resume {
                 session_id: r.id,
                 original_cwd: r.original_cwd,
@@ -1907,6 +1904,7 @@ mod tests {
     #[test]
     fn materialize_ctx_chat_mode_from_args() {
         assert!(!MaterializeCtx::from_pager_args(&parse(&["grok"])).chat_mode);
+        assert!(MaterializeCtx::from_pager_args(&parse(&["grok", "--chat"])).chat_mode);
     }
     #[test]
     fn remote_restore_follows_compiled_restore_stack() {
@@ -2182,71 +2180,70 @@ mod tests {
             other => panic!("expected Resume, got {other:?}"),
         }
     }
-    /// Explicit-id resume under `--chat` passes the id through untouched: no disk resolution, no GCS restore (the cwd does not even exist).
+    /// A chat session is stored on disk, so a chat-mode resume resolves its id like any resume.
     #[tokio::test]
-    async fn materialize_chat_resume_id_is_conversation_direct() {
-        let out = materialize_startup_for_cwd(
-            chat_ctx(),
+    async fn materialize_chat_resume_of_an_unknown_id_is_not_found() {
+        let err = materialize_startup_for_cwd(
+            MaterializeCtx {
+                allow_remote_restore: false,
+                ..chat_ctx()
+            },
             SessionStartupIntent::Resume {
-                session_id: Some("conv-e2f1".into()),
+                session_id: Some("00000000-dead-beef-0000-000000000001".into()),
                 most_recent_for_cwd: false,
             },
             "/nonexistent/cwd/for/chat-resume-test",
         )
         .await
-        .unwrap();
-        match out {
-            MaterializedStartup::Resume {
-                session_id,
-                original_cwd,
-                title,
-                ..
-            } => {
-                assert_eq!(session_id, "conv-e2f1");
-                assert!(original_cwd.is_none());
-                assert!(title.is_none());
-            }
-            other => panic!("expected Resume, got {other:?}"),
-        }
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("does not exist"),
+            "unexpected error: {err}"
+        );
     }
-    /// Chat-mode passthrough rejects ids that could escape the sessions tree via the collision check's path join (or are junk for the gateway).
+    /// `--chat -c` continues the most recent chat. A Build session never answers it.
+    #[serial_test::serial(GROK_HOME)]
     #[tokio::test]
-    async fn materialize_chat_resume_id_rejects_unsafe_shapes() {
-        for bad in ["../../../etc/passwd", "a/b", "conv id", "conv\u{7}", ""] {
-            let err = materialize_startup_for_cwd(
+    async fn materialize_chat_most_recent_picks_a_chat_session_only() {
+        let mut fixture = crate::test_util::GrokHomeFixture::new();
+        let cwd = fixture.cwd_str();
+        let most_recent = || {
+            materialize_startup_for_cwd(
                 chat_ctx(),
                 SessionStartupIntent::Resume {
-                    session_id: Some(bad.into()),
-                    most_recent_for_cwd: false,
+                    session_id: None,
+                    most_recent_for_cwd: true,
                 },
-                "/tmp",
+                &cwd,
             )
-            .await
-            .unwrap_err();
-            assert!(
-                err.to_string().contains("invalid conversation id"),
-                "expected shape rejection for {bad:?}, got: {err}"
-            );
+        };
+        let build_id = uuid::Uuid::new_v4().to_string();
+        fixture.write_summary(
+            &cwd,
+            &build_id,
+            serde_json::json!({ "session_summary": "a build session", "num_messages": 2 }),
+        );
+        let err = most_recent().await.unwrap_err();
+        assert!(
+            err.to_string().contains("No chat session found"),
+            "a Build session must not answer a chat continue: {err}"
+        );
+
+        let chat_id = uuid::Uuid::new_v4().to_string();
+        fixture.write_summary(
+            &cwd,
+            &chat_id,
+            serde_json::json!({
+                "session_summary": "a chat",
+                "num_messages": 2,
+                "session_kind": "chat",
+                "updated_at": "2000-01-01T00:00:00Z",
+            }),
+        );
+        match most_recent().await.unwrap() {
+            MaterializedStartup::Resume { session_id, .. } => assert_eq!(session_id, chat_id),
+            other => panic!("expected Resume, got {other:?}"),
         }
-        assert!(valid_conversation_id_shape(
-            "aaaaaaaa-1111-2222-3333-444444444444"
-        ));
-        assert!(valid_conversation_id_shape("conv_abc123"));
-    }
-    /// A no-feature build asked for chat most-recent must fail loudly, not silently resolve a local Build session.
-    #[tokio::test]
-    async fn materialize_chat_most_recent_without_feature_bails() {
-        let err = materialize_startup_for_cwd(
-            chat_ctx(),
-            SessionStartupIntent::Resume {
-                session_id: None,
-                most_recent_for_cwd: true,
-            },
-            "/nonexistent/cwd/for/no-feature-chat-test",
-        )
-        .await
-        .unwrap_err();
-        assert!(err.to_string().contains("chat"), "unexpected error: {err}");
     }
     /// Without `--chat` an unknown id still goes through disk and GCS resolution.
     /// Pinned via `allow_remote_restore: false`, so strict "does not exist".
@@ -2296,49 +2293,56 @@ mod tests {
             assert_eq!(err.to_string(), CHAT_MODE_FORK_CONFLICT);
         }
     }
-    /// The chat passthrough does not bypass the cwd-collision refusal that `app/mod.rs` runs on the materialized id.
+    /// A chat-mode resume opens a stored chat session and refuses a stored Build session.
     #[serial_test::serial(GROK_HOME)]
     #[tokio::test]
-    async fn chat_resume_passthrough_keeps_cwd_collision_refusal() {
-        let home = tempfile::tempdir().expect("home tempdir");
-        unsafe { std::env::set_var("GROK_HOME", home.path()) };
-        let cwd = tempfile::tempdir().expect("cwd tempdir");
-        let cwd_str = cwd.path().to_string_lossy().to_string();
-        let id = uuid::Uuid::new_v4().to_string();
-        let encoded = xai_grok_shell::util::grok_home::encode_cwd_dirname(&cwd_str);
-        let sessions_cwd_dir = xai_grok_shell::util::grok_home::grok_home()
-            .join("sessions")
-            .join(&encoded);
-        struct RmDirOnDrop(std::path::PathBuf);
-        impl Drop for RmDirOnDrop {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let _cleanup = RmDirOnDrop(sessions_cwd_dir.clone());
-        let session_dir = sessions_cwd_dir.join(&id);
-        std::fs::create_dir_all(&session_dir).unwrap();
-        std::fs::write(session_dir.join("summary.json"), "{}").unwrap();
-        let out = materialize_startup_for_cwd(
-            chat_ctx(),
-            SessionStartupIntent::Resume {
-                session_id: Some(id.clone()),
-                most_recent_for_cwd: false,
-            },
-            &cwd_str,
-        )
-        .await
-        .unwrap();
-        match &out {
-            MaterializedStartup::Resume { session_id, .. } => {
-                assert_eq!(session_id, &id);
-                assert!(
-                    chat_mode_refuses_local_build_load(true, false, session_id, cwd.path()),
-                    "cwd-local Build collision must still be refused after passthrough"
-                );
-            }
+    async fn chat_resume_opens_a_chat_session_and_refuses_a_build_session() {
+        let mut fixture = crate::test_util::GrokHomeFixture::new();
+        let cwd = fixture.cwd_str();
+        let resume = |id: &str| {
+            materialize_startup_for_cwd(
+                MaterializeCtx {
+                    allow_remote_restore: false,
+                    ..chat_ctx()
+                },
+                SessionStartupIntent::Resume {
+                    session_id: Some(id.to_owned()),
+                    most_recent_for_cwd: false,
+                },
+                &cwd,
+            )
+        };
+
+        let build_id = uuid::Uuid::new_v4().to_string();
+        fixture.write_summary(&cwd, &build_id, serde_json::json!({ "num_messages": 2 }));
+        let err = resume(&build_id).await.unwrap_err();
+        assert!(
+            err.to_string().contains(CHAT_MODE_LOCAL_BUILD_REFUSAL),
+            "a Build session must be refused under chat mode: {err}"
+        );
+        assert!(chat_mode_refuses_local_build_load(
+            true,
+            false,
+            &build_id,
+            Path::new(&cwd)
+        ));
+
+        let chat_id = uuid::Uuid::new_v4().to_string();
+        fixture.write_summary(
+            &cwd,
+            &chat_id,
+            serde_json::json!({ "num_messages": 2, "session_kind": "chat" }),
+        );
+        match resume(&chat_id).await.unwrap() {
+            MaterializedStartup::Resume { session_id, .. } => assert_eq!(session_id, chat_id),
             other => panic!("expected Resume, got {other:?}"),
         }
+        assert!(!chat_mode_refuses_local_build_load(
+            true,
+            false,
+            &chat_id,
+            Path::new(&cwd)
+        ));
     }
     mod resume_by_title {
         use super::*;

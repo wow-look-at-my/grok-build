@@ -123,12 +123,14 @@ fn parse_session_picker_entries_with(
                 .or_else(|| v.get("first_prompt"))
                 .and_then(Value::as_str)
                 .map(String::from);
+            // A stored chat session is also kind `chat`, with source `local`. It stays a local row.
             let is_conversation = v
                 .get("_meta")
                 .and_then(|m| m.get("example.invalid/session"))
                 .and_then(|s| s.get("kind"))
                 .and_then(Value::as_str)
-                == Some("chat");
+                == Some("chat")
+                && v.get("source").and_then(Value::as_str) == Some("conversation");
             let parsed_updated: Option<chrono::DateTime<chrono::Utc>> = v
                 .get("updatedAt")
                 .or_else(|| v.get("updated_at"))

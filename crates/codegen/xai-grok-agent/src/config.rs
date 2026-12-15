@@ -2427,6 +2427,25 @@ completionRequirement:
         assert!(!def.agents_md);
     }
     #[test]
+    fn the_chat_agent_has_no_tool_source() {
+        let def = AgentDefinition::chat();
+        assert_eq!(def.name, "grok-chat");
+        assert!(is_chat_agent_name(&def.name));
+        assert!(!is_chat_agent_name("grok-build"));
+        assert!(def.is_tool_free());
+        assert!(def.tool_config.tools.is_empty());
+        assert!(!def.inject_default_tools);
+        assert!(!def.discover_skills);
+        assert!(!def.agents_md);
+        assert_eq!(def.prompt_mode, PromptMode::Full);
+        assert!(matches!(def.mcp_inheritance, McpInheritance::None));
+        assert!(!AgentDefinition::default_grok_build().is_tool_free());
+        assert_eq!(
+            crate::discovery::by_name("grok-chat").map(|d| d.name),
+            Some("grok-chat".to_owned())
+        );
+    }
+    #[test]
     fn test_default_tool_config_has_grok_build_tools() {
         let content = r#"---
 name: default-tools

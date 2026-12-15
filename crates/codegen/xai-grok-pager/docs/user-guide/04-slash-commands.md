@@ -14,6 +14,10 @@ Every command below lists its aliases where it has them. A few commands only app
 
 Start a fresh session and clear the current conversation. Alias: `/clear`.
 
+### `/chat`
+
+Start a chat session: a conversation with the current model and no tools. The model cannot read files or run commands. See [Chat sessions](17-sessions.md#chat-sessions).
+
 ### `/resume`
 
 Open the session picker to reload a previous session from disk.
