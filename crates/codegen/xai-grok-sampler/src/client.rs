@@ -1846,16 +1846,18 @@ impl SamplingClient {
         let http_request = grok_headers
             .apply(builder)
             .header(ACCEPT, HeaderValue::from_static("text/event-stream"));
-        // The typed request is closed, so a per-deployment field only this
-        // target understands (LM Studio's `ttl`) rides here. The extra
-        // serialization is paid only by a caller that configured one.
-        let built_request = if self.extra_body.is_empty() {
+        // The typed request is closed, so a per-deployment field only this target understands.
+        let is_gemini = xai_grok_sampling_types::gemini_thinking::is_gemini_model(&model_id);
+        let mut gemini_thoughts = false;
+        let built_request = if self.extra_body.is_empty() && !is_gemini {
             self.build_json_request(http_request, &streaming_request)
                 .await?
         } else {
             let mut body =
                 serde_json::to_value(&streaming_request).map_err(SamplingError::Serialization)?;
             xai_grok_sampling_types::merge_extra_body(&mut body, &self.extra_body);
+            // After the merge, so a `thinking_config` from the config wins.
+            gemini_thoughts = xai_grok_sampling_types::gemini_thinking::request_thoughts(&mut body);
             self.build_json_request(http_request, &body).await?
         };
 
@@ -1982,6 +1984,23 @@ impl SamplingClient {
                 std::future::ready(item)
             })
             .boxed();
+        let chunks = if gemini_thoughts {
+            let mut splitter =
+                xai_grok_sampling_types::gemini_thinking::ThoughtTagSplitter::default();
+            chunks
+                .map(move |item| {
+                    item.map(|mut chunk| {
+                        xai_grok_sampling_types::gemini_thinking::split_chunk(
+                            &mut splitter,
+                            &mut chunk,
+                        );
+                        chunk
+                    })
+                })
+                .boxed()
+        } else {
+            chunks
+        };
 
         Ok((
             span_timing.hold_until_first_content(chunks, chat_chunk_class),

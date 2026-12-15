@@ -16,6 +16,7 @@ pub mod backend_mismatch;
 pub mod conversation;
 pub mod doom_loop;
 pub mod error;
+pub mod gemini_thinking;
 pub mod messages;
 pub mod ollama;
 pub mod output_rate;

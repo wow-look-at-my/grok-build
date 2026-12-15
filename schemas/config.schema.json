@@ -694,6 +694,13 @@
 					],
 					"description": "Idle-turn laziness classifier."
 				},
+				"memory_recall": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "The judge of which stored notes a prompt gets to see."
+				},
 				"compaction": {
 					"type": [
 						"string",

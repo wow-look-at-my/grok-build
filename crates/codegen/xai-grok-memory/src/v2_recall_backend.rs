@@ -8,10 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use xai_grok_tools::types::memory_backend::{MemoryBackend, MemorySearchResult};
 
 use crate::v2::V2MemoryScope;
-use crate::v2_recall::{V2Recall, V2RecallConfig};
+use crate::v2_recall::{V2Recall, V2RecallConfig, V2RecallQuery};
 
 /// A search that the model asks for returns up to this many notes.
 const ON_DEMAND_MAX_HITS: usize = 8;
+/// A search result needs this share of the best result's score.
+const ON_DEMAND_MIN_SHARE: f64 = 0.5;
 /// A note names at most this many paths that are checked.
 const MAX_CHECKED_PATHS: usize = 16;
 const MAX_GET_BYTES: u64 = crate::MAX_MANUAL_OBSERVATION_BYTES as u64;
@@ -38,18 +40,37 @@ pub fn missing_paths(text: &str, project_root: &Path) -> Vec<String> {
             _ => candidate,
         };
         let is_path = candidate.contains('/')
+            && !candidate.starts_with('-')
             && !candidate.contains("://")
             && !candidate
                 .chars()
                 .any(|c| c.is_whitespace() || "*?{}<>$~|\\\"'=".contains(c))
             && Path::new(candidate)
                 .components()
-                .all(|part| matches!(part, Component::Normal(_)));
-        if is_path && !project_root.join(candidate).exists() {
+                .all(|part| matches!(part, Component::Normal(_)))
+            && names_a_file(candidate);
+        let path = project_root.join(candidate);
+        // A file whose directory is not here belongs to another checkout.
+        let directory_is_here = path.parent().is_some_and(Path::is_dir);
+        if is_path && directory_is_here && !path.exists() {
             missing.insert(candidate.to_owned());
         }
     }
     missing.into_iter().collect()
+}
+
+/// True when the last part of `candidate` ends in a file extension. A branch
+/// name, a config key and a package name have none. A version such as `2.8`
+/// is not one.
+fn names_a_file(candidate: &str) -> bool {
+    Path::new(candidate)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.len() <= 8
+                && extension.chars().all(|c| c.is_ascii_alphanumeric())
+                && extension.chars().any(|c| c.is_ascii_alphabetic())
+        })
 }
 
 /// One line for the reader of a note, or `None` when every path the note names is there.
@@ -60,7 +81,7 @@ pub fn missing_paths_note(text: &str, project_root: &Path) -> Option<String> {
     }
     let listed: Vec<String> = missing.iter().map(|path| format!("`{path}`")).collect();
     Some(format!(
-        "Not in the workspace now: {}. This part of the note is out of date.",
+        "Not found in this workspace: {}. Check that part of the note before you rely on it.",
         listed.join(", ")
     ))
 }
@@ -70,6 +91,7 @@ pub struct V2RecallBackend {
     recall: V2Recall,
     scope_dirs: [PathBuf; 2],
     project_root: Option<PathBuf>,
+    session_id: Option<String>,
     corpus_chunks: AtomicUsize,
 }
 
@@ -92,8 +114,16 @@ impl V2RecallBackend {
             recall: V2Recall::new(global_dir.clone(), workspace_dir.clone(), config),
             scope_dirs: [global_dir, workspace_dir],
             project_root,
+            session_id: None,
             corpus_chunks: AtomicUsize::new(0),
         }
+    }
+
+    /// Name the session that searches. Its own pending notes repeat its conversation, so a
+    /// search leaves them out.
+    pub fn for_session(mut self, session_id: impl Into<String>) -> Self {
+        self.session_id = Some(session_id.into());
+        self
     }
 }
 
@@ -105,13 +135,22 @@ impl MemoryBackend for V2RecallBackend {
         max_results: usize,
         min_score: f64,
     ) -> Result<Vec<MemorySearchResult>, BackendError> {
+        let query = V2RecallQuery {
+            session_id: self.session_id.as_deref(),
+            ..V2RecallQuery::from(query)
+        };
         let outcome = self.recall.recall(query, None, &HashSet::new()).await?;
         self.corpus_chunks
             .store(outcome.corpus_chunks, Ordering::Relaxed);
+        // A hit far under the best one only shares a word with the query.
+        let floor = outcome
+            .hits
+            .first()
+            .map_or(0.0, |best| best.score * ON_DEMAND_MIN_SHARE);
         Ok(outcome
             .hits
             .into_iter()
-            .filter(|hit| hit.score >= min_score)
+            .filter(|hit| hit.score >= min_score && hit.score >= floor)
             .take(max_results)
             .map(|hit| {
                 let mut snippet = hit.snippet;

@@ -172,7 +172,8 @@ pub(crate) async fn recall_by_meaning_with_no_embedding_config(
     let deadline = std::time::Instant::now() + budget;
     let left = || deadline.saturating_duration_since(std::time::Instant::now());
     let content = ContentController::start().await.expect("start content");
-    content.set_response(format!("{REPLY_MARK} noted."));
+    // The mock gives every request this reply.
+    content.set_response(format!("{REPLY_MARK} {{\"show\": [1]}}"));
     let grok_home = content.home().join(".grok");
     std::fs::create_dir_all(&grok_home).expect("create GROK_HOME");
     std::fs::write(

@@ -39,6 +39,18 @@ const MIN_PROMPT_TERMS: usize = 2;
 const MIN_NAMING_TERM_CHARS: usize = 4;
 /// A term names a subject only when it is this rare.
 const SUBJECT_MIN_WEIGHT_SHARE: f64 = 0.5;
+/// A judge reads at most this many notes for one prompt.
+const JUDGE_CANDIDATES: usize = 4;
+/// A note with less text than this says nothing a reader can use.
+const MIN_RECALL_BODY_CHARS: usize = 24;
+/// Words that most notes about software use. One of them never ties a prompt to a note.
+const COMMON_WORDS: [&str; 48] = [
+    "based", "branch", "browser", "build", "change", "changes", "chat", "check", "code", "command",
+    "commit", "config", "error", "feature", "file", "files", "first", "free", "image", "issue",
+    "issues", "memory", "message", "messages", "must", "need", "note", "notes", "open", "project",
+    "push", "read", "real", "repo", "run", "server", "session", "show", "task", "test", "tests",
+    "tool", "tools", "update", "user", "version", "work", "write",
+];
 /// Fewer baseline vectors than this give no usable spread.
 const MIN_BASELINE_VECTORS: usize = 8;
 /// Keeps a near-constant baseline from turning a small difference into a large standard score.
@@ -120,6 +132,8 @@ pub struct V2RecallHit {
     pub is_semantic: bool,
     /// The standard score that qualified a semantic hit.
     pub standard_score: Option<f64>,
+    /// The hit stands with no judge: the prompt shares a name with it, or it is a full match.
+    pub anchored: bool,
     /// When the file last changed.
     pub updated: Option<SystemTime>,
 }
@@ -242,6 +256,8 @@ pub struct V2RecallQuery<'a> {
     pub conversation_start: Option<SystemTime>,
     /// The query is the model's own text in the middle of a task, not a prompt a person wrote.
     pub mid_task: bool,
+    /// A judge reads the hits before any is shown.
+    pub judged: bool,
 }
 
 impl<'a> From<&'a str> for V2RecallQuery<'a> {
@@ -252,6 +268,7 @@ impl<'a> From<&'a str> for V2RecallQuery<'a> {
             session_id: None,
             conversation_start: None,
             mid_task: false,
+            judged: false,
             loaded: None,
         }
     }
@@ -336,6 +353,24 @@ struct ListedFile {
 struct LexicalScore {
     score: Option<f64>,
     matched: Vec<String>,
+    /// The matched terms that tie the query to this chunk, the rarest first.
+    anchors: Vec<String>,
+}
+
+/// True when a shared `term` can tie a prompt to a note: it names a thing, and few notes use it.
+fn is_anchor(term: &str, weight: f64, idf_max: f64) -> bool {
+    let names_a_thing = term.chars().count() >= MIN_NAMING_TERM_CHARS
+        || term.chars().any(|c| c.is_ascii_digit() || c == '_');
+    names_a_thing && !COMMON_WORDS.contains(&term) && weight >= SUBJECT_MIN_WEIGHT_SHARE * idf_max
+}
+
+/// The characters of `text` outside its headings. The statement heading of an observation counts.
+fn body_chars(text: &str, kind: V2RecallKind) -> usize {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| kind == V2RecallKind::Observation || !line.starts_with('#'))
+        .map(|line| line.trim_start_matches('#').trim().chars().count())
+        .sum()
 }
 
 impl V2Recall {
@@ -451,6 +486,11 @@ impl V2Recall {
             {
                 continue;
             }
+            // A close vector alone is a neighbor in the model. Only a full match stands with no shared name.
+            let anchored = lexical.score.is_some()
+                || !lexical.anchors.is_empty()
+                || semantic.is_some_and(|standard| standard >= FULL_MATCH_STANDARD_SCORE);
+            let semantic = semantic.filter(|_| on_demand || query.judged || anchored);
             let semantic_score =
                 semantic.map(|standard| (standard / FULL_MATCH_STANDARD_SCORE).clamp(0.0, 1.0));
             let score = match (lexical.score, semantic_score) {
@@ -464,6 +504,7 @@ impl V2Recall {
             if query
                 .loaded
                 .is_some_and(|loaded| loaded.covers(&chunk.display))
+                || (!on_demand && body_chars(&chunk.display, chunk.kind) < MIN_RECALL_BODY_CHARS)
             {
                 continue;
             }
@@ -483,9 +524,14 @@ impl V2Recall {
                 end_line: chunk.end_line,
                 snippet: snippet(&chunk.display, config.snippet_chars),
                 score: score.clamp(0.0, 1.0),
-                matched_terms: lexical.matched,
+                matched_terms: if on_demand {
+                    lexical.matched
+                } else {
+                    lexical.anchors
+                },
                 is_semantic: semantic.is_some(),
                 standard_score: semantic,
+                anchored,
                 updated: updated.get(&chunk.path).copied(),
             });
         }
@@ -499,21 +545,44 @@ impl V2Recall {
         });
         let mut files = HashSet::new();
         hits.retain(|hit| files.insert(hit.path.clone()));
-        hits.truncate(if mid_task { 1 } else { config.max_hits });
-        if !hits.is_empty() {
-            let inner = Arc::clone(&self.inner);
-            let shown: Vec<(PathBuf, Option<SystemTime>)> = hits
-                .iter()
-                .map(|hit| (hit.path.clone(), hit.updated))
-                .collect();
-            // The count only tunes later recalls. A failed write changes nothing here.
-            let _ = tokio::task::spawn_blocking(move || inner.record_shown(&shown)).await;
+        if query.judged {
+            hits.truncate(JUDGE_CANDIDATES);
+        } else {
+            hits.truncate(if mid_task { 1 } else { config.max_hits });
+            self.mark_shown(&hits).await;
         }
         Ok(V2RecallOutcome {
             hits,
             mode,
             corpus_chunks: chunks.len(),
         })
+    }
+
+    /// Count `hits` as shown to the model. A note shown often and never read is shown no more.
+    pub async fn mark_shown(&self, hits: &[V2RecallHit]) {
+        if hits.is_empty() {
+            return;
+        }
+        let inner = Arc::clone(&self.inner);
+        let shown: Vec<(PathBuf, Option<SystemTime>)> = hits
+            .iter()
+            .map(|hit| (hit.path.clone(), hit.updated))
+            .collect();
+        // The count only tunes later recalls. A failed write changes nothing here.
+        let _ = tokio::task::spawn_blocking(move || inner.record_shown(&shown)).await;
+    }
+
+    /// The hits to show when no judge answered: the ones that stand alone, up to the limit.
+    pub fn without_judge(&self, hits: Vec<V2RecallHit>, mid_task: bool) -> Vec<V2RecallHit> {
+        let limit = if mid_task {
+            1
+        } else {
+            self.inner.config.max_hits
+        };
+        hits.into_iter()
+            .filter(|hit| hit.anchored)
+            .take(limit)
+            .collect()
     }
 
     /// The standard score of each chunk, `Some` only when it reaches `min_standard_score`.
@@ -1238,13 +1307,21 @@ fn lexical_scores(
                 })
                 .count()
                 >= subject_terms;
+            let mut anchors: Vec<(f64, &String)> = matched
+                .iter()
+                .filter_map(|term| Some((*idf.get(term.as_str())?, term)))
+                .filter(|(weight, term)| is_anchor(term, *weight, idf_max))
+                .collect();
+            anchors.sort_by(|left, right| right.0.total_cmp(&left.0).then(left.1.cmp(right.1)));
+            let anchors: Vec<String> = anchors.into_iter().map(|(_, term)| term.clone()).collect();
             let qualifies = idf_max > 0.0
-                && (names_subject || config.on_demand)
+                && ((names_subject && !anchors.is_empty()) || config.on_demand)
                 && matched.len() >= min_matched
                 && weight >= config.min_term_weight * idf_max;
             LexicalScore {
                 score: qualifies.then(|| (weight / (3.0 * idf_max)).min(1.0)),
                 matched,
+                anchors,
             }
         })
         .collect()

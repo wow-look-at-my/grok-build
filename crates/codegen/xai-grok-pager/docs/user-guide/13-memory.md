@@ -44,6 +44,10 @@ You do not tell Grok to remember. You do not run a command to save.
 
 Recall matches on words by default, and a word match counts only when your prompt names what the note is about. This covers its title, a heading or its keywords. Set `memory.embedding.model` to an embedding model to add meaning-based matches. Recall then also finds a note that shares no word with what you typed. It adjusts to the model you chose, so no similarity threshold needs tuning.
 
+A match is only a candidate. Before a note reaches the conversation, a model reads it beside your prompt and decides whether the prompt is about it. Most candidates are refused, and a short remark or a status question gets none. Pick that model in `/settings` → **Memory recall model** (`models.memory_recall`). Unset, it is the session's model. The turn waits for its answer, so a small, fast model is the right choice.
+
+When it gives no answer in time, recall shows only a shares a specific name with your prompt.
+
 There is no command for saving or consolidating: both run by themselves.
 
 ### What memory costs
@@ -60,7 +64,7 @@ Memory product telemetry contains only fixed enums, booleans, counts, and durati
 
 Memory needs no setup and has no off switch. No config key, environment variable, command-line flag or key in `/memory` turns it off, and no setting changes when it captures, consolidates or recalls.
 
-The only choice is the embedding model. Recall works without it.
+The only choices are which models it uses: the embedding model, and the model that judges a recalled note. Recall works with neither set.
 
 A session started in a directory that is no project still has memory. A temporary directory, your home directory and a download directory share one workspace scope. A checkout of a repository keeps the scope of that repository wherever it is.
 

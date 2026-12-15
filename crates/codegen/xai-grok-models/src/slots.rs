@@ -189,6 +189,15 @@ pub const HARNESS_MODEL_SLOTS: &[ModelSlot] = &[
         fallback: SlotFallback::SessionModel,
     },
     ModelSlot {
+        id: "memory_recall",
+        label: "Memory recall model",
+        description: "Model that decides which stored notes a prompt gets to see. \
+		              Keep it small and fast: it runs before the turn.",
+        env: "GROK_MODEL_MEMORY_RECALL",
+        keywords: &["memory", "recall", "note", "judge", "classifier", "model"],
+        fallback: SlotFallback::SessionModel,
+    },
+    ModelSlot {
         id: "goal_planner",
         label: "Goal planner model",
         description: "Model that writes the plan for a `/goal`.",
@@ -249,6 +258,7 @@ pub fn slot_setting_keys() -> &'static [(&'static str, &'static str)] {
         ("side_note", "models.side_note"),
         ("todo_capture", "models.todo_capture"),
         ("memory_flush", "models.memory_flush"),
+        ("memory_recall", "models.memory_recall"),
         ("goal_planner", "models.goal_planner"),
         ("goal_strategist", "models.goal_strategist"),
         ("goal_skeptic", "models.goal_skeptic"),
