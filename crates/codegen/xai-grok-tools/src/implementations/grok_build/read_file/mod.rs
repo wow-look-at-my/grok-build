@@ -706,7 +706,7 @@ pub(crate) async fn run_read_file(
                 "\nNote: the requested read is a single very long line, so \
                  line-based {offset_param}/{limit_param} cannot narrow it further. Use the \
                  '{execute_name}' tool to extract the parts you need (e.g. \
-                 `jq`, `python3`, or `cut -c`)."
+                 `jq` or `cut -c`)."
             )
         } else {
             String::new()

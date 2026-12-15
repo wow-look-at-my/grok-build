@@ -709,7 +709,6 @@ fn dump_classification_preserves_shape_and_query_steer() {
             "shell_tool",
             QueryTools {
                 jq: Some("jq"),
-                python: Some("python3"),
                 sed: Some("sed"),
                 cut: Some("cut"),
             },
@@ -719,7 +718,7 @@ fn dump_classification_preserves_shape_and_query_steer() {
         } else {
             assert!(steer.contains("shell_tool"));
             assert_eq!(kind != McpDumpKind::Json, steer.contains("grep"));
-            assert!(steer.contains(if is_json { "jq" } else { "python" }));
+            assert!(steer.contains(if is_json { "jq" } else { "sed" }));
             assert!(!steer.contains("if available"));
             if kind == McpDumpKind::LongLineText {
                 assert!(!steer.contains("valid JSON"));
@@ -732,16 +731,15 @@ fn dump_classification_preserves_shape_and_query_steer() {
 fn steer_names_only_installed_tools() {
     let tools = QueryTools {
         jq: None,
-        python: Some("python3"),
-        sed: None,
+        sed: Some("sed"),
         cut: None,
     };
-    let steer = McpDumpKind::LongLineJson.steer("bash", tools);
+    let steer = McpDumpKind::LongLineText.steer("bash", tools);
+    assert!(steer.contains("`sed`"), "names the present sed: {steer}");
     assert!(
-        steer.contains("python3"),
-        "names the present python: {steer}"
+        !steer.contains("`cut`"),
+        "must not name absent cut: {steer}"
     );
-    assert!(!steer.contains("jq"), "must not name absent jq: {steer}");
     assert!(
         !steer.contains("if available"),
         "no hedge once presence is known: {steer}"

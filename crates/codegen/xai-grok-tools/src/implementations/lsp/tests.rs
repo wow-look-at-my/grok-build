@@ -13,8 +13,8 @@ use super::manager::{LspManager, drain_lsp_diagnostics};
 use super::restart::restart_monitor;
 use super::{LspBackend, LspError, LspOperation, LspToolInput, file_uri};
 
-mod mock_servers;
-use mock_servers::*;
+mod mock_lsp;
+use mock_lsp::*;
 
 /// How long a test waits for something a mock server has to get around to. One constant for the
 /// suite rather than a hand-rolled iteration count at each call site, so a slow machine is retuned
@@ -69,8 +69,8 @@ fn mock_server_config(script_path: &Path) -> LspServerConfig {
     let mut ext_map = HashMap::new();
     ext_map.insert(".ts".to_string(), "typescript".to_string());
     LspServerConfig {
-        command: "python3".to_string(),
-        args: vec!["-u".to_string(), script_path.to_string_lossy().into_owned()],
+        command: mock_command(),
+        args: mock_args(script_path),
         extensions: ext_map,
         startup_timeout: Some(10_000),
         ..Default::default()
@@ -597,8 +597,8 @@ async fn e2e_multi_server_routing() {
     servers.insert(
         "mock-ts".to_string(),
         LspServerConfig {
-            command: "python3".to_string(),
-            args: vec!["-u".to_string(), script_path.to_string_lossy().into_owned()],
+            command: mock_command(),
+            args: mock_args(&script_path),
             extensions: ts_ext,
             startup_timeout: Some(10_000),
             ..Default::default()
@@ -607,8 +607,8 @@ async fn e2e_multi_server_routing() {
     servers.insert(
         "mock-py".to_string(),
         LspServerConfig {
-            command: "python3".to_string(),
-            args: vec!["-u".to_string(), script_path.to_string_lossy().into_owned()],
+            command: mock_command(),
+            args: mock_args(&script_path),
             extensions: py_ext,
             startup_timeout: Some(10_000),
             ..Default::default()
@@ -1053,8 +1053,8 @@ async fn e2e_finalize_no_longer_blocks_on_slow_lsp_startup() {
     let mut ext_map = HashMap::new();
     ext_map.insert(".ts".to_string(), "typescript".to_string());
     let server_config = LspServerConfig {
-        command: "python3".to_string(),
-        args: vec!["-u".to_string(), script_path.to_string_lossy().into_owned()],
+        command: mock_command(),
+        args: mock_args(&script_path),
         extensions: ext_map,
         startup_timeout: Some(5_000),
         ..Default::default()
@@ -1108,8 +1108,8 @@ async fn e2e_first_dispatch_waits_for_background_startup() {
     let mut ext_map = HashMap::new();
     ext_map.insert(".ts".to_string(), "typescript".to_string());
     let server_config = LspServerConfig {
-        command: "python3".to_string(),
-        args: vec!["-u".to_string(), script_path.to_string_lossy().into_owned()],
+        command: mock_command(),
+        args: mock_args(&script_path),
         extensions: ext_map,
         startup_timeout: Some(5_000),
         ..Default::default()
@@ -1172,12 +1172,12 @@ async fn e2e_restart_monitor_emits_failed_on_restart_init_error() {
                 counter_path.to_string_lossy().into_owned(),
             );
             let server_config = LspServerConfig {
-                command: "python3".to_string(),
-                args: vec!["-u".to_string(), script_path.to_string_lossy().into_owned()],
+                command: mock_command(),
+                args: mock_args(&script_path),
                 env,
                 extensions: ext_map,
                 // Generous startup window: the init-failure server responds to `initialize` (and bumps the on-disk counter) essentially instantly, so a large
-                // timeout adds no latency on the happy path. It only removes a cold-start race — with a tight 500ms window a slow python3 spawn under load is
+                // timeout adds no latency on the happy path. It only removes a cold-start race — with a tight 500ms window a slow server spawn under load is
                 // killed *before* it increments the counter, so `attempts` (deterministically 3) and the on-disk counter (2) diverge and the test flakes.
                 startup_timeout: Some(10_000),
                 restart_on_crash: Some(true),
@@ -1260,8 +1260,8 @@ async fn e2e_drain_timeout_preserves_pending_diagnostics() {
     let mut ext_map = HashMap::new();
     ext_map.insert(".ts".to_string(), "typescript".to_string());
     let server_config = LspServerConfig {
-        command: "python3".to_string(),
-        args: vec!["-u".to_string(), script_path.to_string_lossy().into_owned()],
+        command: mock_command(),
+        args: mock_args(&script_path),
         extensions: ext_map,
         startup_timeout: Some(10_000),
         ..Default::default()
@@ -1944,8 +1944,8 @@ async fn e2e_restart_replay_requeues_pending_diagnostics() {
     let mut ext_map = HashMap::new();
     ext_map.insert(".ts".to_string(), "typescript".to_string());
     let server_config = LspServerConfig {
-        command: "python3".to_string(),
-        args: vec!["-u".to_string(), script_path.to_string_lossy().into_owned()],
+        command: mock_command(),
+        args: mock_args(&script_path),
         extensions: ext_map,
         startup_timeout: Some(10_000),
         ..Default::default()

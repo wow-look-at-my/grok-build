@@ -333,7 +333,6 @@ mod tests {
     fn all_query_tools() -> QueryTools {
         QueryTools {
             jq: Some("jq"),
-            python: Some("python3"),
             sed: Some("sed"),
             cut: Some("cut"),
         }
@@ -620,8 +619,7 @@ mod tests {
     #[test]
     fn steering_names_only_detected_query_utilities() {
         let detected = QueryTools {
-            jq: None,
-            python: Some("python3"),
+            jq: Some("jq"),
             sed: None,
             cut: None,
         };
@@ -635,9 +633,9 @@ mod tests {
         );
 
         assert!(steer.contains("ExecuteAsset"));
-        assert!(steer.contains("python3"));
+        assert!(steer.contains("`jq`"));
         assert!(!steer.contains("ReadAsset"));
-        assert!(!steer.contains("jq"));
+        assert!(!steer.contains("`sed`") && !steer.contains("`cut`"));
 
         let markdown = web_fetch_steer(
             PayloadClassification {

@@ -46,6 +46,14 @@ fn make_request(command: &str, timeout_secs: u64) -> TerminalRunRequest {
     }
 }
 
+/// A POSIX shell line that makes the shell itself hold `mib` MiB in a variable.
+fn hold_in_memory(mib: usize) -> String {
+    format!(
+        "data=$(head -c {} /dev/zero | tr '\\0' x)",
+        mib * 1024 * 1024
+    )
+}
+
 fn is_linux_with_cgroupv2() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -161,12 +169,11 @@ async fn test_over_limit_gets_oom_killed() {
     let backend = LocalTerminalBackend::with_memory_limit(test_memory_config());
     tokio::time::sleep(Duration::from_millis(200)).await;
 
-    let alloc_cmd = r#"python3 -c "
-import sys
-print('Allocating 128 MiB...', flush=True)
-data = bytearray(128 * 1024 * 1024)
-print('Allocation succeeded (should not reach here)', flush=True)
-""#;
+    let alloc_cmd = format!(
+        "echo 'Allocating 128 MiB...'\n{}\necho 'Allocation succeeded (should not reach here)'",
+        hold_in_memory(128)
+    );
+    let alloc_cmd = alloc_cmd.as_str();
 
     let result = backend
         .run(make_request(alloc_cmd, 30))
@@ -212,9 +219,9 @@ async fn test_session_survives_oom() {
     tokio::time::sleep(Duration::from_millis(200)).await;
 
     // First: trigger an OOM
-    let oom_cmd = r#"python3 -c "data = bytearray(128 * 1024 * 1024)""#;
+    let oom_cmd = hold_in_memory(128);
     let oom_result = backend
-        .run(make_request(oom_cmd, 30))
+        .run(make_request(&oom_cmd, 30))
         .await
         .expect("should return result even on OOM");
 
@@ -257,14 +264,11 @@ async fn test_background_task_oom() {
     tokio::time::sleep(Duration::from_millis(200)).await;
 
     // Start a background command that will OOM
-    let alloc_cmd = r#"python3 -c "
-import time
-print('BG: allocating...', flush=True)
-time.sleep(0.5)
-data = bytearray(128 * 1024 * 1024)
-print('BG: done (should not reach here)', flush=True)
-time.sleep(60)
-""#;
+    let alloc_cmd = format!(
+        "echo 'BG: allocating...'\nsleep 0.5\n{}\necho 'BG: done (should not reach here)'\nsleep 60",
+        hold_in_memory(128)
+    );
+    let alloc_cmd = alloc_cmd.as_str();
 
     let handle = backend
         .run_background(make_request(alloc_cmd, 60))
@@ -317,15 +321,16 @@ async fn test_gradual_allocation_oom() {
     let backend = LocalTerminalBackend::with_memory_limit(test_memory_config());
     tokio::time::sleep(Duration::from_millis(200)).await;
 
-    let gradual_cmd = r#"python3 -c "
-import time, sys
-chunks = []
-for i in range(128):
-    chunks.append(bytearray(1024 * 1024))  # 1 MiB per chunk
-    print(f'Allocated {i+1} MiB', flush=True)
-    time.sleep(0.05)
-print('Finished all allocations (should not reach here)', flush=True)
-""#;
+    // One more MiB stays in `data` on each pass.
+    let gradual_cmd = r#"data=
+i=0
+while [ "$i" -lt 128 ]; do
+    data="$data$(head -c 1048576 /dev/zero | tr '\0' x)"
+    i=$((i + 1))
+    echo "Allocated $i MiB"
+    sleep 0.05
+done
+echo 'Finished all allocations (should not reach here)'"#;
 
     let result = backend
         .run(make_request(gradual_cmd, 30))
@@ -370,10 +375,11 @@ async fn test_no_config_no_enforcement() {
     let backend = LocalTerminalBackend::new();
     tokio::time::sleep(Duration::from_millis(200)).await;
 
-    let alloc_cmd = r#"python3 -c "
-data = bytearray(64 * 1024 * 1024)
-print('Allocated 64 MiB without limits')
-""#;
+    let alloc_cmd = format!(
+        "{}\necho 'Allocated 64 MiB without limits'",
+        hold_in_memory(64)
+    );
+    let alloc_cmd = alloc_cmd.as_str();
 
     let result = backend
         .run(make_request(alloc_cmd, 10))

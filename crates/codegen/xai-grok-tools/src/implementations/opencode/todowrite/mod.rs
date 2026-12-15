@@ -108,11 +108,11 @@ The assistant used the todo list because:
 ## Examples of When NOT to Use the Todo List
 
 <example>
-User: How do I print 'Hello World' in Python?
-Assistant: In Python, you can print "Hello World" with this simple code:
+User: How do I print 'Hello World' in Rust?
+Assistant: In Rust, you can print "Hello World" with this simple code:
 
-python
-print("Hello World")
+rust
+println!("Hello World");
 
 This will output the text "Hello World" to the console when executed.</assistant>
 

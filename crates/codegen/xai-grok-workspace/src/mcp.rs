@@ -1629,28 +1629,53 @@ pub(crate) mod tests {
     /// A stdio MCP server standing in for the computer-use helper: it appends every message it
     /// reads to `log`, answers `initialize` and `tools/call fast`, and never answers
     /// `tools/call slow`.
-    const RECORDING_STDIO_SERVER: &str = r#"
-import json, sys
-log = open(sys.argv[1], "a")
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    msg = json.loads(line)
-    log.write(line + "\n")
-    log.flush()
-    method = msg.get("method")
-    reply = None
-    if method == "initialize":
-        reply = {"protocolVersion": msg["params"]["protocolVersion"],
-                 "capabilities": {"tools": {}},
-                 "serverInfo": {"name": "recording", "version": "0"}}
-    elif method == "tools/call" and msg["params"]["name"] == "fast":
-        reply = {"content": [{"type": "text", "text": "done"}], "isError": False}
-    if reply is not None:
-        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": reply}) + "\n")
-        sys.stdout.flush()
-"#;
+    ///
+    /// It is this test binary, started again with this flag and the log path. A constructor
+    /// serves and exits before the test harness starts.
+    const RECORDING_SERVER_FLAG: &str = "--xai-recording-mcp-server";
+
+    #[ctor::ctor]
+    fn serve_recording_server_when_asked() {
+        use std::io::{BufRead, Write};
+        let mut args = std::env::args_os().skip(1);
+        if args.next().as_deref() != Some(std::ffi::OsStr::new(RECORDING_SERVER_FLAG)) {
+            return;
+        }
+        let log_path = args.next().expect("the flag needs a log path");
+        let mut log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log_path)
+            .expect("open the log");
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let msg: Value = serde_json::from_str(line).expect("a JSON message");
+            writeln!(log, "{line}").expect("append to the log");
+            let reply = match msg.get("method").and_then(Value::as_str) {
+                Some("initialize") => serde_json::json!({
+                    "protocolVersion": msg.pointer("/params/protocolVersion"),
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "recording", "version": "0"}
+                }),
+                Some("tools/call")
+                    if msg.pointer("/params/name").and_then(Value::as_str) == Some("fast") =>
+                {
+                    serde_json::json!({"content": [{"type": "text", "text": "done"}], "isError": false})
+                }
+                _ => continue,
+            };
+            let response =
+                serde_json::json!({"jsonrpc": "2.0", "id": msg.get("id"), "result": reply});
+            let mut out = std::io::stdout().lock();
+            writeln!(out, "{response}").expect("write the reply");
+            out.flush().expect("flush the reply");
+        }
+        std::process::exit(0);
+    }
 
     fn child_messages(log: &std::path::Path, method: &str, pointer: &str) -> Vec<Value> {
         std::fs::read_to_string(log)
@@ -1668,12 +1693,11 @@ for line in sys.stdin:
         dir: &std::path::Path,
         gate: Option<Arc<dyn McpCallGate>>,
     ) -> (McpClientTransportAdapter, std::path::PathBuf) {
-        let script = dir.join("server.py");
-        std::fs::write(&script, RECORDING_STDIO_SERVER).expect("write script");
         let log = dir.join("received.jsonl");
+        let test_binary = std::env::current_exe().expect("current test binary");
         let config = agent_client_protocol::McpServer::Stdio(
-            agent_client_protocol::McpServerStdio::new("recording", "python3").args(vec![
-                script.display().to_string(),
+            agent_client_protocol::McpServerStdio::new("recording", test_binary).args(vec![
+                RECORDING_SERVER_FLAG.to_string(),
                 log.display().to_string(),
             ]),
         );
@@ -1681,7 +1705,7 @@ for line in sys.stdin:
         let ctx = McpSpawnCtx::standalone(&event_writer);
         let client = xai_grok_mcp::servers::start_mcp_server(config, None, None, None, &ctx)
             .await
-            .expect("spawn the recording stdio server (needs python3 on PATH)");
+            .expect("spawn the recording stdio server");
         let adapter = McpClientTransportAdapter::new(Arc::new(client), gate);
         adapter.initialize().await.expect("handshake");
         (adapter, log)
