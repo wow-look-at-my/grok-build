@@ -3970,6 +3970,8 @@ mod plan_mode_edit_gate_tests {
                     resume_from: None,
                     cwd: None,
                     model: None,
+                    reasoning_effort: None,
+                    fork_context: false,
                     workspace: None,
                     task_id: None,
                 })
