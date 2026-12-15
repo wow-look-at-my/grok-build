@@ -272,6 +272,7 @@ pub(super) async fn make_replay_send_update_fixture() -> ReplaySendUpdateFixture
         last_api_request_at: std::sync::atomic::AtomicI64::new(0),
         hook_registry: std::cell::RefCell::new(None),
         hook_disabled: Default::default(),
+        pre_tool_use_prefetch: Default::default(),
         turn_report: Default::default(),
         turn_abort: Default::default(),
         turn_end_tx: Default::default(),
