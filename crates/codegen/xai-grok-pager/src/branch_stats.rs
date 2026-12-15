@@ -1062,6 +1062,7 @@ mod tests {
     fn zero_counts_are_left_out() {
         let stats = BranchStats {
             ahead_behind: Some((3, 0)),
+            ahead_behind_uncounted: false,
             base: Some("master".into()),
             insertions: 0,
             deletions: 7,

@@ -36,11 +36,10 @@ const BOTH: u8 = LOCAL | UPSTREAM;
 /// The walk state of one commit.
 #[derive(Default, Clone, Copy)]
 struct Paint {
-    /// The tips that reach.
+    /// `LOCAL`, `UPSTREAM`, or both: each tip that reaches the commit.
     sides: u8,
-    /// The queue holds.
     queued: bool,
-    /// The walk gave.
+    /// The parents hold the sides of an earlier pop.
     popped: bool,
 }
 
