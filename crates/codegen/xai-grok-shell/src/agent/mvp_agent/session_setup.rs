@@ -638,6 +638,7 @@ impl MvpAgent {
                     registry_title_sync,
                     search_index: self.search_index_cell(),
                     session_kind: persisted_session_kind,
+                    chat: is_chat_kind,
                 },
             )
             .await
@@ -1036,6 +1037,7 @@ impl MvpAgent {
                 registry_title_sync,
                 search_index: self.search_index_cell(),
                 session_kind: None,
+                chat: false,
             },
         )
         .await

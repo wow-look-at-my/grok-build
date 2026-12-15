@@ -259,6 +259,45 @@ Just generate the session_title and nothing else"#,
     title_fallback_from_user_text(&clean_message)
 }
 
+/// The first title of a chat session, from a plain-text reply.
+/// [`generate_session_summary`] forces a tool call, and a chat model may take no tool calls.
+pub async fn generate_plain_session_title(
+    user_message: String,
+    client: OaiCompatClient,
+    model: &str,
+) -> String {
+    let clean_message = title_source_text(&user_message);
+    let request = ConversationRequest::from_items(vec![
+        ConversationItem::system(
+            "You write the title of a conversation from its first message. The message is \
+             between <user_query></user_query>. Write a short and distinctive title of 5 to 10 \
+             words. Output ONLY the title: plain text, no quotes, no labels, no markdown.",
+        ),
+        ConversationItem::user(format!("<user_query>\n{clean_message}\n</user_query>")),
+    ])
+    .with_model(model)
+    .with_max_output_tokens(100)
+    .with_temperature(1.0);
+
+    match client.conversation_collect(request).await {
+        Ok(response) => {
+            let title = clean_title_text(&response.assistant_text());
+            if !title.is_empty() {
+                return title;
+            }
+            tracing::debug!(model = %model, "chat title generation: the reply had no text");
+        }
+        Err(e) => {
+            tracing::warn!(
+                model = %model,
+                error = %e,
+                "chat title generation failed, falling back to truncated user text"
+            );
+        }
+    }
+    title_fallback_from_user_text(&clean_message)
+}
+
 /// Instruction turn appended to a conversation snapshot to refresh the auto title.
 /// Like the recap / turn-summary side-calls, all directions live in one reminder-wrapped turn.
 /// The model sees the whole conversation, so the title reflects the real topic rather than a possibly-useless first prompt.

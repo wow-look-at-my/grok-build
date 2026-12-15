@@ -2918,6 +2918,8 @@ pub(crate) struct SessionDeps {
     /// Client-claimed kind for a fresh session (allowlisted at `session/new`; currently only `"headless"`).
     /// Ignored by the load paths, which never restamp a persisted kind.
     pub(crate) session_kind: Option<String>,
+    /// A fresh chat session asks for its title in plain text, with no tool.
+    pub(crate) chat: bool,
 }
 
 pub(crate) async fn new(
@@ -2935,6 +2937,7 @@ pub(crate) async fn new(
         registry_title_sync,
         search_index,
         session_kind,
+        chat,
     } = deps;
     let root_dir = grok_home();
     let storage = JsonlStorageAdapter::with_root(root_dir);
@@ -2982,6 +2985,7 @@ pub(crate) async fn new(
                     sampler_config: title_sampler_config,
                     model: session_summary_model,
                     persistence_tx: summary_tx,
+                    plain_text: chat,
                 },
             ),
             registry_title_sync,
@@ -3091,6 +3095,7 @@ pub(crate) async fn new_with_explicit_dir(
                     sampler_config: Some(title_sampler_config),
                     model: session_summary_model,
                     persistence_tx: summary_tx,
+                    plain_text: false,
                 },
             ),
             registry_title_sync: None,
@@ -3163,6 +3168,7 @@ pub(crate) async fn load_light(
         registry_title_sync,
         search_index,
         session_kind: _,
+        chat: _,
     } = deps;
     let root_dir = grok_home();
     let storage = JsonlStorageAdapter::with_root(root_dir.clone());
@@ -3213,12 +3219,14 @@ pub(crate) async fn load_light(
     let remote_sync = init_remote_sync(&persisted_info.summary, storage_mode, auth_manager)?;
 
     let has_title = !persisted_info.summary.display_title().is_empty();
+    let stored_chat = persisted_info.summary.is_chat();
     xai_spawn::spawn(async move {
         let mut summary_gen = crate::session::summary::SummaryGenerator::new(
             crate::session::summary::SummaryConfig {
                 sampler_config: title_sampler_config,
                 model: session_summary_model,
                 persistence_tx: summary_tx,
+                plain_text: stored_chat,
             },
         );
         if has_title {
