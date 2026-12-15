@@ -1998,7 +1998,6 @@ neutTest_set);
     fn test_tools() -> crate::util::query_tools::QueryTools {
         crate::util::query_tools::QueryTools {
             jq: Some("jq"),
-            python: Some("python3"),
             sed: Some("sed"),
             cut: Some("cut"),
         }
@@ -2010,7 +2009,6 @@ neutTest_set);
         let file = "She said \u{201C}hello\u{201D}\n";
         let tools = crate::util::query_tools::QueryTools {
             jq: None,
-            python: None,
             sed: Some("sed"),
             cut: None,
         };
@@ -2025,8 +2023,8 @@ neutTest_set);
         .expect("should produce a confusable hint");
         assert!(hint.contains("`sed`"), "names the present sed: {hint}");
         assert!(
-            !hint.contains("python"),
-            "must not name absent python: {hint}"
+            !hint.contains("`jq`") && !hint.contains("`cut`"),
+            "must not name an absent tool: {hint}"
         );
     }
     /// Template-derived names can render blank (no Execute tool, read guard
@@ -2073,7 +2071,7 @@ neutTest_set);
             "keeps the tool-free recovery advice: {hint}"
         );
         assert!(
-            !hint.contains("python") && !hint.contains("sed") && !hint.contains("script"),
+            !hint.contains("sed") && !hint.contains("script"),
             "no terminal fallback when no script tools exist: {hint}"
         );
         assert!(
