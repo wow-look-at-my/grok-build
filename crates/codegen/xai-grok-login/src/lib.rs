@@ -61,8 +61,8 @@ pub use config::{
 };
 pub use external_auth::{ExternalRefreshError, parse_output, refresh_with_command};
 pub use flow::{
-    AuthChannels, mint_session_noninteractive, run_auth_flow, run_auth_flow_with_stderr_bridge,
-    try_noninteractive_auth_no_mint,
+    AuthChannels, StderrCallback, mint_session_noninteractive, run_auth_flow,
+    run_auth_flow_with_stderr_bridge, try_noninteractive_auth_no_mint,
 };
 pub use flow::{
     AuthUrlInfo, AuthUrlMode, LoginTransportOverride, LogoutResult, ensure_authenticated,

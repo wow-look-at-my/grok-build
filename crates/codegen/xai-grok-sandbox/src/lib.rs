@@ -34,10 +34,12 @@ mod deny;
 pub mod gh_shim;
 mod hook_write_deny;
 pub mod jail;
+pub mod leader_share;
 mod logging;
 mod network_policy;
 pub mod package_cache;
 mod paths;
+pub mod peer;
 mod profiles;
 mod read_deny_verify;
 pub mod read_only_child;
@@ -284,6 +286,25 @@ impl SandboxManager {
             "Sandbox enforcement unavailable (built without 'enforce' feature)"
         );
         Ok(())
+    }
+    /// Records a confinement that this process got from the process that started it. Nothing is applied here.
+    ///
+    /// A profile cannot be installed twice on macOS, so a leader that a confined client starts takes this path.
+    /// It changes nothing unless the kernel confirms that this process is confined.
+    pub fn adopt_inherited(&mut self, workspace: &Path) {
+        if self.applied || peer::of_current_process() != peer::Confinement::Confined {
+            return;
+        }
+        let config = profiles::load_sandbox_config(workspace);
+        if let Ok(resolved) = self.profile.resolve_profile(workspace, &config) {
+            self.net_restricted = resolved.restrict_network;
+        }
+        self.applied = true;
+        tracing::info!(
+            profile = %self.profile,
+            workspace = %workspace.display(),
+            "Sandbox inherited from the client that started this process"
+        );
     }
     /// Store globally for session-lifetime violation logging.
     pub fn install(self) {

@@ -916,10 +916,6 @@ pub fn use_leader_from_toml_opt(root: &TomlValue) -> Option<bool> {
     }
 }
 
-pub fn use_leader_from_toml(root: &TomlValue) -> bool {
-    use_leader_from_toml_opt(root).unwrap_or(false)
-}
-
 pub(crate) fn session_registry_from_toml_opt(root: &TomlValue) -> Option<bool> {
     if let TomlValue::Table(table) = root
         && let Some(TomlValue::Table(cli)) = table.get("cli")
@@ -1070,7 +1066,7 @@ mod tests {
 use_leader = true
 "#;
         let root: TomlValue = toml::from_str(toml_str).unwrap();
-        assert!(use_leader_from_toml(&root));
+        assert_eq!(use_leader_from_toml_opt(&root), Some(true));
     }
 
     #[test]
@@ -1080,17 +1076,17 @@ use_leader = true
 use_leader = false
 "#;
         let root: TomlValue = toml::from_str(toml_str).unwrap();
-        assert!(!use_leader_from_toml(&root));
+        assert_eq!(use_leader_from_toml_opt(&root), Some(false));
     }
 
     #[test]
-    fn test_use_leader_default_false() {
+    fn test_use_leader_unset_is_none() {
         let toml_str = r#"
 [cli]
 auto_update = true
 "#;
         let root: TomlValue = toml::from_str(toml_str).unwrap();
-        assert!(!use_leader_from_toml(&root));
+        assert_eq!(use_leader_from_toml_opt(&root), None);
     }
 
     #[test]
@@ -1104,7 +1100,7 @@ default = "grok-code-fast-1"
             let has_cli = table.get("cli").is_some();
             assert!(!has_cli);
         }
-        assert!(!use_leader_from_toml(&root));
+        assert_eq!(use_leader_from_toml_opt(&root), None);
     }
 
     #[test]
@@ -1251,6 +1247,7 @@ ignore = ["~/.grok/skills/noisy/SKILL.md"]
             tool_timeout_sec: None,
             tool_timeouts: None,
             expose_image_base64: None,
+            share: None,
         };
 
         let err = save_mcp_server_config_at(&path, "qa-echo", &config)

@@ -21,6 +21,91 @@ fn patterns(globs: &[&str]) -> Vec<EnvironmentVariablePattern> {
         .collect()
 }
 
+fn base_env(pairs: &[(&str, &str)]) -> super::BaseEnv {
+    super::BaseEnv::new(vars(pairs).into_iter().collect())
+}
+
+fn command_envs(cmd: &tokio::process::Command) -> HashMap<String, Option<String>> {
+    cmd.as_std()
+        .get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.map(|v| v.to_string_lossy().into_owned()),
+            )
+        })
+        .collect()
+}
+
+/// A session in a shared leader starts its children from its own client's environment, with nothing else configured.
+#[test]
+fn a_base_env_alone_replaces_the_inherited_environment() {
+    let policy = ShellEnvironmentPolicy::with_base_env(
+        None,
+        Some(base_env(&[("MARK", "client"), ("PATH", "/client/bin")])),
+    )
+    .expect("a base env makes a policy");
+    assert!(policy.filters_nothing());
+    assert!(!policy.is_noop(), "a base env has to reach the spawn sites");
+    // Another test can set a variable while this runs, so the names are read before the policy is applied.
+    let own_names: Vec<String> = std::env::vars_os()
+        .map(|(name, _)| name.to_string_lossy().into_owned())
+        .collect();
+    let mut cmd = tokio::process::Command::new("true");
+    apply_shell_environment_policy(&mut cmd, Some(&policy));
+    let envs = command_envs(&cmd);
+    assert_eq!(envs.get("MARK"), Some(&Some("client".to_owned())));
+    assert_eq!(envs.get("PATH"), Some(&Some("/client/bin".to_owned())));
+    // Every variable of this process is removed or replaced: none reaches the child as it is here.
+    for name in own_names {
+        if name != "PATH" && name != "MARK" {
+            assert!(
+                !matches!(envs.get(&name), Some(Some(_))),
+                "{name} leaked from this process"
+            );
+        }
+    }
+    assert!(policy.base_has("MARK"));
+    assert!(!policy.base_has("HOME"));
+}
+
+/// The filters apply to the base environment the same way they apply to the process's own.
+#[test]
+fn the_filters_run_over_the_base_env() {
+    let configured = ShellEnvironmentPolicy {
+        exclude: patterns(&["*SECRET*"]),
+        ..Default::default()
+    };
+    let policy = ShellEnvironmentPolicy::with_base_env(
+        Some(configured),
+        Some(base_env(&[("MY_SECRET", "x"), ("KEEP", "y")])),
+    )
+    .unwrap();
+    let env = create_env(&policy);
+    assert_eq!(env.get("KEEP").map(String::as_str), Some("y"));
+    assert!(!env.contains_key("MY_SECRET"));
+}
+
+#[test]
+fn no_base_env_leaves_the_policy_as_configured() {
+    assert_eq!(ShellEnvironmentPolicy::with_base_env(None, None), None);
+    let configured = ShellEnvironmentPolicy::default();
+    let kept = ShellEnvironmentPolicy::with_base_env(Some(configured.clone()), None);
+    assert_eq!(kept, Some(configured));
+    assert!(
+        ShellEnvironmentPolicy::default().base_has("PATH") == std::env::var_os("PATH").is_some()
+    );
+}
+
+#[test]
+fn a_base_env_prints_no_value() {
+    let printed = format!("{:?}", base_env(&[("API_KEY", "sk-secret")]));
+    assert!(
+        !printed.contains("sk-secret") && !printed.contains("API_KEY"),
+        "{printed}"
+    );
+}
+
 #[test]
 fn apply_policy_reshapes_command_env() {
     let mut set = HashMap::new();

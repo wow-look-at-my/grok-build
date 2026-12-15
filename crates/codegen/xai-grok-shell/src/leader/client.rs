@@ -78,6 +78,9 @@ pub enum ClientError {
     Protocol(#[from] ProtocolError),
     #[error("Registration failed: {0}")]
     Registration(String),
+    /// The leader serves no client with this confinement. A retry gets the same answer.
+    #[error("The leader refused this client: {0}")]
+    Refused(String),
     #[error("Connection timeout after {0:?}")]
     Timeout(Duration),
     #[error("Connection closed: leader server shut down or disconnected")]
@@ -125,6 +128,15 @@ impl LeaderClient {
             ?mode,
             "Connected to leader"
         );
+        // Sent before any session request, so each session this client starts runs in this shell's environment.
+        if registration
+            .leader_capabilities
+            .as_ref()
+            .is_some_and(|caps| caps.client_env)
+        {
+            let env = super::client_env::ClientEnv::capture();
+            let _ = outbound_tx.send(ClientMessage::Env { env });
+        }
 
         Ok(Self {
             outbound_tx,
@@ -307,6 +319,10 @@ async fn register(
     disconnect_tx: watch::Sender<DisconnectReason>,
     shutting_down_tx: watch::Sender<Option<super::protocol::ShutdownReason>>,
 ) -> Result<(LeaderRegistration, bool), ClientError> {
+    // A sandbox leader serves only a client that proves it runs in the same sandbox.
+    if let Some(key) = super::admission::AdmissionKey::of_this_process() {
+        write_message(&mut writer, &ClientMessage::Admit { key }).await?;
+    }
     write_message(
         &mut writer,
         &ClientMessage::Register {
@@ -346,6 +362,11 @@ async fn register(
             },
             ready,
         ),
+        ServerMessage::Error { code, message }
+            if code == super::admission::ADMISSION_REFUSED_CODE =>
+        {
+            return Err(ClientError::Refused(message));
+        }
         ServerMessage::Error { message, .. } => {
             return Err(ClientError::Registration(message));
         }
@@ -700,6 +721,141 @@ mod tests {
 
         // Cleanup
         client.cancel();
+        handle.cancel.cancel();
+    }
+
+    /// A retired leader gives the socket and the lock to the next leader and keeps the client it has.
+    #[tokio::test]
+    async fn retire_hands_over_the_socket_and_the_lock_and_keeps_its_clients() {
+        use crate::leader::lock::LeaderLock;
+        let temp = TempDir::new().unwrap();
+        let sock_path = temp.path().join("leader.sock");
+        let lock_path = temp.path().join("leader.lock");
+        let handle = spawn_leader_server(sock_path.clone()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        // The leader holds its lock through the control state, as `run_leader` does.
+        let mut lock = LeaderLock::from_paths(lock_path.clone(), sock_path.clone());
+        assert!(lock.try_acquire().unwrap());
+        let held = handle.control_state.hold_leader_lock(lock);
+        let connect = |name: &'static str| {
+            LeaderClient::connect(
+                sock_path.clone(),
+                name,
+                ClientMode::Stdio,
+                ClientCapabilities::default(),
+            )
+        };
+        let staying = connect("staying").await.unwrap();
+        let newer = connect("newer").await.unwrap();
+        let caps = newer.registration().leader_capabilities.clone().unwrap();
+        assert!(
+            caps.retire,
+            "the leader has to advertise that it can retire"
+        );
+
+        let retired = newer
+            .send_control(ControlCommand::Retire)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(retired, ControlPayload::Retired { clients: 1, .. }),
+            "{retired:?}"
+        );
+        assert!(
+            !sock_path.exists(),
+            "the socket path is free for the next leader"
+        );
+        assert!(
+            lock_path.exists(),
+            "the lock file stays for the next leader"
+        );
+        let mut next = LeaderLock::from_paths(lock_path.clone(), sock_path.clone());
+        assert!(
+            next.try_acquire().unwrap(),
+            "the next leader takes the lock"
+        );
+
+        // The client that was attached before is still served.
+        let status = staying
+            .send_control(ControlCommand::CpuProfileStatus)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(status, ControlPayload::CpuProfileStatus { .. }));
+        // A second request is answered the same way and takes nothing from the next leader.
+        let again = staying
+            .send_control(ControlCommand::Retire)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(again, ControlPayload::Retired { clients: 1, .. }),
+            "{again:?}"
+        );
+        assert!(next.is_held());
+
+        // The retired leader's exit leaves the next leader's files alone.
+        drop(held);
+        assert!(lock_path.exists());
+        handle.cancel.cancel();
+    }
+
+    /// A client sends its environment after it registers, and the leader forgets it when the client leaves.
+    #[tokio::test]
+    async fn a_client_sends_its_environment_after_it_registers() {
+        use crate::leader::client_env;
+        use xai_grok_tools::util::session_base_env;
+        let temp = TempDir::new().unwrap();
+        let sock_path = temp.path().join("env.sock");
+        let handle = spawn_leader_server(sock_path.clone()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let client = LeaderClient::connect(
+            sock_path,
+            "env-client",
+            ClientMode::Stdio,
+            ClientCapabilities::default(),
+        )
+        .await
+        .unwrap();
+        let mut meta = serde_json::Map::new();
+        meta.insert(
+            client_env::LEADER_CLIENT_ID_META.into(),
+            serde_json::json!(client.registration().client_id),
+        );
+        // A session request this client sends binds this client's environment.
+        let bound = |session: &str| {
+            client_env::bind_session(session, Some(&meta), std::path::Path::new("/"));
+            session_base_env::get(session)
+        };
+        let mut base = None;
+        for _ in 0..100 {
+            base = bound("wire-env-session");
+            if base.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let base = base.expect("the leader has the client's environment");
+        assert_eq!(
+            base.env.vars().get("PATH").cloned(),
+            std::env::var("PATH").ok(),
+            "the environment is the client process's own"
+        );
+        session_base_env::unbind("wire-env-session");
+
+        client.cancel();
+        drop(client);
+        let mut forgotten = false;
+        for _ in 0..100 {
+            if bound("wire-env-after").is_none() {
+                forgotten = true;
+                break;
+            }
+            session_base_env::unbind("wire-env-after");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(forgotten, "a disconnected client's environment is dropped");
         handle.cancel.cancel();
     }
 

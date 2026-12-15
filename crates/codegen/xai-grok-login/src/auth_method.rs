@@ -42,14 +42,18 @@ pub fn read_env_var(name: &str) -> Result<String, std::env::VarError> {
     {
         return Ok(key);
     }
-    std::env::var(name)
+    // A session in a shared leader reads its own client's environment, not the leader's.
+    match xai_grok_sampler::env_source::overridden(name) {
+        Some(value) => value.ok_or(std::env::VarError::NotPresent),
+        None => std::env::var(name),
+    }
 }
 
 /// Read the API key from the runtime override or the environment.
 ///
 /// Checks `XAI_API_KEY` first, then falls back to the legacy `GROK_CODE_XAI_API_KEY` for backward compatibility.
 pub fn read_xai_api_key_env() -> Result<String, std::env::VarError> {
-    read_env_var(XAI_API_KEY_ENV_VAR).or_else(|_| std::env::var(LEGACY_XAI_API_KEY_ENV_VAR))
+    read_env_var(XAI_API_KEY_ENV_VAR).or_else(|_| read_env_var(LEGACY_XAI_API_KEY_ENV_VAR))
 }
 
 /// Returns `true` if either `XAI_API_KEY` or `GROK_CODE_XAI_API_KEY` is set.

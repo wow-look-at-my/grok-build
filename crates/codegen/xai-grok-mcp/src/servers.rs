@@ -1808,7 +1808,9 @@ impl McpErasedTool {
         let mut params = CallToolRequestParams::new(self.tool.name.clone());
         params.arguments = raw.as_object().cloned();
 
-        let call = client.request_tracker.begin_request();
+        // A pooled server has no session of its own. A request it raises during this call goes to the session that made the call.
+        let caller_inbox = self.tool.mcp_state.lock().await.elicitation_tx();
+        let call = client.request_tracker.begin_request_for(caller_inbox);
         let mut input_rounds = 0usize;
         let mut pending_polls = 0u32;
         let mut pending_since: Option<std::time::Instant> = None;
@@ -3061,7 +3063,8 @@ impl McpClientEvent {
 struct InitGuard<'a> {
     state: &'a Mutex<ClientState>,
     init_done: &'a Notify,
-    /// `Some` until [`Self::disarm`] is called.
+    /// False after [`Self::disarm`].
+    armed: bool,
     /// Holds the restorable transport (HTTP / HttpAuth) or `None` for Stdio (whose child process is consumed by `client.serve` and cannot be reused).
     restore: Option<PendingTransport>,
 }
@@ -3070,21 +3073,25 @@ impl InitGuard<'_> {
     /// Mark the guard as having published a result.
     /// Subsequent `Drop` becomes a no-op so it doesn't fight the holder's own state store under the lock or wake waiters twice.
     fn disarm(&mut self) {
-        self.restore = None;
+        self.armed = false;
     }
 }
 
 impl Drop for InitGuard<'_> {
     fn drop(&mut self) {
-        let Some(restore) = self.restore.take() else {
+        if !self.armed {
             return;
-        };
+        }
         // Best-effort restore: `try_lock` cannot block the runtime from inside Drop
         // On contention the slot stays Initializing and the inflight-wait timeout becomes the recovery path
         if let Ok(mut guard) = self.state.try_lock()
             && matches!(&*guard, ClientState::Initializing)
         {
-            *guard = ClientState::Pending(restore);
+            // A Stdio process is gone with its handshake. `Empty` tells the next caller to start a new one.
+            *guard = match self.restore.take() {
+                Some(restore) => ClientState::Pending(restore),
+                None => ClientState::Empty,
+            };
         }
         // Notify whether or not we managed to restore
         // Parked waiters need to wake up and either retry against the restored transport or hit the wait-timeout error path
@@ -3115,6 +3122,21 @@ fn restorable_transport(pending: &PendingTransport) -> Option<PendingTransport> 
 
 /// Monotonic source for [`McpClient::client_id`].
 /// Process-global so every client instance (including test stubs) gets a unique identity.
+#[path = "stdio_pool.rs"]
+mod stdio_pool;
+
+/// Gives every session its own stdio server processes for the rest of this
+/// process.
+#[doc(hidden)]
+pub fn disable_stdio_sharing_for_tests() {
+    stdio_pool::disable();
+}
+
+/// Stops each shared stdio server whose last session left. Call it after a session's process scope closes.
+pub fn reap_shared_stdio_servers() {
+    stdio_pool::reap_closed_scopes();
+}
+
 static NEXT_CLIENT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 fn next_client_id() -> u64 {
@@ -3125,10 +3147,13 @@ pub struct McpClient {
     /// Unique identity of this client *instance*. See [`Self::client_id`].
     client_id: u64,
     server_name: McpServerName,
-    state: Mutex<ClientState>,
+    /// Behind an `Arc` because the clients of a pooled stdio server share one connection.
+    state: Arc<Mutex<ClientState>>,
     /// Wakes [`Self::ensure_initialized`] callers that observed [`ClientState::Initializing`] and parked.
     /// Parking here (instead of failing fast) keeps that race from leaking an error into model-visible tool results.
-    init_done: Notify,
+    init_done: Arc<Notify>,
+    /// `Some` when this client is one session's view of a pooled stdio connection.
+    pooled: Option<Arc<stdio_pool::PooledCore>>,
     startup_timeout_sec: u64,
     tool_timeout_sec: u64,
     /// Per-tool timeout overrides in seconds.
@@ -3160,6 +3185,10 @@ pub struct McpClient {
     /// `Some` after [`Self::arm_liveness_watcher`] succeeds; `None` initially.
     /// `parking_lot::Mutex` is sufficient because the lock is only ever held for the duration of a slot swap.
     liveness_handle: Arc<parking_lot::Mutex<Option<crate::liveness::TransportLivenessHandle>>>,
+    /// Whether this view of a pooled connection told its session that the server is ready.
+    ready_announced: std::sync::atomic::AtomicBool,
+    /// This session's use of a pooled connection.
+    pool_lease: Option<stdio_pool::Lease>,
 }
 
 /// Shared sender slot: the same Arc lives on the [`McpClient`] and the [`GrokClientHandler`] it constructs during [`McpClient::try_handshake`].
@@ -3180,6 +3209,8 @@ pub struct McpClientTimeoutOverrides {
     pub tool_timeouts: Option<HashMap<String, u64>>,
     /// See [`McpServerMetaConfig::expose_image_base64`].
     pub expose_image_base64: Option<bool>,
+    /// Which sessions use one process of a stdio server. `None` means the default, `folder`.
+    pub share: Option<xai_grok_config::McpServerShare>,
 }
 
 impl McpClient {
@@ -3235,8 +3266,10 @@ impl McpClient {
             .unwrap_or(false)
     }
 
-    /// The ONLY place that writes the `McpClient { .. }` struct literal.
-    /// It is `None` for non-reconnectable transports like Stdio; see [`restorable_transport`].
+    /// Writes the `McpClient {. }` struct literal for every client that owns
+    /// its connection. The pooled views below write the others. `reconnect`
+    /// is `None` for non-reconnectable transports like Stdio; see
+    /// [`restorable_transport`].
     #[allow(clippy::too_many_arguments)]
     fn new_with_transport(
         server_name: String,
@@ -3255,8 +3288,9 @@ impl McpClient {
         Self {
             client_id: next_client_id(),
             server_name,
-            state: Mutex::new(ClientState::Pending(transport)),
-            init_done: Notify::new(),
+            state: Arc::new(Mutex::new(ClientState::Pending(transport))),
+            init_done: Arc::new(Notify::new()),
+            pooled: None,
             startup_timeout_sec,
             tool_timeout_sec,
             tool_timeouts,
@@ -3271,6 +3305,95 @@ impl McpClient {
             elicitation_tx: Arc::new(parking_lot::Mutex::new(None)),
             request_tracker: Arc::default(),
             liveness_handle: Arc::new(parking_lot::Mutex::new(None)),
+            ready_announced: std::sync::atomic::AtomicBool::new(false),
+            pool_lease: None,
+        }
+    }
+
+    /// Turns a freshly spawned stdio client into the connection that pooled clients share. Call it on the pool's runtime.
+    fn into_pooled_core(self, advertise_elicitation: bool) -> Arc<stdio_pool::PooledCore> {
+        let process_group = match self.state.try_lock().as_deref() {
+            Ok(ClientState::Pending(PendingTransport::Stdio(process))) => {
+                process.process_group.clone()
+            }
+            _ => None,
+        };
+        stdio_pool::PooledCore::new(
+            self.client_id,
+            self.state,
+            self.init_done,
+            self.request_tracker,
+            advertise_elicitation,
+            process_group,
+        )
+    }
+
+    /// Keeps the pooled connection's process alive while this client lives.
+    fn holding(mut self, lease: stdio_pool::Lease) -> Self {
+        self.pool_lease = Some(lease);
+        self
+    }
+
+    /// One session's client over a pooled connection. Its name, timeouts and event sender are the session's own.
+    fn pooled_view(
+        core: &Arc<stdio_pool::PooledCore>,
+        server_name: String,
+        overrides: Option<&McpClientTimeoutOverrides>,
+        meta_config: Option<&McpServerMetaConfig>,
+    ) -> Self {
+        let (startup_timeout_sec, tool_timeout_sec, tool_timeouts) =
+            Self::load_timeouts(overrides, meta_config);
+        let notify_tx: SharedEventTx = Arc::new(parking_lot::Mutex::new(None));
+        core.add_sink(&notify_tx);
+        Self {
+            client_id: core.client_id,
+            server_name,
+            state: Arc::clone(&core.state),
+            init_done: Arc::clone(&core.init_done),
+            pooled: Some(Arc::clone(core)),
+            startup_timeout_sec,
+            tool_timeout_sec,
+            tool_timeouts,
+            expose_image_base64: Self::load_expose_image_base64(overrides, meta_config),
+            auth_manager: None,
+            observed_token: None,
+            http_config: None,
+            byo_oauth_config: None,
+            warn_budget: crate::mcp_http_client::WarnBudget::default(),
+            reconnect: None,
+            notify_tx,
+            elicitation_tx: Arc::new(parking_lot::Mutex::new(None)),
+            request_tracker: Arc::clone(&core.request_tracker),
+            liveness_handle: Arc::new(parking_lot::Mutex::new(None)),
+            ready_announced: std::sync::atomic::AtomicBool::new(false),
+            pool_lease: None,
+        }
+    }
+
+    /// The client that runs a pooled connection's handshake on the pool's runtime. It reports to every session of the connection.
+    fn handshake_view(&self, core: &Arc<stdio_pool::PooledCore>) -> Self {
+        Self {
+            client_id: core.client_id,
+            server_name: self.server_name.clone(),
+            state: Arc::clone(&core.state),
+            init_done: Arc::clone(&core.init_done),
+            pooled: Some(Arc::clone(core)),
+            startup_timeout_sec: self.startup_timeout_sec,
+            tool_timeout_sec: self.tool_timeout_sec,
+            tool_timeouts: self.tool_timeouts.clone(),
+            expose_image_base64: self.expose_image_base64,
+            auth_manager: None,
+            observed_token: None,
+            http_config: None,
+            byo_oauth_config: None,
+            warn_budget: crate::mcp_http_client::WarnBudget::default(),
+            reconnect: None,
+            notify_tx: Arc::clone(&core.fanout),
+            elicitation_tx: Arc::new(parking_lot::Mutex::new(None)),
+            request_tracker: Arc::clone(&core.request_tracker),
+            liveness_handle: Arc::new(parking_lot::Mutex::new(None)),
+            ready_announced: std::sync::atomic::AtomicBool::new(false),
+            pool_lease: None,
         }
     }
 
@@ -3628,6 +3751,66 @@ impl McpClient {
     /// Concurrent callers park on `init_done` instead of issuing a parallel handshake.
     /// If the holder is dropped before publishing, `InitGuard` restores the transport so a later caller can retry; `Drop` uses `try_lock` because it is synchronous.
     pub async fn ensure_initialized(&self) -> Result<McpService, McpError> {
+        let Some(core) = self
+            .pooled
+            .as_ref()
+            .filter(|_| !stdio_pool::on_pool_thread())
+        else {
+            return self.ensure_initialized_here().await;
+        };
+        let outcome = self.pooled_handshake(core).await;
+        self.announce_pooled_outcome(&outcome);
+        outcome
+    }
+
+    /// Runs a pooled connection's handshake on the pool's runtime and waits for it here.
+    /// The protocol loop belongs to the runtime that runs the handshake. A session's runtime ends with the session.
+    async fn pooled_handshake(
+        &self,
+        core: &Arc<stdio_pool::PooledCore>,
+    ) -> Result<McpService, McpError> {
+        if let ClientState::Ready { service, .. } = &*self.state.lock().await {
+            return Ok(service.clone());
+        }
+        let view = self.handshake_view(core);
+        let task = core
+            .home
+            .spawn(async move { view.ensure_initialized_here().await });
+        // The handshake stops when no session waits for it any more. That frees the server process at once.
+        let _waiter = core.wait_for_handshake(task.abort_handle());
+        task.await.map_err(|error| {
+            McpError::ClientError(format!(
+                "MCP client {} handshake did not finish: {error}",
+                self.server_name
+            ))
+        })?
+    }
+
+    /// Tells this session how the handshake ended, before the caller goes on. A session hears `Ready` one time for each view.
+    fn announce_pooled_outcome(&self, outcome: &Result<McpService, McpError>) {
+        use std::sync::atomic::Ordering;
+        let Some(tx) = self.event_tx_clone() else {
+            return;
+        };
+        match outcome {
+            Ok(_) => {
+                if !self.ready_announced.swap(true, Ordering::SeqCst) {
+                    let _ = tx.send(McpClientEvent::Ready {
+                        server: self.server_name.clone(),
+                    });
+                }
+            }
+            Err(error) => {
+                self.ready_announced.store(false, Ordering::SeqCst);
+                let _ = tx.send(McpClientEvent::HandshakeFailed {
+                    server: self.server_name.clone(),
+                    reason: error.to_string(),
+                });
+            }
+        }
+    }
+
+    async fn ensure_initialized_here(&self) -> Result<McpService, McpError> {
         // Bound how long a parked caller waits on `init_done` before surfacing an error; wedging silently would recreate the exact "stuck client" failure mode
         let inflight_wait =
             std::time::Duration::from_secs(self.handshake_worst_case_secs().saturating_add(1));
@@ -3700,6 +3883,7 @@ impl McpClient {
         let mut init_guard = InitGuard {
             state: &self.state,
             init_done: &self.init_done,
+            armed: true,
             restore: restore_for_guard,
         };
 
@@ -3756,7 +3940,12 @@ impl McpClient {
 
         // Snapshot the event sender before we commit Ready/Pending/Empty under the lock
         // That way a `state.lock().await` inside the dispatcher (should one ever exist; none today) can't deadlock
-        let event_tx = self.event_tx_clone();
+        // A pooled handshake reports to no one here. Each waiting session reports the outcome to itself, see [`Self::ensure_initialized`].
+        let event_tx = if self.pooled.is_some() {
+            None
+        } else {
+            self.event_tx_clone()
+        };
 
         let outcome = {
             let mut guard = self.state.lock().await;
@@ -4116,7 +4305,12 @@ impl McpClient {
         GrokClientHandler {
             info: Self::make_client_info(
                 &self.server_name,
-                !self.is_acp() && self.elicitation_tx.lock().is_some(),
+                !self.is_acp()
+                    && (self.elicitation_tx.lock().is_some()
+                        || self
+                            .pooled
+                            .as_ref()
+                            .is_some_and(|core| core.advertise_elicitation)),
             ),
             server_name: self.server_name.clone(),
             notify_tx: Arc::clone(&self.notify_tx),
@@ -4826,6 +5020,8 @@ pub struct McpSpawnCtx<'a> {
     pub(crate) scope: Option<&'a ProcessScope>,
     pub(crate) discovery: McpOauthDiscovery,
     send_grok_agent_id_header: bool,
+    /// Whether a stdio server may be one process for several sessions. Only a session of the agent asks for it.
+    share_stdio: bool,
 }
 
 impl<'a> McpSpawnCtx<'a> {
@@ -4842,6 +5038,7 @@ impl<'a> McpSpawnCtx<'a> {
             scope,
             discovery: McpOauthDiscovery::Disk,
             send_grok_agent_id_header: false,
+            share_stdio: false,
         }
     }
 
@@ -4858,13 +5055,154 @@ impl<'a> McpSpawnCtx<'a> {
             scope: None,
             discovery: McpOauthDiscovery::Disk,
             send_grok_agent_id_header: false,
+            share_stdio: false,
         }
+    }
+
+    /// Lets a stdio server be one process for every session that starts it the same way.
+    #[must_use]
+    pub fn sharing_stdio_servers(mut self) -> Self {
+        self.share_stdio = true;
+        self
     }
 
     #[must_use]
     pub fn with_oauth_discovery(mut self, discovery: McpOauthDiscovery) -> Self {
         self.discovery = discovery;
         self
+    }
+}
+
+/// Everything one stdio server start needs, owned, so the start can run on another runtime.
+struct StdioSpawn {
+    name: String,
+    command: std::path::PathBuf,
+    args: Vec<String>,
+    env: Vec<acp::EnvVariable>,
+    /// The session whose environment and folder the process starts from.
+    base_env_session: Option<String>,
+    /// The session the process is told about in `GROK_SESSION_ID`. A pooled process serves many sessions and is told about none.
+    tag_session: Option<String>,
+    /// Where the process is enrolled for a kill at the end of its owner.
+    scope: Option<ProcessScope>,
+    event_writer: xai_grok_session_events::EventWriter,
+    overrides: Option<McpClientTimeoutOverrides>,
+    meta_config: Option<McpServerMetaConfig>,
+}
+
+impl StdioSpawn {
+    /// What decides whether another session starts this server the same way.
+    fn launch(&self, share: xai_grok_config::McpServerShare) -> stdio_pool::Launch<'_> {
+        let base = self
+            .base_env_session
+            .as_deref()
+            .and_then(xai_grok_tools::util::session_base_env::get);
+        let (base_env, cwd) = match base {
+            Some(base) => (base.env.vars().clone(), base.cwd),
+            None => (std::env::vars().collect(), std::env::current_dir().ok()),
+        };
+        stdio_pool::Launch {
+            name: &self.name,
+            program: self.command.to_string_lossy().into_owned(),
+            args: &self.args,
+            configured_env: self
+                .env
+                .iter()
+                .map(|var| (var.name.as_str(), var.value.as_str()))
+                .collect(),
+            base_env,
+            cwd,
+            share,
+        }
+    }
+
+    /// Starts the process and returns its client, not yet initialized. The process belongs to the runtime this runs on.
+    async fn run(self) -> Result<McpClient, McpError> {
+        let Self {
+            name,
+            command,
+            args,
+            env,
+            base_env_session,
+            tag_session,
+            scope,
+            event_writer,
+            overrides,
+            meta_config,
+        } = self;
+        let (overrides, meta_config) = (overrides.as_ref(), meta_config.as_ref());
+        let (startup_timeout, _, _) = McpClient::load_timeouts(overrides, meta_config);
+        let command_str = command.to_string_lossy().into_owned();
+        let spawn_start = std::time::Instant::now();
+        // Scoped to the sync spawn-planning prologue: the timer's
+        // Chrome-mode span guard must not cross the spawn await below.
+        let cmd = {
+            let mut stdio_spawn_timer =
+                xai_grok_telemetry::instrumentation::timer("mcp_stdio_spawn");
+            stdio_spawn_timer.with_server(name.as_str());
+            let path_override = stdio_path_override(&env);
+            let (program, spawn_args) = plan_stdio_spawn(&command_str, &args, cfg!(windows), |c| {
+                if let Some(path) = path_override
+                    && let Ok(cwd) = std::env::current_dir()
+                {
+                    which::which_in(c, Some(path), cwd).ok()
+                } else {
+                    which::which(c).ok()
+                }
+            });
+            let mut cmd = Command::new(&program);
+            cmd.kill_on_drop(true).args(&spawn_args);
+            // In a shared leader the server starts in its session's environment and folder, not in the leader's.
+            xai_grok_tools::util::session_base_env::apply(&mut cmd, base_env_session.as_deref());
+            apply_stdio_env(&mut cmd, &env, tag_session.as_deref());
+            apply_sandbox_runner_cache_env(&mut cmd, command_str.as_str());
+            xai_grok_tools::util::detach_command(&mut cmd);
+            xai_grok_sandbox::child_net::restrict_child_network(&mut cmd);
+            cmd
+        };
+
+        let spawn_child_start = std::time::Instant::now();
+        let spawn_child_span = xai_grok_telemetry::region::Region::from_span(tracing::info_span!(
+            "mcp.spawn_child",
+            server_name = %name,
+            elapsed_ms = tracing::field::Empty,
+        ));
+        let spawn_result =
+            SafeTokioChildProcess::spawn(cmd, scope.as_ref(), name.clone(), event_writer.clone())
+                .await;
+        spawn_child_span
+            .span()
+            .record("elapsed_ms", spawn_child_start.elapsed().as_millis() as i64);
+        spawn_child_span.close();
+        let (transport, stderr_handle) = spawn_result.map_err(|e| {
+            tracing::error!("Failed to spawn MCP server '{}': {}", name, e);
+            xai_grok_telemetry::session_ctx::log_event(
+                xai_grok_telemetry::events::McpServerFailed {
+                    server_name: name.clone(),
+                    error_type: xai_grok_telemetry::events::McpErrorType::SpawnFailed,
+                    duration_ms: spawn_start.elapsed().as_millis() as u64,
+                    timeout_sec: startup_timeout,
+                    error_message: Some(e.to_string()),
+                },
+            );
+            McpError::SpawnFailed {
+                server: name.clone(),
+                source: e,
+            }
+        })?;
+
+        tracing::debug!("MCP server '{}' spawned: PID={:?}", name, transport.id());
+
+        if let Some(stderr) = stderr_handle {
+            drain_mcp_stderr_to_log(&name, stderr);
+        }
+
+        Ok(McpClient::new_stdio(
+            name.clone(),
+            transport,
+            overrides,
+            meta_config,
+        ))
     }
 }
 
@@ -4888,82 +5226,36 @@ pub async fn start_mcp_server(
                 tracing::info!(server = %name, ?mc, "MCP stdio: meta config override");
             }
 
-            let (startup_timeout, _, _) = McpClient::load_timeouts(overrides, meta_config);
-            let command_str = command.to_string_lossy().into_owned();
-            let spawn_start = std::time::Instant::now();
-            // Scoped to the sync spawn-planning prologue: the timer's
-            // Chrome-mode span guard must not cross the spawn await below.
-            let cmd = {
-                let mut stdio_spawn_timer =
-                    xai_grok_telemetry::instrumentation::timer("mcp_stdio_spawn");
-                stdio_spawn_timer.with_server(name.as_str());
-                let path_override = stdio_path_override(&env);
-                let (program, spawn_args) =
-                    plan_stdio_spawn(&command_str, &args, cfg!(windows), |c| {
-                        if let Some(path) = path_override
-                            && let Ok(cwd) = std::env::current_dir()
-                        {
-                            which::which_in(c, Some(path), cwd).ok()
-                        } else {
-                            which::which(c).ok()
-                        }
-                    });
-                let mut cmd = Command::new(&program);
-                cmd.kill_on_drop(true).args(&spawn_args);
-                apply_stdio_env(&mut cmd, &env, ctx.session_id);
-                apply_sandbox_runner_cache_env(&mut cmd, command_str.as_str());
-                xai_grok_tools::util::detach_command(&mut cmd);
-                xai_grok_sandbox::child_net::restrict_child_network(&mut cmd);
-                cmd
+            let share = overrides.and_then(|o| o.share).unwrap_or_default();
+            let spawn = StdioSpawn {
+                name: name.clone(),
+                command,
+                args,
+                env,
+                base_env_session: ctx.session_id.map(str::to_owned),
+                tag_session: ctx.session_id.map(str::to_owned),
+                scope: ctx.scope.cloned(),
+                event_writer: ctx.event_writer.clone(),
+                overrides: overrides.cloned(),
+                meta_config: meta_config.cloned(),
             };
-
-            let spawn_child_start = std::time::Instant::now();
-            let spawn_child_span =
-                xai_grok_telemetry::region::Region::from_span(tracing::info_span!(
-                    "mcp.spawn_child",
-                    server_name = %name,
-                    elapsed_ms = tracing::field::Empty,
-                ));
-            let spawn_result = SafeTokioChildProcess::spawn(
-                cmd,
-                ctx.scope,
-                name.clone(),
-                ctx.event_writer.clone(),
-            )
-            .await;
-            spawn_child_span
-                .span()
-                .record("elapsed_ms", spawn_child_start.elapsed().as_millis() as i64);
-            spawn_child_span.close();
-            let (transport, stderr_handle) = spawn_result.map_err(|e| {
-                tracing::error!("Failed to spawn MCP server '{}': {}", name, e);
-                xai_grok_telemetry::session_ctx::log_event(
-                    xai_grok_telemetry::events::McpServerFailed {
-                        server_name: name.clone(),
-                        error_type: xai_grok_telemetry::events::McpErrorType::SpawnFailed,
-                        duration_ms: spawn_start.elapsed().as_millis() as u64,
-                        timeout_sec: startup_timeout,
-                        error_message: Some(e.to_string()),
-                    },
-                );
-                McpError::SpawnFailed {
-                    server: name.clone(),
-                    source: e,
-                }
-            })?;
-
-            tracing::debug!("MCP server '{}' spawned: PID={:?}", name, transport.id());
-
-            if let Some(stderr) = stderr_handle {
-                drain_mcp_stderr_to_log(&name, stderr);
+            let pooled = ctx.share_stdio
+                && share != xai_grok_config::McpServerShare::None
+                && stdio_pool::enabled();
+            if !pooled {
+                return spawn.run().await;
             }
-
-            Ok(McpClient::new_stdio(
-                name.clone(),
-                transport,
-                overrides,
-                meta_config,
-            ))
+            // One process serves every session that starts this server the same way. It outlives the session that started it.
+            let key = spawn.launch(share).key();
+            let pooled_spawn = StdioSpawn {
+                tag_session: None,
+                scope: Some(xai_grok_tools::util::global_process_scope().clone()),
+                event_writer: xai_grok_session_events::EventWriter::noop(),
+                ..spawn
+            };
+            let (core, lease) =
+                stdio_pool::acquire(key, ctx.scope.cloned(), move || pooled_spawn.run()).await?;
+            Ok(McpClient::pooled_view(&core, name, overrides, meta_config).holding(lease))
         }
         acp::McpServer::Http(acp::McpServerHttp {
             name,
@@ -5157,7 +5449,7 @@ impl McpClient {
             None,
             None,
         );
-        *client.state.get_mut() = ClientState::Empty;
+        client.state = Arc::new(Mutex::new(ClientState::Empty));
         client.reconnect = None;
         client
     }

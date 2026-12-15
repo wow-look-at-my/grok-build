@@ -170,6 +170,25 @@ impl SessionActor {
         crate::extensions::prompt_meta::PromptBlockMeta::command_in(prompt_blocks)
     }
 
+    /// The request environment of a bash-mode command: the session's client environment, then the session's own variables over it.
+    /// This runner layers the request over the environment it inherits, so a client value replaces the leader's.
+    fn bash_mode_env(&self) -> std::collections::HashMap<String, String> {
+        let mut env = self
+            .tool_context
+            .session_id
+            .as_ref()
+            .and_then(|sid| crate::leader::client_env::base_env_for_session(sid.0.as_ref()))
+            .map(|base| base.vars().clone())
+            .unwrap_or_default();
+        env.extend(
+            self.tool_context
+                .session_env
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
+        env
+    }
+
     /// Handle a direct bash command from bash mode.
     /// Runs the command with streaming output and sends updates to the TUI.
     pub(super) async fn handle_direct_bash_command(
@@ -258,7 +277,7 @@ impl SessionActor {
             tool_call_id: tool_call_id.clone(),
             command: command.clone(),
             cwd: self.tool_context.cwd.clone(),
-            env: self.tool_context.session_env.as_ref().clone(),
+            env: self.bash_mode_env(),
             timeout: BASH_MODE_TIMEOUT,
             output_byte_limit: 1_048_576, // 1 MiB
             stream: true,                 // Enable streaming for bash mode
