@@ -2576,7 +2576,17 @@ impl SessionActor {
     pub(crate) async fn compact_for_model_switch_before_request(
         self: &Arc<Self>,
     ) -> Result<(), acp::Error> {
-        self.maybe_compact_on_model_switch().await?;
+        // No token refresh on a request with no switch: a parked turn counts its refreshes.
+        let previous = self.compaction.previous_model.take();
+        let current = self.chat_state_handle.get_sampling_config().await;
+        let switched = match (&previous, &current) {
+            (Some(previous), Some(current)) => previous.model_slug != current.model,
+            _ => false,
+        };
+        self.compaction.previous_model.set(previous);
+        if switched {
+            self.maybe_compact_on_model_switch().await?;
+        }
         self.record_turn_model().await;
         Ok(())
     }
