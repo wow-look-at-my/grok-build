@@ -275,6 +275,153 @@ fn restore_dashboard_peek_before_reload(
         dashboard.restore_peek_viewport(agents);
     }
 }
+/// Opens a reload window on each agent that has a session, then loads those sessions again.
+/// `only` limits the reload to the named agents. `reinit` sends `initialize` and `authenticate` first, which a new connection needs.
+fn start_session_reloads(
+    app: &mut AppView,
+    generation: u64,
+    only: Option<&[super::agent::AgentId]>,
+    reinit: bool,
+) -> (ReconnectReinit, tokio::task::AbortHandle, bool) {
+    // After a reconnect, reload every agent with a session.
+    let fallback_cwd = app.cwd.clone();
+    let active_agent_id = match app.active_view {
+        ActiveView::Agent(id) => Some(id),
+        _ => None,
+    };
+    let mut agent_ids: Vec<super::agent::AgentId> = app.agents.keys().copied().collect();
+    if let Some(only) = only {
+        agent_ids.retain(|id| only.contains(id));
+    }
+    agent_ids.sort_by_key(|id| Some(*id) != active_agent_id);
+    let mut reload_agent_ids = Vec::new();
+    let mut load_plans = Vec::new();
+    restore_dashboard_peek_before_reload(&mut app.dashboard, &mut app.agents);
+    for id in agent_ids {
+        let Some(agent) = app.agents.get_mut(&id) else {
+            continue;
+        };
+        let Some(plan) = plan_reconnect_load(agent, &fallback_cwd) else {
+            continue;
+        };
+        // Keep the per-session display flag in lockstep with the enforcement
+        // value (`autoMode`) we re-seeded on this agent.
+        agent.session.auto_mode = plan
+            .meta
+            .get("autoMode")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        agent.begin_session_reload(generation);
+        // The reload adoption supersedes a pre-disconnect stash.
+        app.pending_running_adoptions.remove(&id);
+        reload_agent_ids.push(id);
+        load_plans.push((id, plan));
+    }
+    let any_reload = !reload_agent_ids.is_empty();
+    // Per-agent `auto_mode` was re-seeded from the reload meta; keep `/auto` feature-gate slash visibility in sync
+    app.sync_permission_mode_slash_gate();
+
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+    let pending = ReconnectReinit {
+        rx: done_rx,
+        agent_ids: reload_agent_ids,
+        generation,
+    };
+
+    let acp_tx = app.acp_tx.clone();
+    let join_handle = xai_spawn::spawn(async move {
+        let timeout = Duration::from_secs((30 + 30 * load_plans.len() as u64).min(300));
+
+        // Inner result: `None` means init/auth failure (no load was attempted) `Some(loads)` means per-agent load outcomes.
+        // This holds with the optional mid-turn running prompt id from each reload response
+        let ok = tokio::time::timeout(timeout, async {
+            if reinit {
+                let mut echo_meta = serde_json::Map::new();
+                echo_meta.insert(
+                    xai_grok_shell::session::USER_MESSAGE_ECHO_CAPABILITY.to_owned(),
+                    serde_json::Value::Bool(true),
+                );
+                let init_req = acp::InitializeRequest::new(acp::ProtocolVersion::V1)
+                    .client_capabilities(
+                        acp::ClientCapabilities::new()
+                            .fs(acp::FileSystemCapabilities::new())
+                            .terminal(false)
+                            .meta(Some(echo_meta)),
+                    )
+                    .meta(
+                        serde_json::json!({
+                            "clientType": PAGER_CLIENT_TYPE,
+                            "clientVersion": pager_client_version(),
+                        })
+                        .as_object()
+                        .cloned(),
+                    );
+                if let Err(e) = acp_send(init_req, &acp_tx).await {
+                    tracing::error!(error = %e, "reconnect: re-initialize failed");
+                    return None;
+                }
+
+                let auth_req = acp::AuthenticateRequest::new(acp::AuthMethodId::new(
+                    crate::obf::auth::CACHED_TOKEN!(),
+                ));
+                if let Err(e) = acp_send(auth_req, &acp_tx).await {
+                    tracing::warn!(error = %e, "reconnect: re-authenticate failed");
+                }
+            }
+            let mut loads = Vec::with_capacity(load_plans.len());
+            for (agent_id, plan) in load_plans {
+                let mcp_servers = effects::discover_mcp_servers(plan.cwd.clone()).await;
+                let load_req = acp::LoadSessionRequest::new(plan.session_id, plan.cwd)
+                    .mcp_servers(mcp_servers)
+                    .meta(plan.meta.as_object().cloned());
+                match acp_send(load_req, &acp_tx).await {
+                    Ok(resp) => {
+                        loads.push(AgentLoadOutcome {
+                            agent_id,
+                            success: true,
+                            running_prompt_id: effects::parse_session_load_running_prompt_id(
+                                resp.meta.as_ref(),
+                            ),
+                            memory_mode: effects::parse_session_memory_mode(resp.meta.as_ref()),
+                        });
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, "reconnect: reload session failed");
+                        // Keep restoring the remaining sessions: one broken session must not doom the rest
+                        loads.push(AgentLoadOutcome {
+                            agent_id,
+                            success: false,
+                            running_prompt_id: None,
+                            memory_mode: None,
+                        });
+                    }
+                }
+            }
+            Some(loads)
+        })
+        .await;
+
+        let outcome = match ok {
+            Ok(Some(loads)) => ReinitOutcome {
+                init_ok: true,
+                loads,
+            },
+            Ok(None) => ReinitOutcome {
+                init_ok: false,
+                loads: Vec::new(),
+            },
+            Err(_) => {
+                tracing::error!("reconnect re-initialization timed out");
+                ReinitOutcome {
+                    init_ok: false,
+                    loads: Vec::new(),
+                }
+            }
+        };
+        let _ = done_tx.send(outcome);
+    });
+    (pending, join_handle.abort_handle(), any_reload)
+}
 fn plan_reconnect_load(
     agent: &super::agent_view::AgentView,
     fallback_cwd: &std::path::Path,
@@ -1643,6 +1790,16 @@ pub(crate) async fn run(
         super::event_loop_stall::StallRollup::new(super::event_loop_stall::STALL_REPORT_WINDOW);
     let loop_entry = std::time::Instant::now();
     loop {
+        // A crashed session is loaded again on the live connection. It waits for a reload that is already in flight.
+        if reconnect_reinit.is_none() && !app.crashed_session_reloads.is_empty() {
+            let crashed = std::mem::take(&mut app.crashed_session_reloads);
+            app.reconnect_pending = true;
+            let (pending, abort_handle, _) =
+                start_session_reloads(&mut app, last_leader_generation, Some(&crashed), false);
+            reconnect_reinit = Some(pending);
+            reconnect_abort_handle = Some(abort_handle);
+            presenter.request(false);
+        }
         if !session_load_barrier.is_empty() && acp_peek.is_none() {
             acp_peek = acp_rx.try_recv().ok();
         }
@@ -2417,144 +2574,11 @@ pub(crate) async fn run(
                             }
                         }
 
-                        // Open a reload window on EVERY agent with a session (active tab first so the visible one restores fastest)
-                        // Reloading only the active session would leave every other tab on a session id the new leader has never seen
-                        // Their next prompt would then fail with "unknown session id"
-                        let fallback_cwd = app.cwd.clone();
-                        let active_agent_id = match app.active_view {
-                            ActiveView::Agent(id) => Some(id),
-                            _ => None,
-                        };
-                        let mut agent_ids: Vec<super::agent::AgentId> =
-                            app.agents.keys().copied().collect();
-                        agent_ids.sort_by_key(|id| Some(*id) != active_agent_id);
-                        let mut reload_agent_ids = Vec::new();
-                        let mut load_plans = Vec::new();
-                        restore_dashboard_peek_before_reload(
-                            &mut app.dashboard,
-                            &mut app.agents,
-                        );
-                        for id in agent_ids {
-                            let Some(agent) = app.agents.get_mut(&id) else {
-                                continue;
-                            };
-                            let Some(plan) = plan_reconnect_load(agent, &fallback_cwd) else {
-                                continue;
-                            };
-                            // Keep the per-session display flag in lockstep with the enforcement value (`autoMode`) we just re-seeded on this agent
-                            // Yolo wins; it is computed inside `plan_reconnect_load`
-                            agent.session.auto_mode = plan
-                                .meta
-                                .get("autoMode")
-                                .and_then(|v| v.as_bool())
-                                .unwrap_or(false);
-                            agent.begin_session_reload(generation);
-                            // The reload adoption supersedes a pre-disconnect stash.
-                            app.pending_running_adoptions.remove(&id);
-                            reload_agent_ids.push(id);
-                            load_plans.push((id, plan));
-                        }
-                        let any_reload = !reload_agent_ids.is_empty();
-                        // Per-agent `auto_mode` was just re-seeded from the reload meta; keep `/auto` feature-gate slash visibility in sync
-                        app.sync_permission_mode_slash_gate();
-
-                        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
-                        reconnect_reinit = Some(ReconnectReinit {
-                            rx: done_rx,
-                            agent_ids: reload_agent_ids,
-                            generation,
-                        });
-
-                        let acp_tx = app.acp_tx.clone();
-                        let join_handle = xai_spawn::spawn(async move {
-                            // 30 s for initialize/authenticate plus a budget per session/load
-                            // Each load replays history and may respawn MCP servers on the new leader
-                            let timeout = Duration::from_secs(
-                                (30 + 30 * load_plans.len() as u64).min(300),
-                            );
-
-                            // Inner result: `None` means init/auth failure (no load was attempted)
-                            // `Some(loads)` means per-agent load outcomes with the optional mid-turn running prompt id from each reload response
-                            let ok = tokio::time::timeout(timeout, async {
-                                let mut echo_meta = serde_json::Map::new();
-                                echo_meta.insert(
-                                    xai_grok_shell::session::USER_MESSAGE_ECHO_CAPABILITY.to_owned(),
-                                    serde_json::Value::Bool(true),
-                                );
-                                let init_req = acp::InitializeRequest::new(acp::ProtocolVersion::V1).client_capabilities(
-                                    acp::ClientCapabilities::new()
-                                        .fs(acp::FileSystemCapabilities::new())
-                                        .terminal(false)
-                                        .meta(Some(echo_meta)),
-                                ).meta(serde_json::json!({
-                                        "clientType": PAGER_CLIENT_TYPE,
-                                        "clientVersion": pager_client_version(),
-                                    }).as_object().cloned());
-                                if let Err(e) = acp_send(init_req, &acp_tx).await {
-                                    tracing::error!(error = %e, "reconnect: re-initialize failed");
-                                    return None;
-                                }
-
-                                let auth_req = acp::AuthenticateRequest::new(acp::AuthMethodId::new(crate::obf::auth::CACHED_TOKEN!()));
-                                if let Err(e) = acp_send(auth_req, &acp_tx).await {
-                                    tracing::warn!(error = %e, "reconnect: re-authenticate failed");
-                                }
-
-                                let mut loads = Vec::with_capacity(load_plans.len());
-                                for (agent_id, plan) in load_plans {
-                                    let mcp_servers = effects::discover_mcp_servers(plan.cwd.clone()).await;
-                                    let load_req = acp::LoadSessionRequest::new(plan.session_id, plan.cwd).mcp_servers(mcp_servers).meta(plan.meta.as_object().cloned());
-                                    match acp_send(load_req, &acp_tx).await {
-                                        Ok(resp) => {
-                                            loads.push(AgentLoadOutcome {
-                                                agent_id,
-                                                success: true,
-                                                running_prompt_id:
-                                                    effects::parse_session_load_running_prompt_id(
-                                                        resp.meta.as_ref(),
-                                                    ),
-                                                memory_mode:
-                                                    effects::parse_session_memory_mode(
-                                                        resp.meta.as_ref(),
-                                                    ),
-                                            });
-                                        }
-                                        Err(e) => {
-                                            tracing::error!(error = %e, "reconnect: reload session failed");
-                                            // Keep restoring the remaining sessions: one broken session must not doom the rest
-                                            loads.push(AgentLoadOutcome {
-                                                agent_id,
-                                                success: false,
-                                                running_prompt_id: None,
-                                                memory_mode: None,
-                                            });
-                                        }
-                                    }
-                                }
-                                Some(loads)
-                            })
-                            .await;
-
-                            let outcome = match ok {
-                                Ok(Some(loads)) => ReinitOutcome {
-                                    init_ok: true,
-                                    loads,
-                                },
-                                Ok(None) => ReinitOutcome {
-                                    init_ok: false,
-                                    loads: Vec::new(),
-                                },
-                                Err(_) => {
-                                    tracing::error!("reconnect re-initialization timed out");
-                                    ReinitOutcome {
-                                        init_ok: false,
-                                        loads: Vec::new(),
-                                    }
-                                }
-                            };
-                            let _ = done_tx.send(outcome);
-                        });
-                        reconnect_abort_handle = Some(join_handle.abort_handle());
+                        app.crashed_session_reloads.clear();
+                        let (pending, abort_handle, any_reload) =
+                            start_session_reloads(&mut app, generation, None, true);
+                        reconnect_reinit = Some(pending);
+                        reconnect_abort_handle = Some(abort_handle);
 
                         app.show_toast(if any_reload {
                             "Reconnected. Reloading session..."

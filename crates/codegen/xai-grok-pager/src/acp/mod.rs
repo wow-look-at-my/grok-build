@@ -4,6 +4,7 @@
 /// Shared plan-file size cap for the pager keep.
 pub(crate) const MAX_PLAN_FILE_BYTES: usize = 256 * 1024;
 pub mod leader_bridge;
+mod leader_notice;
 pub mod meta;
 pub mod model_state;
 pub(crate) mod skills_listing;
@@ -13,6 +14,7 @@ pub(crate) mod subagent_label_registry;
 mod subagent_message;
 pub mod tracker;
 mod version_mismatch;
+pub(crate) use leader_notice::leader_notice_banner;
 pub(crate) use version_mismatch::{is_version_mismatch_banner, version_mismatch_banner};
 /// Ext methods that carry a session-scoped update and may stamp `isReplay`.
 /// TUI dispatch, headless dispatch, and the session-load ACP barrier all share this list.
@@ -369,6 +371,28 @@ pub(in crate::acp) fn warn_ignored_flags(flags: &[&'static str], reason: &str) {
             let _ = writeln!(stderr, "warning: {flag} has no effect {reason}");
         }
     });
+}
+/// The flags that set up this process's agent and that a shared leader cannot
+/// apply.
+///
+/// The leader's agent takes its setup when the leader starts, and the
+/// `initialize` values of the first client. So a process that passes one of
+/// these runs its own agent, unless `--leader` forces the leader.
+pub fn process_scoped_flags(flags: &ConnectFlags) -> Vec<&'static str> {
+    let mut out = unsupported_leader_flags(flags);
+    if flags.todo_gate {
+        out.push("--todo-gate");
+    }
+    if flags.system_prompt_override.is_some() {
+        out.push("--system-prompt-override");
+    }
+    if flags.rules.is_some() {
+        out.push("--rules");
+    }
+    if flags.reasoning_effort_override.is_some() {
+        out.push("--reasoning-effort");
+    }
+    out
 }
 fn unsupported_leader_flags(flags: &ConnectFlags) -> Vec<&'static str> {
     let mut out = Vec::new();

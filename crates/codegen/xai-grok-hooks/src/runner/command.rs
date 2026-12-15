@@ -195,6 +195,8 @@ pub async fn run_command_hook(
         tokio::process::Command::new(command_path)
     };
 
+    // In a shared leader the hook runs in the environment of its session's client, not in the leader's.
+    xai_grok_tools::util::session_base_env::apply(&mut cmd, Some(ctx.session_id));
     xai_grok_tools::util::detach_command(&mut cmd);
     xai_grok_sandbox::child_net::restrict_child_network(&mut cmd);
 

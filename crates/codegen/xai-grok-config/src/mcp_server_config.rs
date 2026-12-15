@@ -247,6 +247,7 @@ pub const KNOWN_MCP_SERVER_FIELDS: &[&str] = &[
     "oauth_client_secret_env_var",
     "oauth_scopes",
     "setup",
+    "share",
     "startup_timeout_sec",
     "tool_timeout_sec",
     "tool_timeouts",
@@ -405,6 +406,24 @@ pub struct McpServerConfig {
     pub tool_timeouts: Option<HashMap<String, u64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expose_image_base64: Option<bool>,
+    /// Which sessions use one process of this stdio server. Unset means `folder`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<McpServerShare>,
+}
+
+/// Which sessions of one agent process use one process of a stdio MCP server.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum McpServerShare {
+    /// Each session starts its own process.
+    None,
+    /// Sessions in the same folder share a process.
+    #[default]
+    Folder,
+    /// Sessions in every folder share a process. It runs in the folder of the session that started it.
+    Machine,
 }
 
 impl McpServerConfig {

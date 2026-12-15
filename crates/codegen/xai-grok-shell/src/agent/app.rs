@@ -31,6 +31,8 @@ const PERSISTENT_EXIT_DRAIN: Duration = Duration::from_secs(1);
 /// Bounded wait for the leader flock when it is held but no socket is bound yet.
 /// Causes: a spawner mid-handoff, an old-flow client holding the flock across its ~10s spawn window, or a same-version sibling briefly holding it.
 const LEADER_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a leader waits for its last notice to reach the clients before it exits.
+const LEADER_NOTICE_FLUSH: Duration = Duration::from_millis(300);
 /// Holds the agent past `drop(local_set)`; see `LocalRef`. Declared before the `LocalSet` so an unwind keeps that order.
 type AgentKeepalive = Rc<std::cell::RefCell<Option<Rc<MvpAgent>>>>;
 /// Spawn the agent inside a LocalSet and return a handle to the I/O future.
@@ -632,6 +634,14 @@ pub async fn run_leader(
         memory_config,
         cursor_worker: cursor_worker_boot,
     } = options;
+    // A confined client started this leader for its sandbox. Without that sandbox in effect here, its sessions would run less confined than they asked.
+    if std::env::var_os(xai_grok_sandbox::leader_share::INHERITED_ENV).is_some()
+        && xai_grok_sandbox::leader_share::usable().is_none()
+    {
+        anyhow::bail!(
+            "this leader was started for a sandbox, and that sandbox is not in effect in this process"
+        );
+    }
     register_fs_watch_runtime();
     xai_grok_telemetry::unified_log::set_version(xai_grok_version::version());
     let mut agent_config = agent_config.clone();
@@ -717,6 +727,7 @@ pub async fn run_leader(
         ws_url_suffix: compute_ws_url_suffix(ws_url),
         leader_binary_version: xai_grok_version::version().to_string(),
     })
+    .with_admission(crate::leader::admission::Admission::of_this_process())
     .with_default_hub_url(agent_config.hub.url.clone())
     .with_cursor_worker(
         agent_config.cursor_worker.clone(),
@@ -725,6 +736,7 @@ pub async fn run_leader(
         external_roster.clone(),
     );
     let workspace_control = control_state.workspace.clone();
+    let _lock = control_state.hold_leader_lock(lock);
     let cursor_worker_control = control_state.cursor_worker.clone();
     let leader_pid = control_state.metadata.pid;
     let ipc_server_cancel = cancel.clone();
@@ -764,7 +776,6 @@ pub async fn run_leader(
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
     debug!("IPC socket created");
-    let _lock = lock;
     let ctx = &agent_config.grok_com_config;
     suppress_otel();
     let auth: Option<GrokAuth> =
@@ -837,7 +848,16 @@ pub async fn run_leader(
     ) {
         Ok(v) => v,
         Err(e @ crate::agent::init::BootstrapError::Cancelled) => return Err(e.into()),
-        Err(e) => exit_on_config_error(e),
+        Err(e) => {
+            // The clients are attached by now, and the error below goes to a log file. Tell them why the leader leaves.
+            if let Some(notice) =
+                crate::leader::leader_notice("Leader", &format!("Configuration error: {e}"))
+            {
+                let _ = agent_to_ipc_tx.send(notice);
+                tokio::time::sleep(LEADER_NOTICE_FLUSH).await;
+            }
+            exit_on_config_error(e)
+        }
     };
     shared_models_manager.spawn_background_refresh();
     let models_manager_for_agent = shared_models_manager.clone();
@@ -963,12 +983,21 @@ pub async fn run_leader(
             if session_pending {
                 let mint_auth_manager = auth_manager_for_mint;
                 let mint_cancel = cancel_clone.clone();
+                // The leader has no terminal. What the sign-in command prints goes to every attached client, or nobody sees its prompt.
+                let notice_tx = agent_to_ipc_tx.clone();
+                let on_stderr: xai_grok_login::StderrCallback = Box::new(move |line| {
+                    if let Some(notice) = crate::leader::leader_notice("Sign-in", line) {
+                        let _ = notice_tx.send(notice);
+                    }
+                });
                 xai_spawn::spawn_local(async move {
                     tokio::select! {
                         biased;
                         _ = mint_cancel.cancelled() => {}
-                        minted = xai_grok_login::mint_session_noninteractive(&mint_auth_manager)
-                            => match minted {
+                        minted = xai_grok_login::mint_session_noninteractive(
+                            &mint_auth_manager,
+                            Some(on_stderr),
+                        ) => match minted {
                             Some(session) => info!(
                                 is_xai = session.is_xai_auth(),
                                 "background cold-mint acquired a session post-readiness"

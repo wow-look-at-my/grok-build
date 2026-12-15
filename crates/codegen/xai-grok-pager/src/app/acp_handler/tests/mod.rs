@@ -2460,3 +2460,4 @@ mod mcp;
 mod git_head;
 mod thinking_summary;
 mod version_mismatch;
+mod session_crashed;

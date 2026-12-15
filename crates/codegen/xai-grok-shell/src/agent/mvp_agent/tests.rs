@@ -6981,6 +6981,11 @@ fn supervisor_reaps_panicked_resident_actor() {
                 .any(|(id, st)| id == sid.0.as_ref() && *st == SessionLiveState::DeadFailed),
             "a reaped resident actor must emit a DeadFailed roster delta"
         );
+        assert_eq!(
+            agent.session_crashed_spy.borrow().as_slice(),
+            &[sid.0.to_string()],
+            "the session's client must be told one time that its actor crashed"
+        );
         assert!(
             agent.finalize_spy.borrow().is_empty(),
             "reaping a dead actor must NOT finalize (conversation persists)"

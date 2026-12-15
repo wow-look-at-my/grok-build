@@ -4597,8 +4597,39 @@
 						"boolean",
 						"null"
 					]
+				},
+				"share": {
+					"anyOf": [
+						{
+							"$ref": "#/$defs/McpServerShare"
+						},
+						{
+							"type": "null"
+						}
+					],
+					"description": "Which sessions use one process of this stdio server. Unset means `folder`."
 				}
 			}
+		},
+		"McpServerShare": {
+			"oneOf": [
+				{
+					"type": "string",
+					"const": "none",
+					"description": "Each session starts its own process."
+				},
+				{
+					"type": "string",
+					"const": "folder",
+					"description": "Sessions in the same folder share a process."
+				},
+				{
+					"type": "string",
+					"const": "machine",
+					"description": "Sessions in every folder share a process. It runs in the folder of the session that started it."
+				}
+			],
+			"description": "Which sessions of one agent process use one process of a stdio MCP server."
 		},
 		"McpSetupConfig": {
 			"type": "object",

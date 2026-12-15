@@ -313,7 +313,7 @@ async fn cli_facing_static_shell_sites_unchanged_without_hook() {
     let cwd = dunce::canonicalize(tmp.path()).unwrap();
 
     let golden_login = main_capture_login_env().await;
-    let live_login = capture_login_env(None).await;
+    let live_login = capture_login_env(None, None).await;
     assert_eq!(golden_login, live_login, "login-env capture");
 
     // Site 6's own pin (`static_shell_cli_facing_unchanged_tests`) proves this snapshot is the

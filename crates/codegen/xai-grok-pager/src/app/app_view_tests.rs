@@ -264,6 +264,7 @@ pub(crate) fn test_app() -> AppView {
         pending_editor: None,
         pending_pager_path: None,
         reconnect_pending: false,
+        crashed_session_reloads: Vec::new(),
         show_resolved_model: true,
         sharing_enabled: false,
         plugin_cta_enabled: false,

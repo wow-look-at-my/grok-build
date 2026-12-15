@@ -164,16 +164,46 @@ pub struct LeaderServerMetadata {
     pub ws_url_suffix: String,
     pub leader_binary_version: String,
 }
+/// Drops the leader lock at leader exit. A retired leader holds none, so the next leader's files stay.
+pub(crate) struct HeldLeaderLock(Arc<Mutex<Option<super::lock::LeaderLock>>>);
+impl Drop for HeldLeaderLock {
+    fn drop(&mut self) {
+        drop(self.0.lock().take());
+    }
+}
 #[derive(Debug, Clone)]
 pub struct LeaderServerControlState {
     pub metadata: LeaderServerMetadata,
     pub cpu_profile: Arc<Mutex<CpuProfileManager>>,
     pub workspace: Arc<WorkspaceControl>,
     pub(crate) cursor_worker: Arc<CursorWorkerControl>,
+    /// The leader lock this process holds. `Retire` releases it so a newer leader can take it.
+    leader_lock: Arc<Mutex<Option<super::lock::LeaderLock>>>,
+    /// Which clients this leader serves.
+    pub(crate) admission: super::admission::Admission,
 }
 impl LeaderServerControlState {
+    pub(crate) fn with_admission(mut self, admission: super::admission::Admission) -> Self {
+        self.admission = admission;
+        self
+    }
+    /// Keep the leader lock where `Retire` can release it. The guard drops the lock, and with it the lock files, when the leader exits.
+    pub(crate) fn hold_leader_lock(&self, lock: super::lock::LeaderLock) -> HeldLeaderLock {
+        *self.leader_lock.lock() = Some(lock);
+        HeldLeaderLock(self.leader_lock.clone())
+    }
+    /// Release the lock and keep its files. They belong to the next leader from here on.
+    fn release_leader_lock(&self) {
+        if let Some(mut lock) = self.leader_lock.lock().take()
+            && let Err(e) = lock.release()
+        {
+            warn!(error = %e, "Failed to release the leader lock on retire");
+        }
+    }
     pub fn new(metadata: LeaderServerMetadata) -> Self {
         Self {
+            leader_lock: Arc::new(Mutex::new(None)),
+            admission: super::admission::Admission::Unconfined,
             metadata,
             cpu_profile: Arc::new(Mutex::new(CpuProfileManager::new())),
             workspace: Arc::new(WorkspaceControl::new(None)),
@@ -215,6 +245,9 @@ impl LeaderServerControlState {
             profile_formats: manager.profile_formats().to_vec(),
             workspace_exposure: true,
             cursor_worker: cursor_worker::COMPILED_IN,
+            retire: true,
+            client_env: true,
+            sandbox_share: self.admission.share_id().map(str::to_owned),
         }
     }
 }
@@ -469,12 +502,29 @@ fn is_machine_wide_broadcast_notification(json: &serde_json::Value) -> bool {
                 | "example.invalid/models/update"
                 | "example.invalid/mcp/servers_updated"
                 | "example.invalid/announcements/update"
+                | LEADER_NOTICE_METHOD
         )
     )
 }
-/// The namespaced method a leader payload carries, normalizing both ext wire
-/// Gateway-forwarded ext methods/notifications (`ext_method` / `ext_notification`) arrive WRAPPED. Examples: `ask_user_question`, `exit_plan_mode`, `session_notification`.
-/// A wrapped payload has a top-level `_`-prefixed method with the real method and params nested one level under `params`. Anything that classifies a payload by method name MUST use this: matching the raw top-level `method` misses the wrapped form.
+/// A line the leader has for the people at its clients. The leader's own stderr is a log file nobody watches.
+pub(crate) const LEADER_NOTICE_METHOD: &str = "example.invalid/leader/notice";
+/// The notification that carries `text` to every client, or `None` for a blank line.
+pub(crate) fn leader_notice(source: &str, text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some(
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": LEADER_NOTICE_METHOD,
+            "params": { "source": source, "message": text }
+        })
+        .to_string(),
+    )
+}
+/// The namespaced method of a leader payload, in both ext wire forms.
+/// A gateway-forwarded ext method arrives wrapped: the top-level method starts with `_`, and the real one sits under `params`. Classify a payload through this, never through the raw top-level `method`.
 pub(super) fn method_of(json: &serde_json::Value) -> Option<&str> {
     let top = json.get("method")?.as_str()?;
     if let Some(stripped) = top.strip_prefix('_') {
@@ -1303,6 +1353,7 @@ fn handle_control_command(
         | ControlCommand::CursorWorkerStatus => {
             unreachable!("cursor worker control commands are handled asynchronously")
         }
+        ControlCommand::Retire => unreachable!("Retire is handled in the server loop"),
     }
 }
 async fn handle_stop_cpu_profile(
@@ -1444,7 +1495,8 @@ pub async fn run_leader_server(
 ) -> Result<(), ServerError> {
     let _ = std::fs::remove_file(&socket_path);
     let shutdown_reason_rx = shutdown_tx.subscribe();
-    let listener = LeaderListener::bind(&socket_path)?;
+    // `None` after `Retire`: the socket path belongs to the next leader and this accepts nothing more.
+    let mut listener = Some(LeaderListener::bind(&socket_path)?);
     info!("Leader server listening");
     let (event_tx, mut event_rx) = mpsc::unbounded_channel::<ServerEvent>();
     let mut clients: HashMap<ClientId, ClientState> = HashMap::new();
@@ -1464,7 +1516,12 @@ pub async fn run_leader_server(
         let poll = tokio::select! {
             biased;
             _ = cancel.cancelled() => LeaderServerPoll::Cancelled,
-            accept_result = listener.accept() => {
+            accept_result = async {
+                match &listener {
+                    Some(listener) => listener.accept().await,
+                    None => std::future::pending().await,
+                }
+            } => {
                 LeaderServerPoll::Accept(accept_result.map(|(stream, _)| stream))
             }
             Some(event) = event_rx.recv() => LeaderServerPoll::Event(event),
@@ -1565,6 +1622,7 @@ pub async fn run_leader_server(
                 ServerEvent::Disconnected(id) => {
                     let was_registered = clients.get(&id).is_some_and(|c| c.registered);
                     clients.remove(&id);
+                    super::client_env::forget(id.0);
                     if was_registered {
                         client_count.fetch_sub(1, Ordering::Relaxed);
                         xai_grok_telemetry::unified_log::info(
@@ -1624,9 +1682,50 @@ pub async fn run_leader_server(
                         );
                     }
                     debug!(client_id = id.0, "Client removed");
-                    if clients.is_empty() && had_clients && !no_exit_on_disconnect {
-                        info!("Leader server shutting down (all clients disconnected)");
+                    let retired = listener.is_none();
+                    if clients.is_empty() && had_clients && (retired || !no_exit_on_disconnect) {
+                        info!(
+                            retired,
+                            "Leader server shutting down (all clients disconnected)"
+                        );
                         break;
+                    }
+                }
+                ServerEvent::Message(
+                    id,
+                    ClientMessage::Control {
+                        request_id,
+                        command: ControlCommand::Retire,
+                    },
+                ) => {
+                    if listener.take().is_some() {
+                        let _ = std::fs::remove_file(&socket_path);
+                        control_state.release_leader_lock();
+                        info!("Leader retired: the socket and the lock go to a newer leader");
+                        xai_grok_telemetry::unified_log::info(
+                            "leader.retired",
+                            None,
+                            Some(serde_json::json!({
+                                "pid": control_state.metadata.pid,
+                                "leader_version": control_state.metadata.leader_binary_version,
+                            })),
+                        );
+                    }
+                    let others = clients
+                        .iter()
+                        .filter(|(other, client)| **other != id && client.registered)
+                        .count();
+                    if let Some(client) = clients.get(&id) {
+                        let result = Ok(ControlPayload::Retired {
+                            pid: control_state.metadata.pid,
+                            clients: u32::try_from(others).unwrap_or(u32::MAX),
+                        });
+                        if let Err(e) = client
+                            .tx
+                            .send(ServerMessage::ControlResult { request_id, result }.into())
+                        {
+                            warn!(client_id = id.0, error = %e, "Failed to send the retire response");
+                        }
                     }
                 }
                 ServerEvent::Message(
@@ -2200,7 +2299,9 @@ pub async fn run_leader_server(
     control_state.cursor_worker.finalize_on_shutdown().await;
     finalize_workspace_on_shutdown(control_state.clone()).await;
     finalize_cpu_profile_on_shutdown(control_state).await;
-    let _ = std::fs::remove_file(&socket_path);
+    if listener.is_some() {
+        let _ = std::fs::remove_file(&socket_path);
+    }
     Ok(())
 }
 fn spawn_client_handler(
@@ -2229,6 +2330,26 @@ fn spawn_client_handler(
         let _ = event_tx.send(ServerEvent::Disconnected(client_id));
     });
 }
+/// What the kernel says about the confinement of the process at the other end.
+fn peer_confinement(stream: &LeaderStream) -> xai_grok_sandbox::peer::Confinement {
+    #[cfg(unix)]
+    {
+        stream
+            .peer_cred()
+            .ok()
+            .and_then(|cred| cred.pid())
+            .and_then(|pid| u32::try_from(pid).ok())
+            .map_or(
+                xai_grok_sandbox::peer::Confinement::Unknown,
+                xai_grok_sandbox::peer::of_process,
+            )
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = stream;
+        xai_grok_sandbox::peer::Confinement::Unknown
+    }
+}
 async fn run_client_session(
     client_id: ClientId,
     stream: LeaderStream,
@@ -2238,10 +2359,21 @@ async fn run_client_session(
     mut ready_rx: watch::Receiver<bool>,
     control_state: LeaderServerControlState,
 ) -> Result<(), ProtocolError> {
+    let peer = peer_confinement(&stream);
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = FrameReader::new(reader);
-    let msg: ClientMessage = match tokio::time::timeout(REGISTRATION_TIMEOUT, reader.read_message())
-        .await
+    let mut presented_key = None;
+    let first_messages = async {
+        let first: ClientMessage = reader.read_message().await?;
+        match first {
+            ClientMessage::Admit { key } => {
+                presented_key = Some(key);
+                reader.read_message().await
+            }
+            other => Ok(other),
+        }
+    };
+    let msg: ClientMessage = match tokio::time::timeout(REGISTRATION_TIMEOUT, first_messages).await
     {
         Ok(Ok(msg)) => msg,
         Ok(Err(e)) => {
@@ -2270,6 +2402,21 @@ async fn run_client_session(
             mode,
             capabilities,
         } => {
+            let presented = presented_key
+                .as_ref()
+                .map(super::admission::AdmissionKey::as_str);
+            if let Err(reason) = control_state.admission.check(presented, peer) {
+                warn!(client_id = client_id.0, reason, "Refused a client");
+                write_message(
+                    &mut writer,
+                    &ServerMessage::Error {
+                        code: super::admission::ADMISSION_REFUSED_CODE,
+                        message: reason.into(),
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
             let ready = *ready_rx.borrow();
             write_message(
                 &mut writer,
@@ -2400,6 +2547,10 @@ where
             let _ = event_tx.send(ServerEvent::Message(client_id, msg));
             Ok(ClientSessionAction::Continue)
         }
+        Ok(ClientMessage::Env { env }) => {
+            super::client_env::register(client_id.0, env);
+            Ok(ClientSessionAction::Continue)
+        }
         Ok(ClientMessage::Ping) => {
             write_message(writer, &ServerMessage::Pong).await?;
             Ok(ClientSessionAction::Continue)
@@ -2408,7 +2559,7 @@ where
             info!(client_id = client_id.0, "Client disconnected");
             Ok(ClientSessionAction::Break)
         }
-        Ok(ClientMessage::Register { .. }) => {
+        Ok(ClientMessage::Register { .. } | ClientMessage::Admit { .. }) => {
             write_message(
                 writer,
                 &ServerMessage::Error {
@@ -2474,6 +2625,13 @@ fn default_test_control_state(socket_path: &Path) -> LeaderServerControlState {
     })
 }
 pub async fn spawn_leader_server(socket_path: PathBuf) -> Result<ServerHandle, ServerError> {
+    spawn_leader_server_with(socket_path, None).await
+}
+/// [`spawn_leader_server`] with a caller-supplied control state, for a server that needs its own admission rule.
+pub(crate) async fn spawn_leader_server_with(
+    socket_path: PathBuf,
+    control_state: Option<LeaderServerControlState>,
+) -> Result<ServerHandle, ServerError> {
     let (acp_tx, acp_rx) = mpsc::unbounded_channel();
     let (response_tx, response_rx) = mpsc::unbounded_channel();
     let cancel = CancellationToken::new();
@@ -2483,7 +2641,7 @@ pub async fn spawn_leader_server(socket_path: PathBuf) -> Result<ServerHandle, S
     let (shutdown_tx, _shutdown_reason_rx) =
         watch::channel(super::protocol::ShutdownReason::Manual);
     let (relay_demand_tx, relay_demand_rx) = watch::channel(false);
-    let control_state = default_test_control_state(&socket_path);
+    let control_state = control_state.unwrap_or_else(|| default_test_control_state(&socket_path));
     let cancel_clone = cancel.clone();
     let socket_path_clone = socket_path.clone();
     let client_count_clone = client_count.clone();
@@ -2523,6 +2681,9 @@ pub async fn spawn_leader_server(socket_path: PathBuf) -> Result<ServerHandle, S
         control_state,
     })
 }
+#[cfg(test)]
+#[path = "server_admission_tests.rs"]
+mod admission_tests;
 #[cfg(test)]
 #[path = "server_tests.rs"]
 mod tests;

@@ -73,6 +73,11 @@ pub(crate) fn essential_writable_paths(workspace: &Path) -> Vec<PathBuf> {
 /// must not write the parent. Events JSONL lives under `sessions/`.
 pub(crate) fn essential_writable_paths_strict(workspace: &Path) -> Vec<PathBuf> {
     let mut paths = vec![workspace.to_path_buf(), grok_home().join("sessions")];
+    // The socket, lock and log of this sandbox's shared leader.
+    let leaders = crate::leader_share::leaders_root();
+    if leaders.is_dir() {
+        paths.push(leaders);
+    }
     paths.extend(temp_writable_paths());
     paths
 }

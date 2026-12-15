@@ -1305,7 +1305,7 @@ async fn run_agent_command(
     });
     let agent_memory_config = agent_config.memory_config.clone();
     let runtime = AgentRuntime::from_args(&agent_args, &agent_config, &raw_config);
-    let requested_confinement = xai_grok_sandbox::requested_confinement_profile();
+    let requested_confinement = xai_grok_shell::leader::confinement_without_leader();
     let LeaderMode {
         use_leader,
         policy_disable_reason,
@@ -1789,6 +1789,10 @@ fn dispatch_doctor_if_requested(args: &PagerArgs) -> bool {
     true
 }
 fn main() {
+    // A release build unwinds so that a session thread can end alone. A panic anywhere else still ends the process.
+    if !cfg!(debug_assertions) {
+        xai_spawn::panic_isolation::abort_on_unisolated_panic();
+    }
     xai_grok_pdf::install();
     // A `--sandbox` session starts on the host (outside the jail), where we
     // spawn an unsandboxed `gh` CI-status worker and hand its stream fd into
