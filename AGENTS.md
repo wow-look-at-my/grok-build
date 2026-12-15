@@ -28,6 +28,11 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 [docs/verification.md](docs/verification.md) holds this section.
 
+## No Python
+
+- The repository has no Python script, and no build step, test or example needs a Python interpreter. `the_repository_has_no_python_script` (`xai-grok-tools/tests/it/no_python_in_tree.rs`) fails on a `.py` file or a Python shebang.
+- A test that needs a helper process starts its own test binary again. A `#[ctor::ctor]` function reads a flag, serves, and exits before the test harness starts. The mock language servers (`lsp/tests/mock_lsp.rs`) and the recording MCP server (`xai-grok-workspace/src/mcp.rs`) work this way.
+
 ## Config files are JSON
 
 [docs/json-config-notes.md](docs/json-config-notes.md) holds this section: the format boundary, the section layout table, the schema, and the TOML migration.
