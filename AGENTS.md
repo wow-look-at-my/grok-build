@@ -270,6 +270,12 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 - `output_config.effort` is 4.6-and-later too. So the older dialect sends the effort as `budget_tokens` instead and nothing beside it. `output_config.format` is untouched — structured outputs are not what 4.6 changed.
 - A budget must clear the API's 1024 floor and stay under `max_tokens`. One that cannot do both leaves thinking off with a warning, rather than sending a request the API answers with a 400.
 
+## Gemini thought-summary notes
+
+- Gemini's returns of the thought of the Chat Completions endpoint summaries only on request. For a model whose id names a Gemini, the streamed request carries `extra_body.google.thinking_config.include_thoughts` (`gemini_thinking::request_thoughts` in `xai-grok-sampling-types`).
+- Gemini refuses `reasoning_effort` beside a `thinking_config`. So the effort moves into the config: `thinking_level` from Gemini 3 on, `thinking_budget` on 2.x. An effort of `none`, and a `thinking_config` from `[model.<id>].extra_body`, stay as written.
+- The summaries arrive in the answer text between `<thought>` tags. `ThoughtTagSplitter` moves them to `reasoning_content`, so they draw as thinking. It reads a tag only before the answer text begins. A tag after that is the model's own text.
+
 ## CI builds from clean
 
 [docs/ci-builds-from-clean.md](docs/ci-builds-from-clean.md) holds this section.
