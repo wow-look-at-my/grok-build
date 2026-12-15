@@ -1087,9 +1087,8 @@ pub(crate) struct SessionActor {
     pub(crate) hook_disabled: std::cell::RefCell<Arc<xai_grok_hooks::trust::DisabledHooks>>,
     /// PreToolUse results of split chain members, keyed by call id. They run
     /// together before the chain starts, and each call's gate takes its own.
-    pub(crate) pre_tool_use_prefetch: std::cell::RefCell<
-        std::collections::HashMap<String, command_split::PrefetchedPreToolUse>,
-    >,
+    pub(crate) pre_tool_use_prefetch:
+        std::cell::RefCell<std::collections::HashMap<String, command_split::PrefetchedPreToolUse>>,
     /// The turn's single end-of-turn hook report.
     /// Actor-scoped rather than turn-local because the gate runs on the turn task while a cancel runs on the command loop.
     pub(crate) turn_report: turn_report_slot::TurnReportSlot,
