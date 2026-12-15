@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 
 use gix::bstr::ByteSlice;
 
+mod ahead_behind;
+pub use ahead_behind::{AheadBehind, COMMIT_BUDGET, graph_ahead_behind};
+
 /// The result of a failed [`discover`].
 #[derive(Debug)]
 pub enum DiscoverError {
@@ -217,24 +220,6 @@ pub fn upstream_ref_name(
     }
     let tracking = repo.branch_remote_tracking_ref_name(branch, gix::remote::Direction::Fetch)?;
     tracking.ok().map(|name| name.into_owned())
-}
-
-/// The commits only `local` reaches and the commits only `upstream` reaches, counted.
-pub fn graph_ahead_behind(
-    repo: &gix::Repository,
-    local: gix::ObjectId,
-    upstream: gix::ObjectId,
-) -> Option<(usize, usize)> {
-    let count = |tip: gix::ObjectId, hidden: gix::ObjectId| -> Option<usize> {
-        let walk = repo.rev_walk([tip]).with_hidden([hidden]).all().ok()?;
-        let mut n = 0;
-        for info in walk {
-            info.ok()?;
-            n += 1;
-        }
-        Some(n)
-    };
-    Some((count(local, upstream)?, count(upstream, local)?))
 }
 
 /// The fetch URL of every remote, in remote-name order, after `insteadOf` rewrites.
