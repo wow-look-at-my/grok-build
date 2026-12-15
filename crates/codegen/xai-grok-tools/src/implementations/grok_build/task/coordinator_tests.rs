@@ -4934,16 +4934,12 @@ fn locked_request(id: &str, resource: &str, background: bool) -> SubagentRequest
     request
 }
 
-fn resource_lock_config(
-    allow_separate_worktree: bool,
-    wait_budget: std::time::Duration,
-) -> CoordinatorConfig {
+fn resource_lock_config(allow_separate_worktree: bool) -> CoordinatorConfig {
     CoordinatorConfig {
         foreground_budget: std::time::Duration::from_secs(5),
         resource_lock: crate::implementations::grok_build::task::ResourceLockConfig {
             enabled: true,
             allow_separate_worktree,
-            wait_budget,
         },
         ..CoordinatorConfig::default()
     }
@@ -4953,10 +4949,7 @@ fn resource_lock_config(
 /// first keeps the shared tree and the second is moved into its own worktree.
 #[tokio::test]
 async fn conflicting_spawns_resolve_to_separate_worktrees() {
-    let mut harness = harness_with_config(
-        false,
-        resource_lock_config(true, std::time::Duration::from_secs(5)),
-    );
+    let mut harness = harness_with_config(false, resource_lock_config(true));
     let backend = harness.backend.clone();
 
     let first = {
@@ -5013,10 +5006,7 @@ async fn conflicting_spawns_resolve_to_separate_worktrees() {
 /// releases it when the isolated agent finishes, and only for that agent.
 #[tokio::test]
 async fn temporary_worktree_is_released_when_the_agent_finishes() {
-    let mut harness = harness_with_config(
-        false,
-        resource_lock_config(true, std::time::Duration::from_secs(5)),
-    );
+    let mut harness = harness_with_config(false, resource_lock_config(true));
     let backend = harness.backend.clone();
 
     let first = {
@@ -5067,10 +5057,7 @@ async fn temporary_worktree_is_released_when_the_agent_finishes() {
 /// holder to release and then runs.
 #[tokio::test]
 async fn conflicting_spawn_waits_when_a_worktree_is_unavailable() {
-    let mut harness = harness_with_config(
-        false,
-        resource_lock_config(false, std::time::Duration::from_secs(5)),
-    );
+    let mut harness = harness_with_config(false, resource_lock_config(false));
     let backend = harness.backend.clone();
 
     let first = {
@@ -5134,10 +5121,7 @@ fn spawn_on(
 /// them on one path all start at once in the shared tree.
 #[tokio::test]
 async fn children_the_caller_blocks_on_share_its_path_lock() {
-    let mut harness = harness_with_config(
-        false,
-        resource_lock_config(false, std::time::Duration::from_millis(150)),
-    );
+    let mut harness = harness_with_config(false, resource_lock_config(false));
     let backend = harness.backend.clone();
 
     let first = spawn_on(&backend, blocking_request("skeptic-1", "parent"));
@@ -5174,10 +5158,7 @@ async fn children_the_caller_blocks_on_share_its_path_lock() {
 /// so the share reaches any depth of blocking calls.
 #[tokio::test]
 async fn a_blocking_grandchild_shares_its_callers_path_lock() {
-    let mut harness = harness_with_config(
-        false,
-        resource_lock_config(false, std::time::Duration::from_millis(150)),
-    );
+    let mut harness = harness_with_config(false, resource_lock_config(false));
     let backend = harness.backend.clone();
 
     let child = spawn_on(&backend, blocking_request("child", "parent"));
@@ -5210,10 +5191,7 @@ async fn a_blocking_grandchild_shares_its_callers_path_lock() {
 /// child still waits on a path a blocking child holds.
 #[tokio::test]
 async fn path_lock_excludes_children_of_another_owner() {
-    let mut harness = harness_with_config(
-        false,
-        resource_lock_config(false, std::time::Duration::from_millis(150)),
-    );
+    let mut harness = harness_with_config(false, resource_lock_config(false));
     let backend = harness.backend.clone();
 
     let mut independent = request("independent", false);
@@ -5225,52 +5203,44 @@ async fn path_lock_excludes_children_of_another_owner() {
         .await
         .expect("independent child starts");
 
-    let blocked = spawn_on(&backend, blocking_request("skeptic", "parent"));
-    let result = blocked
-        .await
-        .expect("spawn task joined")
-        .expect("coordinator channel open");
-    assert!(
-        !result.success,
-        "a blocking child of another owner must wait on the holder",
-    );
+    let (parked, blocked) =
+        spawn_noting_registration(backend.clone(), blocking_request("skeptic", "parent"));
+    parked.await.expect("blocking child parks");
     assert!(
         harness.requests.try_recv().is_err(),
-        "the waiting child never started",
+        "a blocking child of another owner must wait on the holder",
     );
     let _ = harness.finish_one.send("independent".to_owned());
     let _ = holder.await;
+    assert_eq!(
+        harness.requests.recv().await.expect("skeptic starts").id,
+        "skeptic"
+    );
 
-    let shared = spawn_on(&backend, blocking_request("skeptic-2", "parent"));
-    harness
-        .requests
-        .recv()
-        .await
-        .expect("blocking child starts");
     let mut late = request("late", false);
     late.cwd = Some("/repo".to_owned());
-    let late = spawn_on(&backend, late);
-    let result = late
-        .await
-        .expect("spawn task joined")
-        .expect("coordinator channel open");
+    let (parked, late) = spawn_noting_registration(backend.clone(), late);
+    parked.await.expect("independent child parks");
     assert!(
-        !result.success,
+        harness.requests.try_recv().is_err(),
         "an independent child must wait on a blocking child's hold",
     );
-    assert!(harness.requests.try_recv().is_err());
-    let _ = harness.finish_one.send("skeptic-2".to_owned());
-    let _ = shared.await;
+    let _ = harness.finish_one.send("skeptic".to_owned());
+    let _ = blocked.await;
+    assert_eq!(
+        harness.requests.recv().await.expect("late starts").id,
+        "late"
+    );
+    let _ = harness.finish_one.send("late".to_owned());
+    let _ = late.await;
     harness.actor.abort();
 }
 
-/// When the holder never releases, the bounded wait ends in a clear failure.
-#[tokio::test]
-async fn conflicting_spawn_fails_when_the_holder_never_releases() {
-    let mut harness = harness_with_config(
-        false,
-        resource_lock_config(false, std::time::Duration::from_millis(150)),
-    );
+/// The lock wait has no time limit. A waiter stays parked while the holder
+/// runs, and it starts when the holder releases.
+#[tokio::test(start_paused = true)]
+async fn conflicting_spawn_waits_as_long_as_the_holder_runs() {
+    let mut harness = harness_with_config(false, resource_lock_config(false));
     let backend = harness.backend.clone();
 
     let first = {
@@ -5287,18 +5257,19 @@ async fn conflicting_spawn_fails_when_the_holder_never_releases() {
         spawn_noting_registration(backend.clone(), locked_request("lock-b", "/repo", true));
     registered.await.expect("parked spawn registers");
 
-    let result = waiter
-        .await
-        .expect("spawn task joined")
-        .expect("coordinator channel open");
-    assert!(!result.success, "the waiter must fail, not run");
-    let error = result.error.unwrap_or_default();
+    tokio::time::sleep(std::time::Duration::from_secs(24 * 60 * 60)).await;
     assert!(
-        error.contains("timed out") && error.contains("lock-a"),
-        "the failure must name the wait and the holder, got {error:?}",
+        harness.requests.try_recv().is_err(),
+        "the waiter stays parked while the holder is live",
     );
 
     let _ = harness.finish_one.send("lock-a".to_owned());
     let _ = first.await;
+    assert_eq!(
+        harness.requests.recv().await.expect("waiter starts").id,
+        "lock-b"
+    );
+    let _ = harness.finish_one.send("lock-b".to_owned());
+    let _ = waiter.await;
     harness.actor.abort();
 }
