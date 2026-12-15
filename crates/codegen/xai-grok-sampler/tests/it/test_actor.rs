@@ -382,6 +382,66 @@ async fn gemini_thoughts_are_requested_and_arrive_as_reasoning() {
     );
 }
 
+/// A call from another model has none, so the request must carry the skip
+/// value.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_gemini_request_signs_a_tool_call_that_has_no_signature() {
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let seen_by_server = Arc::clone(&seen);
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(move |axum::Json(body): axum::Json<serde_json::Value>| {
+            *seen_by_server.lock().unwrap() = Some(body);
+            async {
+                let events = vec![text_chunk_event("done", true)];
+                Sse::new(stream::iter(
+                    events.into_iter().map(Ok::<_, std::convert::Infallible>),
+                ))
+            }
+        }),
+    );
+    let server = MockServer::spawn(app).await;
+    let (event_tx, _event_rx) = mpsc::unbounded_channel();
+    let cfg = test_config(server.base_url(), "gemini-3-pro-preview");
+    let handle = SamplerActor::spawn(cfg, RetryPolicy::default(), event_tx);
+
+    let call = |id: &str, vendor: serde_json::Value| xai_grok_sampling_types::ToolCall {
+        id: id.into(),
+        name: "read_file".into(),
+        arguments: "{}".into(),
+        vendor: serde_json::from_value(vendor).unwrap(),
+    };
+    let signed = json!({ "extra_content": { "google": { "thought_signature": "CpcHAdHtim9" } } });
+    let mut request = user_request("hi");
+    request.items.extend([
+        ConversationItem::assistant_tool_calls(vec![call("call_1", json!({}))]),
+        ConversationItem::tool_result("call_1", "ok"),
+        ConversationItem::assistant_tool_calls(vec![call("call_2", signed)]),
+        ConversationItem::tool_result("call_2", "ok"),
+    ]);
+    handle
+        .submit_and_collect(RequestId::from("req-gemini-signature"), request)
+        .await
+        .expect("the turn completes");
+    server.shutdown();
+
+    let body = seen
+        .lock()
+        .unwrap()
+        .take()
+        .expect("the server saw a request");
+    assert_eq!(
+        body.pointer("/messages/1/tool_calls/0/extra_content/google/thought_signature"),
+        Some(&json!("skip_thought_signature_validator")),
+        "{body:#}"
+    );
+    assert_eq!(
+        body.pointer("/messages/3/tool_calls/0/extra_content/google/thought_signature"),
+        Some(&json!("CpcHAdHtim9")),
+        "{body:#}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Cancellation
 // ---------------------------------------------------------------------------
