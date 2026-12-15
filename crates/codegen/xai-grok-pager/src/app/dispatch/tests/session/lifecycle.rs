@@ -1738,6 +1738,41 @@ fn chat_mode_new_session_creates_with_chat_kind() {
         "sticky --chat NewSession must stamp conversation_entry for rename kind"
     );
 }
+/// `/chat` creates one chat session in a process that is not in chat mode. The next `/new` is a Build session again.
+#[test]
+fn slash_chat_creates_one_chat_session() {
+    let mut app = test_app();
+    assert!(!app.chat_mode);
+    let effects = dispatch(Action::NewChatSession, &mut app);
+    assert!(
+        effects.iter().any(|e| matches!(
+            e,
+            Effect::CreateSession {
+                chat_kind: true,
+                ..
+            }
+        )),
+        "/chat must create a chat session, got {effects:?}"
+    );
+    assert!(
+        !app.deferred_startup.pending_chat,
+        "the one-shot chat intent must be consumed"
+    );
+    let chat_agents = app.agents.values().filter(|a| a.chat_kind).count();
+    assert_eq!(chat_agents, 1);
+
+    let effects = dispatch(Action::NewSession, &mut app);
+    assert!(
+        effects.iter().any(|e| matches!(
+            e,
+            Effect::CreateSession {
+                chat_kind: false,
+                ..
+            }
+        )),
+        "the session after a /chat must be a Build session, got {effects:?}"
+    );
+}
 /// `drain_startup_actions` replays the highest-priority intent and leaves NO `startup_*` field set, so no stale intent can fire on a later drain.
 /// Here several intents coexist: a CLI `--resume` plus an incidental `Ctrl+N` deferred during the trust question.
 #[test]

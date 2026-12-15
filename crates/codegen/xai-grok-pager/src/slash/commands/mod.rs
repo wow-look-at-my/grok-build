@@ -292,6 +292,16 @@ mod tests {
         assert!(matches!(result, CommandResult::Action(Action::NewSession)));
     }
     #[test]
+    fn chat_returns_new_chat_session_action() {
+        let models = ModelState::default();
+        let mut ctx = make_ctx(&models);
+        let result = chat::ChatCommand.run(&mut ctx, "");
+        assert!(matches!(
+            result,
+            CommandResult::Action(Action::NewChatSession)
+        ));
+    }
+    #[test]
     fn home_returns_exit_session_action() {
         let models = ModelState::default();
         let mut ctx = make_ctx(&models);
