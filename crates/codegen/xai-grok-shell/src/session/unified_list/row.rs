@@ -68,7 +68,7 @@ pub fn merged_session_to_row(m: MergedSession, reg: &FacetRegistry) -> UnifiedRo
     let title = m.summary.clone();
     let updated_at = effective_local_ts(&m);
     UnifiedRow {
-        kind: SessionKind::Build,
+        kind: super::stored_session_kind(m.session_kind.as_deref()),
         legacy: m,
         title,
         updated_at,

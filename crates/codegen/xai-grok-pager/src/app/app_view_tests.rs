@@ -5411,7 +5411,6 @@ fn dashboard_usage_modal_is_scroll_blocking() {
         UsageInfoContext {
             session_id: None,
             usage_visible: true,
-            chat_kind: false,
             billing_redirect_url: None,
             subscription_tier: None,
             provider_usage_label: None,

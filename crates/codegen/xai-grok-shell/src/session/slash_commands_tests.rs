@@ -21,12 +21,6 @@ fn resolve(
     )
 }
 
-#[test]
-fn acu_skill_source_chat_vs_build() {
-    assert_eq!(acu_skill_source(true), AcuSkillSource::Product);
-    assert_eq!(acu_skill_source(false), AcuSkillSource::Disk);
-}
-
 #[tokio::test(flavor = "current_thread")]
 async fn product_skill_infos_none_without_auth() {
     clear_product_skills_cache_for_test();

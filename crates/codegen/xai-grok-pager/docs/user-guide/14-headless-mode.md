@@ -645,6 +645,7 @@ These flags supplement the [Command-Line Options](#command-line-options) table a
 | `--agents <JSON>`             | Inline subagent definitions as JSON               |
 | `--system-prompt-override`    | Override the agent's system prompt                |
 | `--no-plan`                   | Disable plan mode                                 |
+| `--chat`                      | Chat mode: sessions run from your home directory. See [Chat sessions](17-sessions.md#chat-sessions) |
 | `--no-subagents`              | Disable subagent spawning                         |
 | `--disable-web-search`        | Disable web search and fetch tools                |
 | `--no-alt-screen`             | Run inline (no alternate screen)                  |

@@ -532,11 +532,7 @@ impl AgentView {
         }
     }
     /// Start the acknowledgment watch for a prompt this client just drained and sent.
-    /// Chat sessions never arm: the gateway bridge has no queue broadcast, so their first signal is the first delta.
     pub(crate) fn arm_prompt_ack(&mut self, prompt_id: &str, now: Instant) {
-        if self.chat_kind {
-            return;
-        }
         self.prompt_ack = Some(PromptAckWatch::new(prompt_id, now));
     }
     /// Disarm the watch when a signal names the awaited prompt; anything else (no id, another prompt) is ignored.
@@ -1245,23 +1241,11 @@ impl AgentView {
         )
     }
     /// Update context state with a full snapshot from live callers.
-    ///
-    /// No-op for gateway/chat-kind sessions: local GetSessionInfo / sampler breakdowns must not populate the context bar (remote owns context).
     pub fn apply_full_context_info(&mut self, next: xai_grok_shell::session::ContextInfo) {
-        if self.chat_kind {
-            self.context_state = None;
-            return;
-        }
         self.context_state = Some(next);
     }
     /// Update context state from a streaming notification carrying only `used` and `total` fields.
-    ///
-    /// No-op for gateway/chat-kind sessions (same policy as [`Self::apply_full_context_info`]).
     pub fn apply_context_used(&mut self, used: u64, total: u64) {
-        if self.chat_kind {
-            self.context_state = None;
-            return;
-        }
         let total = if total > 0 {
             total
         } else {
@@ -1291,18 +1275,12 @@ impl AgentView {
             self.apply_context_used(used, window);
         }
     }
-    /// Apply Build coding-credit balance only for non-chat agents.
-    /// Gateway/chat-kind sessions keep credits unset so bars/warnings stay off.
+    /// Apply the coding-credit balance. A chat session spends the same credits as a Build session.
     pub fn apply_credit_balance(
         &mut self,
         balance: Option<crate::views::credit_bar::CreditBalance>,
         auto_topup: Option<crate::views::credit_bar::AutoTopupInfo>,
     ) {
-        if self.chat_kind {
-            self.credit_balance = None;
-            self.auto_topup = None;
-            return;
-        }
         self.credit_balance = balance;
         self.auto_topup = auto_topup;
     }

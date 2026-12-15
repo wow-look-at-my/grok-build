@@ -4,7 +4,7 @@ use crate::agent::mvp_agent::session_lifecycle::{
     CLOSE_INTAKE_WAIT, CLOSE_TOTAL_BUDGET, CloseOutcome,
 };
 use crate::agent::mvp_agent::session_setup::{
-    AttachOperation, AttachPolicy, RESUME_REFUSES_CHAT, RESUME_REFUSES_EXTRA_DIRS,
+    AttachOperation, AttachPolicy, RESUME_REFUSES_EXTRA_DIRS,
     load_request_for_resume,
 };
 use crate::session::SessionLiveState;

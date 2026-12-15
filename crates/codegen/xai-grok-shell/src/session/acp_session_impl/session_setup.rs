@@ -228,33 +228,21 @@ impl SessionActor {
         skill_count
     }
     /// Skills used for slash resolve, mid-turn interjection expansion, and prompt skill listings.
-    /// Same source as ACU: product REST for chat-kind (TTL-cached; never disk), `SkillManager` for Build.
+    /// Same source as ACU: the `SkillManager`, for a Build session and for a chat session.
     #[tracing::instrument(level = "debug", skip_all)]
     pub(crate) async fn slash_skills_for_resolve(
         &self,
     ) -> Vec<xai_grok_tools::implementations::skills::types::SkillInfo> {
         #[cfg(test)]
         crate::session::slash_authority::record_skill_catalog_call();
-        match slash_commands::acu_skill_source(self.is_chat_kind) {
-            slash_commands::AcuSkillSource::Product => Vec::new(),
-            slash_commands::AcuSkillSource::Disk => {
-                let bridge = self.tool_bridge_handle();
-                bridge.slash_skills().await
-            }
-        }
+        let bridge = self.tool_bridge_handle();
+        bridge.slash_skills().await
     }
     /// Send `AvailableCommandsUpdate` to the client.
-    /// Chat never falls back to disk.
-    /// If none exists yet, it advertises builtins only (never invents product skill names, never disk).
     #[tracing::instrument(level = "debug", skip_all)]
     pub(super) async fn send_available_commands_update(&self, trigger: AdvertiseTrigger) {
         let bridge = self.agent.borrow().tool_bridge().clone();
-        let skills = match slash_commands::acu_skill_source(self.is_chat_kind) {
-            slash_commands::AcuSkillSource::Product => {
-                return;
-            }
-            slash_commands::AcuSkillSource::Disk => bridge.slash_skills().await,
-        };
+        let skills = bridge.slash_skills().await;
         let tool_names: Vec<String> = bridge
             .tool_definitions()
             .await

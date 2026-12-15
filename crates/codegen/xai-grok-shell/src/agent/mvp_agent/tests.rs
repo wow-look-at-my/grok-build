@@ -4534,86 +4534,16 @@ fn parse_session_kind_matrix() {
     assert_eq!(parse_session_kind(None), SessionKind::Build, "[none]");
 }
 #[test]
-fn reject_chat_kind_without_feature_errors_without_chat_feature() {
+fn only_a_chat_kind_meta_asks_for_a_chat_session() {
     use serde_json::json;
-    assert!(
-        reject_chat_kind_without_feature(
-            json!({"example.invalid/session": {"kind": "chat"}}).as_object()
-        )
-        .is_err()
-    );
-    assert!(reject_chat_kind_without_feature(None).is_ok());
-    assert!(
-        reject_chat_kind_without_feature(
-            json!({ "example.invalid/session" : { "kind" : "build" } }).as_object()
-        )
-        .is_ok()
-    );
-}
-#[test]
-fn chat_initial_model_matrix() {
-    let cases: &[(&str, bool, Option<&str>, Option<&str>)] = &[
-        ("chat_with_model", true, Some("grok-4.5"), Some("grok-4.5")),
-        ("chat_without_model", true, None, None),
-        ("build_with_model", false, Some("grok-4.5"), None),
-        ("build_without_model", false, None, None),
-    ];
-    for (label, is_chat_kind, custom_model_id, expected) in cases {
-        assert_eq!(
-            chat_initial_model(*is_chat_kind, *custom_model_id).as_deref(),
-            *expected,
-            "[{label}]"
-        );
-    }
-}
-#[test]
-fn chat_new_session_model_state_matrix() {
-    fn state_with(current: &str, available: &[&str]) -> acp::SessionModelState {
-        acp::SessionModelState::new(
-            acp::ModelId::new(current.to_owned()),
-            available
-                .iter()
-                .map(|id| {
-                    acp::ModelInfo::new(acp::ModelId::new((*id).to_owned()), (*id).to_owned())
-                })
-                .collect(),
-        )
-    }
-    let cases: &[(&str, acp::SessionModelState, Option<&str>, &str)] = &[
-        (
-            "requested_in_catalog",
-            state_with("auto", &["auto", "grok-4"]),
-            Some("grok-4"),
-            "grok-4",
-        ),
-        (
-            "no_request_keeps_catalog_default",
-            state_with("auto", &["auto", "grok-4"]),
-            None,
-            "auto",
-        ),
-        (
-            "requested_not_in_catalog",
-            state_with("auto", &["auto"]),
-            Some("grok-4.5"),
-            "grok-4.5",
-        ),
-        (
-            "requested_with_empty_catalog",
-            state_with("", &[]),
-            Some("grok-4"),
-            "grok-4",
-        ),
-    ];
-    for (label, state, requested, expected) in cases {
-        let out = chat_new_session_model_state(state.clone(), requested.map(str::to_owned));
-        assert_eq!(out.current_model_id.0.as_ref(), *expected, "[{label}]");
-        assert_eq!(
-            out.available_models.len(),
-            state.available_models.len(),
-            "[{label}] override must not mutate the catalog"
-        );
-    }
+    assert!(wants_chat_session_kind(
+        json!({"example.invalid/session": {"kind": "chat"}}).as_object()
+    ));
+    assert!(!wants_chat_session_kind(
+        json!({"example.invalid/session": {"kind": "build"}}).as_object()
+    ));
+    assert!(!wants_chat_session_kind(json!({}).as_object()));
+    assert!(!wants_chat_session_kind(None));
 }
 /// A valid `example.invalid/local_workspace` parses to ExistingWorkspace only.
 /// It never reads `envId` and never emits SandboxEnvironment.
@@ -4912,34 +4842,47 @@ where
     let local = tokio::task::LocalSet::new();
     local.block_on(&rt, body())
 }
-#[test]
-fn chat_session_spawn_options_matches_thin_profile() {
-    let sid = acp::SessionId::new(std::sync::Arc::from("00000000-0000-0000-0000-000000000099"));
-    let cwd = xai_grok_paths::AbsPathBuf::new(std::env::temp_dir()).expect("temp cwd");
-    let opts = chat_session_spawn_options(
-        SessionInfo {
-            id: sid,
-            cwd: cwd.as_str().to_owned(),
-        },
+/// Spawn options with nothing set, for a test that spawns a session without `session/new`.
+fn minimal_spawn_options(
+    session_info: SessionInfo,
+    cwd: xai_grok_paths::AbsPathBuf,
+    session_model_id: acp::ModelId,
+) -> SessionSpawnOptions<'static> {
+    SessionSpawnOptions {
+        session_info,
         cwd,
-        None,
-        None,
-        acp::ModelId::new(std::sync::Arc::from("test-model")),
-        false,
-    );
-    assert!(opts.mcp_servers.is_empty());
-    assert!(opts.initial_client_mcp_servers.is_empty());
-    assert!(!opts.client_code_nav_enabled);
-    assert!(!opts.client_terminal);
-    assert!(!opts.client_fs_read);
-    assert!(!opts.client_fs_write);
-    assert!(opts.chat_history.is_empty());
-    assert!(!opts.session_auto_mode);
-    assert!(
-        opts.persistence.is_noop(),
-        "K10 thin profile must use PersistenceHandle::noop()"
-    );
-    assert!(opts.is_chat_kind);
+        mcp_servers: Vec::new(),
+        initial_client_mcp_servers: Vec::new(),
+        mcp_meta_config_map: Default::default(),
+        persistence: crate::session::persistence::PersistenceHandle::noop(),
+        root_identity: None,
+        attach_waiter: None,
+        chat_history: Vec::new(),
+        rewind_points_file_path: None,
+        initial_total_tokens: 0,
+        origin_client: None,
+        client_code_nav_enabled: false,
+        client_terminal: false,
+        client_fs_read: false,
+        client_fs_write: false,
+        envrc: None,
+        persisted_signals: None,
+        persisted_plan_mode: None,
+        persisted_goal_mode: None,
+        persisted_workflow_runs: Vec::new(),
+        persisted_announcement_state: None,
+        session_meta: None,
+        persisted_agent_profile: None,
+        model_agent_type: None,
+        session_model_id,
+        initial_reasoning_effort: None,
+        session_yolo_mode: false,
+        session_auto_mode: false,
+        prompt_display_cwd: None,
+        is_headless: false,
+        is_chat_kind: false,
+        prefetch: None,
+    }
 }
 /// Drives the real `session/new` path so a later `load_session_inner` is a genuine attach.
 async fn new_root_session(agent: &MvpAgent, cwd: &std::path::Path) -> acp::SessionId {
@@ -5791,7 +5734,7 @@ async fn spawn_seeds_root_conversation_group_in_turn_config() {
             };
             let model_id = agent.models_manager.current_model_id();
             let mut options =
-                chat_session_spawn_options(session_info, cwd, None, None, model_id, false);
+                minimal_spawn_options(session_info, cwd, model_id);
             options.is_chat_kind = false;
             let init = acp::InitializeRequest::new(acp::ProtocolVersion::V1).client_capabilities(
                 acp::ClientCapabilities::new()

@@ -472,8 +472,7 @@ pub(crate) struct SessionFlags {
     /// Auto (classifier) permission mode (`_meta.autoMode`). Mutually exclusive
     /// with `yolo_mode` on the agent; both may be set only if yolo wins at spawn.
     pub auto_mode: bool,
-    /// Gateway light-frontend (`kind: "chat"`); `--chat` / `/chat`.
-    /// Mutually exclusive with Build plan profiles: profiles are omitted and a warn is logged when plan flags are also set.
+    /// A chat session (`kind: "chat"`); `--chat` / `/chat`. It takes the same agent profile as a Build session.
     pub chat_mode: bool,
     /// Local-workspace stamp for ACP `_meta` (scrub still strips envId / Direct hub).
     #[cfg(feature = "local-workspace")]
@@ -491,9 +490,8 @@ pub(crate) struct SessionFlags {
 impl SessionFlags {
     /// Resolve the agent profile name from the flags.
     /// Returns `None` for the default `grok-build` profile (no `_meta` needed; it already includes TaskTool).
-    /// Chat mode never injects a Build profile (remote owns agent behavior).
     pub(super) fn agent_profile(&self) -> Option<&'static str> {
-        if self.chat_mode || self.defer_builtin_agent_profile {
+        if self.defer_builtin_agent_profile {
             return None;
         }
         match (self.plan_mode, self.subagents, self.ask_user) {
@@ -508,15 +506,7 @@ impl SessionFlags {
     /// `--no-ask-user` always forces `askUserQuestion: false` into the meta, even when paired with `GROK_AGENT`.
     pub(crate) fn to_meta(&self) -> Option<acp::Meta> {
         let mut meta = serde_json::Map::new();
-        if self.chat_mode {
-            if self.plan_mode || self.agent_override.is_some()
-                || std::env::var("GROK_AGENT").ok().is_some_and(|s| !s.trim().is_empty())
-            {
-                tracing::warn!(
-                    "chat mode active: omitting Build agentProfile (plan/agent override ignored)"
-                );
-            }
-        } else if let Some(ref profile) = self.agent_override {
+        if let Some(ref profile) = self.agent_override {
             meta.insert("agentProfile".into(), profile.clone());
         } else if std::env::var("GROK_AGENT").ok().is_some_and(|s| !s.trim().is_empty())
         {} else if let Some(profile) = self.agent_profile() {
@@ -562,11 +552,10 @@ pub(super) const LOCAL_WORKSPACE_FS_ONLY_TOOL_IDS: &[&str] = &[
     "workspace.put_files",
     "workspace.get_files",
 ];
-/// Stamp `_meta["example.invalid/session"].kind = "chat"` and strip Build `agentProfile`.
+/// Stamp `_meta["example.invalid/session"].kind = "chat"`. The agent profile stays: a chat session runs the same agent as a Build session.
 pub(super) fn apply_chat_kind_meta(meta: &mut Option<acp::Meta>) {
     let obj = meta.get_or_insert_with(acp::Meta::new);
     obj.insert("example.invalid/session".into(), serde_json::json!({ "kind": "chat" }));
-    obj.remove("agentProfile");
 }
 /// Stamp the chat and local-workspace intent.
 /// Attach also stamps `example.invalid/cloud_existing_workspace`.
