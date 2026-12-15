@@ -694,6 +694,11 @@ mod tests {
             reads.elapsed()
         );
         assert!(refresh_in_flight(cwd));
+        // The refresh thread counts its start after it takes the compute gate.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while starts.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         assert_eq!(
             starts.load(Ordering::SeqCst),
             2,

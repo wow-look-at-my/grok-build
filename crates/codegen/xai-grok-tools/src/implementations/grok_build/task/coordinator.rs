@@ -1137,12 +1137,10 @@ impl<R: ChildRunner> SubagentCoordinator<R> {
     ) {
         let id = request.id.clone();
         let now = tokio::time::Instant::now();
-        let deadline = now + self.config.resource_lock.wait_budget;
         tracing::info!(
             subagent_id = %id,
             holder = %holder,
             resource = key.as_str(),
-            budget_ms = self.config.resource_lock.wait_budget.as_millis() as u64,
             "subagent resource conflict: waiting for the holder to release",
         );
         // Preserve the caller's foreground deadline even though the clock has
@@ -1158,7 +1156,6 @@ impl<R: ChildRunner> SubagentCoordinator<R> {
             wake: wake_of,
             queued_for,
             foreground_deadline,
-            deadline,
             key,
             owner,
             holder,
@@ -1218,56 +1215,6 @@ impl<R: ChildRunner> SubagentCoordinator<R> {
                 spawner_session_id,
                 wake_origin,
                 wake,
-            );
-        }
-    }
-
-    /// Fail every parked waiter whose bounded wait elapsed.
-    fn expire_lock_waiters(&mut self, now: tokio::time::Instant) {
-        if self.lock_waiters.is_empty() {
-            return;
-        }
-        let mut kept = VecDeque::new();
-        let mut expired = Vec::new();
-        for waiter in self.lock_waiters.take() {
-            if waiter.deadline <= now {
-                expired.push(waiter);
-            } else {
-                kept.push_back(waiter);
-            }
-        }
-        self.lock_waiters = LockWaitQueue::from_entries(kept);
-        for waiter in expired {
-            let id = waiter.request.id.clone();
-            let holder = waiter.holder.clone();
-            let key = waiter.key.as_str().to_owned();
-            let budget_ms = self.config.resource_lock.wait_budget.as_millis() as u64;
-            tracing::warn!(
-                subagent_id = %id,
-                holder = %holder,
-                resource = %key,
-                budget_ms,
-                "subagent resource lock wait elapsed; failing the spawn",
-            );
-            if let Some(mut wake) = waiter.wake {
-                wake.completed.wake_eligible = false;
-                self.restore_displaced_completion(wake);
-                continue;
-            }
-            waiter.request.cancel_token.cancel();
-            let result = SubagentResult::failed(
-                id.clone(),
-                id,
-                format!(
-                    "timed out after {}s waiting for resource \"{key}\" held by subagent {holder}",
-                    self.config.resource_lock.wait_budget.as_secs()
-                ),
-            );
-            self.finish_never_started(
-                *waiter.request,
-                waiter.spawn_reply,
-                result,
-                std::time::Instant::now(),
             );
         }
     }
@@ -2048,7 +1995,6 @@ impl<R: ChildRunner> SubagentCoordinator<R> {
                     .map(|waiter| waiter.deadline),
             )
             .chain(self.teardown_drains.values().map(|drain| drain.deadline))
-            .chain(self.lock_waiters.iter().map(|waiter| waiter.deadline))
             .chain(self.spawn_ready.deadlines())
             .min()
     }
@@ -2085,7 +2031,6 @@ impl<R: ChildRunner> SubagentCoordinator<R> {
         self.reap_abandoned_callers();
         let now = tokio::time::Instant::now();
         self.expire_spawn_ready_messages(now);
-        self.expire_lock_waiters(now);
         // Backstop: a delete-path hold whose drain deadline elapsed force-clears
         // so a child that never finishes cannot block spawns forever.
         let stale: Vec<String> = self
