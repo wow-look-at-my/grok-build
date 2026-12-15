@@ -864,10 +864,16 @@ async fn a_high_cosine_alone_is_not_a_semantic_hit() {
     );
     let recall = fixture.recall(V2RecallConfig::default());
 
+    // The judge's candidates: what stands out from the baseline, with no shared name needed.
+    let for_judge = |text| V2RecallQuery {
+        judged: true,
+        ..V2RecallQuery::from(text)
+    };
+
     // Only one stands out from the baseline.
     let outcome = recall
         .recall(
-            "a beacon guiding ships",
+            for_judge("a beacon guiding ships"),
             Some(&CrowdedProvider),
             &HashSet::new(),
         )
@@ -880,7 +886,7 @@ async fn a_high_cosine_alone_is_not_a_semantic_hit() {
     // This query sits with the baseline, so no chunk stands out.
     let outcome = recall
         .recall(
-            "thanks, that looks good",
+            for_judge("thanks, that looks good"),
             Some(&CrowdedProvider),
             &HashSet::new(),
         )
