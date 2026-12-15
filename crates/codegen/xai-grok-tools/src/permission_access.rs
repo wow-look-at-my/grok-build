@@ -314,6 +314,7 @@ mod tests {
                 cwd: None,
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             })),
@@ -366,6 +367,7 @@ mod tests {
             cwd: None,
             model: None,
             reasoning_effort: None,
+            fork_context: false,
             workspace: None,
             task_id: None,
         }));

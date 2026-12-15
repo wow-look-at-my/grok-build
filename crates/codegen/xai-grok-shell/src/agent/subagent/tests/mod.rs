@@ -1464,7 +1464,7 @@ fn verbatim_fork_keeps_items_byte_for_byte_when_small() {
         );
 }
 #[test]
-fn verbatim_fork_falls_back_to_summary_on_incomplete_tail() {
+fn a_fork_inside_a_turn_answers_the_open_tool_calls_and_stays_verbatim() {
     use xai_grok_sampling_types::conversation::{
         AssistantItem, ContentPart, ConversationItem, ToolCall,
     };
@@ -1475,32 +1475,85 @@ fn verbatim_fork_falls_back_to_summary_on_incomplete_tail() {
             ConversationItem::user("q2"),
             ConversationItem::Assistant(AssistantItem {
                 content: String::new().into(),
-                tool_calls: vec![ToolCall {
-                    id: "tc1".into(),
-                    name: "bash".into(),
-                    arguments: "{}".into(),
-                    vendor: Default::default(),
-                }],
+                tool_calls: vec![
+                    ToolCall {
+                        id: "tc1".into(),
+                        name: "bash".into(),
+                        arguments: "{}".into(),
+                        vendor: Default::default(),
+                    },
+                    ToolCall {
+                        id: "tc2".into(),
+                        name: "task".into(),
+                        arguments: "{}".into(),
+                        vendor: Default::default(),
+                    },
+                ],
                 model_id: None,
                 model_fingerprint: None,
                 reasoning_effort: None,
             }),
+            ConversationItem::tool_result("tc1", "REAL_RESULT"),
         ];
+    let before = items.clone();
     let ctx = verbatim_or_normalize_fork(items, 256_000);
     assert_eq!(ctx.source, InitialContextSource::Forked);
+    assert!(ctx.verbatim_fork, "a fork inside a turn must mirror verbatim");
+    assert_eq!(ctx.prefix_len, Some(7));
+    let text = |item: &ConversationItem| serde_json::to_string(item).unwrap();
+    for (inherited, parent) in ctx.conversation.iter().zip(&before) {
+        assert_eq!(text(inherited), text(parent), "the parent's items are untouched");
+    }
+    let results: Vec<(&str, &str)> = ctx
+        .conversation
+        .iter()
+        .filter_map(|item| match item {
+            ConversationItem::ToolResult(result) => {
+                Some((result.tool_call_id.as_str(), result.content.as_ref()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        results,
+        vec![("tc1", "REAL_RESULT"), ("tc2", FORK_PENDING_TOOL_RESULT)],
+        "a call with a result keeps it, and an open call gets the fork's stub"
+    );
     assert!(
-            !ctx.verbatim_fork,
-            "an incomplete (dangling tool call) tail must fall back to summary"
-        );
-    assert_eq!(ctx.prefix_len, Some(2));
+        !ctx.conversation.iter().any(|i| {
+            matches!(i, ConversationItem::User(u)
+                if u.content.iter().any(|p| matches!(p,
+                    ContentPart::Text { text } if text.contains("<background_context>"))))
+        }),
+        "a completed tail is not summarized"
+    );
+}
+#[test]
+fn a_fork_that_ends_on_a_user_message_falls_back_to_the_summary() {
+    use xai_grok_sampling_types::conversation::{ContentPart, ConversationItem};
+    let items = vec![
+        ConversationItem::system("parent system"),
+        ConversationItem::user("q1"),
+        ConversationItem::assistant("a1"),
+        ConversationItem::user("q2 with no answer yet"),
+    ];
+    let ctx = verbatim_or_normalize_fork(items, 256_000);
+    assert_eq!(ctx.source, InitialContextSource::Forked);
+    assert!(!ctx.verbatim_fork, "a trailing user message is no coherent tail");
     assert!(
-            ctx.conversation.iter().any(|i| {
-                matches!(i, ConversationItem::User(u)
-                    if u.content.iter().any(|p| matches!(p,
-                        ContentPart::Text { text } if text.contains("<background_context>"))))
-            }),
-            "summarized fallback must produce a background_context blob"
-        );
+        ctx.conversation.iter().any(|i| {
+            matches!(i, ConversationItem::User(u)
+                if u.content.iter().any(|p| matches!(p,
+                    ContentPart::Text { text } if text.contains("<background_context>"))))
+        }),
+        "the summarized fallback produces a background_context blob"
+    );
+}
+#[test]
+fn a_forked_task_prompt_puts_the_notice_ahead_of_the_task() {
+    let prompt = super::handle_request::forked_task_prompt("find the caller");
+    assert!(prompt.starts_with(super::handle_request::FORK_NOTICE), "{prompt}");
+    assert!(prompt.ends_with("\n\nfind the caller"), "{prompt}");
 }
 #[test]
 fn summarized_fork_is_not_a_verbatim_mirror() {

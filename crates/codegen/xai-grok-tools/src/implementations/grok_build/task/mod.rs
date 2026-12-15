@@ -653,7 +653,7 @@ impl xai_tool_runtime::Tool for TaskTool {
             // Model-spawned subagents must still appear in the idle reminder.
             surface_completion: true,
             await_to_completion: false,
-            fork_context: false,
+            fork_context: input.fork_context,
             owner: SubagentOwner::Task,
             cancel_token: child_cancellation,
             spawn_root: SpawnRootSpan::new(spawn_root_span),
@@ -952,6 +952,7 @@ mod tests {
                 cwd: None,
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -1016,6 +1017,7 @@ mod tests {
                 cwd: None,
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -1053,6 +1055,7 @@ mod tests {
                 cwd: None,
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -1087,6 +1090,7 @@ mod tests {
                 cwd: None,
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -1148,6 +1152,7 @@ mod tests {
                 cwd: None,
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -1207,6 +1212,7 @@ mod tests {
                 cwd: None,
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -1253,6 +1259,7 @@ mod tests {
                 cwd: None,
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -1365,6 +1372,7 @@ mod tests {
             cwd: None,
             model: None,
             reasoning_effort: None,
+            fork_context: false,
             workspace: None,
             task_id: None,
         }
@@ -2275,6 +2283,7 @@ mod tests {
             cwd: None,
             model: Some("test-model".into()),
             reasoning_effort: None,
+            fork_context: false,
             workspace: None,
             task_id: Some("task-123".into()),
         };
@@ -2542,15 +2551,14 @@ mod tests {
     // ── resume_from tests ────────────────────────────────────────────
 
     #[test]
-    fn task_tool_input_has_no_fork_context_field() {
-        let _: TaskToolInput =
-            serde_json::from_str(r#"{"description": "d", "prompt": "p", "fork_context": true}"#)
+    fn fork_context_is_on_the_schema_and_serializes_only_when_set() {
+        let forked: TaskToolInput =
+            serde_json::from_str(r#"{"description": "d", "prompt": "p", "fork_context": "true"}"#)
                 .unwrap();
+        assert!(forked.fork_context, "a lenient bool string reads as true");
+        assert_eq!(serde_json::to_value(&forked).unwrap()["fork_context"], true);
         let schema_json = serde_json::to_string(&schemars::schema_for!(TaskToolInput)).unwrap();
-        assert!(
-            !schema_json.contains("fork_context"),
-            "TaskToolInput JSON schema must not expose fork_context"
-        );
+        assert!(schema_json.contains("fork_context"), "{schema_json}");
         let serialized = serde_json::to_string(&TaskToolInput {
             description: "d".into(),
             prompt: "p".into(),
@@ -2563,18 +2571,25 @@ mod tests {
             cwd: None,
             model: None,
             reasoning_effort: None,
+            fork_context: false,
             workspace: None,
             task_id: None,
         })
         .unwrap();
         assert!(
             !serialized.contains("fork_context"),
-            "TaskToolInput serialization must not include fork_context"
+            "an unset fork_context stays off the wire"
         );
     }
 
     #[tokio::test]
-    async fn model_task_spawn_sets_fork_context_false() {
+    async fn fork_context_threads_to_the_spawn_request() {
+        for fork in [false, true] {
+            fork_context_reaches_request(fork).await;
+        }
+    }
+
+    async fn fork_context_reaches_request(fork: bool) {
         let (backend, mut rx) = make_backend();
         let mut resources = Resources::new();
         resources.insert(backend);
@@ -2585,10 +2600,7 @@ mod tests {
         let shared = resources.into_shared();
         let handle = xai_spawn::spawn(async move {
             let request = unwrap_spawn(rx.recv().await.unwrap());
-            assert!(
-                !request.fork_context,
-                "model-spawned task must not set fork_context"
-            );
+            assert_eq!(request.fork_context, fork);
             request
                 .respond_with(|request| SubagentResult {
                     success: true,
@@ -2615,6 +2627,7 @@ mod tests {
                 cwd: None,
                 model: None,
                 reasoning_effort: None,
+                fork_context: fork,
                 workspace: None,
                 task_id: None,
             },
@@ -2654,6 +2667,7 @@ mod tests {
             cwd: None,
             model: None,
             reasoning_effort: None,
+            fork_context: false,
             workspace: None,
             task_id: None,
         };
@@ -2703,6 +2717,7 @@ mod tests {
                 cwd: None,
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -2772,6 +2787,7 @@ mod tests {
                     cwd: None,
                     model: None,
                     reasoning_effort: None,
+                    fork_context: false,
                     workspace: None,
                     task_id: None,
                 },
@@ -2821,6 +2837,7 @@ mod tests {
             cwd: None,
             model: None,
             reasoning_effort: None,
+            fork_context: false,
             workspace: None,
             task_id: None,
         };
@@ -2852,6 +2869,7 @@ mod tests {
                 cwd: Some("/tmp".into()),
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -2909,6 +2927,7 @@ mod tests {
                 cwd: Some("".into()),
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -2962,6 +2981,7 @@ mod tests {
                 cwd: Some("null".into()),
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -3015,6 +3035,7 @@ mod tests {
                 cwd: Some("  ".into()),
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -3071,6 +3092,7 @@ mod tests {
                 cwd: Some("/nonexistent/path/that/does/not/exist".into()),
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -3108,6 +3130,7 @@ mod tests {
                 cwd: Some("/nonexistent/path/that/does/not/exist".into()),
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -3166,6 +3189,7 @@ mod tests {
                     cwd: Some(sentinel.into()),
                     model: None,
                     reasoning_effort: None,
+                    fork_context: false,
                     workspace: None,
                     task_id: None,
                 },
@@ -3222,6 +3246,7 @@ mod tests {
                 cwd: Some("/tmp".into()),
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -3282,6 +3307,7 @@ mod tests {
                 cwd: Some("\"/tmp".into()),
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -3337,6 +3363,7 @@ mod tests {
                 cwd: Some("/tmp".into()),
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -3388,6 +3415,7 @@ mod tests {
                 cwd: Some("/tmp/some-dir".into()),
                 model: None,
                 reasoning_effort: None,
+                fork_context: false,
                 workspace: None,
                 task_id: None,
             },
@@ -3500,12 +3528,14 @@ mod tests {
             assert!(input.reasoning_effort.is_none(), "{placeholder}");
         }
 
-        let error = serde_json::from_str::<TaskToolInput>(
-            r#"{"description": "d", "prompt": "p", "reasoning_effort": "turbo"}"#,
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("reasoning_effort must be"), "{error}");
+        for refused in ["turbo", "none"] {
+            let error = serde_json::from_str::<TaskToolInput>(&format!(
+                r#"{{"description": "d", "prompt": "p", "reasoning_effort": "{refused}"}}"#
+            ))
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains("reasoning_effort must be"), "{error}");
+        }
 
         let kept = serde_json::to_value(
             serde_json::from_str::<TaskToolInput>(

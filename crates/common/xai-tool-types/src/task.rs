@@ -273,6 +273,21 @@ pub struct TaskToolInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<SubagentReasoningEffort>,
 
+    /// Start the subagent from a copy of this conversation.
+    #[schemars(
+        description = "Set true to start the subagent from a copy of this whole conversation, \
+            in place of an empty context. Use it when the task needs much of what this \
+            conversation already holds: the subagent then reads none of it again, and the \
+            prompt can be short. Leave it false for an independent task, which keeps the \
+            subagent's context small. Ignored when resume_from is set."
+    )]
+    #[serde(
+        default,
+        deserialize_with = "crate::serde_lenient::deserialize_lenient_bool",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub fork_context: bool,
+
     /// Optional id of the workspace the child runs in. Accepted on the wire
     /// and ignored locally; omitted from the derived schema, so hosts that
     /// support it advertise the property themselves.
@@ -314,6 +329,11 @@ struct TaskToolInputDe {
     model: Option<String>,
     #[serde(default, deserialize_with = "deserialize_spawn_effort")]
     reasoning_effort: Option<SubagentReasoningEffort>,
+    #[serde(
+        default,
+        deserialize_with = "crate::serde_lenient::deserialize_lenient_bool"
+    )]
+    fork_context: bool,
     #[serde(default)]
     workspace: Option<String>,
     #[serde(default)]
@@ -338,6 +358,7 @@ impl Serialize for TaskToolInput {
             cwd: self.cwd.as_deref(),
             model: self.model.as_deref(),
             reasoning_effort: self.reasoning_effort,
+            fork_context: self.fork_context,
             workspace: self.workspace.as_deref(),
             task_id: self.task_id.as_deref(),
         }
@@ -362,6 +383,8 @@ struct TaskToolInputSer<'a> {
     model: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_effort: Option<SubagentReasoningEffort>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    fork_context: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     workspace: Option<&'a str>,
     task_id: Option<&'a str>,
@@ -395,6 +418,7 @@ impl From<TaskToolInputDe> for TaskToolInput {
             cwd: raw.cwd,
             model: raw.model,
             reasoning_effort: raw.reasoning_effort,
+            fork_context: raw.fork_context,
             workspace: raw.workspace,
             task_id: raw.task_id,
         }
@@ -488,18 +512,21 @@ impl SubagentReasoningEffort {
 }
 
 /// A placeholder (`""`, `"null"`) reads as omitted. Any other unknown value is an error, so a
-/// misspelled effort does not run at the inherited one.
+/// misspelled effort does not run at the inherited one. `"none"` is an effort level here, not a
+/// placeholder, and a spawn cannot turn reasoning off.
 fn deserialize_spawn_effort<'de, D>(
     deserializer: D,
 ) -> Result<Option<SubagentReasoningEffort>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    let raw = Option::<String>::deserialize(deserializer)?;
-    let Some(raw) = sanitize_optional_arg(raw) else {
+    let raw = Option::<String>::deserialize(deserializer)?
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !matches!(value.as_str(), "" | "null" | "undefined"));
+    let Some(raw) = raw else {
         return Ok(None);
     };
-    match raw.to_ascii_lowercase().as_str() {
+    match raw.as_str() {
         "low" => Ok(Some(SubagentReasoningEffort::Low)),
         "medium" => Ok(Some(SubagentReasoningEffort::Medium)),
         "high" => Ok(Some(SubagentReasoningEffort::High)),
@@ -1509,7 +1536,7 @@ pub fn build_task_description(naming: &TaskToolNaming) -> String {
          ## Usage notes\n\
          - When the agent is done, it returns a single message with its agent ID. Use that ID to resume the agent later for follow-up work.\n\
          - {run_in_background_param}: Returns immediately with a subagent_id. A completion message delivers the result; to wait for it, end your turn. {background_retrieval_tool} reads its output so far. This is set to true by default.\n\
-         - The subagent sees none of this conversation. The prompt is all it knows of the task. Name the files, line ranges and symbols it needs. Say what you already found and what you ruled out. Say what form the answer must take. A subagent that is told none of this first reads again what you already read.\n\
+         - Unless you start it from a copy of this conversation, the subagent sees none of it. The prompt is then all it knows of the task. Name the files, line ranges and symbols it needs. Say what you already found and what you ruled out. Say what form the answer must take. A subagent that is told none of this first reads again what you already read.\n\
          - For parallel subagents on one area, put the facts they share in every prompt and give each subagent files of its own. Otherwise they all read the same files.\n\
          - Subagents load the project instruction files (AGENTS.md) themselves. Do not copy them into the prompt.\n\
          - When launching independent subagents, you MUST incorporate the results into the task based on requirements BEFORE concluding.\n\n\
@@ -1883,6 +1910,7 @@ mod tests {
             cwd: None,
             model: None,
             reasoning_effort: None,
+            fork_context: false,
             workspace: None,
             task_id: None,
         };

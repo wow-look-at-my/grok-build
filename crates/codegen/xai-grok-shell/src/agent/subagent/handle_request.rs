@@ -368,6 +368,12 @@ pub(super) async fn child_effort_fallback(ctx: &SubagentSpawnContext) -> Option<
         .or(ctx.sampling_config.reasoning_effort)
         .or_else(|| ctx.models_manager.current_reasoning_effort())
 }
+/// What a model-requested fork is told ahead of its task. The inherited history reads as the fork's own work, so without this it carries on with the parent's turn.
+pub(super) const FORK_NOTICE: &str = "<system-reminder>\nYou are a subagent that was forked from the conversation above. Everything above this message is context that you inherit. The session that forked you continues on its own and does the rest of that work. A tool call above that shows no result was not run for you. Do only the task below. Then end with a message that reports its result.\n</system-reminder>";
+/// The first user message of a model-requested verbatim fork.
+pub(super) fn forked_task_prompt(prompt: &str) -> String {
+    format!("{FORK_NOTICE}\n\n{prompt}")
+}
 /// A fork runs on the model its caller named, else on the parent's model.
 pub(super) fn fork_runtime_model(requested: Option<String>, parent: &str) -> String {
     requested
@@ -879,11 +885,24 @@ pub(crate) async fn run_shell_child(
             )
         });
     }
+    // A fork that the spawn tool asked for, not one a harness role or a workflow made.
+    let model_requested_fork = request.fork_context
+        && !request.owner.is_workflow()
+        && !request.runtime_overrides.harness_role;
     if request.fork_context {
         effective_runtime.model = Some(fork_runtime_model(
             request.runtime_overrides.model.clone(),
             &ctx.model_id.0,
         ));
+        // A fork the model asked for keeps the parent's effort unless the call names one. A role's
+        // own effort changes the request ahead of the inherited history, so no prefix is shared.
+        if model_requested_fork
+            && request.runtime_overrides.reasoning_effort.is_none()
+        {
+            effective_runtime.reasoning_effort = child_effort_fallback(&ctx)
+                .await
+                .map(|effort| effort.as_ref().to_owned());
+        }
     }
     let (mut effective_sampling_config, mut effective_model_id) = resolve_effective_model_config(
         effective_runtime.model.as_deref(),
@@ -1053,7 +1072,11 @@ pub(crate) async fn run_shell_child(
     context_bootstrap_span.close();
     let verbatim_mirror_fork =
         context_source == InitialContextSource::Forked && context_verbatim_fork;
-    let task_prompt_text = prompt.clone();
+    let task_prompt_text = if verbatim_mirror_fork && model_requested_fork {
+        forked_task_prompt(&prompt)
+    } else {
+        prompt.clone()
+    };
     let (mut forked_conversation, mut inherited_prefix_len) =
         (forked_conversation, inherited_prefix_len.unwrap_or(0));
     if context_source != InitialContextSource::Resumed
