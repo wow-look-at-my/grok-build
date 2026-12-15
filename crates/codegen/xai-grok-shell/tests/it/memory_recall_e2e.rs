@@ -15,6 +15,7 @@ use acp_harness::{
 use agent_client_protocol as acp;
 
 const RECALL_OPEN_TAG: &str = "<memory-recall>";
+const JUDGE_REQ_ID_PREFIX: &str = "xai-memory-recall-judge-";
 
 /// A workspace outside the system temp directory. Memory is off for a temp workspace.
 struct Workspace(PathBuf);
@@ -47,9 +48,9 @@ fn turn_bodies(server: &xai_grok_test_support::MockInferenceServer, prompt: &str
         .requests()
         .into_iter()
         .filter(|request| {
-            !request
-                .header("x-grok-req-id")
-                .is_some_and(|id| id.starts_with("xai-memory-capture-"))
+            !request.header("x-grok-req-id").is_some_and(|id| {
+                id.starts_with("xai-memory-capture-") || id.starts_with(JUDGE_REQ_ID_PREFIX)
+            })
         })
         .filter_map(|request| request.body.map(|body| body.to_string()))
         .filter(|body| body.contains(prompt) && !body.contains("\"name\":\"session_title\""))
@@ -118,6 +119,64 @@ fn a_stored_topic_is_recalled_once_when_the_conversation_reaches_it() {
             body.matches(RECALL_OPEN_TAG).count(),
             1,
             "a note is shown one time for a conversation: {body}"
+        );
+    });
+}
+
+/// The search finds a note by its words. The judge model then says whether the prompt is
+/// about it, and its answer decides what the turn sees.
+#[test]
+fn the_judge_model_decides_whether_a_found_note_is_shown() {
+    run_agent_test(|_cwd, server| async move {
+        let workspace = Workspace::new("judge");
+        let (conn, _init) =
+            connect_and_auth_with_memory(AutoApproveClient, "memory-recall-judge-test").await;
+        let session_id = new_session(&conn, &workspace.0).await;
+        write_global_topic(
+            "release.md",
+            "# Release steps\nHow a release is cut.\n\n## Zebrafish deploy pipeline\n\
+             - The zebrafish deploy pipeline starts with `make quokka-release`.\n",
+        );
+        let judge_requests = || {
+            server
+                .requests()
+                .into_iter()
+                .filter(|request| {
+                    request
+                        .header("x-grok-req-id")
+                        .is_some_and(|id| id.starts_with(JUDGE_REQ_ID_PREFIX))
+                })
+                .filter_map(|request| request.body.map(|body| body.to_string()))
+                .collect::<Vec<_>>()
+        };
+
+        // The mock gives every request this reply, so the judge reads it as its answer.
+        server.set_response(r#"{"show": []}"#);
+        let refused = "Is the zebrafish deploy pipeline a thing I asked about last week?";
+        prompt_turn(&conn, &session_id, refused).await;
+        let asked = judge_requests();
+        let request = asked.first().expect("the judge must be asked");
+        assert!(
+            request.contains(refused) && request.contains("make quokka-release"),
+            "the judge must read the prompt and the note: {request}"
+        );
+        let bodies = turn_bodies(&server, refused);
+        let body = bodies.first().expect("the turn must reach the model");
+        assert!(
+            !body.contains(RECALL_OPEN_TAG),
+            "a note the judge refused must not reach the turn: {body}"
+        );
+
+        server.set_response(r#"{"show": [1]}"#);
+        let accepted = "How do I run the zebrafish deploy pipeline?";
+        prompt_turn(&conn, &session_id, accepted).await;
+        let bodies = turn_bodies(&server, accepted);
+        let body = bodies
+            .first()
+            .expect("the second turn must reach the model");
+        assert!(
+            body.contains(RECALL_OPEN_TAG) && body.contains("make quokka-release"),
+            "a note the judge accepted must reach the turn: {body}"
         );
     });
 }

@@ -38,18 +38,37 @@ pub fn missing_paths(text: &str, project_root: &Path) -> Vec<String> {
             _ => candidate,
         };
         let is_path = candidate.contains('/')
+            && !candidate.starts_with('-')
             && !candidate.contains("://")
             && !candidate
                 .chars()
                 .any(|c| c.is_whitespace() || "*?{}<>$~|\\\"'=".contains(c))
             && Path::new(candidate)
                 .components()
-                .all(|part| matches!(part, Component::Normal(_)));
-        if is_path && !project_root.join(candidate).exists() {
+                .all(|part| matches!(part, Component::Normal(_)))
+            && names_a_file(candidate);
+        let path = project_root.join(candidate);
+        // A file whose directory is not here belongs to another checkout.
+        let directory_is_here = path.parent().is_some_and(Path::is_dir);
+        if is_path && directory_is_here && !path.exists() {
             missing.insert(candidate.to_owned());
         }
     }
     missing.into_iter().collect()
+}
+
+/// True when the last part of `candidate` ends in a file extension. A branch
+/// name, a config key and a package name have none. A version such as `2.8`
+/// is not one.
+fn names_a_file(candidate: &str) -> bool {
+    Path::new(candidate)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.len() <= 8
+                && extension.chars().all(|c| c.is_ascii_alphanumeric())
+                && extension.chars().any(|c| c.is_ascii_alphabetic())
+        })
 }
 
 /// One line for the reader of a note, or `None` when every path the note names is there.
@@ -60,7 +79,7 @@ pub fn missing_paths_note(text: &str, project_root: &Path) -> Option<String> {
     }
     let listed: Vec<String> = missing.iter().map(|path| format!("`{path}`")).collect();
     Some(format!(
-        "Not in the workspace now: {}. This part of the note is out of date.",
+        "Not found in this workspace: {}. Check that part of the note before you rely on it.",
         listed.join(", ")
     ))
 }

@@ -13,6 +13,8 @@ pub(super) const RECALL_TAG: &str = "memory-recall";
 const KEY_MARKER: &str = "ref ";
 const KEY_LEN: usize = 16;
 const MAX_ITEM_CHARS: usize = 1_500;
+/// One prompt gets at most this many notes.
+const MAX_SHOWN_NOTES: usize = 2;
 /// An embedding call slower than this is a failure: recall never stalls a turn.
 const EMBEDDING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -387,6 +389,7 @@ impl SessionActor {
                     session_id: Some(&session_id),
                     conversation_start: Some(conversation_start),
                     mid_task,
+                    judged: true,
                     loaded: Some(&loaded),
                 },
                 bounded
@@ -423,6 +426,25 @@ impl SessionActor {
         if let Some(reason) = report {
             self.report_recall_degraded(reason).await;
         }
+        // The search finds what is near the prompt. A judge says which of it is about the prompt.
+        let mut outcome = outcome;
+        let candidates = outcome.hits.len();
+        if candidates > 0 {
+            let hits = std::mem::take(&mut outcome.hits);
+            outcome.hits = match self.judge_memory_recall(&prompt, mid_task, &hits).await {
+                Some(positions) => {
+                    let limit = if mid_task { 1 } else { MAX_SHOWN_NOTES };
+                    hits.into_iter()
+                        .enumerate()
+                        .filter(|(position, _)| positions.contains(position))
+                        .map(|(_, hit)| hit)
+                        .take(limit)
+                        .collect()
+                }
+                None => recall.without_judge(hits, mid_task),
+            };
+            recall.mark_shown(&outcome.hits).await;
+        }
         {
             let mut state = self.memory.recall.state.borrow_mut();
             state.cursor = conversation.len();
@@ -435,6 +457,7 @@ impl SessionActor {
             target: xai_grok_telemetry::memory_log::TARGET,
             session_id = %self.session_info.id.0,
             hits = outcome.hits.len(),
+            candidates,
             corpus_chunks = outcome.corpus_chunks,
             mode = ?outcome.mode,
             query_chars = prompt.chars().count(),
@@ -442,11 +465,10 @@ impl SessionActor {
             elapsed_ms = started_at.elapsed().as_millis() as u64,
             "MEMORY_RECALL: searched stored memory"
         );
-        if bounded.is_some() {
+        if bounded.is_some() || candidates > 0 {
             self.report_memory_cost().await;
         }
         // A note can name a file that moved or went. The reminder says which.
-        let mut outcome = outcome;
         let project_root = std::path::PathBuf::from(self.session_info.cwd.as_str());
         for hit in &mut outcome.hits {
             if let Some(note) = xai_grok_memory::missing_paths_note(&hit.snippet, &project_root) {
@@ -495,6 +517,7 @@ mod tests {
             matched_terms: vec!["landlock".to_owned()],
             is_semantic: false,
             standard_score: None,
+            anchored: true,
             updated: None,
         }
     }

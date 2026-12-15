@@ -735,6 +735,91 @@ async fn semantic_hit_without_lexical_overlap_and_cached_vectors() {
     );
 }
 
+/// Puts the lighthouse note a little nearer to a beacon query than every other text.
+struct NeighborProvider;
+
+#[async_trait]
+impl crate::embedding::EmbeddingProvider for NeighborProvider {
+    async fn embed_batch(
+        &self,
+        texts: &[&str],
+    ) -> Result<Vec<Vec<f32>>, Box<dyn std::error::Error>> {
+        Ok(texts
+            .iter()
+            .map(|text| {
+                let text = text.to_lowercase();
+                if text.contains("beacon") {
+                    vec![1.0, 0.1]
+                } else if text.contains("lighthouse") {
+                    vec![0.0513, 1.0]
+                } else {
+                    vec![0.0, 1.0]
+                }
+            })
+            .collect())
+    }
+
+    fn model_name(&self) -> &str {
+        "neighbor-embed"
+    }
+
+    fn dimensions(&self) -> usize {
+        2
+    }
+}
+
+#[tokio::test]
+async fn a_near_note_is_recalled_only_when_the_prompt_shares_a_name_with_it() {
+    let fixture = fixture();
+    seed_topics(&fixture.workspace);
+    let path = write(
+        &fixture.global,
+        "topics/coast.md",
+        "# Lighthouse\nThe keeper sounds the foghorn before each build of the lamp.\n",
+    );
+    let recall = fixture.recall(V2RecallConfig::default());
+    let ask = async |query: &'static str| {
+        recall
+            .recall(query, Some(&NeighborProvider), &HashSet::new())
+            .await
+            .unwrap()
+    };
+
+    let unrelated = ask("a beacon guiding ships home").await;
+    assert_eq!(unrelated.mode, V2RecallMode::Hybrid);
+    assert!(unrelated.hits.is_empty(), "{:?}", unrelated.hits);
+
+    // A judge gets the near note to decide on. With no judge's answer it is not shown.
+    let for_judge = recall
+        .recall(
+            V2RecallQuery {
+                judged: true,
+                ..V2RecallQuery::from("a beacon guiding ships home")
+            },
+            Some(&NeighborProvider),
+            &HashSet::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(for_judge.hits.len(), 1, "{:?}", for_judge.hits);
+    assert!(!top(&for_judge).anchored);
+    assert!(recall.without_judge(for_judge.hits, false).is_empty());
+
+    // A word that most notes about software use ties the prompt to none of them.
+    let common_word = ask("a beacon for the next build").await;
+    assert!(common_word.hits.is_empty(), "{:?}", common_word.hits);
+
+    let named = ask("a beacon and the foghorn signal").await;
+    assert_eq!(named.hits.len(), 1, "{:?}", named.hits);
+    let hit = top(&named);
+    assert_eq!(hit.path, path);
+    assert!(
+        hit.standard_score
+            .is_some_and(|score| score < FULL_MATCH_STANDARD_SCORE)
+    );
+    assert_eq!(hit.matched_terms, ["foghorn"]);
+}
+
 /// Puts every text at a high cosine with every other text, as some real models do.
 struct CrowdedProvider;
 
