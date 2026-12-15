@@ -6,24 +6,27 @@ It does things: it splits a `;`/`&&` chain into one tool call per command. It ke
 
 ## 1. A joined bash call becomes one tool call per command
 
-`cd crates; cargo build && cargo test` from the model runs as `run_terminal_cmd` calls:
+`cd crates && cargo build && cargo test; ls` from the model runs as `run_terminal_cmd` calls:
 
 | id | command | runs when |
 | --- | --- | --- |
-| `<id>` | `cd crates` | always |
-| `<id>_split2` | `cargo build` | after the first finished |
-| `<id>_split3` | `cargo test` | after the second succeeded |
+| `<id>` | `cd crates && cargo build` | always |
+| `<id>_split2` | `cd crates; cargo test` | after the first succeeded |
+| `<id>_split3` | `cd crates; ls` | after the second finished |
 
 - The rewrite happens in `turn.rs` before the assistant item is recorded (`split_joined_bash_calls`, `acp_session_impl/command_split.rs`). History and the pager both see the split calls, and each call gets its own result.
 - The first call keeps the model's id. As a result, it takes over the row the pager drew while the model streamed the call. Provider fields (`vendor`) stay on that first call only.
 - Calls from one response normally run concurrently. `execute_tool_calls_with_chains` runs every later member of a chain in its own batch, after the member before it finished. Calls that are not in a chain keep the old behaviour.
 - `&&` skips the rest of the and-list when a member fails, and `;` does not. A member that moved to the background stops the rest of its chain, because a later command will run beside it and not after it. A skipped member gets its own row and a "Not run: ..." result (`chain_step`, `skip_chain_call`).
 - Only the grok_build bash tool is split (`ToolKind::Execute` + `ToolNamespace::GrokBuild`), and only when `is_background` is false. The argument names come from the template renderer, so renamed parameters still work.
-- Each call runs in its own shell. The terminal keeps the cwd, exported variables, options, functions and aliases between calls, and nothing else. So `split_command_list` (`bash/command_plan.rs`) refuses any list that needs one shell. That covers an unexported assignment, `$?`/`$!` after the first command, and a stateful builtin. It also covers `||`, `&`, a heredoc, a subshell, a group and every compound command. A refused command runs unchanged.
+- Each call runs in a new shell, and the terminal keeps no shell state between calls. The split keeps each state setter in front of the later commands of its chain. The effect ends with the chain, as it does for the unsplit command.
+- A setter that a later call cannot repeat stops the split. That is a setter with a command substitution, which runs again. It is also a setter joined with `&&` to the command before it, because a later call cannot know whether it ran.
+- `split_command_list` (`bash/command_plan.rs`) refuses any other list that needs one shell. That covers an unexported assignment, `$?`/`$!` after the first command, and a stateful builtin. It also covers `||`, `&`, a heredoc, a subshell, a group and every compound command. A refused command runs unchanged.
+- The PreToolUse hooks of every chain member run at the same time, before the chain starts (`prefetch_chain_pre_tool_use`). Each call's gate then takes its own result. A member that is skipped has still had its hooks run.
 
 ## 2. Every stage of a pipe keeps its output
 
-A foreground command that is exactly one pipeline runs rewritten (`plan_pipeline_capture`):
+A foreground command that is exactly one pipeline runs rewritten (`plan_pipeline_capture`). Setters may stand in front of the pipeline: `cd x && a | b` keeps `cd x &&` and runs the rewritten pipeline in a `{ }` group behind it.
 
 ```
 cargo test 2>&1 | grep FAIL | sort

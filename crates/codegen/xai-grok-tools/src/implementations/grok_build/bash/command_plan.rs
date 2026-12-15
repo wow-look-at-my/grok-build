@@ -278,10 +278,11 @@ const COMPOUND_WORDS: &[&str] = &[
     "select", "function", "coproc", "{", "}",
 ];
 
-/// Commands whose effect does not reach the next tool call. The shell keeps
-/// only the cwd, exported variables, options, functions and aliases between
-/// calls, so a split after one of these runs the rest. That rest is in a
-/// different shell.
+/// Builtins that only set shell state.
+const SETTER_WORDS: &[&str] = &["cd", "export", "unset", "shopt"];
+
+/// Commands whose effect a later tool call cannot get. Each call runs in a
+/// new shell, and only a `SETTER_WORDS` command is run again there.
 const STATEFUL_WORDS: &[&str] = &[
     "exec",
     "local",
@@ -467,13 +468,51 @@ pub struct SplitSegment {
     pub only_if_previous_succeeded: bool,
 }
 
+impl Segment {
+    /// True for a lone builtin that only sets shell state.
+    fn is_setter(&self) -> bool {
+        let [stage] = self.stages.as_slice() else {
+            return false;
+        };
+        let mut words = stage
+            .words
+            .iter()
+            .map(|w| w.text.as_str())
+            .skip_while(|w| is_assignment(w));
+        match words.next() {
+            Some("cd") => true,
+            // With no argument these print the state and set nothing.
+            Some(word) if SETTER_WORDS.contains(&word) => words.next().is_some(),
+            _ => false,
+        }
+    }
+}
+
+/// The source text from the first word of `segments[first]` to the last word
+/// of `segments[last]`.
+fn span<'s>(src: &'s str, segments: &[Segment], first: usize, last: usize) -> &'s str {
+    let start = segments
+        .get(first)
+        .and_then(|s| s.stages.first())
+        .and_then(|s| s.words.first())
+        .map_or(0, |w| w.start);
+    let end = segments
+        .get(last)
+        .and_then(|s| s.stages.last())
+        .and_then(|s| s.words.last())
+        .map_or(0, |w| w.end);
+    src.get(start..end).unwrap_or_default()
+}
+
 /// Split `a; b && c` into the commands a separate tool call can run each.
-/// each segment is safe to run in its own shell.
+/// Each call runs in a new shell.
 pub fn split_command_list(command: &str) -> Option<Vec<SplitSegment>> {
     let segments = parse(command)?;
     if segments.len() < 2 {
         return None;
     }
+    let setter: Vec<bool> = segments.iter().map(Segment::is_setter).collect();
+    let last_command = setter.iter().rposition(|s| !s)?;
     for (idx, seg) in segments.iter().enumerate() {
         let first = seg.stages.first()?;
         let Some(cmd) = command_word(&first.words) else {
@@ -491,16 +530,59 @@ pub fn split_command_list(command: &str) -> Option<Vec<SplitSegment>> {
         {
             return None;
         }
+        if setter.get(idx) != Some(&true) || idx > last_command {
+            continue;
+        }
+        // Whether this setter ran depends on the command before it. A later
+        // call cannot know that.
+        if seg.after_and && idx > 0 && setter.get(idx - 1) == Some(&false) {
+            return None;
+        }
+        // A later call runs the setter again, and a substitution in it would run again too.
+        let next_command = setter.iter().skip(idx).position(|s| !s).map(|n| idx + n);
+        if next_command.is_some_and(|n| n < segments.len() - 1)
+            && ["$(", "`", "<(", ">("].iter().any(|v| text.contains(v))
+        {
+            return None;
+        }
     }
-    Some(
-        segments
-            .iter()
-            .map(|seg| SplitSegment {
-                command: seg.text(command).to_string(),
-                only_if_previous_succeeded: seg.after_and,
-            })
-            .collect(),
-    )
+
+    let mut out = Vec::new();
+    // Each run of setters that an earlier call already holds.
+    let mut carried: Vec<&str> = Vec::new();
+    // The first setter of the run that directly precedes the current segment.
+    let mut run_start: Option<usize> = None;
+    let mut push = |carried: &[&str], first: usize, last: usize, after_and: bool| {
+        let mut text = String::new();
+        for run in carried {
+            text.push_str(run);
+            text.push_str("; ");
+        }
+        text.push_str(span(command, &segments, first, last));
+        out.push(SplitSegment {
+            command: text,
+            only_if_previous_succeeded: after_and,
+        });
+    };
+    for (idx, seg) in segments.iter().enumerate() {
+        if setter.get(idx) == Some(&true) {
+            run_start.get_or_insert(idx);
+            continue;
+        }
+        match run_start.take() {
+            Some(first) => {
+                // The setters are in this call, so `&&` after them needs no chain step.
+                push(&carried, first, idx, false);
+                carried.push(span(command, &segments, first, idx - 1));
+            }
+            None => push(&carried, idx, idx, seg.after_and),
+        }
+    }
+    if let Some(first) = run_start {
+        let after_and = segments.get(first).is_some_and(|s| s.after_and);
+        push(&carried, first, segments.len() - 1, after_and);
+    }
+    (out.len() > 1).then_some(out)
 }
 
 /// A trailing `| tail` that runs as a view over the kept output.
@@ -613,10 +695,18 @@ pub struct CapturePlan {
 /// tail -n 5` runs as `a | tee s1 | b`.
 pub fn plan_pipeline_capture(command: &str, log_file: &Path) -> Option<CapturePlan> {
     let mut segments = parse(command)?;
-    if segments.len() != 1 {
+    let pipeline = segments.pop()?;
+    if !segments.iter().all(Segment::is_setter) {
         return None;
     }
-    let mut stages = segments.pop()?.stages;
+    // The setters in front of the pipeline, with the operator that joins them to it.
+    let prefix = pipeline
+        .stages
+        .first()
+        .and_then(|s| s.words.first())
+        .and_then(|w| command.get(..w.start))
+        .filter(|_| !segments.is_empty());
+    let mut stages = pipeline.stages;
     if stages.len() < 2 {
         return None;
     }
@@ -627,6 +717,11 @@ pub fn plan_pipeline_capture(command: &str, log_file: &Path) -> Option<CapturePl
 
     let last = stages.len() - 1;
     let mut out = String::new();
+    if let Some(prefix) = prefix {
+        // A group, so a failed `cd x &&` skips the status line too.
+        out.push_str(prefix);
+        out.push_str("{ ");
+    }
     let mut captures = Vec::new();
     for (idx, stage) in stages.iter().enumerate() {
         let text = stage.text(command);
@@ -662,6 +757,9 @@ pub fn plan_pipeline_capture(command: &str, log_file: &Path) -> Option<CapturePl
             shell_quote(status)
         ));
     }
+    if prefix.is_some() {
+        out.push_str("\n}");
+    }
 
     let final_stage = stages
         .get(last)
@@ -691,12 +789,71 @@ mod tests {
     #[test]
     fn splits_semicolons_newlines_and_and_lists() {
         assert_eq!(
-            split("cd crates; cargo build && cargo test\nls -la"),
+            split("date; cargo build && cargo test\nls -la"),
             Some(vec![
-                ("cd crates".into(), false),
+                ("date".into(), false),
                 ("cargo build".into(), false),
                 ("cargo test".into(), true),
                 ("ls -la".into(), false),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_cd_stays_in_front_of_every_later_command() {
+        assert_eq!(
+            split("cd crates && cargo build && cargo test; ls"),
+            Some(vec![
+                ("cd crates && cargo build".into(), false),
+                ("cd crates; cargo test".into(), true),
+                ("cd crates; ls".into(), false),
+            ])
+        );
+        // One command after the setter is one call, so nothing is split.
+        assert_eq!(split("cd crates && cargo build"), None);
+        assert_eq!(split("cd a; cd b"), None);
+    }
+
+    #[test]
+    fn setters_keep_their_order_and_their_own_operators() {
+        assert_eq!(
+            split("export A=1 && cd x; make; cd ..\nshopt -s globstar; ls **/*.rs && cd /"),
+            Some(vec![
+                ("export A=1 && cd x; make".into(), false),
+                (
+                    "export A=1 && cd x; cd ..\nshopt -s globstar; ls **/*.rs".into(),
+                    false
+                ),
+                (
+                    "export A=1 && cd x; cd ..\nshopt -s globstar; cd /".into(),
+                    true
+                ),
+            ])
+        );
+        // `export` with no argument prints. It is an ordinary command.
+        assert_eq!(
+            split("export; ls"),
+            Some(vec![("export".into(), false), ("ls".into(), false)])
+        );
+    }
+
+    #[test]
+    fn a_setter_that_a_later_call_cannot_repeat_is_not_split() {
+        for cmd in [
+            // Whether `cd out` ran depends on `make`.
+            "make && cd out; ls",
+            // A second run makes a second directory.
+            "cd $(mktemp -d) && a && b",
+            "export T=`date`; a; b",
+        ] {
+            assert_eq!(split(cmd), None, "{cmd}");
+        }
+        // The substitution runs one time: the setter is in the last call only.
+        assert_eq!(
+            split("make; cd $(mktemp -d) && ls"),
+            Some(vec![
+                ("make".into(), false),
+                ("cd $(mktemp -d) && ls".into(), false)
             ])
         );
     }
@@ -767,10 +924,13 @@ mod tests {
     #[test]
     fn env_prefixed_commands_and_exports_split() {
         assert_eq!(
-            split("export RUST_LOG=debug; RUST_BACKTRACE=1 cargo test"),
+            split("export RUST_LOG=debug; RUST_BACKTRACE=1 cargo test; ls"),
             Some(vec![
-                ("export RUST_LOG=debug".into(), false),
-                ("RUST_BACKTRACE=1 cargo test".into(), false),
+                (
+                    "export RUST_LOG=debug; RUST_BACKTRACE=1 cargo test".into(),
+                    false
+                ),
+                ("export RUST_LOG=debug; ls".into(), false),
             ])
         );
     }
@@ -852,6 +1012,25 @@ mod tests {
             plan.command
                 .starts_with("make |& tee -- '/s/c.stage1.log' | grep error")
         );
+    }
+
+    #[test]
+    fn a_pipeline_behind_a_cd_is_planned_in_a_group() {
+        let log = Path::new("/s/c.log");
+        let plan = plan_pipeline_capture("cd x && make 2>&1 | grep error", log).unwrap();
+        assert!(
+            plan.command
+                .starts_with("cd x && { make 2>&1 | tee -- '/s/c.stage1.log' | grep error\n"),
+            "{}",
+            plan.command
+        );
+        assert!(plan.command.ends_with("\n}"), "{}", plan.command);
+        assert_eq!(plan.stages[0].command, "make 2>&1");
+
+        let plan = plan_pipeline_capture("cd x; make | tail -3", log).unwrap();
+        assert_eq!(plan.command, "cd x; { make\n}");
+        assert_eq!(plan.tail_view, Some(TailView::Last(3)));
+        assert_eq!(plan_pipeline_capture("ls; make | tail -3", log), None);
     }
 
     #[test]

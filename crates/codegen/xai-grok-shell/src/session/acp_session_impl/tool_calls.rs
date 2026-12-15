@@ -514,6 +514,7 @@ impl SessionActor {
             .flat_map(|c| c.members.iter().skip(1).map(|m| m.id.as_str()))
             .collect();
         let tool_calls = self.reject_excess_media_gen_calls(tool_calls).await?;
+        self.prefetch_chain_pre_tool_use(&tool_calls, &chains).await;
         let (first, later): (Vec<_>, Vec<_>) = tool_calls
             .into_iter()
             .partition(|call| !followers.contains(call.id.as_str()));
@@ -581,6 +582,8 @@ impl SessionActor {
             )
             .await?;
         }
+        // A skipped member never took its result.
+        self.pre_tool_use_prefetch.borrow_mut().clear();
         {
             let _span = if !deferred_followups.is_empty() {
                 Some(
@@ -1664,8 +1667,18 @@ impl SessionActor {
         if let Some(registry) = hook_registry_snapshot {
             let ctx = self.hook_run_ctx();
             let batch = self.announce_hook_run(&registry, &envelope, &ctx);
-            let pre_result =
-                xai_grok_hooks::dispatcher::dispatch_pre_tool_use(&registry, &envelope, &ctx).await;
+            let prefetched = self
+                .pre_tool_use_prefetch
+                .borrow_mut()
+                .remove(&call.id)
+                .filter(|p| p.tool_name == resolved_tool_name && p.input == *raw_input);
+            let pre_result = match prefetched {
+                Some(prefetched) => prefetched.result,
+                None => {
+                    xai_grok_hooks::dispatcher::dispatch_pre_tool_use(&registry, &envelope, &ctx)
+                        .await
+                }
+            };
             self.send_hook_execution(&batch, &pre_result.results).await;
             self.emit_hook_executed_telemetry(
                 "pre_tool_use",

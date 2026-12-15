@@ -2173,6 +2173,7 @@ pub(crate) async fn spawn_session_actor(
         last_api_request_at: std::sync::atomic::AtomicI64::new(0),
         hook_registry: std::cell::RefCell::new(built_hook_registry),
         hook_disabled: std::cell::RefCell::new(Arc::new(hook_disabled)),
+        pre_tool_use_prefetch: Default::default(),
         turn_report: Default::default(),
         turn_abort: Default::default(),
         turn_end_tx: Default::default(),
