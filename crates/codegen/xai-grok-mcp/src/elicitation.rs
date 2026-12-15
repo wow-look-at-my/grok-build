@@ -145,6 +145,8 @@ pub(crate) struct ServiceId(u64);
 struct CallAsks {
     state: parking_lot::Mutex<CallAskState>,
     ask_ended: Notify,
+    /// The inbox of the session that made the request, when the caller named one.
+    caller_inbox: Option<ElicitationInbox>,
 }
 
 /// Notes describe the latest `tools/call` send. That covers the answers it carried and the input requests raised during it.
@@ -176,7 +178,18 @@ impl RequestTracker {
     }
 
     pub(crate) fn begin_request(self: &Arc<Self>) -> RunningRequest {
-        let asks = Arc::new(CallAsks::default());
+        self.begin_request_for(None)
+    }
+
+    /// A request made for one session. An input request the server raises during it is shown in that session.
+    pub(crate) fn begin_request_for(
+        self: &Arc<Self>,
+        caller_inbox: Option<ElicitationInbox>,
+    ) -> RunningRequest {
+        let asks = Arc::new(CallAsks {
+            caller_inbox,
+            ..CallAsks::default()
+        });
         self.running.lock().push(Arc::clone(&asks));
         RunningRequest {
             tracker: Arc::clone(self),
@@ -327,6 +340,13 @@ impl AskGuard {
         }
     }
 
+    /// The inbox of the session whose call raised this input request.
+    fn caller_inbox(&self) -> Option<ElicitationInbox> {
+        self.owner
+            .as_ref()
+            .and_then(|(asks, _)| asks.caller_inbox.clone())
+    }
+
     fn unowned() -> AskGuard {
         AskGuard {
             owner: None,
@@ -411,7 +431,7 @@ pub(crate) async fn bridge_elicit(
         return decline_result();
     };
 
-    let sender = bridge.lock().clone();
+    let sender = ask.caller_inbox().or_else(|| bridge.lock().clone());
     let Some(tx) = sender else {
         tracing::debug!(
             server = %server_name,

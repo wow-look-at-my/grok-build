@@ -1,6 +1,8 @@
 //! Spawn wrappers that box the future or closure before tokio sees it.
 #![allow(clippy::disallowed_methods)]
 
+pub mod panic_isolation;
+
 use std::future::Future;
 use std::pin::Pin;
 

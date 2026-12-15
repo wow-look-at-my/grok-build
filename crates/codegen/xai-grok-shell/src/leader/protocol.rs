@@ -242,6 +242,15 @@ pub struct LeaderCapabilities {
     /// `false` on leaders built without that support, which answer those commands with a `ControlError`.
     #[serde(default)]
     pub cursor_worker: bool,
+    /// Whether the leader obeys [`ControlCommand::Retire`]. A leader without it is replaced with SIGTERM.
+    #[serde(default)]
+    pub retire: bool,
+    /// Whether the leader takes [`ClientMessage::Env`]. A leader without it runs every session in its own environment.
+    #[serde(default)]
+    pub client_env: bool,
+    /// The sandbox this leader serves, as `xai_grok_sandbox::leader_share` names it. `None` for an unconfined leader.
+    #[serde(default)]
+    pub sandbox_share: Option<String>,
 }
 
 /// Prefix of the `last_error` a `stopped_link_required` door reports: the worker crate's
@@ -380,6 +389,8 @@ pub enum ControlCommand {
     CursorWorkerStart(CursorWorkerStartArgs),
     CursorWorkerStop,
     CursorWorkerStatus,
+    /// Give the socket and the lock to a newer leader. The leader serves the clients it has, takes no new one, and exits when the last one leaves.
+    Retire,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -417,6 +428,8 @@ pub enum ControlPayload {
         frequency_hz: i32,
         started_at: String,
     },
+    /// The answer to [`ControlCommand::Retire`]. `clients` counts the other registered clients the leader still serves.
+    Retired { pid: u32, clients: u32 },
     CpuProfileStopped {
         pid: u32,
         svg_path: PathBuf,
@@ -478,6 +491,14 @@ pub enum ClientMessage {
     },
     Ping,
     Disconnect,
+    /// The client's own environment, sent once after registration to a leader that advertises `client_env`.
+    Env {
+        env: super::client_env::ClientEnv,
+    },
+    /// A sandbox client sends its key first, before `Register`. The leader of that sandbox serves no client without it.
+    Admit {
+        key: super::admission::AdmissionKey,
+    },
 }
 
 /// Reason for a planned leader shutdown, sent with [`ServerMessage::ShuttingDown`].
@@ -812,6 +833,9 @@ mod tests {
                 profile_formats: vec![ProfileArtifactFormat::Svg],
                 workspace_exposure: true,
                 cursor_worker: true,
+                retire: true,
+                client_env: true,
+                sandbox_share: None,
             }),
         };
 
@@ -830,6 +854,9 @@ mod tests {
                     profile_formats,
                     workspace_exposure: true,
                     cursor_worker: true,
+                    retire: true,
+                    client_env: true,
+                    sandbox_share: None,
                 }),
             } if profile_formats == vec![ProfileArtifactFormat::Svg]
         ));

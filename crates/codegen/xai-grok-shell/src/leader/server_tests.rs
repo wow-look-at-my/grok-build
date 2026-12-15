@@ -2119,6 +2119,18 @@ fn inject_client_identity_preserves_existing_meta() {
     );
 }
 
+/// A leader notice carries no session, so it has to reach every client and not only the last active one.
+#[test]
+fn a_leader_notice_goes_to_every_client() {
+    let notice = leader_notice("Sign-in", "  open https://example.com/device  ").expect("text");
+    let json = pv(&notice);
+    assert!(is_machine_wide_broadcast_notification(&json));
+    assert_eq!(json["method"], LEADER_NOTICE_METHOD);
+    assert_eq!(json["params"]["source"], "Sign-in");
+    assert_eq!(json["params"]["message"], "open https://example.com/device");
+    assert!(leader_notice("Sign-in", "   ").is_none());
+}
+
 // ── make_version_mismatch_notification unit tests ─────────────────────────
 
 #[test]

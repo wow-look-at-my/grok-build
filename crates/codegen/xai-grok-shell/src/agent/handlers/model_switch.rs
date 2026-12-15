@@ -155,8 +155,10 @@ pub(crate) async fn apply(
             .await
             .and_then(|cfg| cfg.reasoning_effort),
     };
-    let mut model_sampling =
-        agent.prepare_sampling_config_for_model(&model, handle.origin_client.clone());
+    let mut model_sampling = {
+        let _env = crate::leader::client_env::credentials_for_session(session_id.0.as_ref());
+        agent.prepare_sampling_config_for_model(&model, handle.origin_client.clone())
+    };
     agent.models_manager.apply_supported_effort(
         &mut model_sampling,
         effective_effort,

@@ -327,7 +327,7 @@ impl ShellState {
         // Apply the policy before the `export -p` snapshot so the replayed state is already filtered; otherwise the restore would undo it. No-op
         // unless set. SECURITY: this filters the base env only. Variables an rc file exports during login are captured in the replay snapshot and are
         // not re-filtered by `exclude`/`include_only` on the persistent backend, so warn when a policy is active.
-        if shell_env_policy.is_some_and(|p| !p.is_noop()) {
+        if shell_env_policy.is_some_and(|p| !p.filters_nothing()) {
             tracing::warn!(
                 "shell_environment_policy filters the persistent shell's base env only; \
                  variables exported by rc files enter the replay snapshot unfiltered"
