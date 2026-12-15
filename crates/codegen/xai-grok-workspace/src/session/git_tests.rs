@@ -1665,3 +1665,43 @@ async fn checkout_commit_stashes_a_dirty_tree_only_when_asked() {
         "committed\n"
     );
 }
+
+/// A dirty submodule is an unstaged edit of its path. With submodules ignored, it is not reported.
+#[test]
+fn status_entries_report_a_dirty_submodule() {
+    xai_test_utils::require_git!();
+    use xai_test_utils::git::run_git;
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let source = tmp.path().join("source");
+    let root = tmp.path().join("root");
+    for dir in [&source, &root] {
+        std::fs::create_dir_all(dir).unwrap();
+        run_git(dir, &["init"]);
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        run_git(dir, &["add", "."]);
+        run_git(dir, &["commit", "-m", "seed"]);
+    }
+    let url = source.to_str().unwrap();
+    run_git(
+        &root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            url,
+            "sub",
+        ],
+    );
+    run_git(&root, &["commit", "-m", "sub"]);
+    let unstaged = |ignore_submodules: bool| {
+        let repo = crate::git_repo::open(&root).unwrap();
+        let entries = status_entries(&repo, /*include_untracked*/ true, ignore_submodules).unwrap();
+        entries.get("sub").and_then(|entry| entry.unstaged)
+    };
+    assert_eq!(unstaged(false), None, "a clean submodule has no entry");
+
+    std::fs::write(root.join("sub/a.txt"), "one\ntwo\n").unwrap();
+    assert_eq!(unstaged(false), Some(ChangeType::Edit));
+    assert_eq!(unstaged(true), None);
+}

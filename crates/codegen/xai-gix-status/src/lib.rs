@@ -9,6 +9,9 @@
 #![deny(clippy::indexing_slicing)]
 
 pub mod discover;
+pub mod submodule;
+
+pub use submodule::submodule_dirtiness;
 
 /// Past 8 produce workers a status scan gains no speed, only spawn pressure.
 const HARD_CAP: usize = 8;

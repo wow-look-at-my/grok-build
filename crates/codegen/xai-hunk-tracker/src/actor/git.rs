@@ -125,8 +125,11 @@ impl HunkTrackerActor {
 
             // Cap produce workers: gix-features spawn-EAGAIN aborts under panic=abort.
             let status = match repo.status(gix::progress::Discard) {
+                // The nested scan of a submodule takes no thread limit, so it is off.
+                // `submodule_dirtiness` reads the submodules below.
                 Ok(s) => xai_gix_status::with_budgeted_thread_limit(s)
-                    .untracked_files(gix::status::UntrackedFiles::Files),
+                    .untracked_files(gix::status::UntrackedFiles::Files)
+                    .index_worktree_submodules(None::<gix::status::Submodule>),
                 Err(_) => {
                     // Git status failed - return empty but keep cache
                     return GitResult {
@@ -141,6 +144,7 @@ impl HunkTrackerActor {
             // (`Repository::prefix`), which is unrelated to this actor's working_dir. `literal` stops path bytes from being
             // interpreted as globs. Separators must be `/` for gix paths.
             let pathspecs: Vec<BString> = scope
+                .as_ref()
                 .map(|rels| {
                     rels.iter()
                         .map(|rel| {
@@ -185,6 +189,22 @@ impl HunkTrackerActor {
                     // TreeIndex items represent HEAD→index changes (staged)
                     if matches!(&item, gix::status::Item::TreeIndex(_)) {
                         staged_files.insert(rel);
+                    }
+                }
+            }
+
+            if let Ok(submodules) = xai_gix_status::submodule_dirtiness(&repo) {
+                for (path, dirty) in submodules {
+                    if !matches!(dirty, Ok(true)) {
+                        continue;
+                    }
+                    let path = PathBuf::from(path.to_string());
+                    // A pathspec takes a submodule at or below it, as it does in the scan.
+                    let in_scope = scope.as_ref().is_none_or(|rels| {
+                        rels.iter().any(|rel| path.starts_with(prefix.join(rel)))
+                    });
+                    if in_scope && let Ok(relative_path) = path.strip_prefix(&prefix) {
+                        dirty_files.insert(relative_path.to_path_buf());
                     }
                 }
             }
