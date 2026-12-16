@@ -92,7 +92,7 @@ mod todo_detail_overlay_tests {
         agent.todo.update_todos(vec![
             item("a", TodoStatus::Pending),
             item("b", TodoStatus::InProgress),
-            item("c", TodoStatus::Completed),
+            item("c", TodoStatus::Pending),
         ]);
         agent.open_todo_detail(0);
 
@@ -121,7 +121,6 @@ mod todo_detail_overlay_tests {
             item("b", TodoStatus::Completed),
             item("c", TodoStatus::Pending),
         ]);
-        agent.todo.toggle_show_done();
         agent.open_todo_detail(0);
         agent.handle_input(&key(KeyCode::Right), &reg);
         assert_eq!(agent.todo_detail.map(|d| d.index), Some(2));
