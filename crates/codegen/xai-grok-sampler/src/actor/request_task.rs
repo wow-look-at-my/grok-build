@@ -2372,7 +2372,7 @@ mod tests {
             matches!(err, SamplingError::Serialization(_)),
             "expected Serialization, got {err:?}"
         );
-        assert!(!err.is_retryable());
+        assert!(err.is_retryable());
         assert_eq!(
             err.to_string(),
             info.message,

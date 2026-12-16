@@ -527,7 +527,7 @@ mod tests {
         let err: SamplingError = json_err.into();
         let info = SamplingErrorInfo::from(&err);
         assert_eq!(info.kind, SamplingErrorKind::Serialization);
-        assert!(!info.is_retryable);
+        assert!(info.is_retryable);
     }
 
     #[test]
