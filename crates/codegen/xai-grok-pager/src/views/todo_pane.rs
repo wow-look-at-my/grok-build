@@ -399,7 +399,8 @@ impl TodoPane {
 
     /// Desired height in lines for layout computation.
     pub fn desired_height(&self, view_height: u16) -> u16 {
-        if !self.overlay.visible {
+        // The pane is open by default. An empty list takes no rows until the user focuses the pane.
+        if !self.overlay.visible || (self.todos.is_empty() && !self.overlay.focused) {
             return 0;
         }
         let count = self.visible_count();
@@ -684,6 +685,17 @@ mod tests {
             crossterm::event::KeyModifiers::NONE
         )));
         assert_eq!(pane.visible_indices(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn an_open_empty_pane_takes_rows_only_when_focused() {
+        let mut pane = TodoPane::new();
+        assert_eq!(pane.desired_height(100), 0, "no todos, no rows");
+        pane.overlay.toggle();
+        assert_eq!(pane.desired_height(100), 1, "Ctrl-T shows the placeholder");
+        pane.overlay.tab_out();
+        pane.update_todos(vec![item("open", TodoStatus::Pending)]);
+        assert_eq!(pane.desired_height(100), 2, "one item plus the header");
     }
 
     fn archived(content: &str) -> TodoItem {
