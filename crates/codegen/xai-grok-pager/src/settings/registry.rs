@@ -907,6 +907,9 @@ pub fn current_value_for(
         "render_mermaid" => Some(SettingValue::Enum(
             crate::appearance::cache::load_render_mermaid().as_canonical(),
         )),
+        "model_input_display" => Some(SettingValue::Enum(
+            crate::appearance::cache::load_model_input_display().as_canonical(),
+        )),
         // permission_mode: the live snapshot wins over the on-disk value
         // When yolo is on the value is "always-approve"; otherwise honor ui ("auto", "default", or "ask")
         "permission_mode" => Some(SettingValue::Enum(if pager.yolo_mode {
@@ -1531,6 +1534,19 @@ mod tests {
                     assert_eq!(
                         *default, expected,
                         "render_mermaid default drifts from UiConfig::default()",
+                    );
+                }
+                // model_input_display: Option<String>; None reads as "expanded"
+                ("model_input_display", SettingKind::Enum { default, .. }) => {
+                    let expected = ui
+                        .model_input_display
+                        .as_deref()
+                        .and_then(crate::appearance::ModelInputDisplay::from_canonical)
+                        .unwrap_or_default()
+                        .as_canonical();
+                    assert_eq!(
+                        *default, expected,
+                        "model_input_display default drifts from UiConfig::default()",
                     );
                 }
                 // scroll_speed: Option<u8>; None reads as 50

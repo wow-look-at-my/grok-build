@@ -1102,6 +1102,7 @@ pub(super) fn action_for_enum(key: SettingKey, choice: &'static str) -> Option<A
         "coding_data_sharing" => None,
         "plan_mode" => None,
         "render_mermaid" => None,
+        "model_input_display" => None,
         "keep_text_selection" => None,
         "scroll_mode" => None,
         _ => None,
@@ -1152,6 +1153,8 @@ pub(super) fn action_for_enum_commit(key: SettingKey, choice: &'static str) -> O
         "render_mermaid" => {
             crate::appearance::RenderMermaid::from_canonical(choice).map(Action::SetRenderMermaid)
         }
+        "model_input_display" => crate::appearance::ModelInputDisplay::from_canonical(choice)
+            .map(Action::SetModelInputDisplay),
         "keep_text_selection" => crate::appearance::TextSelection::from_canonical(choice)
             .map(Action::SetKeepTextSelection),
         // Junk canonicals fold to None, so Enter no-ops instead of mis-mapping

@@ -629,6 +629,26 @@ fn model_input_header(source: &str) -> String {
     format!("Sent to the model · {source}")
 }
 
+/// The fold a [`SessionEvent::ModelInput`] row opens in. A hidden row takes no rows, so its fold only matters once
+/// the setting shows it again.
+pub(crate) fn model_input_display_mode(
+    setting: crate::appearance::ModelInputDisplay,
+) -> DisplayMode {
+    match setting {
+        crate::appearance::ModelInputDisplay::Collapsed => DisplayMode::Collapsed,
+        crate::appearance::ModelInputDisplay::Hidden
+        | crate::appearance::ModelInputDisplay::Expanded => DisplayMode::Expanded,
+    }
+}
+
+impl SessionEventBlock {
+    pub(crate) fn is_hidden_model_input(&self) -> bool {
+        matches!(self.event, SessionEvent::ModelInput { .. })
+            && crate::appearance::cache::load_model_input_display()
+                == crate::appearance::ModelInputDisplay::Hidden
+    }
+}
+
 /// Format a token count with "k" suffix for thousands.
 fn format_tokens(tokens: u64) -> String {
     if tokens >= 1000 {
@@ -832,17 +852,22 @@ impl BlockContent for SessionEventBlock {
 
     fn is_foldable(&self) -> bool {
         // A folded event with body content folds; other events are single informational lines with nothing to collapse
-        self.folded_has_body()
+        self.folded_has_body() && !self.is_hidden_model_input()
     }
 
     fn is_selectable(&self) -> bool {
         // A folded event is tool-like: navigable so it can be folded, but only once it has body content (mirrors `is_foldable`)
         // That way j/k never lands on the loading spinner or an empty recap. Other events stay non-interactive.
-        self.folded_has_body()
+        self.folded_has_body() && !self.is_hidden_model_input()
     }
 
     fn default_display_mode(&self) -> DisplayMode {
-        DisplayMode::Expanded
+        match self.event {
+            SessionEvent::ModelInput { .. } => {
+                model_input_display_mode(crate::appearance::cache::load_model_input_display())
+            }
+            _ => DisplayMode::Expanded,
+        }
     }
 
     fn has_bullet(&self, ctx: &BlockContext) -> bool {
@@ -1598,6 +1623,33 @@ mod tests {
         assert!(
             text.iter().any(|l| l == "Fix it before you stop."),
             "second line: {text:?}"
+        );
+    }
+
+    #[test]
+    fn model_input_fold_follows_the_display_setting() {
+        use crate::appearance::ModelInputDisplay;
+        let block = SessionEventBlock::new(SessionEvent::ModelInput {
+            source: "goal".into(),
+            text: "Keep going.\nThe goal is not met.".into(),
+        });
+        crate::appearance::cache::set_model_input_display(ModelInputDisplay::Collapsed);
+        assert_eq!(block.default_display_mode(), DisplayMode::Collapsed);
+        let out = block.output(&recap_ctx(DisplayMode::Collapsed, false));
+        assert_eq!(out.lines.len(), 1, "collapsed shows the header only");
+        assert!(block.is_selectable() && block.is_foldable());
+
+        crate::appearance::cache::set_model_input_display(ModelInputDisplay::Hidden);
+        assert!(!block.is_selectable() && !block.is_foldable());
+        assert!(
+            crate::scrollback::block::RenderBlock::SessionEvent(block.clone())
+                .is_hidden_model_input()
+        );
+
+        crate::appearance::cache::set_model_input_display(ModelInputDisplay::Expanded);
+        assert_eq!(block.default_display_mode(), DisplayMode::Expanded);
+        assert!(
+            !crate::scrollback::block::RenderBlock::SessionEvent(block).is_hidden_model_input()
         );
     }
 

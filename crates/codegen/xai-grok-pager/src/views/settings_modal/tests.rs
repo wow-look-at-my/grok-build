@@ -800,6 +800,8 @@ fn rows_contain_categories_and_settings_through_pr_14() {
         // SHARED-owned thinking-summary history window and count floor (Appearance; registered directly after thinking_summaries).
         "thinking_summary_history_window_secs",
         "thinking_summary_history_min_count",
+        // SHELL-owned model_input_display (Appearance; live cache, after the thinking-summary rows).
+        "model_input_display",
         // SHELL-owned display_refresh_auto_cadence (Appearance).
         "display_refresh_auto_cadence",
         // Mouse — scroll + drag selection. The scroll classification/lines/direction knobs follow scroll_speed.

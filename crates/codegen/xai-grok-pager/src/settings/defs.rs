@@ -236,6 +236,25 @@ const RENDER_MERMAID_CHOICES: &[EnumChoice] = &[
     },
 ];
 
+// Canonicals match `ModelInputDisplay::as_canonical`.
+const MODEL_INPUT_DISPLAY_CHOICES: &[EnumChoice] = &[
+    EnumChoice {
+        canonical: "hidden",
+        display: "Hidden",
+        description: "Do not show these messages.",
+    },
+    EnumChoice {
+        canonical: "collapsed",
+        display: "Collapsed",
+        description: "Show one header row. Open it to read the message.",
+    },
+    EnumChoice {
+        canonical: "expanded",
+        display: "Expanded",
+        description: "Show the header and the whole message.",
+    },
+];
+
 // Scroll-input catalog. SHELL-owned, persisted to `[ui].scroll_mode`.
 // Canonical strings match `ScrollMode::as_canonical` (pinned by test).
 const SCROLL_MODE_CHOICES: &[EnumChoice] = &[
@@ -1374,6 +1393,33 @@ pub(crate) fn default_settings_with_subagent_rows(
                 default: i64::from(ui_default.thinking_summary_history_min_count_value()),
                 min: THINKING_SUMMARY_HISTORY_MIN_COUNT_MIN,
                 max: THINKING_SUMMARY_HISTORY_MIN_COUNT_MAX,
+            },
+            restart_required: false,
+        },
+        // SHELL-owned: persisted to `[ui].model_input_display`, with a pager-side cache mirror like `render_mermaid`.
+        SettingMeta {
+            key: "model_input_display",
+            category: SettingCategory::Appearance,
+            owner: SettingOwner::Shell,
+            label: "Sent to the model",
+            description: "How messages that grok sends to the model on its own show: \
+                          hidden, collapsed to their header, or expanded.",
+            keywords: &[
+                "sent",
+                "model",
+                "input",
+                "reminder",
+                "stop gate",
+                "directive",
+                "injected",
+                "hidden",
+                "collapsed",
+                "expanded",
+            ],
+            kind: SettingKind::Enum {
+                default: "expanded",
+                choices: MODEL_INPUT_DISPLAY_CHOICES,
+                supports_preview: false,
             },
             restart_required: false,
         },
