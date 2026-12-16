@@ -2083,10 +2083,10 @@ fn show_tasks_no_active_agent_is_noop() {
 fn toggle_todos_flips_the_active_agents_pane() {
     let mut app = test_app_with_agent();
     let pane_visible = |app: &AppView| app.agents.get(&AgentId(0)).unwrap().todo.overlay.visible;
-    assert!(!pane_visible(&app), "the todo pane starts hidden");
+    assert!(pane_visible(&app), "the todo pane starts open");
     let effects = dispatch(Action::ToggleTodos, &mut app);
     assert!(effects.is_empty(), "got: {effects:?}");
-    assert!(pane_visible(&app), "the first toggle shows the pane");
+    assert!(pane_visible(&app), "the first toggle focuses the open pane");
     dispatch(Action::ToggleTodos, &mut app);
     assert!(
         !pane_visible(&app),

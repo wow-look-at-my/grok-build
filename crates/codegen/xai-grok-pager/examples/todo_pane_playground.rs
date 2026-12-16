@@ -40,7 +40,7 @@ fn scenarios() -> Vec<Scenario> {
     vec![
         (
             "Repro: 5 done + 1 cancelled (press h)",
-            "Default show_done=true lists rows; press h → should NOT say All done.",
+            "Default show_done=false must NOT say All done; press h → lists rows.",
             vec![
                 item("Wire search into command palette", TodoStatus::Completed),
                 item("Wire search into /model picker", TodoStatus::Completed),
@@ -108,8 +108,8 @@ impl App {
     fn apply_scenario(&mut self) {
         let items = self.scenarios[self.active].2.clone();
         self.pane.update_todos(items);
-        // Match real default: done rows visible until user presses h.
-        while !self.pane.show_done() {
+        // Match the real default: done rows hidden until the user presses h.
+        while self.pane.show_done() {
             self.pane.toggle_show_done();
         }
         self.pane.overlay.show();
