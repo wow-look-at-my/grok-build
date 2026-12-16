@@ -9,14 +9,15 @@ use super::setters::{
     set_group_tool_verbs_inner, set_harness_model_inner, set_hunk_tracker_mode_inner,
     set_invert_scroll_inner, set_keep_awake_inner, set_keep_text_selection_inner,
     set_max_thoughts_width_inner, set_memory_setting_inner, set_min_output_tokens_per_sec_inner,
-    set_model_group_model_inner, set_multiline_mode, set_output_rate_max_retries_inner,
-    set_output_rate_sustained_secs_inner, set_output_rate_window_secs_inner,
-    set_page_flip_on_send_inner, set_prompt_suggestions_inner, set_remember_tool_approvals_inner,
-    set_render_mermaid_inner, set_required_answer_inner, set_respect_manual_folds_inner,
-    set_scroll_lines_inner, set_scroll_mode_inner, set_scroll_speed_inner,
-    set_show_thinking_blocks_inner, set_show_tips_inner, set_split_and_tee_commands_inner,
-    set_stop_gate_ci_failing_inner, set_stop_gate_unfinished_todos_inner, set_subagent_model_inner,
-    set_theme_inner, set_thinking_summaries_inner, set_thinking_summary_history_min_count_inner,
+    set_model_group_model_inner, set_model_input_display_inner, set_multiline_mode,
+    set_output_rate_max_retries_inner, set_output_rate_sustained_secs_inner,
+    set_output_rate_window_secs_inner, set_page_flip_on_send_inner, set_prompt_suggestions_inner,
+    set_remember_tool_approvals_inner, set_render_mermaid_inner, set_required_answer_inner,
+    set_respect_manual_folds_inner, set_scroll_lines_inner, set_scroll_mode_inner,
+    set_scroll_speed_inner, set_show_thinking_blocks_inner, set_show_tips_inner,
+    set_split_and_tee_commands_inner, set_stop_gate_ci_failing_inner,
+    set_stop_gate_unfinished_todos_inner, set_subagent_model_inner, set_theme_inner,
+    set_thinking_summaries_inner, set_thinking_summary_history_min_count_inner,
     set_thinking_summary_history_window_secs_inner, set_timeline_inner, set_timestamps,
     set_timestamps_inner, set_ttft_timeout_secs_inner, set_voice_capture_mode_inner,
     set_voice_keybind_enabled_inner, set_voice_stt_language_inner,
@@ -753,6 +754,10 @@ pub(in crate::app::dispatch) fn action_for_reset(
         ("render_mermaid", SettingValue::Enum(s)) => {
             crate::appearance::RenderMermaid::from_canonical(s).map(Action::SetRenderMermaid)
         }
+        ("model_input_display", SettingValue::Enum(s)) => {
+            crate::appearance::ModelInputDisplay::from_canonical(s)
+                .map(Action::SetModelInputDisplay)
+        }
         ("remember_tool_approvals", SettingValue::Bool(b)) => {
             Some(Action::SetRememberToolApprovals(*b))
         }
@@ -1222,6 +1227,11 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         ("render_mermaid", SettingValue::Enum(s)) => {
             if let Some(kind) = crate::appearance::RenderMermaid::from_canonical(s) {
                 set_render_mermaid_inner(kind);
+            }
+        }
+        ("model_input_display", SettingValue::Enum(s)) => {
+            if let Some(kind) = crate::appearance::ModelInputDisplay::from_canonical(s) {
+                set_model_input_display_inner(app, kind);
             }
         }
         // hunk_tracker_mode: restore the in-memory ui mirror.

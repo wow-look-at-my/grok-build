@@ -1360,7 +1360,7 @@ impl ScrollbackState {
 
         for (i, cached) in cached_entries.iter_mut().enumerate() {
             let (_, a) = entries.get_index(i).unwrap();
-            if a.is_hidden_thinking(show_thinking) {
+            if a.is_hidden(show_thinking) {
                 cached.gap_after = 0;
                 continue;
             }
@@ -1369,7 +1369,7 @@ impl ScrollbackState {
             let mut j = i + 1;
             while j < n {
                 let (_, mid) = entries.get_index(j).unwrap();
-                if !mid.is_hidden_thinking(show_thinking) {
+                if !mid.is_hidden(show_thinking) {
                     break;
                 }
                 j += 1;

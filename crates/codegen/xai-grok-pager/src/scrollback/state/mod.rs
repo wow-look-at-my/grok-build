@@ -1056,8 +1056,38 @@ impl ScrollbackState {
         self.invalidate_heights();
     }
 
+    /// Refold "Sent to the model" rows after `model_input_display` changes. A
+    /// row still on the setting's fold takes the new one, unless the user
+    /// pinned its fold. The hidden state needs no refold: layout reads the
+    /// cache.
+    pub fn apply_model_input_display_flip(
+        &mut self,
+        old: crate::appearance::ModelInputDisplay,
+        new: crate::appearance::ModelInputDisplay,
+    ) {
+        use crate::scrollback::blocks::model_input_display_mode;
+        let old_mode = model_input_display_mode(old);
+        let new_mode = model_input_display_mode(new);
+        let respect_manual_folds = self.appearance.scrollback.scroll.respect_manual_folds;
+        if old_mode != new_mode {
+            for entry in self.entries.values_mut() {
+                if !entry.block.is_model_input()
+                    || (respect_manual_folds && entry.display_mode_pinned)
+                {
+                    continue;
+                }
+                if entry.display_mode == old_mode {
+                    entry.display_mode = new_mode;
+                }
+            }
+        }
+        self.clear_group_expansion();
+        self.invalidate_heights();
+    }
+
     /// Get the index of an entry by its ID.
     /// O(1) average via IndexMap.
+
     pub fn index_of_id(&self, id: EntryId) -> Option<usize> {
         self.entries.get_index_of(&id)
     }

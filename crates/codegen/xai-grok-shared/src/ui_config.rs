@@ -115,6 +115,10 @@ pub struct UiConfig {
     /// Written by the pager's settings modal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub render_mermaid: Option<String>,
+    /// How a "Sent to the model" row shows (`hidden` | `collapsed` | `expanded`).
+    /// Written by the pager's settings modal; unset reads as `expanded`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_input_display: Option<String>,
     /// Hunk-tracker mode the pager advertises to the agent (`agent_only` | `all_dirty` | `off`).
     /// Written by the pager's settings modal; read at connect time (CLI `--hunk-tracker-mode` / `GROK_HUNK_TRACKER` override it).
     /// Unset defaults to `off`, which disables hunk tracking entirely.
@@ -332,6 +336,7 @@ impl Default for UiConfig {
             invert_scroll: None,
             scroll_lines: None,
             render_mermaid: None,
+            model_input_display: None,
             hunk_tracker_mode: None,
             voice_capture_mode: None,
             voice_stt_language: None,

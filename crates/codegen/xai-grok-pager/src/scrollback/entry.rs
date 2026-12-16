@@ -503,9 +503,9 @@ impl ScrollbackEntry {
         self.block.is_foldable()
     }
 
-    /// True for a thinking block hidden by the Appearance toggle. Takes the flag as a param so hot layout loops can hoist the cache read.
-    pub fn is_hidden_thinking(&self, show_thinking: bool) -> bool {
-        self.block.is_thinking() && !show_thinking
+    /// True for an entry that its Appearance setting hides.
+    pub fn is_hidden(&self, show_thinking: bool) -> bool {
+        (self.block.is_thinking() && !show_thinking) || self.block.is_hidden_model_input()
     }
 
     /// Render without touching the entry's cache (dashboard peek renders at a foreign width).

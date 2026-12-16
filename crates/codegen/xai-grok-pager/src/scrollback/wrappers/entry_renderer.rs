@@ -388,16 +388,16 @@ impl<'a> EntryRenderer<'a> {
         }
     }
 
-    /// Thinking entries take no rows when the Appearance toggle is off.
-    fn thinking_hidden(&self) -> bool {
+    /// A hidden entry (thinking or a "Sent to the model" row, per its Appearance setting) takes no rows.
+    fn hidden(&self) -> bool {
         self.entry
-            .is_hidden_thinking(crate::appearance::cache::load_show_thinking_blocks())
+            .is_hidden(crate::appearance::cache::load_show_thinking_blocks())
     }
 
     /// Compute height as if displayed in Truncated mode. Goes through the entry's truncated-height cache so repeated
     /// layout rebuilds don't re-run `block.output()`.
     pub fn compute_truncated_height(&self, width: u16) -> u16 {
-        if self.thinking_hidden() {
+        if self.hidden() {
             return 0;
         }
         let content_width = width
@@ -428,7 +428,7 @@ impl<'a> EntryRenderer<'a> {
     /// instead of laying it out. On-screen entries get their EXACT `desired_height`, so visible content is never
     /// estimated.
     pub fn estimate_height(&self, width: u16) -> u16 {
-        if self.thinking_hidden() {
+        if self.hidden() {
             return 0;
         }
         let content_width = width
@@ -612,7 +612,7 @@ fn fill_bg_spaces(buf: &mut Buffer, rect: Rect, bg: ratatui::style::Color) {
 
 impl Renderable for EntryRenderer<'_> {
     fn desired_height(&self, width: u16) -> u16 {
-        if self.thinking_hidden() {
+        if self.hidden() {
             return 0;
         }
         let content_width = width
@@ -630,7 +630,7 @@ impl Renderable for EntryRenderer<'_> {
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
         let chrome = self.chrome_width();
-        if area.width < chrome + 1 || area.height == 0 || self.thinking_hidden() {
+        if area.width < chrome + 1 || area.height == 0 || self.hidden() {
             return;
         }
 

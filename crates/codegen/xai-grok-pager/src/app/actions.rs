@@ -460,6 +460,8 @@ pub enum Action {
     OpenHistorySearch,
     /// Set how ` ```mermaid ` code blocks are rendered (auto/on/off).
     SetRenderMermaid(crate::appearance::RenderMermaid),
+    /// Set how "Sent to the model" rows show (hidden/collapsed/expanded).
+    SetModelInputDisplay(crate::appearance::ModelInputDisplay),
     /// Delegates to `set_vim_mode` so the new value is persisted to `ui.vim_mode` in config.json, the same path as the settings modal.
     /// Set vim-style scrollback keybindings. SHELL-owned: persisted to `ui.vim_mode` in config.json via `Effect::PersistSetting`.
     /// Used by the settings modal; the `ToggleVimMode` variant covers the `/vim-mode` slash-command path.

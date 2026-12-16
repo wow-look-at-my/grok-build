@@ -2116,6 +2116,13 @@
 					],
 					"description": "How ` ```mermaid ` code blocks are rendered (`auto` | `on` | `off`).\nWritten by the pager's settings modal."
 				},
+				"model_input_display": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "How a \"Sent to the model\" row shows (`hidden` | `collapsed` | `expanded`).\nWritten by the pager's settings modal; unset reads as `expanded`."
+				},
 				"hunk_tracker_mode": {
 					"type": [
 						"string",
