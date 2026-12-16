@@ -1859,6 +1859,12 @@ fn move_setting_away_from_default(app: &mut AppView, key: crate::settings::Setti
         "thinking_summary_history_min_count" => {
             let _ = dispatch(Action::SetThinkingSummaryHistoryMinCount(9), app);
         }
+        "model_input_display" => {
+            let _ = dispatch(
+                Action::SetModelInputDisplay(crate::appearance::ModelInputDisplay::Hidden),
+                app,
+            );
+        }
         // Every harness model slot moves the same way. Pin it to a model the
         // active agent's catalog carries, since the setter refuses an id the
         // catalog does not list.
@@ -2811,6 +2817,68 @@ fn set_render_mermaid_persists_and_is_idempotent() {
         crate::appearance::cache::load_render_mermaid(),
         RenderMermaid::Off,
     );
+}
+/// `Action::SetModelInputDisplay` persists the value and refolds the "Sent to the model" rows already drawn.
+#[test]
+fn set_model_input_display_persists_and_refolds_rows() {
+    use crate::appearance::ModelInputDisplay;
+    use crate::scrollback::block::BlockContent;
+    use crate::scrollback::{RenderBlock, blocks::SessionEvent, types::DisplayMode};
+    crate::appearance::cache::set_model_input_display(ModelInputDisplay::Expanded);
+    let mut app = test_app_with_agent();
+    let scrollback = &mut app.agents.get_mut(&AgentId(0)).unwrap().scrollback;
+    scrollback.push_block(RenderBlock::session_event(SessionEvent::ModelInput {
+        source: "stop gate".into(),
+        text: "CI is failing.\nFix it before you stop.".into(),
+    }));
+    let idx = scrollback.len() - 1;
+    let row = |app: &AppView| {
+        let entry = expect_agent(app, AgentId(0)).scrollback.entry(idx).unwrap();
+        (
+            entry.display_mode,
+            entry.is_hidden(true),
+            entry.block.is_selectable(),
+        )
+    };
+    assert_eq!(row(&app), (DisplayMode::Expanded, false, true));
+
+    let effects = dispatch(
+        Action::SetModelInputDisplay(ModelInputDisplay::Collapsed),
+        &mut app,
+    );
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::PersistSetting {
+                key: "model_input_display",
+                value: crate::settings::SettingValue::Enum("collapsed"),
+                rollback_value: crate::settings::SettingValue::Enum("expanded"),
+            }]
+        ),
+        "unexpected effects: {effects:?}",
+    );
+    assert_eq!(row(&app), (DisplayMode::Collapsed, false, true));
+
+    let _ = dispatch(
+        Action::SetModelInputDisplay(ModelInputDisplay::Hidden),
+        &mut app,
+    );
+    let (_, hidden, selectable) = row(&app);
+    assert!(hidden, "a hidden row takes no rows");
+    assert!(!selectable, "j/k must not land on a hidden row");
+
+    let _ = apply_setting_rollback(
+        &mut app,
+        "model_input_display",
+        &crate::settings::SettingValue::Enum("collapsed"),
+    );
+    assert_eq!(
+        crate::appearance::cache::load_model_input_display(),
+        ModelInputDisplay::Collapsed,
+        "rollback must restore the cache mirror",
+    );
+    assert_eq!(row(&app), (DisplayMode::Collapsed, false, true));
+    crate::appearance::cache::set_model_input_display(ModelInputDisplay::Expanded);
 }
 /// `apply_setting_rollback` restores the `render_mermaid` cache mirror.
 #[test]

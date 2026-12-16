@@ -86,6 +86,53 @@ pub(in crate::app::dispatch) fn set_render_mermaid(
     }]
 }
 
+/// Update the cache, then refold the "Sent to the model" rows of every live transcript.
+pub(super) fn set_model_input_display_inner(
+    app: &mut AppView,
+    kind: crate::appearance::ModelInputDisplay,
+) {
+    let prev = crate::appearance::cache::load_model_input_display();
+    crate::appearance::cache::set_model_input_display(kind);
+    if prev == kind {
+        return;
+    }
+    for agent in app.agents.values_mut() {
+        agent.scrollback.apply_model_input_display_flip(prev, kind);
+        for child in agent.subagent_views.values_mut() {
+            child.scrollback.apply_model_input_display_flip(prev, kind);
+        }
+    }
+}
+
+/// Set how "Sent to the model" rows show (hidden/collapsed/expanded).
+/// SHELL-OWNED: persisted to `[ui].model_input_display` via `Effect::PersistSetting`.
+pub(in crate::app::dispatch) fn set_model_input_display(
+    app: &mut AppView,
+    kind: crate::appearance::ModelInputDisplay,
+) -> Vec<Effect> {
+    let prev = crate::appearance::cache::load_model_input_display();
+    if prev == kind {
+        return vec![];
+    }
+    set_model_input_display_inner(app, kind);
+    refresh_open_settings_modals(app);
+    tracing::info!(
+        target: "settings",
+        key = "model_input_display",
+        value = kind.as_canonical(),
+        "setting changed",
+    );
+    app.show_toast(&format!(
+        "\u{2713} Sent to the model: {}",
+        kind.as_canonical()
+    ));
+    vec![Effect::PersistSetting {
+        key: "model_input_display",
+        value: crate::settings::SettingValue::Enum(kind.as_canonical()),
+        rollback_value: crate::settings::SettingValue::Enum(prev.as_canonical()),
+    }]
+}
+
 /// Mirror the canonical mode into `app.current_ui` so `current_value_for` stays in sync.
 /// Called by the commit path AND by [`apply_setting_rollback`](super::ui::apply_setting_rollback).
 pub(super) fn set_hunk_tracker_mode_inner(app: &mut AppView, canonical: &str) {

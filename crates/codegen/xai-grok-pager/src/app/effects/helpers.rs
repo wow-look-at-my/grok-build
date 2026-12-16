@@ -1366,6 +1366,14 @@ pub(crate) async fn persist_setting(
                 .await
                 .map_err(|e| e.to_string())
         }
+        "model_input_display" => {
+            let SettingValue::Enum(s) = value else {
+                return Err(kind_mismatch("model_input_display", "Enum", &value));
+            };
+            xai_grok_shell::util::config::set_model_input_display(s.to_string())
+                .await
+                .map_err(|e| e.to_string())
+        }
         "hunk_tracker_mode" => {
             let SettingValue::Enum(s) = value else {
                 return Err(kind_mismatch("hunk_tracker_mode", "Enum", &value));

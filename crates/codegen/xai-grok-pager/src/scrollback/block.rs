@@ -772,6 +772,19 @@ impl RenderBlock {
         matches!(self, RenderBlock::Thinking(_))
     }
 
+    /// A "Sent to the model" row, whatever the display setting.
+    pub fn is_model_input(&self) -> bool {
+        matches!(
+            self,
+            RenderBlock::SessionEvent(b) if matches!(b.event, SessionEvent::ModelInput { .. })
+        )
+    }
+
+    /// A "Sent to the model" row while `model_input_display = hidden`.
+    pub fn is_hidden_model_input(&self) -> bool {
+        matches!(self, RenderBlock::SessionEvent(b) if b.is_hidden_model_input())
+    }
+
     /// Used by the entry cache for the same reason as `is_tool_call`: the bold "Task" label undims on selection.
     pub fn is_bg_task(&self) -> bool {
         matches!(self, RenderBlock::BgTask(_))

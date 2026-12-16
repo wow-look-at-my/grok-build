@@ -2,8 +2,8 @@
 
 use serde_json::{Map, Value, json};
 
-const OPEN_TAG: &str = "<thought>";
-const CLOSE_TAG: &str = "</thought>";
+/// Each open tag with its close tag. A whole-message reply uses `<think>`.
+const TAGS: [(&str, &str); 2] = [("<thought>", "</thought>"), ("<think>", "</think>")];
 
 /// The generation in a Gemini model id. A gateway prefix and a `models/`
 /// prefix are read through. `None` is not a Gemini.
@@ -203,11 +203,13 @@ enum Place {
     InAnswer,
 }
 
-/// Moves the text between `<thought>` tags out of a streamed answer.
+/// Moves the text between `<thought>` or `<think>` tags out of a streamed answer.
 #[derive(Debug, Default)]
 pub struct ThoughtTagSplitter {
     place: Place,
     held: String,
+    /// The close tag of the open block.
+    close: &'static str,
 }
 
 impl ThoughtTagSplitter {
@@ -224,25 +226,29 @@ impl ThoughtTagSplitter {
                     return out;
                 }
                 Place::InThought => {
-                    if let Some(at) = rest.find(CLOSE_TAG) {
+                    if let Some(at) = rest.find(self.close) {
                         out.thought.push_str(&rest[..at]);
-                        rest = rest[at + CLOSE_TAG.len()..].to_owned();
+                        rest = rest[at + self.close.len()..].to_owned();
                         self.place = Place::BeforeAnswer;
                         continue;
                     }
-                    let keep = tag_prefix_at_end(&rest, CLOSE_TAG);
+                    let keep = tag_prefix_at_end(&rest, self.close);
                     out.thought.push_str(&rest[..rest.len() - keep]);
                     self.held = rest[rest.len() - keep..].to_owned();
                     return out;
                 }
                 Place::BeforeAnswer => {
                     let body = rest.trim_start();
-                    if let Some(after) = body.strip_prefix(OPEN_TAG) {
+                    if let Some((after, close)) = TAGS
+                        .iter()
+                        .find_map(|(open, close)| Some((body.strip_prefix(open)?, *close)))
+                    {
                         rest = after.to_owned();
+                        self.close = close;
                         self.place = Place::InThought;
                         continue;
                     }
-                    if OPEN_TAG.starts_with(body) {
+                    if TAGS.iter().any(|(open, _)| open.starts_with(body)) {
                         // Blank so far, or the start of a tag: the next piece decides.
                         self.held = rest;
                         return out;
@@ -367,6 +373,99 @@ mod tests {
             (thought.as_str(), answer.as_str()),
             ("never closed </th", "")
         );
+    }
+
+    /// Parse each chunk as it comes off the wire, split it, and join the parts.
+    fn run_chunks(chunks: &[Value]) -> (String, String) {
+        let mut splitter = ThoughtTagSplitter::default();
+        let mut thought = String::new();
+        let mut answer = String::new();
+        for choices in chunks {
+            let mut chunk: crate::ChatCompletionChunk = serde_json::from_value(json!({
+                "id": "x", "object": "chat.completion.chunk", "created": 0,
+                "model": "google/gemini-4-neon", "choices": choices,
+            }))
+            .expect("chunk parses");
+            split_chunk(&mut splitter, &mut chunk);
+            for choice in chunk.choices {
+                thought.push_str(choice.delta.reasoning_content.as_deref().unwrap_or(""));
+                answer.push_str(choice.delta.content.as_deref().unwrap_or(""));
+            }
+        }
+        (thought, answer)
+    }
+
+    fn flagged(text: &str) -> Value {
+        json!([{ "index": 0, "delta": { "role": "assistant", "content": text,
+            "extra_content": { "google": { "thought": true } } } }])
+    }
+
+    fn plain(text: &str) -> Value {
+        json!([{ "index": 0, "delta": { "role": "assistant", "content": text } }])
+    }
+
+    #[test]
+    fn a_streamed_chunk_flagged_as_thought_is_thought_text() {
+        let (thought, answer) = run_chunks(&[
+            flagged("**Calculating Ball's Cost**\n\nI'm focused on the algebra.\n\n"),
+            plain("To find the cost of the ball,"),
+            plain(" let $x$ be the cost."),
+        ]);
+        assert_eq!(
+            thought,
+            "**Calculating Ball's Cost**\n\nI'm focused on the algebra.\n\n"
+        );
+        assert_eq!(answer, "To find the cost of the ball, let $x$ be the cost.");
+    }
+
+    #[test]
+    fn a_thought_chunk_before_a_tool_call_leaves_no_answer() {
+        let (thought, answer) = run_chunks(&[
+            flagged("**Planning Seattle trip**\n\n"),
+            json!([{ "index": 0, "delta": { "role": "assistant", "tool_calls": [{
+                "index": 0, "id": "call_1", "type": "function",
+                "extra_content": { "google": { "thought_signature": "AY89" } },
+                "function": { "name": "get_weather", "arguments": "{\"city\":\"Seattle\"}" },
+            }] } }]),
+            json!([{ "index": 0, "delta": { "role": "assistant", "content": "",
+                "extra_content": { "google": { "thought_signature": "AY89" } } },
+                "finish_reason": "tool_calls" }]),
+        ]);
+        assert_eq!(thought, "**Planning Seattle trip**\n\n");
+        assert_eq!(answer, "");
+    }
+
+    #[test]
+    fn a_whole_message_splits_on_its_think_tags() {
+        let message = |content: &str, finish: &str| {
+            json!([{ "index": 0, "finish_reason": finish, "message": {
+                "role": "assistant", "content": content,
+                "extra_content": { "google": { "thought": true, "thought_signature": "AY89" } },
+            } }])
+        };
+        let (thought, answer) = run_chunks(&[message(
+            "<think>\n**My Thought Process**\n\nthe ball costs $0.05.\n\n \n</think>\n\nLet $x$ be the cost.",
+            "stop",
+        )]);
+        assert_eq!(
+            thought,
+            "\n**My Thought Process**\n\nthe ball costs $0.05.\n\n \n"
+        );
+        assert_eq!(answer, "\n\nLet $x$ be the cost.");
+
+        let (thought, answer) = run_chunks(&[message(
+            "<think>\n**My Internal Monologue**\n\n\n</think>\n\n",
+            "tool_calls",
+        )]);
+        assert_eq!(thought, "\n**My Internal Monologue**\n\n\n");
+        assert_eq!(answer, "\n\n");
+    }
+
+    #[test]
+    fn a_think_block_closes_only_on_its_own_tag() {
+        let (thought, answer) = run(&["<thi", "nk>a </thought> b</th", "ink>c"]);
+        assert_eq!(thought, "a </thought> b");
+        assert_eq!(answer, "c");
     }
 
     #[test]

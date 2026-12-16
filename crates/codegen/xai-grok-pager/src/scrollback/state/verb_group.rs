@@ -65,6 +65,9 @@ pub(crate) fn run_step(entry: &ScrollbackEntry, show_thinking: bool) -> RunStep 
         } else {
             RunStep::Transparent
         }
+    } else if entry.block.is_hidden_model_input() {
+        // It takes no rows, so it must not split the run around it.
+        RunStep::Transparent
     } else {
         RunStep::Break
     }
@@ -225,7 +228,7 @@ pub fn truncation_header_label(
         if limit.is_some_and(|n| participants >= n) {
             break;
         }
-        if entry.is_hidden_thinking(show_thinking) {
+        if entry.is_hidden(show_thinking) {
             continue;
         }
         participants += 1;

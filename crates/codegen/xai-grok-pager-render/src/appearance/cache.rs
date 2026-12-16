@@ -14,6 +14,7 @@ use std::cell::Cell;
 use xai_grok_shared::ui_config::UiConfig;
 
 use super::follow_up_behavior::FollowUpBehavior;
+use super::model_input_display::ModelInputDisplay;
 use super::render_mermaid::RenderMermaid;
 use super::scroll_mode::ScrollMode;
 use super::text_selection::TextSelection;
@@ -526,6 +527,39 @@ pub fn set_render_mermaid(value: RenderMermaid) {
     RENDER_MERMAID_LOADED.with(|l| l.set(true));
 }
 
+thread_local! {
+    static MODEL_INPUT_DISPLAY_CURRENT: Cell<ModelInputDisplay> =
+        const { Cell::new(ModelInputDisplay::Expanded) };
+    static MODEL_INPUT_DISPLAY_LOADED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Render-path source of truth for `model_input_display`. Must stay on the main thread, like `load_render_mermaid`.
+pub fn load_model_input_display() -> ModelInputDisplay {
+    MODEL_INPUT_DISPLAY_LOADED.with(|loaded| {
+        if !loaded.get() {
+            let value = model_input_display_from_config_str(
+                load_str_from_effective_config("model_input_display").as_deref(),
+            );
+            MODEL_INPUT_DISPLAY_CURRENT.with(|c| c.set(value));
+            loaded.set(true);
+        }
+    });
+    MODEL_INPUT_DISPLAY_CURRENT.with(|c| c.get())
+}
+
+/// An absent or unrecognized config value falls back to `Expanded`.
+fn model_input_display_from_config_str(value: Option<&str>) -> ModelInputDisplay {
+    value
+        .and_then(ModelInputDisplay::from_canonical)
+        .unwrap_or_default()
+}
+
+/// Replace cached `model_input_display` (optimistic update from the settings modal).
+pub fn set_model_input_display(value: ModelInputDisplay) {
+    MODEL_INPUT_DISPLAY_CURRENT.with(|c| c.set(value));
+    MODEL_INPUT_DISPLAY_LOADED.with(|l| l.set(true));
+}
+
 /// Seed all caches from the live `UiConfig` at startup so subsequent `load*()` calls never hit disk on the render hot path.
 pub fn prime(ui: &UiConfig) {
     set(ui.compact_mode);
@@ -549,6 +583,7 @@ pub fn prime(ui: &UiConfig) {
     let _ = load_invert_scroll();
     let _ = load_scroll_lines();
     let _ = load_render_mermaid();
+    let _ = load_model_input_display();
     let _ = load_show_thinking_blocks();
     let _ = load_group_tool_verbs();
     let _ = load_collapsed_edit_blocks();
@@ -878,6 +913,38 @@ mod tests {
             RenderMermaid::Auto
         );
         assert_eq!(render_mermaid_from_config_str(None), RenderMermaid::Auto);
+    }
+
+    #[test]
+    fn model_input_display_round_trips_and_seeds() {
+        std::thread::spawn(|| {
+            for kind in [
+                ModelInputDisplay::Hidden,
+                ModelInputDisplay::Collapsed,
+                ModelInputDisplay::Expanded,
+            ] {
+                set_model_input_display(kind);
+                assert_eq!(load_model_input_display(), kind);
+            }
+        })
+        .join()
+        .unwrap();
+        assert_eq!(
+            model_input_display_from_config_str(Some("hidden")),
+            ModelInputDisplay::Hidden
+        );
+        assert_eq!(
+            model_input_display_from_config_str(Some("collapsed")),
+            ModelInputDisplay::Collapsed
+        );
+        assert_eq!(
+            model_input_display_from_config_str(Some("garbage")),
+            ModelInputDisplay::Expanded
+        );
+        assert_eq!(
+            model_input_display_from_config_str(None),
+            ModelInputDisplay::Expanded
+        );
     }
 
     /// `set_scroll_speed` clamps to `[1, 100]` to match the registry bounds.

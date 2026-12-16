@@ -142,7 +142,7 @@ fn densified_lines_from(
         let Some(entry) = scrollback.entry(idx) else {
             continue;
         };
-        if entry.is_hidden_thinking(show_thinking) {
+        if entry.is_hidden(show_thinking) {
             continue;
         }
         flat.extend(dense_entry_lines(entry, width, appearance, cwd));

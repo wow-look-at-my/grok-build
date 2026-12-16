@@ -869,6 +869,12 @@ pub async fn set_render_mermaid(value: String) -> Result<()> {
     update_config(|cfg| cfg.ui.render_mermaid = Some(value)).await
 }
 
+/// Persist `[ui].model_input_display` via `update_config`.
+/// Value is one of the canonical strings `hidden` | `collapsed` | `expanded`.
+pub async fn set_model_input_display(value: String) -> Result<()> {
+    update_config(|cfg| cfg.ui.model_input_display = Some(value)).await
+}
+
 /// Persist `[ui].hunk_tracker_mode` via `update_config`.
 /// Value is one of the canonical strings `agent_only` | `all_dirty` | `off`.
 /// Restart-required: the mode is read once at connect time.
