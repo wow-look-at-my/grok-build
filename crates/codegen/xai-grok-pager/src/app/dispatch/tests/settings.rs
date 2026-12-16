@@ -2822,6 +2822,7 @@ fn set_render_mermaid_persists_and_is_idempotent() {
 #[test]
 fn set_model_input_display_persists_and_refolds_rows() {
     use crate::appearance::ModelInputDisplay;
+    use crate::scrollback::block::BlockContent;
     use crate::scrollback::{RenderBlock, blocks::SessionEvent, types::DisplayMode};
     crate::appearance::cache::set_model_input_display(ModelInputDisplay::Expanded);
     let mut app = test_app_with_agent();
@@ -2831,7 +2832,7 @@ fn set_model_input_display_persists_and_refolds_rows() {
         text: "CI is failing.\nFix it before you stop.".into(),
     }));
     let idx = scrollback.len() - 1;
-    let row = |app: &crate::app::AppView| {
+    let row = |app: &AppView| {
         let entry = expect_agent(app, AgentId(0)).scrollback.entry(idx).unwrap();
         (
             entry.display_mode,
