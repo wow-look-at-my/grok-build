@@ -873,7 +873,12 @@ impl TryFrom<ChatChunkChoiceWire> for ChatChunkChoice {
     fn try_from(wire: ChatChunkChoiceWire) -> Result<Self, Self::Error> {
         let delta = match (wire.delta, wire.message) {
             (Some(delta), _) => delta,
-            (None, Some(message)) if !message.is_null() => {
+            (None, Some(mut message)) if !message.is_null() => {
+                // A whole message flags all of its content as thought, but
+                // its content holds a `<think>` block and then the answer.
+                if let Some(object) = message.as_object_mut() {
+                    object.remove("extra_content");
+                }
                 let mut delta: ChatChunkDelta =
                     serde_json::from_value(message).map_err(|err| format!("message: {err}"))?;
                 // A whole message does not number its tool calls.
@@ -969,17 +974,34 @@ struct ChatChunkDeltaWire {
     tool_calls: Vec<ToolCallDelta>,
     #[serde(default)]
     tool_call_id: Option<String>,
+    /// Google's own fields. `google.thought: true` marks the `content` of this delta as thought text.
+    #[serde(default)]
+    extra_content: Option<serde_json::Value>,
 }
 
 impl TryFrom<ChatChunkDeltaWire> for ChatChunkDelta {
     type Error = xai_tool_types::AliasConflict;
 
     fn try_from(wire: ChatChunkDeltaWire) -> Result<Self, Self::Error> {
+        let mut reasoning_content =
+            ChatChunkDelta::REASONING_KEYS.fold(vec![wire.reasoning_content, wire.reasoning])?;
+        let is_thought = wire
+            .extra_content
+            .as_ref()
+            .and_then(|extra| extra.pointer("/google/thought"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+        let content = match wire.content {
+            Some(text) if is_thought => {
+                reasoning_content.get_or_insert_default().push_str(&text);
+                None
+            }
+            content => content,
+        };
         Ok(Self {
             role: wire.role,
-            content: wire.content,
-            reasoning_content: ChatChunkDelta::REASONING_KEYS
-                .fold(vec![wire.reasoning_content, wire.reasoning])?,
+            content,
+            reasoning_content,
             tool_calls: wire.tool_calls,
             tool_call_id: wire.tool_call_id,
         })
