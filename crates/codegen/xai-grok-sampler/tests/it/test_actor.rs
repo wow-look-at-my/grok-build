@@ -382,6 +382,75 @@ async fn gemini_thoughts_are_requested_and_arrive_as_reasoning() {
     );
 }
 
+/// A streamed Gemini thought is one titled summary per chunk, each flagged
+/// `extra_content.google.thought`. Every one of them is reasoning, not only the first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_flagged_gemini_thought_chunk_arrives_as_reasoning() {
+    const TITLES: [&str; 5] = [
+        "Processing Placeholder Result",
+        "Refining Trail Suggestions",
+        "Considering Current Data",
+        "Adding Nearby Hiking Options",
+        "Expanding Seattle Hiking",
+    ];
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(|| async {
+            let chunk = |delta: serde_json::Value, finish: Option<&str>| {
+                let chunk = json!({
+                    "id": "c", "object": "chat.completion.chunk", "created": 0,
+                    "model": "google/gemini-4-neon",
+                    "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }],
+                });
+                Event::default().data(chunk.to_string())
+            };
+            let mut events: Vec<Event> = TITLES
+                .iter()
+                .map(|title| {
+                    chunk(
+                        json!({ "role": "assistant",
+                            "content": format!("**{title}**\n\nI'm working on {title}.\n\n"),
+                            "extra_content": { "google": { "thought": true } } }),
+                        None,
+                    )
+                })
+                .collect();
+            events.push(chunk(
+                json!({ "role": "assistant", "content": "### Current Seattle Snapshot\n" }),
+                None,
+            ));
+            events.push(chunk(
+                json!({ "role": "assistant", "content": "",
+                    "extra_content": { "google": { "thought_signature": "AY89" } } }),
+                Some("stop"),
+            ));
+            Sse::new(stream::iter(
+                events.into_iter().map(Ok::<_, std::convert::Infallible>),
+            ))
+        }),
+    );
+    let server = MockServer::spawn(app).await;
+    let (event_tx, _event_rx) = mpsc::unbounded_channel();
+    let cfg = test_config(server.base_url(), "google/gemini-4-neon");
+    let handle = SamplerActor::spawn(cfg, RetryPolicy::default(), event_tx);
+
+    let (response, _metrics) = handle
+        .submit_and_collect(RequestId::from("req-gemini-titled"), user_request("hi"))
+        .await
+        .expect("the turn completes");
+    server.shutdown();
+
+    let a = response.assistant().expect("assistant item present");
+    assert_eq!(a.content.as_ref(), "### Current Seattle Snapshot\n");
+    let reasoning = serde_json::to_string(&response.reasoning_items().collect::<Vec<_>>()).unwrap();
+    for title in TITLES {
+        assert!(
+            reasoning.contains(&format!("**{title}**")),
+            "{title} must arrive as reasoning: {reasoning}"
+        );
+    }
+}
+
 /// A call from another model has none, so the request must carry the skip
 /// value.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
