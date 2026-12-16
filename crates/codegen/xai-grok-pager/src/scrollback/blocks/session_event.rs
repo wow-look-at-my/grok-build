@@ -1641,11 +1641,16 @@ mod tests {
 
         crate::appearance::cache::set_model_input_display(ModelInputDisplay::Hidden);
         assert!(!block.is_selectable() && !block.is_foldable());
-        assert!(crate::scrollback::block::RenderBlock::SessionEvent(block.clone()).is_hidden_model_input());
+        assert!(
+            crate::scrollback::block::RenderBlock::SessionEvent(block.clone())
+                .is_hidden_model_input()
+        );
 
         crate::appearance::cache::set_model_input_display(ModelInputDisplay::Expanded);
         assert_eq!(block.default_display_mode(), DisplayMode::Expanded);
-        assert!(!crate::scrollback::block::RenderBlock::SessionEvent(block).is_hidden_model_input());
+        assert!(
+            !crate::scrollback::block::RenderBlock::SessionEvent(block).is_hidden_model_input()
+        );
     }
 
     #[test]
