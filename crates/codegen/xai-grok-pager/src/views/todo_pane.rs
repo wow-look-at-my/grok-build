@@ -232,7 +232,7 @@ pub struct TodoPane {
     style: TodoPaneStyle,
     /// Visual style for the `ListPane` widget (selection bg, etc.).
     list_style: ListPaneStyle,
-    /// Whether to show completed and cancelled items.
+    /// Whether to show completed and cancelled items. Off by default: the pane lists open work.
     show_done: bool,
     /// Whether to show archived items. Off by default: they are finished work from earlier goals.
     show_archived: bool,
@@ -272,9 +272,9 @@ impl TodoPane {
             list_state,
             style: TodoPaneStyle::default(),
             list_style: ListPaneStyle::default(),
-            show_done: true,
+            show_done: false,
             show_archived: false,
-            overlay: OverlayState::hidden(),
+            overlay: OverlayState::visible(),
             last_theme: crate::theme::Theme::current_kind(),
             last_click: None,
             body: None,
@@ -336,7 +336,7 @@ impl TodoPane {
 
     /// Replace all todo items (called from ACP Plan handler).
     ///
-    /// Does NOT auto-show the todo pane. Users toggle it with Ctrl-T.
+    /// The pane starts visible. Ctrl-T focuses it, and a second Ctrl-T hides it.
     pub fn update_todos(&mut self, items: Vec<TodoItem>) {
         self.todos = items;
     }
@@ -399,7 +399,8 @@ impl TodoPane {
 
     /// Desired height in lines for layout computation.
     pub fn desired_height(&self, view_height: u16) -> u16 {
-        if !self.overlay.visible {
+        // The pane is open by default. An empty list takes no rows until the user focuses the pane.
+        if !self.overlay.visible || (self.todos.is_empty() && !self.overlay.focused) {
             return 0;
         }
         let count = self.visible_count();
@@ -662,9 +663,39 @@ mod tests {
             "header row: {lines:?}",
         );
         assert!(
-            lines[1].contains("alpha"),
-            "items render below the header: {lines:?}",
+            lines[1].contains("gamma"),
+            "the first open item renders below the header: {lines:?}",
         );
+    }
+
+    #[test]
+    fn a_new_pane_is_open_and_hides_finished_items_until_h_is_pressed() {
+        let mut pane = TodoPane::new();
+        assert!(pane.is_visible(), "the pane starts open");
+        assert!(!pane.overlay.focused, "the open pane does not take focus");
+        pane.update_todos(vec![
+            item("done one", TodoStatus::Completed),
+            item("dropped", TodoStatus::Cancelled),
+            item("open one", TodoStatus::Pending),
+        ]);
+        assert_eq!(pane.visible_indices(), [2], "finished items start hidden");
+
+        assert!(pane.handle_key(&KeyEvent::new(
+            KeyCode::Char('h'),
+            crossterm::event::KeyModifiers::NONE
+        )));
+        assert_eq!(pane.visible_indices(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn an_open_empty_pane_takes_rows_only_when_focused() {
+        let mut pane = TodoPane::new();
+        assert_eq!(pane.desired_height(100), 0, "no todos, no rows");
+        pane.overlay.toggle();
+        assert_eq!(pane.desired_height(100), 1, "Ctrl-T shows the placeholder");
+        pane.overlay.tab_out();
+        pane.update_todos(vec![item("open", TodoStatus::Pending)]);
+        assert_eq!(pane.desired_height(100), 2, "one item plus the header");
     }
 
     fn archived(content: &str) -> TodoItem {
@@ -694,13 +725,13 @@ mod tests {
             !lines.iter().any(|l| l.contains("old")),
             "archived rows are hidden: {lines:?}"
         );
-        assert_eq!(pane.visible_indices(), [2, 3]);
+        assert_eq!(pane.visible_indices(), [3]);
 
         assert!(pane.handle_key(&KeyEvent::new(
             KeyCode::Char('a'),
             crossterm::event::KeyModifiers::NONE
         )));
-        assert_eq!(pane.visible_indices(), [0, 1, 2, 3]);
+        assert_eq!(pane.visible_indices(), [0, 1, 3]);
         let lines = render_pane(&mut pane, 60, 8);
         assert!(lines.iter().any(|l| l.contains("old one")), "{lines:?}");
     }
@@ -739,6 +770,7 @@ mod tests {
             item("alpha", TodoStatus::Cancelled),
             item("beta", TodoStatus::Cancelled),
         ]);
+        pane.toggle_show_done();
 
         let lines = render_pane(&mut pane, 60, 8);
         assert!(
@@ -801,6 +833,7 @@ mod tests {
                 .map(xai_grok_shell::tools::todo::todo_item_from_plan_entry)
                 .collect(),
         );
+        pane.toggle_show_done();
 
         let lines = render_pane(&mut pane, 60, 8);
 

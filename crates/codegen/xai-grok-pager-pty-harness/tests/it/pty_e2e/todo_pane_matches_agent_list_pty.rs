@@ -44,10 +44,11 @@ async fn todo_pane_matches_agent_list_pty() {
             )
         });
 
-    // Ctrl+T toggles the todo pane.
-    harness.inject_keys(b"\x14").expect("toggle the todo pane");
+    // The pane starts open with finished items hidden. Ctrl+T focuses it, and h shows them.
+    harness.inject_keys(b"\x14").expect("focus the todo pane");
+    harness.inject_keys(b"h").expect("show finished items");
     harness
-        .wait_for_text("tag the release", Duration::from_secs(20))
+        .wait_for_text("ship the parser", Duration::from_secs(20))
         .unwrap_or_else(|_| {
             panic!(
                 "the todo pane must draw its rows; got:\n{}",

@@ -1487,6 +1487,8 @@ fn tick_a_full_cycle(app: &mut AppView, terminal: &mut PagerTerminal) -> u64 {
 fn dashboard_tick_requests_a_redraw_exactly_when_the_frame_changes() {
     use crate::app::agent_test_fixtures::running_bg_task;
     use crate::views::dashboard::animation::{NEEDS_INPUT_BLINK_DIVISOR, SPINNER_DIVISOR};
+    // A frame compare needs the theme lock: another test changes the colour level between frames.
+    let _theme = crate::theme::cache::pin_theme();
     let (mut terminal, _frame_rx) = test_terminal();
     let mut app = test_app_with_agent();
     let id = super::super::agent::AgentId(0);
@@ -1553,6 +1555,7 @@ fn collapsed_needs_input_row_paints_no_blink() {
 fn dashboard_tick_requests_no_redraw_when_nothing_animated_is_painted() {
     use crate::app::agent_test_fixtures::running_bg_task;
     use crate::views::dashboard::Filter;
+    let _theme = crate::theme::cache::pin_theme();
     let (mut terminal, _frame_rx) = test_terminal();
     let mut app = test_app_with_agent();
     let id = super::super::agent::AgentId(0);
