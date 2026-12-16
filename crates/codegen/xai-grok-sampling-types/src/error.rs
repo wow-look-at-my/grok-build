@@ -750,7 +750,7 @@ impl SamplingError {
             SamplingError::EndpointNotAllowed(_) => false,
             SamplingError::MtlsConfiguration(_) => false,
             SamplingError::Http(err) => is_retryable_request(err),
-            SamplingError::Serialization(_) => true,
+            SamplingError::Serialization(_) => false,
             SamplingError::Api { status, .. } => is_retryable_api_status(*status),
             SamplingError::EventStreamError(_) => true,
             SamplingError::StreamError { .. } => true,
