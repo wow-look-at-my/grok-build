@@ -2121,7 +2121,7 @@
 						"string",
 						"null"
 					],
-					"description": "How a \"Sent to the model\" row shows (`hidden` | `collapsed` | `expanded`).\nWritten by the pager's settings modal; unset reads as `expanded`."
+					"description": "How a \"Sent to the model\" row shows (`hidden` | `collapsed` | `expanded`)."
 				},
 				"hunk_tracker_mode": {
 					"type": [

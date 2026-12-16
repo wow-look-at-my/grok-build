@@ -116,7 +116,6 @@ pub struct UiConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub render_mermaid: Option<String>,
     /// How a "Sent to the model" row shows (`hidden` | `collapsed` | `expanded`).
-    /// Written by the pager's settings modal; unset reads as `expanded`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_input_display: Option<String>,
     /// Hunk-tracker mode the pager advertises to the agent (`agent_only` | `all_dirty` | `off`).
