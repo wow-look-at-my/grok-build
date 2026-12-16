@@ -443,7 +443,7 @@ impl SamplingError {
         }
     }
 
-    /// Rebuild a `Serialization` error from a rendered message for non-`Clone` contexts; it must stay `Serialization` so it remains non-retryable.
+    /// Rebuild a `Serialization` error from a rendered message for non-`Clone` contexts. It stays `Serialization`, so the user still reads it as a parse failure.
     pub fn serialization_message(msg: impl fmt::Display) -> Self {
         Self::Serialization(serde::de::Error::custom(msg))
     }
@@ -750,7 +750,7 @@ impl SamplingError {
             SamplingError::EndpointNotAllowed(_) => false,
             SamplingError::MtlsConfiguration(_) => false,
             SamplingError::Http(err) => is_retryable_request(err),
-            SamplingError::Serialization(_) => false,
+            SamplingError::Serialization(_) => true,
             SamplingError::Api { status, .. } => is_retryable_api_status(*status),
             SamplingError::EventStreamError(_) => true,
             SamplingError::StreamError { .. } => true,
@@ -926,7 +926,7 @@ struct FlatErrorResponse {
 }
 
 /// Some provider dialects put non-strings in the nested `code` slot (e.g. `"code": 429`).
-/// A strict `Option<String>` would fail the whole envelope parse and demote a retryable stream error to a fatal `Serialization` error.
+/// A strict `Option<String>` would fail the whole envelope parse and turn the stream error into a `Serialization` error.
 /// Swallow non-string codes instead of rejecting the envelope.
 fn lenient_code<'de, D: serde::Deserializer<'de>>(
     d: D,
@@ -1607,10 +1607,10 @@ mod tests {
     }
 
     #[test]
-    fn serialization_message_stays_serialization_and_non_retryable() {
+    fn serialization_message_stays_serialization_and_retryable() {
         let err = SamplingError::serialization_message("bad payload at line 1 column 7");
         assert!(matches!(err, SamplingError::Serialization(_)));
-        assert!(!err.is_retryable());
+        assert!(err.is_retryable(), "a parse failure re-sends the request");
         assert!(err.to_string().contains("bad payload at line 1 column 7"));
     }
 
@@ -1622,7 +1622,7 @@ mod tests {
         let rendered = original.to_string();
         let rebuilt = SamplingError::serialization_from_rendered(&rendered);
         assert!(matches!(rebuilt, SamplingError::Serialization(_)));
-        assert!(!rebuilt.is_retryable());
+        assert!(rebuilt.is_retryable());
         assert_eq!(
             rebuilt.to_string(),
             rendered,
@@ -1890,7 +1890,7 @@ mod tests {
     }
 
     /// Non-string `code` slots (numeric HTTP codes from provider dialects) must not fail the envelope parse.
-    /// Mid-stream, a failed parse falls through to the chunk parse and surfaces a `Serialization` error where a retryable `StreamError` is correct.
+    /// Mid-stream, a failed parse falls through to the chunk parse and surfaces a `Serialization` error where a `StreamError` is correct.
     #[test]
     fn numeric_code_dialects_still_parse_as_envelopes() {
         // Nested envelope: the code is swallowed, the message surfaces.

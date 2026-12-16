@@ -1435,32 +1435,33 @@ async fn messages_empty_refusal_completes_without_retry() {
     assert_eq!(counter.load(Ordering::SeqCst), 1, "exactly one request");
 }
 
-/// A mid-stream event that fails serde (after a valid `message_start`) is a deterministic response-parse failure.
-/// It is Fatal on the first attempt and surfaces as a non-retryable Serialization error, never a retry storm.
+/// A mid-stream event that fails serde (after a valid `message_start`) sends the request again by itself.
+/// The second attempt parses, so the turn completes with no error shown.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn messages_unparseable_event_is_fatal_without_retry() {
+async fn messages_unparseable_event_is_retried() {
     let counter = Arc::new(AtomicU32::new(0));
     let counter_handler = Arc::clone(&counter);
-    let app =
-        Router::new().route(
-            "/v1/messages",
-            post(move || {
-                let counter = Arc::clone(&counter_handler);
-                async move {
-                    counter.fetch_add(1, Ordering::SeqCst);
-                    let mut events =
-                        sse::messages_api_events("hello", "messages-compatible-model", "end_turn");
+    let app = Router::new().route(
+        "/v1/messages",
+        post(move || {
+            let counter = Arc::clone(&counter_handler);
+            async move {
+                let attempt = counter.fetch_add(1, Ordering::SeqCst);
+                let mut events =
+                    sse::messages_api_events("hello", "messages-compatible-model", "end_turn");
+                if attempt == 0 {
                     // Replace the tail with a `message_delta` missing the required `delta` field, which fails MessageStreamEvent serde
                     events.truncate(4);
                     events.push(Event::default().data(
                         json!({"type":"message_delta","usage":{"output_tokens":1}}).to_string(),
                     ));
-                    Sse::new(stream::iter(
-                        events.into_iter().map(Ok::<_, std::convert::Infallible>),
-                    ))
                 }
-            }),
-        );
+                Sse::new(stream::iter(
+                    events.into_iter().map(Ok::<_, std::convert::Infallible>),
+                ))
+            }
+        }),
+    );
     let server = MockServer::spawn(app).await;
     let (event_tx, mut event_rx) = mpsc::unbounded_channel();
     let handle = SamplerActor::spawn(
@@ -1474,19 +1475,17 @@ async fn messages_unparseable_event_is_fatal_without_retry() {
     server.shutdown();
 
     assert!(
-        !events
+        events
             .iter()
             .any(|e| matches!(e, SamplingEvent::Retrying { .. })),
-        "serde failures must not be retried"
+        "a serde failure must be retried: {events:?}"
     );
-    match events.last().unwrap() {
-        SamplingEvent::Failed { error, .. } => {
-            assert_eq!(error.kind, SamplingErrorKind::Serialization);
-            assert!(!error.is_retryable, "surfaced info must be non-retryable");
-        }
-        other => panic!("expected Failed(Serialization), got {other:?}"),
-    }
-    assert_eq!(counter.load(Ordering::SeqCst), 1, "exactly one attempt");
+    assert!(
+        matches!(events.last().unwrap(), SamplingEvent::Completed { .. }),
+        "the retry must complete the turn, got {:?}",
+        events.last()
+    );
+    assert_eq!(counter.load(Ordering::SeqCst), 2, "one failed, one good");
 }
 
 // Messages API: thinking blocks across a switch between Claude models
