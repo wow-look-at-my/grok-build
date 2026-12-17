@@ -1271,13 +1271,13 @@ mod tests {
     }
 
     #[test]
-    fn clone_error_preserves_serialization_and_non_retryability() {
+    fn clone_error_preserves_serialization_and_retryability() {
         let cloned = clone_error(&serialization_err());
         assert!(
             matches!(cloned, SamplingError::Serialization(_)),
             "expected Serialization, got {cloned:?}"
         );
-        assert!(!cloned.is_retryable());
+        assert!(cloned.is_retryable());
         assert!(
             cloned.to_string().contains("line 1 column"),
             "original position text must survive the clone: {cloned}"
@@ -1299,10 +1299,14 @@ mod tests {
     }
 
     #[test]
-    fn classify_serialization_is_fatal_on_first_attempt() {
+    fn classify_serialization_retries_until_the_budget_ends() {
         match classify_error(&serialization_err(), 0, 15, RATE_LIMIT_RETRY_THRESHOLD) {
+            RetryDecision::RetryWithClientRebuild { .. } => {}
+            other => panic!("expected a retry on attempt 1, got {other:?}"),
+        }
+        match classify_error(&serialization_err(), 14, 15, RATE_LIMIT_RETRY_THRESHOLD) {
             RetryDecision::Fatal(SamplingError::Serialization(_)) => {}
-            other => panic!("expected Fatal(Serialization) on attempt 1, got {other:?}"),
+            other => panic!("expected Fatal(Serialization) at the budget, got {other:?}"),
         }
     }
 

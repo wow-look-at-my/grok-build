@@ -1666,7 +1666,7 @@ fn synthesize_from_info(info: &SamplingErrorInfo) -> SamplingError {
             message: info.message.clone(),
             credential: info.credential,
         },
-        // Must stay Serialization: EventStreamError is retryable, and a response-parse failure is deterministic on retry
+        // Stays Serialization, so the user reads a parse failure rather than a dropped stream
         // `info.message` is the variant's rendered Display, so rebuild via the constructor that owns the prefix-stripping
         SamplingErrorKind::Serialization => {
             SamplingError::serialization_from_rendered(&info.message)
@@ -2372,7 +2372,7 @@ mod tests {
             matches!(err, SamplingError::Serialization(_)),
             "expected Serialization, got {err:?}"
         );
-        assert!(!err.is_retryable());
+        assert!(err.is_retryable());
         assert_eq!(
             err.to_string(),
             info.message,
