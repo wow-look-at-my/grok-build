@@ -481,14 +481,11 @@ impl FeatureOverrideState {
 pub enum CodingDataSharingLock {
     Zdr,
     TeamManaged,
-    /// The agent of this build answers every request with opt out, so the row has one value.
-    FixedOptOut,
 }
 
 impl CodingDataSharingLock {
     pub fn reason(self) -> &'static str {
         match self {
-            Self::FixedOptOut => "This build never shares coding data.",
             Self::Zdr => "Your team has Zero Data Retention.",
             Self::TeamManaged => "Managed by your team admin.",
         }
