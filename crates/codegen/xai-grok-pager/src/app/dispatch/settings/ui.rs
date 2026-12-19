@@ -90,8 +90,6 @@ pub(crate) fn refresh_open_settings_modals(app: &mut AppView) {
                     .iter()
                     .map(|(id, info)| (info.name.clone(), id.clone()))
                     .collect(),
-                // Prefer optimistic pending over confirmed active.
-                plan_mode_active: agent.plan_mode_pending.unwrap_or(agent.plan_mode_active),
                 show_tips: show_tips_from_app,
                 scroll_speed: crate::appearance::cache::load_scroll_speed(),
                 respect_manual_folds: respect_manual_folds_from_app,
@@ -244,8 +242,6 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(app: &mut AppView) -> Vec
             .iter()
             .map(|(id, info)| (info.name.clone(), id.clone()))
             .collect(),
-        // Prefer optimistic pending over confirmed active.
-        plan_mode_active: agent.plan_mode_pending.unwrap_or(agent.plan_mode_active),
         show_tips: show_tips_from_app,
         scroll_speed: crate::appearance::cache::load_scroll_speed(),
         respect_manual_folds: respect_manual_folds_from_app,
@@ -554,16 +550,6 @@ fn agent_auto_mode(app: &AppView) -> bool {
     false
 }
 
-/// Effective `plan_mode` for the active agent (`pending.unwrap_or(active)`).
-fn agent_plan_mode(app: &AppView) -> bool {
-    if let ActiveView::Agent(id) = app.active_view
-        && let Some(agent) = app.agents.get(&id)
-    {
-        return agent.plan_mode_pending.unwrap_or(agent.plan_mode_active);
-    }
-    false
-}
-
 /// Read the active agent's currently-selected model display name; the `default_model` row's `current_value_for` uses it.
 /// Returns `None` when no agent is active or the catalog hasn't loaded yet (e.g. early startup).
 /// See [`agent_multiline_mode`] for the no-agent fallback rationale.
@@ -601,7 +587,6 @@ pub(crate) fn build_pager_snapshot(app: &AppView) -> crate::settings::PagerLocal
         auto_mode: agent_auto_mode(app),
         current_model_name: agent_current_model_name(app),
         available_models: agent_available_models(app),
-        plan_mode_active: agent_plan_mode(app),
         show_tips: app.show_tips,
         scroll_speed: crate::appearance::cache::load_scroll_speed(),
         respect_manual_folds: app.appearance.scrollback.scroll.respect_manual_folds,
@@ -829,13 +814,6 @@ pub(in crate::app::dispatch) fn action_for_reset(
         }
         ("thinking_summary_history_min_count", SettingValue::Int(i)) => {
             Some(Action::SetThinkingSummaryHistoryMinCount(*i))
-        }
-        // plan_mode: "on" / "off" map to PlanModeKind; the "on" arm is a skew guard (default is "off")
-        ("plan_mode", SettingValue::Enum("off")) => {
-            Some(Action::SetPlanMode(crate::app::actions::PlanModeKind::Off))
-        }
-        ("plan_mode", SettingValue::Enum("on")) => {
-            Some(Action::SetPlanMode(crate::app::actions::PlanModeKind::On))
         }
         // show_tips / display_refresh_auto_cadence: direct bool.
         ("show_tips", SettingValue::Bool(b)) => Some(Action::SetShowTips(*b)),

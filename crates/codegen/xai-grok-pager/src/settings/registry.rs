@@ -497,10 +497,6 @@ pub struct PagerLocalSnapshot {
     /// `(display_name, ModelId)` pairs from the active session's catalog.
     /// Cloned into the snapshot so the modal's validator and resolver are self-contained (the modal outlives the borrow on `app.agents`).
     pub available_models: Vec<(String, acp::ModelId)>,
-    /// Whether plan mode is active.
-    /// Uses effective state (`pending.unwrap_or(active)`) so rapid toggles don't double-send.
-    /// Refreshed on all mutation paths including ACP `CurrentModeUpdate`.
-    pub plan_mode_active: bool,
     /// `[cli].show_tips` mirror; `None` means no TOML override, so the default `true` applies.
     pub show_tips: Option<bool>,
     /// Process-wide vim-mode scrollback flag.
@@ -551,7 +547,6 @@ impl Default for PagerLocalSnapshot {
             auto_mode: false,
             current_model_name: None,
             available_models: Vec::new(),
-            plan_mode_active: false,
             show_tips: None,
             // Matches the registry default and `appearance::cache::SCROLL_SPEED_DEFAULT`
             // Bare `u8::default()` would be `0` (out of range) so we override
@@ -965,10 +960,6 @@ pub fn current_value_for(
             ),
         )),
         "ttft_timeout_secs" => Some(SettingValue::Int(i64::from(ui.ttft_timeout_secs_value()))),
-        // plan_mode: canonical via `PlanModeKind::from_bool().as_canonical()`.
-        "plan_mode" => Some(SettingValue::Enum(
-            crate::app::actions::PlanModeKind::from_bool(pager.plan_mode_active).as_canonical(),
-        )),
         // CLI batch: snapshot mirrors; `None` means the effective default `true`
         "show_tips" => Some(SettingValue::Bool(pager.show_tips.unwrap_or(true))),
         // Harness model slots. An absent slot is "(no override)", the empty
@@ -1665,16 +1656,6 @@ mod tests {
                         crate::appearance::ScrollConfig::default().respect_manual_folds,
                         "respect_manual_folds default drifts from ScrollConfig::default() — \
                          the appearance config is the source of truth"
-                    );
-                }
-                // plan_mode: per-session, not persisted.
-                ("plan_mode", SettingKind::Enum { default, .. }) => {
-                    let expected = if pager.plan_mode_active { "on" } else { "off" };
-                    assert_eq!(
-                        *default, expected,
-                        "plan_mode default `{default}` drifts from PagerLocalSnapshot::default() \
-                         (plan_mode_active: {})",
-                        pager.plan_mode_active,
                     );
                 }
                 _ => panic!(

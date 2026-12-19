@@ -1065,7 +1065,6 @@ pub(super) fn action_for_enum(key: SettingKey, choice: &'static str) -> Option<A
         "auto_light_theme" => Some(Action::PreviewAutoLightTheme(choice.to_string())),
         // No preview for settings with irreversible side effects.
         "permission_mode" => None,
-        "plan_mode" => None,
         "render_mermaid" => None,
         "model_input_display" => None,
         "keep_text_selection" => None,
@@ -1097,11 +1096,6 @@ pub(super) fn action_for_enum_commit(key: SettingKey, choice: &'static str) -> O
             "default" => Some(Action::SetPermissionMode(
                 crate::app::actions::PermissionModeKind::Default,
             )),
-            _ => None,
-        },
-        "plan_mode" => match choice {
-            "on" => Some(Action::SetPlanMode(crate::app::actions::PlanModeKind::On)),
-            "off" => Some(Action::SetPlanMode(crate::app::actions::PlanModeKind::Off)),
             _ => None,
         },
         "hunk_tracker_mode" => Some(Action::SetHunkTrackerMode(choice.to_string())),

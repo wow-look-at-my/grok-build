@@ -136,9 +136,6 @@ const PERMISSION_MODE_CHOICES: &[EnumChoice] = &[
     },
 ];
 
-// Plan-mode catalog. `Ask` mode is not exposed here; it is only reachable via Shift+Tab. `supports_preview: false`
-// because toggling fires an ACP request that gates tool dispatch. Commit on Enter only.
-
 // Default-selected-permission catalog. `always_allow_all_sessions` (the effective default) lands the cursor on the
 // "Always allow on all sessions" (enable-always-approve) row. `supports_preview: false` because permission prompts
 // aren't open in the modal background, so there is nothing to live-preview.
@@ -166,19 +163,6 @@ const DEFAULT_SELECTED_PERMISSION_CHOICES: &[EnumChoice] = &[
         canonical: DefaultSelectedPermission::Reject.as_canonical(),
         display: DefaultSelectedPermission::Reject.display(),
         description: "",
-    },
-];
-
-const PLAN_MODE_CHOICES: &[EnumChoice] = &[
-    EnumChoice {
-        canonical: "off",
-        display: "Off",
-        description: "Agent runs tools and edits files directly (default).",
-    },
-    EnumChoice {
-        canonical: "on",
-        display: "On",
-        description: "Agent summarises a plan and asks for approval before running tools.",
     },
 ];
 
@@ -510,7 +494,7 @@ const CONCRETE_THEME_CHOICES: &[EnumChoice] = &[
 ];
 
 /// Child settings shown inside the "Show contextual hints" group sub-sheet. Keys match the `[ui.contextual_hints]`
-/// serde fields. The namespace keeps them globally unique: bare `plan_mode` collides with the plan-mode enum row.
+/// serde fields. The namespace keeps them globally unique.
 const CONTEXTUAL_HINTS_CHILDREN: &[&str] = &[
     "contextual_hints.undo",
     "contextual_hints.plan_mode",
@@ -1544,23 +1528,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             ],
             kind: SettingKind::Bool {
                 default: ask_user_question::DEFAULT_ASK_USER_QUESTION_TIMEOUT_ENABLED,
-            },
-        },
-        // PAGER-owned, set over ACP. Reads from `PagerLocalSnapshot.plan_mode_active`.
-        // The default "off" matches `AgentView::new`'s `plan_mode_active = false`
-        SettingMeta {
-            key: "plan_mode",
-            category: SettingCategory::Agent,
-            owner: SettingOwner::Pager,
-            label: "Plan mode",
-            description: "When on, the agent summarises a plan before running tools or making edits.",
-            keywords: &[
-                "plan", "mode", "agent", "summary", "approval", "review", "session",
-            ],
-            kind: SettingKind::Enum {
-                default: "off",
-                choices: PLAN_MODE_CHOICES,
-                supports_preview: false,
             },
         },
         // SHELL-owned `[features].two_pass_compaction`, a registry feature row like `subagent_model_inheritance`.
