@@ -60,11 +60,12 @@ async fn handle_internal(
         }
         InternalMethod::ReloadSkills => handle_reload_skills(agent),
         InternalMethod::ReloadWorkflows => handle_reload_workflows(agent),
-        InternalMethod::ReloadModels => handle_reload_models(agent),
+        InternalMethod::ReloadModels => handle_reload_models(agent).await,
         InternalMethod::ReloadModelsCache => handle_reload_models_cache(agent),
         InternalMethod::ReloadOutputRateFloor => handle_reload_output_rate_floor(agent),
         InternalMethod::ReloadThinkingSummaries => handle_reload_thinking_summaries(agent),
         InternalMethod::ReloadCompactionFeatures => handle_reload_compaction_features(agent),
+        InternalMethod::ReloadSessionSettings => handle_reload_session_settings(agent),
         InternalMethod::AuthCleared => handle_auth_cleared(agent),
         // Arrives as a notification, so it never reaches this request path.
         InternalMethod::EvictSessions => Err(acp::Error::method_not_found()),
@@ -749,6 +750,67 @@ fn handle_reload_compaction_features(agent: &MvpAgent) -> ExtResult {
     })
 }
 
+/// The `[features]` rows of Settings. A new session and a new subagent read them from the agent's config.
+const SETTINGS_FEATURES: [crate::agent::config::Feature; 3] = [
+    crate::agent::config::Feature::SubagentModelInheritance,
+    crate::agent::config::Feature::TwoPassCompaction,
+    crate::agent::config::Feature::CompactOnModelSwitch,
+];
+
+/// Resolve the settings a session reads at start from the config on disk, and send them to every session.
+/// The agent's own config takes the `[features]` rows too, so the next session starts with them.
+fn handle_reload_session_settings(agent: &MvpAgent) -> ExtResult {
+    let loaded = crate::config::load_effective_config_with_layers()
+        .map_err(|e| acp::Error::internal_error().data(e.to_string()))?;
+    {
+        let mut cfg = agent.cfg.borrow_mut();
+        for feature in SETTINGS_FEATURES {
+            let merged = feature
+                .config_layers(&loaded.layers, &loaded.active_campaigns)
+                .merged();
+            match merged {
+                Some(value) => cfg.feature_values.insert(feature, value),
+                None => cfg.feature_values.remove(&feature),
+            };
+        }
+    }
+    let ui_bool = |key: &str, default: bool| {
+        loaded
+            .effective
+            .get("ui")
+            .and_then(|ui| ui.get(key))
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(default)
+    };
+    let cfg = agent.cfg.borrow();
+    let ask_user_question = match serde_json::to_value(
+        crate::util::config::resolve_ask_user_question_params_from_disk(
+            cfg.remote_settings.as_ref(),
+        ),
+    ) {
+        Ok(serde_json::Value::Object(map)) => Some(map),
+        _ => None,
+    };
+    let settings = crate::session::commands::ReloadedSessionSettings {
+        stop_gate_unfinished_todos: ui_bool("stop_gate_unfinished_todos", true),
+        stop_gate_ci_failing: ui_bool("stop_gate_ci_failing", true),
+        split_and_tee_commands: ui_bool(
+            "split_and_tee_commands",
+            xai_grok_shared::ui_config::UiConfig::SPLIT_AND_TEE_COMMANDS_DEFAULT,
+        ),
+        remember_tool_approvals: crate::util::config::remember_tool_approvals_from_disk(),
+        ask_user_question,
+        subagent_model_inheritance: cfg.feature_from_layers(
+            crate::agent::config::Feature::SubagentModelInheritance,
+            &loaded,
+        ),
+    };
+    drop(cfg);
+    send_reload_to_residents(agent, "session settings", || {
+        SessionCommand::ReloadSessionSettings(Box::new(settings.clone()))
+    })
+}
+
 /// Send the command from `command` to every resident session. `what` names the reload in the log.
 fn send_reload_to_residents(
     agent: &MvpAgent,
@@ -770,9 +832,11 @@ fn send_reload_to_residents(
             );
         }
     }
+    let subagents = crate::session::live_children::send_each(&command);
     tracing::info!(
         updated,
         total = session_ids.len(),
+        subagents,
         "{what} reload sent to active sessions"
     );
     ExtMethodResult::success(serde_json::json!({ "updated": updated }))
@@ -783,7 +847,7 @@ fn send_reload_to_residents(
 /// Re-resolve the agent model list from config.json. Called by the config hot-reload watcher when `models.definitions.*` or `models` changes.
 /// Re-reads config from disk, re-runs the `new_with_models()` resolution logic for user TOML config entries, and swaps the model list in-place.
 /// Prefetched (API) and default models are NOT re-fetched; only BYOK entries from config are updated.
-fn handle_reload_models(agent: &MvpAgent) -> ExtResult {
+async fn handle_reload_models(agent: &MvpAgent) -> ExtResult {
     let disk_config = crate::config::load_effective_config()
         .map_err(|e| acp::Error::internal_error().data(e.to_string()))?;
 
@@ -808,6 +872,9 @@ fn handle_reload_models(agent: &MvpAgent) -> ExtResult {
         agent_config.session_summary_model = overrides.session_summary;
         agent_config.image_description_model = overrides.image_description;
         agent_config.prompt_suggest_model_pin = overrides.prompt_suggestion;
+        // `[subagents]`: the model of each subagent type. The next spawn reads it from here.
+        let cli_subagents = agent_config.cli_subagents;
+        agent_config.resolve_subagents(cli_subagents, &disk_config);
     }
     // Recompute the campaign overlay and `pre_campaign_default` (the catalog-miss fallback) so reload matches spawn
     // `new_from_toml_cfg` reset it to None
@@ -827,9 +894,39 @@ fn handle_reload_models(agent: &MvpAgent) -> ExtResult {
     let _ = send_reload_to_residents(agent, "context window", || {
         SessionCommand::ReloadContextWindow
     });
+    send_aux_models_to_residents(agent).await;
     ExtMethodResult::success(serde_json::json!({ "models": count }))
         .to_ext_response()
         .map_err(|e| acp::Error::internal_error().data(e.to_string()))
+}
+
+/// Give every resident session the `image_description` model and the `web_search` sampler for its own endpoint.
+async fn send_aux_models_to_residents(agent: &MvpAgent) {
+    let image_description = agent.resolve_image_description_model();
+    for session_id in agent.resident_ids() {
+        let Some(handle) = agent.resident_handle(&session_id) else {
+            continue;
+        };
+        let Some(sampling) = handle.chat_state_handle.get_sampling_config().await else {
+            continue;
+        };
+        let web_search = agent
+            .prepare_web_search_sampling_config(&sampling.base_url)
+            .map(Box::new);
+        if handle
+            .cmd_tx
+            .send(SessionCommand::ReloadAuxModels {
+                image_description: image_description.clone(),
+                web_search,
+            })
+            .is_err()
+        {
+            tracing::error!(
+                session_id = %session_id,
+                "model slot reload not delivered: the session's command channel is closed"
+            );
+        }
+    }
 }
 
 // internal/reload_models_cache

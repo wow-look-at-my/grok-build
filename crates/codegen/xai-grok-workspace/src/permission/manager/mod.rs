@@ -83,6 +83,8 @@ pub enum PermissionHandle {
         in_flight: Arc<AtomicUsize>,
         /// Prompt-start only; auto-allow paths never send.
         user_prompt_notify: Arc<Mutex<Option<mpsc::UnboundedSender<()>>>>,
+        /// The `remember_tool_approvals` gate. The actor reads it on each request.
+        remember_tool_approvals: Arc<AtomicBool>,
     },
     AllowAll,
 }
@@ -227,6 +229,28 @@ impl PermissionHandle {
                 return;
             }
             *slot = Some(tx);
+        }
+    }
+
+    /// Set the `remember_tool_approvals` gate of a running manager. The next request reads it.
+    pub fn set_remember_tool_approvals(&self, enabled: bool) {
+        if let PermissionHandle::Actor {
+            remember_tool_approvals,
+            ..
+        } = self
+        {
+            remember_tool_approvals.store(enabled, Ordering::Relaxed);
+        }
+    }
+
+    /// The `remember_tool_approvals` gate. An allow-all handle prompts for nothing, so it has none.
+    pub fn remembers_tool_approvals(&self) -> bool {
+        match self {
+            PermissionHandle::AllowAll => false,
+            PermissionHandle::Actor {
+                remember_tool_approvals,
+                ..
+            } => remember_tool_approvals.load(Ordering::Relaxed),
         }
     }
 
@@ -477,6 +501,8 @@ pub fn spawn_permission_manager_with_pin(
     let in_flight_actor = in_flight.clone();
     let user_prompt_notify = Arc::new(Mutex::new(None::<mpsc::UnboundedSender<()>>));
     let user_prompt_notify_actor = user_prompt_notify.clone();
+    let remember_flag = Arc::new(AtomicBool::new(remember_tool_approvals));
+    let remember_flag_actor = remember_flag.clone();
 
     let _task = xai_spawn::spawn_local(async move {
         let client_id_ref = client_identifier.as_deref();
@@ -494,7 +520,7 @@ pub fn spawn_permission_manager_with_pin(
 
         let prompter = AcpPrompter::new(session_id.clone(), gateway.clone(), client_type)
             .with_hub_permission(hub_permission)
-            .with_remember_tool_approvals(remember_tool_approvals);
+            .with_remember_tool_approvals_flag(remember_flag_actor.clone());
         let mut yolo_mode = initial_yolo;
         let mut auto_mode = seed_auto;
         if seed_auto {
@@ -521,6 +547,7 @@ pub fn spawn_permission_manager_with_pin(
             .map(String::as_str)
             .eq(DEFAULT_ALLOWED_DOMAINS.iter().copied());
         while let Some(cmd) = rx.recv().await {
+            let remember_tool_approvals = remember_flag_actor.load(Ordering::Relaxed);
             match cmd {
                 PermissionCommand::SetYoloMode(enabled) => {
                     let clamped = clamp_yolo(enabled, yolo_pin);
@@ -1502,6 +1529,7 @@ pub fn spawn_permission_manager_with_pin(
             deny_read_globs: Arc::new(deny_read_globs),
             in_flight,
             user_prompt_notify,
+            remember_tool_approvals: remember_flag,
         },
         event_rx,
     )
@@ -2617,6 +2645,7 @@ mod tests {
             deny_read_globs: Arc::new(vec![]),
             in_flight: Arc::new(AtomicUsize::new(0)),
             user_prompt_notify: Arc::new(Mutex::new(None)),
+            remember_tool_approvals: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -3905,6 +3934,48 @@ mod tests {
                     assert!(
                         events.try_recv().is_err(),
                         "no duplicate trace event for one request"
+                    );
+                })
+                .await;
+        }
+
+        /// A config reload sets the gate on the handle. The running actor reads it on its next request.
+        #[tokio::test]
+        async fn remember_tool_approvals_changes_in_a_running_manager() {
+            tokio::task::LocalSet::new()
+                .run_until(async {
+                    let tmp = tempfile::tempdir().unwrap();
+                    let cwd = AbsPathBuf::new(tmp.path().to_path_buf()).unwrap();
+                    let (mgr, _events) = manager_with_recording_client_remember(
+                        &cwd,
+                        None,
+                        SelectingClient::new(true),
+                        ClientType::Generic,
+                        false,
+                    );
+                    let gate_seen = |mgr: PermissionHandle| async move {
+                        let request = PermissionRequest::new(
+                            AccessKind::Bash("rm -rf ./build".into()),
+                            tool_call(),
+                        );
+                        tokio::time::timeout(
+                            std::time::Duration::from_secs(5),
+                            mgr.request(request),
+                        )
+                        .await
+                        .expect("the request resolves")
+                        .event
+                        .expect("the actor path returns an event")
+                        .remember_tool_approvals
+                    };
+                    assert!(!mgr.remembers_tool_approvals());
+                    assert_eq!(gate_seen(mgr.clone()).await, Some(false));
+                    mgr.set_remember_tool_approvals(true);
+                    assert!(mgr.remembers_tool_approvals());
+                    assert_eq!(
+                        gate_seen(mgr.clone()).await,
+                        Some(true),
+                        "the running actor must use the new gate on its next request"
                     );
                 })
                 .await;

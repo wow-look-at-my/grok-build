@@ -966,6 +966,12 @@ pub struct AppView {
     pub coding_data_write_seq: u64,
     /// Persisted `[cli].show_tips` mirror. `None` means no override (default `true`).
     pub show_tips: Option<bool>,
+    /// The remote tier of the tip list. The Show tips row resolves the list again from it.
+    pub remote_tips: Option<Vec<String>>,
+    /// The draw and scroll clocks. The event loop reads them on every use.
+    pub motion_clocks: crate::app::display_refresh_startup::MotionClocks,
+    /// The remote tier of the display-refresh policy, kept for a later resolve.
+    pub remote_display_refresh: Option<xai_grok_shell::util::config::RemoteSettings>,
     /// Persisted `[toolset.ask_user_question].timeout_enabled` mirror, seeded from the effective TOML merge like `show_tips`.
     /// `None` means unset in TOML (default `true`); toggles write the user layer.
     pub ask_user_question_timeout_enabled: Option<bool>,
@@ -1151,7 +1157,7 @@ impl AppView {
             team_principal: self.is_team_principal,
         }
     }
-    /// Why `coding_data_sharing` is locked for this user (`None` means editable).
+    /// Why the coding-data-sharing choice is locked for this user (`None` means editable).
     pub fn coding_data_sharing_lock(&self) -> Option<crate::settings::CodingDataSharingLock> {
         if self.is_zdr {
             Some(crate::settings::CodingDataSharingLock::Zdr)
@@ -1512,6 +1518,9 @@ impl AppView {
             coding_data_pending_write: None,
             coding_data_write_seq: 0,
             show_tips: None,
+            remote_tips: None,
+            motion_clocks: Default::default(),
+            remote_display_refresh: None,
             ask_user_question_timeout_enabled: None,
             memory_settings: Default::default(),
             memory_recall_line: "".into(),
@@ -2052,6 +2061,9 @@ impl AppView {
         self.set_appearance(config);
         for agent in self.agents.values_mut() {
             agent.prompt.set_compact(derived);
+            for child in agent.subagent_views.values_mut() {
+                child.prompt.set_compact(derived);
+            }
         }
     }
     /// Viewport height (rows) of the surface a scroll would move.

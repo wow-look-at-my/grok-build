@@ -958,6 +958,12 @@ pub(super) async fn run_session(
                         SessionCommand::ReloadContextWindow => {
                             session.handle_reload_context_window().await;
                         }
+                        SessionCommand::ReloadAuxModels { image_description, web_search } => {
+                            session.handle_reload_aux_models(image_description, web_search.map(|config| *config)).await;
+                        }
+                        SessionCommand::ReloadSessionSettings(settings) => {
+                            session.handle_reload_session_settings(*settings).await;
+                        }
                         SessionCommand::OverrideModelName { model_name, extra_headers, context_window } => {
                             // Update the actor's SamplingConfig model, headers, and context window
                             if let Some(mut cfg) = session.chat_state_handle.get_sampling_config().await {
@@ -2521,6 +2527,7 @@ pub(super) async fn run_session(
                     }
                     // A Shift+Tab to another agent during the turn.
                     session.apply_pending_mode_agent().await;
+                    session.apply_pending_settings_rebuild().await;
                     // Drain monitor events that were routed to the mid-turn buffer but arrived after the turn ended
                     // The is_turn_active check races the buffer push
                     session.drain_monitor_buffer_to_pending().await;

@@ -8,9 +8,9 @@ use crate::app::actions::Action;
 use crate::input::line_editor::LineEditor;
 use crate::settings::context_limits::{self, ContextLimitTarget};
 use crate::settings::{
-    CodingDataSharingLock, EnumChoice, OwnedEnumChoice, PagerLocalSnapshot, SettingCategory,
-    SettingKey, SettingKind, SettingMeta, SettingValue, SettingsRegistry, StringValidator,
-    current_value_for, dynamic_enum_choices,
+    EnumChoice, OwnedEnumChoice, PagerLocalSnapshot, SettingCategory, SettingKey, SettingKind,
+    SettingMeta, SettingValue, SettingsRegistry, StringValidator, current_value_for,
+    dynamic_enum_choices,
 };
 use crate::views::modal_window::ModalWindowState;
 
@@ -46,8 +46,6 @@ pub enum SettingsKeyOutcome {
     /// Forward two actions in order (first must resolve before second).
     /// Used by `d`-reset-in-picker to revert preview before opening the reset-confirm overlay.
     ActionPair(Action, Action),
-    /// Close the modal and dispatch `Action` (deep-link Esc revert or Enter commit).
-    ActionThenClose(Action),
     /// Internal state mutation, no action.
     Changed,
     /// No-op.
@@ -143,7 +141,6 @@ pub(super) enum SettingsMode {
     },
 }
 
-/// Is the open sub-pane a [`crate::settings::is_consent_chooser`] pane?
 impl std::fmt::Debug for SettingsMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -194,13 +191,6 @@ impl std::fmt::Debug for SettingsMode {
     }
 }
 
-pub(super) fn mode_is_consent_chooser(mode: &SettingsMode) -> bool {
-    matches!(
-        mode,
-        SettingsMode::PickingEnum { key, .. } if crate::settings::is_consent_chooser(key)
-    )
-}
-
 /// Settings modal state. Boxed inside `ActiveModal::Settings` to avoid clippy `large_enum_variant`.
 pub struct SettingsModalState {
     pub window: ModalWindowState,
@@ -243,9 +233,6 @@ pub struct SettingsModalState {
     /// Row under the mouse cursor for hover highlighting.
     /// Indexes `rows` in Browse, `picker_choice_rects` in PickingEnum, always `None` in EditingValue.
     pub hover_row: Option<usize>,
-    /// When true, Esc/Enter from `PickingEnum` close the modal instead of returning to Browse.
-    /// Set by deep-link open (`OpenSettingsFocus` / `/privacy`); cleared on leave from the picker.
-    pub close_on_picker_exit: bool,
     /// The group sheet and child index that opened the current editor or picker.
     pub(super) group_return: Option<(SettingKey, usize)>,
     /// Last left-click on a picker radio: `(choice index, when)`.
@@ -293,29 +280,12 @@ impl SettingsModalState {
             breadcrumb_hovered: false,
             expanded_keys: std::collections::HashSet::new(),
             hover_row: None,
-            close_on_picker_exit: false,
             group_return: None,
             picker_last_click: None,
             picker_query: String::new(),
             picker_search_active: false,
             context_limit_target: None,
         }
-    }
-
-    /// Why a Browse row cannot be edited (`None` means editable).
-    /// Consulted by both render and input.
-    pub fn row_lock(&self, key: SettingKey) -> Option<CodingDataSharingLock> {
-        if key == "coding_data_sharing" {
-            self.pager_snapshot.coding_data_sharing_lock
-        } else {
-            None
-        }
-    }
-
-    /// The expanded-row text: a lock reason replaces the description.
-    pub fn detail_text(&self, key: SettingKey, meta: &SettingMeta) -> &'static str {
-        self.row_lock(key)
-            .map_or(meta.description, CodingDataSharingLock::reason)
     }
 
     /// The currently-focused setting row, if any.
@@ -329,8 +299,8 @@ impl SettingsModalState {
         }
     }
 
-    /// Focus a setting by registry key (Browse mode).
-    /// Returns whether the key was found; no-op if missing.
+    /// Focus a setting by registry key (Browse mode). Returns whether the key was found.
+    #[cfg(test)]
     pub fn focus_key(&mut self, key: &str) -> bool {
         if let Some(idx) = self
             .rows
@@ -587,7 +557,6 @@ impl SettingsModalState {
         self.hover_row = None;
         self.settings_breadcrumb_rect = None;
         self.breadcrumb_hovered = false;
-        self.close_on_picker_exit = false;
         self.picker_last_click = None;
         self.picker_query.clear();
         self.picker_search_active = false;
@@ -670,9 +639,6 @@ impl SettingsModalState {
         let Some((key, _)) = self.focused_setting() else {
             return false;
         };
-        if self.row_lock(key).is_some() {
-            return false;
-        }
         self.try_enter_picking_enum_for(key)
     }
 
@@ -1099,8 +1065,6 @@ pub(super) fn action_for_enum(key: SettingKey, choice: &'static str) -> Option<A
         "auto_light_theme" => Some(Action::PreviewAutoLightTheme(choice.to_string())),
         // No preview for settings with irreversible side effects.
         "permission_mode" => None,
-        "coding_data_sharing" => None,
-        "plan_mode" => None,
         "render_mermaid" => None,
         "model_input_display" => None,
         "keep_text_selection" => None,
@@ -1132,16 +1096,6 @@ pub(super) fn action_for_enum_commit(key: SettingKey, choice: &'static str) -> O
             "default" => Some(Action::SetPermissionMode(
                 crate::app::actions::PermissionModeKind::Default,
             )),
-            _ => None,
-        },
-        "coding_data_sharing" => match choice {
-            "opt-in" => Some(Action::SetCodingDataSharing { opted_in: true }),
-            "opt-out" => Some(Action::SetCodingDataSharing { opted_in: false }),
-            _ => None,
-        },
-        "plan_mode" => match choice {
-            "on" => Some(Action::SetPlanMode(crate::app::actions::PlanModeKind::On)),
-            "off" => Some(Action::SetPlanMode(crate::app::actions::PlanModeKind::Off)),
             _ => None,
         },
         "hunk_tracker_mode" => Some(Action::SetHunkTrackerMode(choice.to_string())),

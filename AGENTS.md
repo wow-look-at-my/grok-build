@@ -329,9 +329,13 @@ Pointing `build-test` at `vars.CI_RUNNER` turns tests red, because they assert o
 
 Every one of those is the test doing its job. Making them pass there means weakening what they check, so the fix belongs to the runner image (an init/reaper, a real filesystem for `/tmp`). That image is the fleet's, not this repo's. Revisit the runner once it has one. Until then this job is `runs-on: ubuntu-22.04`, like every other Linux job in the workflow, which is what `master` builds green on.
 
+## Settings apply at runtime
+
+[docs/settings-apply-at-runtime.md](docs/settings-apply-at-runtime.md) holds this section. No Settings row needs a restart. The pager applies its own rows, the config watcher reloads the agent's, and a tool parameter rebuilds the agent of a running session.
+
 ## Split-and-tee notes (experimental)
 
-- `[ui].split_and_tee_commands`, default off, read at session start and only for a local terminal. A `;`/`&&` bash chain runs as one ordered tool call per command. A `cd` or `export` stays in front of each later command, because no call keeps shell state. Every pipe stage is teed to `<call log>.stageN.log`, and a trailing `| tail` becomes a view over the kept output.
+- `[ui].split_and_tee_commands`, default off, only for a local terminal. A running session takes a change after its turn. A `;`/`&&` bash chain runs as one ordered tool call per command. A `cd` or `export` stays in front of each later command, because no call keeps shell state. Every pipe stage is teed to `<call log>.stageN.log`, and a trailing `| tail` becomes a view over the kept output.
 - `get_task_output` reads any saved log with `stage`/`head`/`tail`/`grep`, including a finished foreground call by its call id. Depth, and what refuses a split: `docs/split-and-tee.md`.
 
 ## Required-answer mode

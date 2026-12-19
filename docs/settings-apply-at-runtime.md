@@ -1,0 +1,43 @@
+# Settings apply at runtime
+
+No row of the Settings sheet needs a restart or a new session. `SettingMeta` has no restart flag, and `no_setting_description_asks_for_a_restart` (`settings/registry.rs`) fails on a row that tells the user to restart.
+
+## Where a change is applied
+
+| The value lives in | What applies a change |
+| --- | --- |
+| The pager (`AppView`, a render cache) | The setter in `app/dispatch/settings/setters.rs` writes it. |
+| A running session's policy | The config watcher sends `ConfigUpdate::SessionSettingsChanged`, and `ReloadSessionSettings` changes the live agent. |
+| A tool parameter of the built agent | The same reload stores the value in the rebuild spec and rebuilds the agent when no turn runs. |
+| The hunk tracker of a session | The pager sends `example.invalid/hunk-tracker/set-mode`. |
+
+## The session reload
+
+- `session_setting_inputs` (`config/reloader.rs`) lists the keys. A change to one sends `ConfigUpdate::SessionSettingsChanged`.
+- `handle_reload_session_settings` (`extensions/session_admin.rs`) resolves the values from the config on disk. It also writes the `[features]` rows into the agent's own config, because a new session and a new subagent read them from there.
+- `SessionActor::handle_reload_session_settings` (`acp_session_impl/settings_reload.rs`) takes them. The stop gates, split mode and the approval gate change at once. Bash stage capture, the ask-question timeout and subagent model inheritance are part of the built agent. A change to one sets `settings_rebuild_pending`.
+- `apply_pending_settings_rebuild` rebuilds the agent with its current definition. A running turn keeps its agent. The run loop calls it again at turn end, next to `apply_pending_mode_agent`.
+- A session that started with no `[ui]` config (no local terminal) keeps its start values for the `[ui]` keys (`reads_ui_config`).
+
+## Subagents
+
+- A running subagent session is not in the session registry. `session::live_children` holds its command channel, and `send_reload_to_residents` sends each reload there too.
+- A subagent takes the policy changes and the rebuild, like its parent. A verbatim fork (`fork_context`) rebuilds its tools and keeps the system prompt of its parent (`preserve_inherited_system`).
+
+## Model slots
+
+- `ReloadModels` marks every harness slot stale, so a session resolves a slot again at its next use.
+- The `web_search` model is part of the built agent. The `image_description` model is a field of the session. The session title sampler belongs to the persistence actor (`PersistenceMsg::TitleSampler`). `ReloadAuxModels` sends all of them to each resident session after a model reload.
+- `handle_reload_models` runs `resolve_subagents` again. The next spawn reads the new `[subagents]` models.
+
+## The hunk tracker
+
+- A client that names a mode gets an actor in every session, in any mode. With `off` the actor starts paused: `HunkTrackerHandle::set_tracking(None)` makes the handle send nothing, the same as `noop()`.
+- `set-mode` calls `set_tracking` on every resident session and records the mode for later sessions (`set_hunk_mode_override`). A mode that pauses the tracker drops the tracked state.
+
+## Pager rows that resolve again
+
+- Show tips: `apply_show_tips` resolves the tip list with the new value in place of the user key.
+- Match display refresh rate: `display_refresh_startup::resolve_live` gives new `MotionClocks`. The event loop reads `app.motion_clocks` on every draw.
+- Max thoughts width: the body of a thinking block wraps at `appearance::cache::max_thoughts_width`.
+- Mermaid and max thoughts width invalidate the heights of every scrollback, because a drawn message keeps its rows.

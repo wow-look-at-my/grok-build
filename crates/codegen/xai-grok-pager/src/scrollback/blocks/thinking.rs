@@ -104,13 +104,15 @@ fn apply_body_rail(output: &mut BlockOutput, ctx: &BlockContext) {
 
 /// Body wrap width: the in-body rail prefix spends [`BODY_RAIL_WIDTH`] of the content columns.
 /// The markdown must wrap that much narrower to keep `desired_height` and the painted rows in agreement.
+/// `[ui].max_thoughts_width` caps it, so thoughts stay readable on a wide terminal.
 fn body_wrap_width(ctx: &BlockContext) -> usize {
     let width = ctx.width as usize;
-    if rail_under_bullet(ctx) {
+    let width = if rail_under_bullet(ctx) {
         width.saturating_sub(BODY_RAIL_WIDTH).max(1)
     } else {
         width
-    }
+    };
+    width.min(crate::appearance::cache::max_thoughts_width() as usize)
 }
 
 /// Block displaying agent thinking content with markdown rendering.

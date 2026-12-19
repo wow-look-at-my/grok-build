@@ -236,7 +236,6 @@ fn handle_inner(msg: AcpClientMessage, app: &mut AppView) -> bool {
                             agent.turn_start_ms_prompt = meta.prompt_id.clone();
                         }
                     }
-                    let mut plan_mode_modal_refresh_needed = false;
                     let mut workflows_modal_refresh = false;
                     let mutated = if dedup_drop {
                         // A chunk below the window cannot be told from a duplicate. The scrollback says it was discarded, so the loss is visible.
@@ -350,7 +349,6 @@ fn handle_inner(msg: AcpClientMessage, app: &mut AppView) -> bool {
                             agent,
                             meta.is_replay,
                         );
-                        plan_mode_modal_refresh_needed |= plan_transition.is_some();
                         if plan_transition == Some(PlanModeTransition::EnteredByAgent)
                             && !meta.is_replay
                             && !agent.session.loading_replay
@@ -438,9 +436,6 @@ fn handle_inner(msg: AcpClientMessage, app: &mut AppView) -> bool {
                         advance_reconnect_cursor(agent, &mut meta);
                         !meta.is_replay && !agent.session.loading_replay
                     };
-                    if plan_mode_modal_refresh_needed {
-                        crate::app::dispatch::refresh_open_settings_modals(app);
-                    }
                     if workflows_modal_refresh {
                         queue_open_workflows_modal_refresh(app, id);
                     }

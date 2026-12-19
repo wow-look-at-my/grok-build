@@ -282,7 +282,8 @@ pub struct AcpPrompter {
     /// Server permission transport: when set, [`request`](Self::request) asks chat for the decision over the server; `None` keeps the local prompt.
     hub_permission: Option<Arc<dyn crate::permission::PermissionHookTransport>>,
     /// When `false` (default, fail-safe), the per-tool "Always allow …" options are stripped (see [`REMEMBER_TOOL_APPROVALS_GATED_IDS`]).
-    remember_tool_approvals: bool,
+    /// The permission manager shares this flag, so a config reload changes the next prompt.
+    remember_tool_approvals: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Per-tool always-allow/always-reject option ids stripped when the gate is off.
@@ -475,15 +476,30 @@ impl AcpPrompter {
             hub_permission: None,
             // Fail-safe construction default, deliberately not the product default (which is on)
             // A caller that forgets to wire the gate via `with_remember_tool_approvals` gets no remember rows rather than un-resolved ones
-            remember_tool_approvals: false,
+            remember_tool_approvals: Arc::default(),
         }
     }
 
     /// Set whether the granular per-tool "Always allow …" options are shown.
     /// See [`AcpPrompter::remember_tool_approvals`].
-    pub fn with_remember_tool_approvals(mut self, enabled: bool) -> Self {
-        self.remember_tool_approvals = enabled;
+    pub fn with_remember_tool_approvals(self, enabled: bool) -> Self {
+        self.with_remember_tool_approvals_flag(Arc::new(std::sync::atomic::AtomicBool::new(
+            enabled,
+        )))
+    }
+
+    /// Like [`Self::with_remember_tool_approvals`], with a flag the caller can change later.
+    pub fn with_remember_tool_approvals_flag(
+        mut self,
+        flag: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        self.remember_tool_approvals = flag;
         self
+    }
+
+    fn remembers_tool_approvals(&self) -> bool {
+        self.remember_tool_approvals
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Route the permission prompt to chat over the server when `Some`; `None` keeps the local prompt.
@@ -509,7 +525,7 @@ impl AcpPrompter {
     ) -> IndexMap<acp::PermissionOptionId, acp::PermissionOption> {
         let mut base = self.build_options_inner(access);
         // Gate off: strip the granular always-allow rows (order-preserving).
-        if !self.remember_tool_approvals {
+        if !self.remembers_tool_approvals() {
             for id in REMEMBER_TOOL_APPROVALS_GATED_IDS {
                 base.shift_remove(&acp::PermissionOptionId::new(*id));
             }
@@ -524,7 +540,7 @@ impl AcpPrompter {
     fn bash_selection_meta(&self, access: &AccessKind) -> Option<acp::Meta> {
         match access {
             AccessKind::Bash(bash_command)
-                if self.remember_tool_approvals
+                if self.remembers_tool_approvals()
                     && matches!(
                         self.client_type,
                         ClientType::GrokTUI | ClientType::GrokPager | ClientType::Desktop

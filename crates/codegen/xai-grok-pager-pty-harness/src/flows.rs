@@ -76,38 +76,6 @@ const TEAM_PRINCIPAL_FIELDS: &str = r#",
     "principal_id": "6f1c1d3e-0000-4000-8000-000000000000",
     "team_id": "6f1c1d3e-0000-4000-8000-000000000000""#;
 
-/// Like [`seed_fake_oauth_coding_data_opted_out`], but on a Zero Data Retention team.
-/// `team_blocked_reasons` carries `BLOCKED_REASON_NO_LOGS`, the shell's `GrokAuth::is_zdr_team` trigger.
-/// This locks the settings modal's `coding_data_sharing` row to `ZDR` and suppresses the privacy banner.
-pub fn seed_fake_oauth_zdr_team(content: &ContentController, user: &str) {
-    seed_fake_oauth_raw(
-        content,
-        user,
-        true,
-        &format!(
-            r#"{TEAM_PRINCIPAL_FIELDS},
-    "team_name": "PTY ZDR Team",
-    "team_role": "MEMBER",
-    "team_blocked_reasons": ["BLOCKED_REASON_NO_LOGS"]"#
-        ),
-    );
-}
-
-/// Like [`seed_fake_oauth_coding_data_opted_out`], but as a `MEMBER` of a (non-ZDR) team with no `can_administer_team`.
-/// Team name and role alone neither lock the `coding_data_sharing` row nor gate the banner.
-pub fn seed_fake_oauth_team_member(content: &ContentController, user: &str) {
-    seed_fake_oauth_raw(
-        content,
-        user,
-        true,
-        &format!(
-            r#"{TEAM_PRINCIPAL_FIELDS},
-    "team_name": "PTY Team",
-    "team_role": "MEMBER""#
-        ),
-    );
-}
-
 pub fn seed_fake_oauth_team_member_can_administer(
     content: &ContentController,
     user: &str,

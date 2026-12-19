@@ -109,7 +109,6 @@ use super::status::{
     dispatch_privacy_banner_opt_in, dispatch_privacy_banner_opt_out, dispatch_share_session,
     dispatch_show_context_info, dispatch_show_queue, dispatch_show_release_notes,
     dispatch_show_session_info, dispatch_show_tasks, dispatch_show_usage, dispatch_toggle_todos,
-    set_coding_data_sharing,
 };
 use super::task_result::{dispatch_task_result, unregister_all_active_sessions};
 use super::transcript::{
@@ -1156,11 +1155,6 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
             prompt,
         } => super::notes::dispatch_spawn_model_agent(app, family, effort, prompt),
         Action::SendRecap { auto } => dispatch_send_recap(app, auto),
-        Action::SetCodingDataSharing { opted_in } => set_coding_data_sharing(
-            app,
-            opted_in,
-            xai_grok_telemetry::events::CodingDataConsentSource::Settings,
-        ),
         Action::ToggleYolo => dispatch_toggle_yolo(app),
         Action::ToggleMultiline => dispatch_toggle_multiline(app),
         Action::ToggleCompactMode => dispatch_toggle_compact_mode(app),
@@ -1253,8 +1247,7 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
         Action::PreviewTheme(v) => preview_theme(app, v),
         Action::PreviewAutoDarkTheme(v) => preview_auto_dark_theme(app, v),
         Action::PreviewAutoLightTheme(v) => preview_auto_light_theme(app, v),
-        Action::OpenSettings => dispatch_open_settings(app, None),
-        Action::OpenSettingsFocus { key } => dispatch_open_settings(app, Some(key)),
+        Action::OpenSettings => dispatch_open_settings(app),
         Action::PrivacyBannerOptIn => dispatch_privacy_banner_opt_in(app),
         Action::PrivacyBannerOptOut => dispatch_privacy_banner_opt_out(app),
         Action::OpenCommandPalette => dispatch_open_command_palette(app),

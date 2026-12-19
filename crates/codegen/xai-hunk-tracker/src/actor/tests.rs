@@ -220,6 +220,37 @@ async fn test_new_file_creates_single_hunk() {
     assert_eq!(only_item(&hunks).new_text, "fn main() {}\n");
 }
 
+/// Settings can turn tracking off and on in a running session. Off drops the tracked state and every
+/// later write. On tracks again from an empty state.
+#[tokio::test]
+async fn tracking_stops_and_starts_in_a_running_session() {
+    let mut harness = TestHarness::new();
+    harness.agent_write("before.rs", "fn before() {}\n", 0);
+    harness.settle().await;
+    assert_eq!(harness.get_all_hunks().await.len(), 1);
+
+    harness.handle.set_tracking(None);
+    assert!(!harness.handle.is_tracking());
+    harness.agent_write("while_off.rs", "fn off() {}\n", 1);
+    assert!(
+        harness.get_all_hunks().await.is_empty(),
+        "a paused handle must answer like a tracker that is off"
+    );
+
+    harness.handle.set_tracking(Some(TrackingMode::AgentOnly));
+    assert!(harness.handle.is_tracking());
+    harness.settle().await;
+    assert!(
+        harness.get_all_hunks().await.is_empty(),
+        "tracking must start again from an empty state"
+    );
+    harness.agent_write("after.rs", "fn after() {}\n", 2);
+    harness.settle().await;
+    let hunks = harness.get_all_hunks().await;
+    assert_eq!(hunks.len(), 1, "a write after the restart must be tracked");
+    assert_eq!(only_item(&hunks).path, harness.abs_path("after.rs"));
+}
+
 #[tokio::test]
 async fn test_empty_file_creates_no_hunk() {
     let mut harness = TestHarness::new();

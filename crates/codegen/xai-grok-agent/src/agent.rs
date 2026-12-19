@@ -114,6 +114,11 @@ impl Agent {
         &self.reminder_policy
     }
 
+    /// A config reload changes the policy of a running session through this.
+    pub fn reminder_policy_mut(&mut self) -> &mut ReminderPolicy {
+        &mut self.reminder_policy
+    }
+
     /// Cached AGENTS.md section (derived from prompt_context).
     pub fn agents_md_section(&self) -> Option<String> {
         self.prompt_context.format_agents_md_section()

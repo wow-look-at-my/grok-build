@@ -355,6 +355,8 @@ pub enum PersistenceMsg {
     GeneratedTitle(String),
     /// The session ledger that the first auto-title call bills to.
     SideCallLedger(xai_chat_state::ChatStateHandle),
+    /// The title model changed in the config. Later title calls use this sampler.
+    TitleSampler(Box<xai_grok_sampler::SamplerConfig>),
     /// Early-session title refresh (turns 3 and 6): overwrite an existing auto title with one regenerated from the whole conversation.
     /// Never overwrites a manual `/rename` (enforced atomically under the summary lock).
     RegenerateTitle(String),
@@ -2364,6 +2366,7 @@ impl SessionPersistence {
                     );
                 }
                 PersistenceMsg::SideCallLedger(ledger) => self.summary.set_ledger(ledger),
+                PersistenceMsg::TitleSampler(config) => self.summary.set_sampler_config(*config),
                 PersistenceMsg::GeneratedTitle(title) => {
                     // Auto-generated titles must never overwrite a title the user set via `/rename`
                     // `set_generated_title_if_absent` writes only when the session still has no title (checked atomically under the summary lock)
