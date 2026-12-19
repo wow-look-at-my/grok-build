@@ -230,34 +230,33 @@
         )
     }
 
-    /// Sets up the rapid double-Enter race: a bash command sent mid-turn (its server row still an optimistic echo), then Enter on the empty composer.
+    /// Puts the agent mid-turn with the prompt pane active.
+    fn start_running_turn_at_the_prompt(app: &mut AppView) {
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent.session.state = crate::app::agent::AgentState::TurnRunning;
+        agent.session.current_prompt_id = Some("running-turn".into());
+        agent.set_active_pane(crate::app::agent_view::ActivePane::Prompt, true);
+    }
+
+    /// Sets up the rapid double-Enter race: a command row sent mid-turn (its server row still an optimistic echo), then Enter on the empty composer.
+    /// No gap takes a command row, so the empty Enter sends it now.
     /// Returns the echo's prompt id after asserting the send-now was PARKED (not fired) against the unconfirmed row.
-    fn park_send_now_on_optimistic_bash_row(app: &mut AppView) -> String {
-        use crate::app::actions::{Action, Effect};
+    fn park_send_now_on_optimistic_command_row(app: &mut AppView) -> String {
         use crate::app::app_view::InputOutcome;
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+        start_running_turn_at_the_prompt(app);
+        let echo_id = "command-echo".to_string();
+        app.push_optimistic_prompt_echo("sess-1", &echo_id, "/compact", "prompt");
+        let snapshot = app
+            .shared_prompt_queue("sess-1")
+            .cloned()
+            .unwrap_or_default();
         {
             let agent = app.agents.get_mut(&AgentId(0)).unwrap();
-            agent.session.state = crate::app::agent::AgentState::TurnRunning;
-            agent.session.current_prompt_id = Some("running-turn".into());
-            agent.set_active_pane(crate::app::agent_view::ActivePane::Prompt, true);
+            agent.shared_queue = snapshot;
+            agent.optimistic_queue_ids.insert(echo_id.clone());
         }
-        // Enter #1: bash typed mid-turn goes server-authoritative.
-        let effects =
-            crate::app::dispatch::dispatch(Action::SendBashCommand("echo hi".into()), app);
-        assert!(
-            effects
-                .iter()
-                .any(|e| matches!(e, Effect::SendBashCommand { .. })),
-            "mid-turn bash must send server-authoritatively; effects = {effects:?}"
-        );
-        let echo_id = test_agent(app, AgentId(0))
-            .optimistic_queue_ids
-            .iter()
-            .next()
-            .cloned()
-            .expect("the echo id must be tracked as optimistic");
 
         // Enter #2 immediately (empty composer): the send-now must PARK
         // Firing the interject now would overtake the in-flight prompt RPC shell-side and no-op, silently dropping the send-now
@@ -277,7 +276,76 @@
         echo_id
     }
 
-    /// Rapid double-Enter on a queued bash command: the parked send-now fires when the confirming broadcast lands.
+    /// Rapid double-Enter on a `!` command. The shell starts the command when it arrives, so the empty Enter cancels nothing.
+    /// It asks the shell to hand the result to the running turn. The ask parks on the optimistic echo and fires on the confirming broadcast.
+    #[test]
+    fn empty_enter_on_an_unconfirmed_bang_row_parks_the_delivery() {
+        use crate::app::actions::{Action, Effect};
+        use crate::app::app_view::InputOutcome;
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut app = make_app_with_agent("sess-1");
+        start_running_turn_at_the_prompt(&mut app);
+        let effects =
+            crate::app::dispatch::dispatch(Action::SendBashCommand("echo hi".into()), &mut app);
+        assert!(
+            effects
+                .iter()
+                .any(|e| matches!(e, Effect::SendBashCommand { .. })),
+            "mid-turn bash must send server-authoritatively; effects = {effects:?}"
+        );
+        let echo_id = test_agent(&app, AgentId(0))
+            .optimistic_queue_ids
+            .iter()
+            .next()
+            .cloned()
+            .expect("the echo id must be tracked as optimistic");
+
+        let outcome = app
+            .agents
+            .get_mut(&AgentId(0))
+            .unwrap()
+            .handle_prompt_key_for_test(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(
+            matches!(
+                outcome,
+                InputOutcome::Action(Action::InterruptWithQueuedPrompts)
+            ),
+            "the empty Enter must deliver, not cancel-and-send; got {outcome:?}"
+        );
+        let effects = crate::app::dispatch::dispatch(Action::InterruptWithQueuedPrompts, &mut app);
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e, Effect::QueueDeliverNow { .. } | Effect::QueueInterject { .. })),
+            "nothing may fire before the row is confirmed; effects = {effects:?}"
+        );
+        assert!(test_agent(&app, AgentId(0)).deliver_now_awaiting_confirm);
+
+        assert!(handle_ext_notification(
+            &queue_changed_versioned(
+                "sess-1",
+                &[(echo_id.as_str(), 1, "bash")],
+                Some("running-turn"),
+            ),
+            &mut app,
+        ));
+        assert!(
+            app.pending_effects
+                .iter()
+                .any(|e| matches!(e, Effect::QueueDeliverNow { .. })),
+            "the parked delivery fires on the confirming broadcast; effects = {:?}",
+            app.pending_effects
+        );
+        assert!(
+            !app.pending_effects
+                .iter()
+                .any(|e| matches!(e, Effect::QueueInterject { .. })),
+            "a `!` row is never cancel-and-sent from the empty Enter"
+        );
+    }
+
+    /// Rapid double-Enter on a queued command row: the parked send-now fires when the confirming broadcast lands.
     /// Firing it early no-opped shell-side and dropped the send-now.
     /// The cancel expectation it set hid the still-queued row, so the command looked like it disappeared.
     #[test]
@@ -285,7 +353,7 @@
         use crate::app::actions::Effect;
 
         let mut app = make_app_with_agent("sess-1");
-        let echo_id = park_send_now_on_optimistic_bash_row(&mut app);
+        let echo_id = park_send_now_on_optimistic_command_row(&mut app);
         assert!(
             app.pending_effects.is_empty(),
             "nothing may fire before the row is confirmed"
@@ -295,7 +363,7 @@
         assert!(handle_ext_notification(
             &queue_changed_versioned(
                 "sess-1",
-                &[(echo_id.as_str(), 3, "bash")],
+                &[(echo_id.as_str(), 3, "prompt")],
                 Some("running-turn"),
             ),
             &mut app,
@@ -329,7 +397,7 @@
         use crate::app::actions::Effect;
 
         let mut app = make_app_with_agent("sess-1");
-        let echo_id = park_send_now_on_optimistic_bash_row(&mut app);
+        let echo_id = park_send_now_on_optimistic_command_row(&mut app);
 
         assert!(handle_ext_notification(
             &queue_changed_versioned("sess-1", &[], Some(echo_id.as_str())),
@@ -352,7 +420,7 @@
         use crate::app::actions::Effect;
 
         let mut app = make_app_with_agent("sess-1");
-        let echo_id = park_send_now_on_optimistic_bash_row(&mut app);
+        let echo_id = park_send_now_on_optimistic_command_row(&mut app);
 
         // Unrelated broadcast (another client's row): the park must survive.
         assert!(handle_ext_notification(
@@ -378,7 +446,7 @@
         assert!(handle_ext_notification(
             &queue_changed_versioned(
                 "sess-1",
-                &[("other-row", 1, "prompt"), (echo_id.as_str(), 1, "bash")],
+                &[("other-row", 1, "prompt"), (echo_id.as_str(), 1, "prompt")],
                 Some("running-turn"),
             ),
             &mut app,

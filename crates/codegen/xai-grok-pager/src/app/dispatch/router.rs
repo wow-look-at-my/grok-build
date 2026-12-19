@@ -438,7 +438,12 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
         Action::EnableVoiceMode => dispatch_enable_voice_mode(app, true),
         Action::VoiceToggle => dispatch_voice_toggle(app),
         Action::VoiceStop => dispatch_voice_stop(app),
-        Action::SendBashCommand(cmd) => dispatch_send_bash_command(app, cmd),
+        Action::SendBashCommand(cmd) => {
+            // Hand any stuck local rows to the shell first, so the command keeps its place behind them.
+            let mut effects = queue::migrate_local_rows_to_server_queue(app);
+            effects.extend(dispatch_send_bash_command(app, cmd));
+            effects
+        }
         Action::ShowUndoTip => dispatch_show_undo_tip(app),
         Action::ShowPlanNudge => dispatch_show_plan_nudge(app),
         Action::ShowWordSelectTip => dispatch_show_word_select_tip(app),
