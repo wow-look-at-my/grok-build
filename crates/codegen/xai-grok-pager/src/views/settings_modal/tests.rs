@@ -824,13 +824,11 @@ fn rows_contain_categories_and_settings_through_pr_14() {
         "permission_mode",
         // SHELL-owned remember_tool_approvals (Agent category, registered right after permission_mode).
         "remember_tool_approvals",
-        // SHELL-owned default_selected_permission (Agent category, colocated with permission_mode / plan_mode).
+        // SHELL-owned default_selected_permission (Agent category, colocated with permission_mode).
         "default_selected_permission",
-        // SHELL-owned ask_user_question timeout (Agent category, registered directly above plan_mode).
+        // SHELL-owned ask_user_question timeout (Agent category).
         "toolset.ask_user_question.timeout_enabled",
-        // PAGER-owned plan_mode (Agent category).
-        "plan_mode",
-        // SHELL-owned `[features]` rows (Agent category, registered right after plan_mode).
+        // SHELL-owned `[features]` rows (Agent category, registered right after the ask_user_question timeout).
         "two_pass_compaction",
         "compact_on_model_switch",
         "session_recap",
@@ -2552,7 +2550,7 @@ fn picker_esc_returns_to_browse_after_preview_nav() {
 #[test]
 fn browse_enter_picker_esc_returns_to_browse() {
     let mut s = make_state();
-    assert!(s.focus_key("plan_mode"));
+    assert!(s.focus_key("default_selected_permission"));
     assert!(s.try_enter_picking_enum());
     assert!(matches!(s.mode(), SettingsModalMode::PickingEnum { .. }));
 
@@ -2572,20 +2570,19 @@ fn browse_enter_picker_esc_returns_to_browse() {
 #[test]
 fn browse_path_enter_commit_returns_to_browse() {
     let mut s = make_state();
-    assert!(s.focus_key("plan_mode"));
+    assert!(s.focus_key("default_selected_permission"));
     assert!(s.try_enter_picking_enum());
     assert!(matches!(s.mode(), SettingsModalMode::PickingEnum { .. }));
 
     let outcome = handle_settings_key(&mut s, &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     match outcome {
-        SettingsKeyOutcome::Action(Action::SetPlanMode(kind)) => {
+        SettingsKeyOutcome::Action(Action::SetDefaultSelectedPermission(canonical)) => {
             assert_eq!(
-                kind,
-                crate::app::actions::PlanModeKind::Off,
-                "default snapshot is off"
+                canonical, "always_allow_all_sessions",
+                "the picker opens on the default config's value"
             );
         }
-        other => panic!("expected Action(SetPlanMode), got {other:?}"),
+        other => panic!("expected Action(SetDefaultSelectedPermission), got {other:?}"),
     }
     assert!(
         matches!(s.mode(), SettingsModalMode::Browse),
@@ -4147,7 +4144,7 @@ fn unfocused_visible_choice(s: &SettingsModalState) -> usize {
 /// The second click on that radio selects and leaves the chooser.
 #[test]
 fn picker_double_click_selects_radio() {
-    let mut s = enter_picker_for("plan_mode");
+    let mut s = enter_picker_for("default_selected_permission");
     install_picker_choice_rects(&mut s);
     let focused = picker_choice_idx(&s);
     let target = unfocused_visible_choice(&s);
@@ -4168,11 +4165,10 @@ fn picker_double_click_selects_radio() {
 
     let second = click_picker_choice(&mut s, target);
     match second {
-        SettingsKeyOutcome::Action(Action::SetPlanMode(kind)) => {
+        SettingsKeyOutcome::Action(Action::SetDefaultSelectedPermission(canonical)) => {
             assert_eq!(
-                kind,
-                crate::app::actions::PlanModeKind::On,
-                "on is the unfocused radio on the default snapshot"
+                canonical, "allow_command_always",
+                "the second radio is the first unfocused one on the default config"
             );
         }
         other => panic!("double-click must select like Enter, got {other:?}"),
@@ -4186,7 +4182,7 @@ fn picker_double_click_selects_radio() {
 /// Two quick clicks on different radios move focus only; they are not a double-click.
 #[test]
 fn picker_clicks_on_different_radios_do_not_select() {
-    let mut s = enter_picker_for("plan_mode");
+    let mut s = enter_picker_for("default_selected_permission");
     install_picker_choice_rects(&mut s);
     let first_idx = unfocused_visible_choice(&s);
     let second_idx = picker_choice_idx(&s);
@@ -4204,7 +4200,7 @@ fn picker_clicks_on_different_radios_do_not_select() {
 /// Click A, move focus with the keyboard, then click A again is a new single click.
 #[test]
 fn picker_keyboard_move_cancels_double_click() {
-    let mut s = enter_picker_for("plan_mode");
+    let mut s = enter_picker_for("default_selected_permission");
     install_picker_choice_rects(&mut s);
     let first = unfocused_visible_choice(&s);
     let _ = click_picker_choice(&mut s, first);
@@ -4233,7 +4229,7 @@ fn picker_keyboard_move_cancels_double_click() {
 /// A click outside the double-click window focuses only, even on the same radio.
 #[test]
 fn picker_stale_click_does_not_select() {
-    let mut s = enter_picker_for("plan_mode");
+    let mut s = enter_picker_for("default_selected_permission");
     install_picker_choice_rects(&mut s);
     let target = unfocused_visible_choice(&s);
     s.picker_last_click = Some((
@@ -6469,7 +6465,7 @@ fn picker_footer_keeps_tip_reset_and_select_hints() {
             .join("\n")
     };
 
-    for key in ["plan_mode", "theme"] {
+    for key in ["default_selected_permission", "theme"] {
         let mut picker = enter_picker_for(key);
         let text = screen(&mut picker);
         assert!(

@@ -562,7 +562,7 @@ fn open_settings_enter_picker_esc_stays_open_in_browse() {
         let Some(ActiveModal::Settings { state }) = &mut agent.active_modal else {
             panic!("settings modal must be open")
         };
-        assert!(state.focus_key("plan_mode"));
+        assert!(state.focus_key("default_selected_permission"));
         assert!(state.try_enter_picking_enum());
     }
     let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -1487,12 +1487,6 @@ fn move_setting_away_from_default(app: &mut AppView, key: crate::settings::Setti
         }
         "max_thoughts_width" => {
             let _ = dispatch(Action::SetMaxThoughtsWidth(200), app);
-        }
-        "plan_mode" => {
-            let _ = dispatch(
-                Action::SetPlanMode(crate::app::actions::PlanModeKind::On),
-                app,
-            );
         }
         "show_tips" => {
             let _ = dispatch(Action::SetShowTips(false), app);
@@ -2900,41 +2894,6 @@ fn action_for_reset_permission_mode_dispatches_set_permission_mode_for_each_cano
     }
     assert!(action_for_reset("permission_mode", &SettingValue::Enum("bogus")).is_none());
 }
-/// Slash-command-while-modal-open refresh.
-/// When the settings modal is open and a cycle lands, the modal's `pager_snapshot.plan_mode_active` must refresh to the new effective state.
-/// Otherwise the indicator stays stale until the next setter dispatch.
-#[test]
-fn dispatch_cycle_mode_refreshes_open_modal_snapshot() {
-    use crate::views::modal::ActiveModal;
-    let mut app = test_app_with_agent();
-    let _ = dispatch(Action::OpenSettings, &mut app);
-    let agent = app.agents.get(&AgentId(0)).unwrap();
-    let Some(ActiveModal::Settings { state }) = &agent.active_modal else {
-        panic!("expected Settings modal after OpenSettings dispatch")
-    };
-    assert!(
-        !state.pager_snapshot.plan_mode_active,
-        "snapshot at open should be false (agent default)",
-    );
-    let _ = dispatch(Action::CycleMode, &mut app);
-    let agent = app.agents.get(&AgentId(0)).unwrap();
-    let Some(ActiveModal::Settings { state }) = &agent.active_modal else {
-        panic!("Settings modal must remain open across CycleMode")
-    };
-    assert!(
-        state.pager_snapshot.plan_mode_active,
-        "snapshot must be refreshed to true after CycleMode (Normal → Plan) — \
-             without refresh_open_settings_modals the indicator would stay stale",
-    );
-    let cur_value =
-        crate::settings::current_value_for("plan_mode", &state.ui_snapshot, &state.pager_snapshot)
-            .expect("plan_mode must resolve");
-    assert_eq!(
-        cur_value,
-        crate::settings::SettingValue::Enum("on"),
-        "current_value_for must read the refreshed snapshot",
-    );
-}
 /// `dispatch(Action::SetTheme("grokday"), &mut app)` emits exactly one `Effect::PersistSetting` and mutates `app.current_ui.theme`.
 /// It also fires a toast and toggles AUTO_MODE off (kind is concrete).
 /// The test persists `grokday` (a non-truecolor theme) because the asserted payload is the registry's CANONICAL, not the live theme cache.
@@ -3372,43 +3331,6 @@ fn rollback_auto_light_theme_with_auto_value_clears_to_none() {
         );
         assert_eq!(app.current_ui.auto_light_theme, None);
     });
-}
-/// Setter refreshes the open settings modal snapshot so the indicator reflects the new value before the shell's CurrentModeUpdate round-trip.
-/// Mirrors `set_multiline_mode_refreshes_open_modal_pager_snapshot`.
-#[test]
-fn set_plan_mode_refreshes_open_modal_pager_snapshot() {
-    use crate::views::modal::ActiveModal;
-    let mut app = test_app_with_agent();
-    let _ = dispatch(Action::OpenSettings, &mut app);
-    let agent = app.agents.get(&AgentId(0)).unwrap();
-    let Some(ActiveModal::Settings { state }) = &agent.active_modal else {
-        panic!("expected Settings modal after OpenSettings dispatch")
-    };
-    assert!(
-        !state.pager_snapshot.plan_mode_active,
-        "snapshot at open should be false (agent default)",
-    );
-    let _ = dispatch(
-        Action::SetPlanMode(crate::app::actions::PlanModeKind::On),
-        &mut app,
-    );
-    let agent = app.agents.get(&AgentId(0)).unwrap();
-    let Some(ActiveModal::Settings { state }) = &agent.active_modal else {
-        panic!("Settings modal must remain open across the dispatch")
-    };
-    assert!(
-        state.pager_snapshot.plan_mode_active,
-        "snapshot must be refreshed to true after SetPlanMode(On) — \
-             without refresh_open_settings_modals the indicator would stay stale",
-    );
-    let cur_value =
-        crate::settings::current_value_for("plan_mode", &state.ui_snapshot, &state.pager_snapshot)
-            .expect("plan_mode must resolve");
-    assert_eq!(
-        cur_value,
-        crate::settings::SettingValue::Enum("on"),
-        "current_value_for must read the refreshed snapshot",
-    );
 }
 #[test]
 fn new_session_inherits_switched_default_model_for_welcome() {

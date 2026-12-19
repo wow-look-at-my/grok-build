@@ -38,69 +38,31 @@ mod tests {
     use crate::app::bundle::BundleState;
     use crate::settings::PagerLocalSnapshot;
 
-    fn make_ctx_inactive_plan_mode<'a>(
-        models: &'a ModelState,
-        bundle: &'a BundleState,
-    ) -> CommandExecCtx<'a> {
+    fn make_ctx<'a>(models: &'a ModelState, bundle: &'a BundleState) -> CommandExecCtx<'a> {
         CommandExecCtx {
             models,
             session_id: None,
             bundle_state: bundle,
             billing_surface_visible: true,
             usage_command_visible: true,
-            pager_state: PagerLocalSnapshot {
-                plan_mode_active: false,
-                ..PagerLocalSnapshot::default()
-            },
+            pager_state: PagerLocalSnapshot::default(),
         }
     }
 
-    fn make_ctx_active_plan_mode<'a>(
-        models: &'a ModelState,
-        bundle: &'a BundleState,
-    ) -> CommandExecCtx<'a> {
-        CommandExecCtx {
-            models,
-            session_id: None,
-            bundle_state: bundle,
-            billing_surface_visible: true,
-            usage_command_visible: true,
-            pager_state: PagerLocalSnapshot {
-                plan_mode_active: true,
-                ..PagerLocalSnapshot::default()
-            },
-        }
-    }
-
-    /// `/plan` (no args, not in plan mode) dispatches `SetPlanMode(On)`.
+    /// `/plan` (no args) dispatches `SetPlanMode(On)`. The command reads no mode state: the dispatcher owns the idempotent handling.
     #[test]
-    fn no_args_not_in_plan_dispatches_set_plan_mode_on() {
+    fn no_args_dispatches_set_plan_mode_on() {
         let cmd = PlanCommand;
         let models = ModelState::default();
         let bundle = BundleState::default();
-        let mut ctx = make_ctx_inactive_plan_mode(&models, &bundle);
+        let mut ctx = make_ctx(&models, &bundle);
         match cmd.run(&mut ctx, "") {
             CommandResult::Action(Action::SetPlanMode(kind)) => {
                 assert_eq!(
                     kind,
                     PlanModeKind::On,
-                    "`/plan` (no args, not in plan mode) must dispatch SetPlanMode(On)"
+                    "`/plan` (no args) must dispatch SetPlanMode(On)"
                 );
-            }
-            other => panic!("expected Action::SetPlanMode, got {other:?}"),
-        }
-    }
-
-    /// `/plan` (no args, already in plan mode) dispatches the idempotent `SetPlanMode(On)`.
-    #[test]
-    fn no_args_already_in_plan_dispatches_set_plan_mode_on() {
-        let cmd = PlanCommand;
-        let models = ModelState::default();
-        let bundle = BundleState::default();
-        let mut ctx = make_ctx_active_plan_mode(&models, &bundle);
-        match cmd.run(&mut ctx, "") {
-            CommandResult::Action(Action::SetPlanMode(kind)) => {
-                assert_eq!(kind, PlanModeKind::On);
             }
             other => panic!("expected Action::SetPlanMode, got {other:?}"),
         }
@@ -108,11 +70,11 @@ mod tests {
 
     /// Whitespace-only args are treated as no args.
     #[test]
-    fn whitespace_only_arg_not_in_plan_dispatches_set_plan_mode_on() {
+    fn whitespace_only_arg_dispatches_set_plan_mode_on() {
         let cmd = PlanCommand;
         let models = ModelState::default();
         let bundle = BundleState::default();
-        let mut ctx = make_ctx_inactive_plan_mode(&models, &bundle);
+        let mut ctx = make_ctx(&models, &bundle);
         match cmd.run(&mut ctx, "   ") {
             CommandResult::Action(Action::SetPlanMode(kind)) => {
                 assert_eq!(kind, PlanModeKind::On);
@@ -123,11 +85,11 @@ mod tests {
 
     /// `/plan <description>` dispatches `EnterPlanMode` with the description.
     #[test]
-    fn with_description_keeps_enter_plan_mode_when_not_in_plan() {
+    fn with_description_dispatches_enter_plan_mode() {
         let cmd = PlanCommand;
         let models = ModelState::default();
         let bundle = BundleState::default();
-        let mut ctx = make_ctx_inactive_plan_mode(&models, &bundle);
+        let mut ctx = make_ctx(&models, &bundle);
         match cmd.run(&mut ctx, "Refactor the auth flow") {
             CommandResult::Action(Action::EnterPlanMode { description }) => {
                 assert_eq!(
@@ -140,28 +102,13 @@ mod tests {
         }
     }
 
-    /// `/plan <description>` when already in plan mode still emits `EnterPlanMode`; the dispatcher owns the idempotent mode handling.
-    #[test]
-    fn with_description_already_in_plan_keeps_enter_plan_mode() {
-        let cmd = PlanCommand;
-        let models = ModelState::default();
-        let bundle = BundleState::default();
-        let mut ctx = make_ctx_active_plan_mode(&models, &bundle);
-        match cmd.run(&mut ctx, "something") {
-            CommandResult::Action(Action::EnterPlanMode { description }) => {
-                assert_eq!(description.as_deref(), Some("something"));
-            }
-            other => panic!("expected EnterPlanMode, got {other:?}"),
-        }
-    }
-
     /// Whitespace is trimmed from the description.
     #[test]
     fn with_description_trims_whitespace() {
         let cmd = PlanCommand;
         let models = ModelState::default();
         let bundle = BundleState::default();
-        let mut ctx = make_ctx_inactive_plan_mode(&models, &bundle);
+        let mut ctx = make_ctx(&models, &bundle);
         match cmd.run(&mut ctx, "  hello world  ") {
             CommandResult::Action(Action::EnterPlanMode { description }) => {
                 assert_eq!(description.as_deref(), Some("hello world"));
