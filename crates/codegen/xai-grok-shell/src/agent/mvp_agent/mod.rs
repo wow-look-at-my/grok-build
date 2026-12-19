@@ -1072,19 +1072,35 @@ fn resolve_hunk_tracking_mode(
 /// So the disable path can't be left half-wired.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct HunkTrackingPlan {
-    /// `Some` means spawn the actor in this mode; `None` means use `noop()`, no actor.
+    /// False for a client that names no mode. It has no hunk view, so the session gets `noop()`.
+    actor: bool,
+    /// The mode the actor tracks in. With `None` the actor starts paused, and a mode change starts it.
     actor_mode: Option<xai_hunk_tracker::TrackingMode>,
 }
 impl HunkTrackingPlan {
     /// Gate for the fs-notify forward sites (via `ToolContext.hunk_tracking_enabled`) and LOC-sink eligibility.
+    /// 
     fn enabled(&self) -> bool {
-        self.actor_mode.is_some()
+        self.actor
     }
 }
 fn plan_hunk_tracking(mode_str: Option<&str>) -> HunkTrackingPlan {
     HunkTrackingPlan {
+        actor: mode_str.is_some(),
         actor_mode: resolve_hunk_tracking_mode(mode_str),
     }
+}
+/// The mode that Settings chose after this process started. It replaces the mode a client named when it connected.
+static HUNK_MODE_OVERRIDE: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
+pub(crate) fn hunk_mode_override() -> Option<String> {
+    HUNK_MODE_OVERRIDE.lock().clone()
+}
+/// Record the mode for later sessions and give the tracking mode it names.
+pub(crate) fn set_hunk_mode_override(
+    mode: &str,
+) -> Option<xai_hunk_tracker::TrackingMode> {
+    *HUNK_MODE_OVERRIDE.lock() = Some(mode.to_owned());
+    resolve_hunk_tracking_mode(Some(mode))
 }
 /// Bound on waiting out an evicted session's flushing actor thread.
 pub(super) const DRAIN_OLD_THREAD_WAIT: std::time::Duration = std::time::Duration::from_secs(

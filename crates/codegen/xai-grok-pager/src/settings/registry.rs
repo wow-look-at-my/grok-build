@@ -33,7 +33,6 @@ pub enum SettingCategory {
     Mouse,
     Editor,
     Agent,
-    Privacy,
     Models,
     Session,
     Advanced,
@@ -46,7 +45,6 @@ impl SettingCategory {
         Self::Mouse,
         Self::Editor,
         Self::Agent,
-        Self::Privacy,
         Self::Models,
         Self::Session,
         Self::Advanced,
@@ -59,7 +57,6 @@ impl SettingCategory {
             Self::Mouse => "Mouse",
             Self::Editor => "Editor & Input",
             Self::Agent => "Agent & Approval",
-            Self::Privacy => "Privacy",
             Self::Models => "Models",
             Self::Session => "Session",
             Self::Advanced => "Advanced",
@@ -366,9 +363,6 @@ pub struct SettingMeta {
     /// All lowercase, no empty strings; `keywords_lowercase_and_non_empty` enforces this.
     pub keywords: &'static [&'static str],
     pub kind: SettingKind,
-    /// When `true`, the value takes effect only on next session start.
-    /// Renders a "restart" pill on the row while it is expanded.
-    pub restart_required: bool,
 }
 
 /// A typed value carried by `Action::Set*` payloads, modal preview state, and the rollback path on persist failure.
@@ -478,21 +472,12 @@ impl FeatureOverrideState {
     }
 }
 
-/// Why `coding_data_sharing` cannot be changed in the settings modal.
+/// Why the coding-data-sharing choice cannot be changed for this user.
 /// Computed by `AppView::coding_data_sharing_lock`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodingDataSharingLock {
     Zdr,
     TeamManaged,
-}
-
-impl CodingDataSharingLock {
-    pub fn reason(self) -> &'static str {
-        match self {
-            Self::Zdr => "Your team has Zero Data Retention.",
-            Self::TeamManaged => "Managed by your team admin.",
-        }
-    }
 }
 
 /// Snapshot of pager-local state captured when the modal opens.
@@ -512,16 +497,6 @@ pub struct PagerLocalSnapshot {
     /// `(display_name, ModelId)` pairs from the active session's catalog.
     /// Cloned into the snapshot so the modal's validator and resolver are self-contained (the modal outlives the borrow on `app.agents`).
     pub available_models: Vec<(String, acp::ModelId)>,
-    /// Whether the user has opted OUT of coding data sharing. Lives in auth metadata (no `UiConfig` field). The mapping
-    /// is inverted: `opt_out == false` renders as the canonical "opt-in". The snapshot default is `true` (opted out) to
-    /// match the safer consumer default.
-    pub coding_data_sharing_opt_out: bool,
-    /// Why `coding_data_sharing` cannot be changed here (`None` means editable).
-    pub coding_data_sharing_lock: Option<CodingDataSharingLock>,
-    /// Whether plan mode is active.
-    /// Uses effective state (`pending.unwrap_or(active)`) so rapid toggles don't double-send.
-    /// Refreshed on all mutation paths including ACP `CurrentModeUpdate`.
-    pub plan_mode_active: bool,
     /// `[cli].show_tips` mirror; `None` means no TOML override, so the default `true` applies.
     pub show_tips: Option<bool>,
     /// Process-wide vim-mode scrollback flag.
@@ -572,9 +547,6 @@ impl Default for PagerLocalSnapshot {
             auto_mode: false,
             current_model_name: None,
             available_models: Vec::new(),
-            coding_data_sharing_opt_out: true,
-            coding_data_sharing_lock: None,
-            plan_mode_active: false,
             show_tips: None,
             // Matches the registry default and `appearance::cache::SCROLL_SPEED_DEFAULT`
             // Bare `u8::default()` would be `0` (out of range) so we override
@@ -988,16 +960,6 @@ pub fn current_value_for(
             ),
         )),
         "ttft_timeout_secs" => Some(SettingValue::Int(i64::from(ui.ttft_timeout_secs_value()))),
-        // coding_data_sharing: inverts the `_opt_out` bool.
-        "coding_data_sharing" => Some(SettingValue::Enum(if pager.coding_data_sharing_opt_out {
-            "opt-out"
-        } else {
-            "opt-in"
-        })),
-        // plan_mode: canonical via `PlanModeKind::from_bool().as_canonical()`.
-        "plan_mode" => Some(SettingValue::Enum(
-            crate::app::actions::PlanModeKind::from_bool(pager.plan_mode_active).as_canonical(),
-        )),
         // CLI batch: snapshot mirrors; `None` means the effective default `true`
         "show_tips" => Some(SettingValue::Bool(pager.show_tips.unwrap_or(true))),
         // Harness model slots. An absent slot is "(no override)", the empty
@@ -1050,11 +1012,6 @@ pub fn current_value_for(
 
         _ => None,
     }
-}
-
-/// Consent chooser: no docs tip, and no `d` reset inside the chooser (hint or key).
-pub fn is_consent_chooser(key: &str) -> bool {
-    key == "coding_data_sharing"
 }
 
 /// Default value for `key`, derived from the registry metadata.
@@ -1339,18 +1296,6 @@ mod tests {
                         *default,
                         i64::from(ui.ttft_timeout_secs_value()),
                         "ttft_timeout_secs default drifts from UiConfig::default()",
-                    );
-                }
-                // coding_data_sharing: no UiConfig field; default pinned
-                // against auth metadata (opt_out=true → "opt-out").
-                ("coding_data_sharing", SettingKind::Enum { default, .. }) => {
-                    let expected = "opt-out";
-                    assert_eq!(
-                        *default, expected,
-                        "coding_data_sharing registry default must be 'opt-out' — \
-                         the on-disk source of truth is `AuthEntry::coding_data_retention_opt_out: \
-                         bool` (defaults to `true`, i.e. user has opted out until they \
-                         explicitly share or the server opts them in)",
                     );
                 }
                 // CLI batch: fields live on CliConfig, not UiConfig.
@@ -1713,16 +1658,6 @@ mod tests {
                          the appearance config is the source of truth"
                     );
                 }
-                // plan_mode: per-session, not persisted.
-                ("plan_mode", SettingKind::Enum { default, .. }) => {
-                    let expected = if pager.plan_mode_active { "on" } else { "off" };
-                    assert_eq!(
-                        *default, expected,
-                        "plan_mode default `{default}` drifts from PagerLocalSnapshot::default() \
-                         (plan_mode_active: {})",
-                        pager.plan_mode_active,
-                    );
-                }
                 _ => panic!(
                     "settings::defs::default_settings() contains PAGER entry `{}` with no \
                      matching arm in defaults_match_pager_state. Add an arm.",
@@ -1812,8 +1747,6 @@ mod tests {
         assert_eq!(*children, ["memory.embedding.model"]);
         for &key in *children {
             let meta = reg.find(key).expect("every Memory child is registered");
-            // A session reads the model at each recall.
-            assert!(!meta.restart_required, "`{key}`");
             assert_eq!(meta.owner, SettingOwner::Shell);
         }
         assert!(
@@ -2210,11 +2143,6 @@ mod tests {
                 ),
                 "`{key}` must be a model picker whose empty default means inherit"
             );
-            assert!(
-                !meta.restart_required,
-                "`{key}` must apply live — a `[models]` change re-resolves the \
-                 slot in every running session"
-            );
         }
     }
 
@@ -2310,6 +2238,21 @@ mod tests {
         );
     }
 
+    /// Every row applies to a running pager and its running sessions, so no row tells the user to restart.
+    #[test]
+    fn no_setting_description_asks_for_a_restart() {
+        let reg = SettingsRegistry::defaults();
+        for meta in reg.all() {
+            let description = meta.description.to_lowercase();
+            assert!(
+                !description.contains("restart") && !description.contains("new sessions only"),
+                "`{}` tells the user to restart: {}",
+                meta.key,
+                meta.description
+            );
+        }
+    }
+
     /// Keywords must be lowercase and non-empty.
     #[test]
     fn keywords_lowercase_and_non_empty() {
@@ -2367,7 +2310,6 @@ mod tests {
                 min: 0,
                 max: 200,
             },
-            restart_required: false,
         };
         // The same key registered twice panics
         let _ = SettingsRegistry::from_entries(vec![dup_meta.clone(), dup_meta]);

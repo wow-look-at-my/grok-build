@@ -3,7 +3,6 @@
 use agent_client_protocol as acp;
 
 use super::ctx::get_active_agent;
-use super::settings::ui::refresh_open_settings_modals;
 use crate::app::actions::Effect;
 use crate::app::agent::AgentId;
 use crate::app::agent_view::AgentView;
@@ -273,7 +272,6 @@ pub(super) fn set_coding_data_sharing(
     // Optimistic mutation
     // Success is silent; only the refusals above and the failure handler toast
     set_coding_data_sharing_inner(app, opted_in);
-    refresh_open_settings_modals(app);
 
     tracing::info!(
         target: "settings",
@@ -455,7 +453,6 @@ pub(super) fn handle_coding_data_sharing_updated(
     // Re-anchor mirror to server-confirmed value (defense-in-depth against server reshaping the boolean)
     // `agent_id` discarded; privacy is app-level, not per-agent
     set_coding_data_sharing_inner(app, opted_in);
-    refresh_open_settings_modals(app);
     tracing::info!(
         target: "settings",
         key = "coding_data_sharing",
@@ -464,10 +461,22 @@ pub(super) fn handle_coding_data_sharing_updated(
         "ACP update confirmed; mirror re-anchored",
     );
     // Ack whichever way the server settled the value: the user answered and the server accepted
-    if app.coding_data_pending_write.take().is_some() {
+    if let Some(pending) = app.coding_data_pending_write.take() {
+        if pending.opted_in != opted_in {
+            app.show_toast(coding_data_sharing_refused_toast(opted_in));
+        }
         return ack_privacy_banner(app);
     }
     vec![]
+}
+
+/// The agent kept a value other than the one the user picked.
+fn coding_data_sharing_refused_toast(kept_opted_in: bool) -> &'static str {
+    if kept_opted_in {
+        "\u{26A0} Coding data sharing stays opted in: the server did not take the change"
+    } else {
+        "\u{26A0} Coding data sharing stays opted out: this build does not share coding data"
+    }
 }
 
 /// Well-known-error marker the API forwards verbatim in its `error` string when the caller lacks the team-management permission.
@@ -490,7 +499,6 @@ pub(super) fn handle_coding_data_sharing_failed(
     if let Some(rollback) = rollback_to_opted_in {
         set_coding_data_sharing_inner(app, rollback);
     }
-    refresh_open_settings_modals(app);
     let reason = if error.contains(WKE_TEAM_MEMBER_MISSING_ACL) {
         "Ask a team admin to change this setting.".to_owned()
     } else {
@@ -511,7 +519,7 @@ pub(super) fn handle_coding_data_sharing_failed(
 }
 
 /// Stamp `[privacy].privacy_banner_acked` (in memory and on disk).
-/// No-op when the notice is not rolled out: a Settings pick must not hide a notice the user has not been shown.
+/// No-op when the notice is not rolled out: a write must not hide a notice the user has not been shown.
 pub(in crate::app::dispatch) fn ack_privacy_banner(app: &mut AppView) -> Vec<Effect> {
     if !app.privacy_notice_rollout {
         return vec![];
@@ -521,7 +529,7 @@ pub(in crate::app::dispatch) fn ack_privacy_banner(app: &mut AppView) -> Vec<Eff
     vec![Effect::PersistPrivacyBannerAcked { acked_at }]
 }
 
-/// `[Opt in]`: opt in via the settings path.
+/// `[Opt in]`: opt in.
 /// Ack only after ACP success, so a failed round trip leaves the banner up instead of recording a change that did not happen.
 pub(in crate::app::dispatch) fn dispatch_privacy_banner_opt_in(app: &mut AppView) -> Vec<Effect> {
     if app.coding_data_pending_write.is_some() || !app.privacy_banner_should_show() {

@@ -1814,6 +1814,7 @@ pub(crate) async fn run_shell_child(
         toolset: child_toolset,
         ..
     } = child_init;
+    session::live_children::register(&child_handle.cmd_tx);
     session::bind_installed_toolset(
         &ctx.workspace_ops,
         &child_handle.info.id,

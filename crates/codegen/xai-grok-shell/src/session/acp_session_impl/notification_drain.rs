@@ -122,6 +122,7 @@ impl SessionActor {
     ) {
         // A cancelled turn has no completion to apply a pending agent swap.
         self.apply_pending_mode_agent().await;
+        self.apply_pending_settings_rebuild().await;
         // Fast path under the lock: nothing to promote.
         let may_combine;
         let queued_wake_ids: Vec<String>;

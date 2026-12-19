@@ -53,8 +53,6 @@ pub(crate) fn refresh_open_settings_modals(app: &mut AppView) {
     }
     let ui_snapshot = app.current_ui.clone();
     // Capture app-level fields before the mut-borrow loop.
-    let coding_data_sharing_opt_out_from_app = app.coding_data_retention_opt_out;
-    let coding_data_sharing_lock_from_app = app.coding_data_sharing_lock();
     let show_tips_from_app = app.show_tips;
     let respect_manual_folds_from_app = app.appearance.scrollback.scroll.respect_manual_folds;
     let auto_mode_gate_from_app = app.auto_mode_gate;
@@ -92,10 +90,6 @@ pub(crate) fn refresh_open_settings_modals(app: &mut AppView) {
                     .iter()
                     .map(|(id, info)| (info.name.clone(), id.clone()))
                     .collect(),
-                coding_data_sharing_opt_out: coding_data_sharing_opt_out_from_app,
-                coding_data_sharing_lock: coding_data_sharing_lock_from_app,
-                // Prefer optimistic pending over confirmed active.
-                plan_mode_active: agent.plan_mode_pending.unwrap_or(agent.plan_mode_active),
                 show_tips: show_tips_from_app,
                 scroll_speed: crate::appearance::cache::load_scroll_speed(),
                 respect_manual_folds: respect_manual_folds_from_app,
@@ -123,14 +117,6 @@ pub(crate) fn refresh_open_settings_modals(app: &mut AppView) {
                 memory_settings: memory_settings_from_app.clone(),
                 embedding: agent.session.models.embedding.clone(),
             };
-            if coding_data_sharing_lock_from_app.is_some()
-                && matches!(
-                    state.mode(),
-                    SettingsModalMode::PickingEnum { key, .. } if crate::settings::is_consent_chooser(key)
-                )
-            {
-                state.transition_to_browse();
-            }
         }
     }
 }
@@ -181,10 +167,7 @@ pub(in crate::app::dispatch) fn dispatch_open_howto_guides(app: &mut AppView) ->
 /// Open the settings modal. Reads the live `UiConfig` snapshot (sans-IO).
 /// Only one settings modal can be open; `debug_assert!` catches routing bugs.
 /// When not on an agent view, switches to an existing agent or creates a placeholder session so the modal can mount.
-pub(in crate::app::dispatch) fn dispatch_open_settings(
-    app: &mut AppView,
-    focus_key: Option<&'static str>,
-) -> Vec<Effect> {
+pub(in crate::app::dispatch) fn dispatch_open_settings(app: &mut AppView) -> Vec<Effect> {
     use crate::views::modal::ActiveModal;
     use crate::views::settings_modal::SettingsModalState;
 
@@ -218,8 +201,6 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(
     }
     let context_limits_from_app = app.model_context_limits.clone();
     // Capture app-level fields before the mut-borrow on the agent.
-    let coding_data_sharing_opt_out_from_app = app.coding_data_retention_opt_out;
-    let coding_data_sharing_lock_from_app = app.coding_data_sharing_lock();
     let show_tips_from_app = app.show_tips;
     let respect_manual_folds_from_app = app.appearance.scrollback.scroll.respect_manual_folds;
     let auto_mode_gate_from_app = app.auto_mode_gate;
@@ -237,17 +218,14 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(
     };
 
     if matches!(&agent.active_modal, Some(ActiveModal::Settings { .. })) {
-        if focus_key.is_none() {
-            debug_assert!(
-                false,
-                "OpenSettings dispatched while settings modal is already open — input routing bug"
-            );
-            // Defensive close in release builds: a silent no-op is worse than one extra branch here
-            // Mirrors the same guard in `views/shortcuts_help.rs`
-            agent.active_modal = None;
-            return effects;
-        }
+        debug_assert!(
+            false,
+            "OpenSettings dispatched while settings modal is already open — input routing bug"
+        );
+        // Defensive close in release builds: a silent no-op is worse than one extra branch here
+        // Mirrors the same guard in `views/shortcuts_help.rs`
         agent.active_modal = None;
+        return effects;
     }
 
     tracing::info!(target: "settings", "opened modal");
@@ -264,10 +242,6 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(
             .iter()
             .map(|(id, info)| (info.name.clone(), id.clone()))
             .collect(),
-        coding_data_sharing_opt_out: coding_data_sharing_opt_out_from_app,
-        coding_data_sharing_lock: coding_data_sharing_lock_from_app,
-        // Prefer optimistic pending over confirmed active.
-        plan_mode_active: agent.plan_mode_pending.unwrap_or(agent.plan_mode_active),
         show_tips: show_tips_from_app,
         scroll_speed: crate::appearance::cache::load_scroll_speed(),
         respect_manual_folds: respect_manual_folds_from_app,
@@ -295,19 +269,11 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(
         memory_settings: memory_settings_from_app,
         embedding: agent.session.models.embedding.clone(),
     };
-    let mut state = Box::new(SettingsModalState::new(
+    let state = Box::new(SettingsModalState::new(
         registry,
         ui_snapshot,
         pager_snapshot,
     ));
-    if let Some(key) = focus_key
-        && state.focus_key(key)
-    {
-        // Try the chooser; a locked row keeps Browse (`try_enter_picking_enum` refuses when `row_lock` is set)
-        if state.try_enter_picking_enum() {
-            state.close_on_picker_exit = true;
-        }
-    }
     agent.active_modal = Some(ActiveModal::Settings { state });
     effects
 }
@@ -420,7 +386,6 @@ pub(in crate::app::dispatch) fn dispatch_confirm_reset_setting(
             };
 
             // Gate idempotent reset: a value already at its default only shows a toast
-            // Not for the coding-data setter, which owns that decision: its local "opt-out" may be the unconfirmed fail-safe, so it writes anyway
             // Nor for a `[features]` override, where reset deletes the key: a saved value equal to the default is still an override
             let pager_snapshot = build_pager_snapshot(app);
             let current_value =
@@ -428,8 +393,7 @@ pub(in crate::app::dispatch) fn dispatch_confirm_reset_setting(
             if current_value.as_ref() == Some(&default_value)
                 && !matches!(
                     action,
-                    Action::SetCodingDataSharing { .. }
-                        | Action::ClearSubagentModelInheritance
+                    Action::ClearSubagentModelInheritance
                         | Action::ClearTwoPassCompaction
                         | Action::ClearCompactOnModelSwitch
                         | Action::ClearSessionRecap
@@ -586,16 +550,6 @@ fn agent_auto_mode(app: &AppView) -> bool {
     false
 }
 
-/// Effective `plan_mode` for the active agent (`pending.unwrap_or(active)`).
-fn agent_plan_mode(app: &AppView) -> bool {
-    if let ActiveView::Agent(id) = app.active_view
-        && let Some(agent) = app.agents.get(&id)
-    {
-        return agent.plan_mode_pending.unwrap_or(agent.plan_mode_active);
-    }
-    false
-}
-
 /// Read the active agent's currently-selected model display name; the `default_model` row's `current_value_for` uses it.
 /// Returns `None` when no agent is active or the catalog hasn't loaded yet (e.g. early startup).
 /// See [`agent_multiline_mode`] for the no-agent fallback rationale.
@@ -633,9 +587,6 @@ pub(crate) fn build_pager_snapshot(app: &AppView) -> crate::settings::PagerLocal
         auto_mode: agent_auto_mode(app),
         current_model_name: agent_current_model_name(app),
         available_models: agent_available_models(app),
-        coding_data_sharing_opt_out: app.coding_data_retention_opt_out,
-        coding_data_sharing_lock: app.coding_data_sharing_lock(),
-        plan_mode_active: agent_plan_mode(app),
         show_tips: app.show_tips,
         scroll_speed: crate::appearance::cache::load_scroll_speed(),
         respect_manual_folds: app.appearance.scrollback.scroll.respect_manual_folds,
@@ -863,20 +814,6 @@ pub(in crate::app::dispatch) fn action_for_reset(
         }
         ("thinking_summary_history_min_count", SettingValue::Int(i)) => {
             Some(Action::SetThinkingSummaryHistoryMinCount(*i))
-        }
-        // coding_data_sharing: "opt-in" / "opt-out" map to bool; both arms are needed (registry default is "opt-out")
-        ("coding_data_sharing", SettingValue::Enum("opt-in")) => {
-            Some(Action::SetCodingDataSharing { opted_in: true })
-        }
-        ("coding_data_sharing", SettingValue::Enum("opt-out")) => {
-            Some(Action::SetCodingDataSharing { opted_in: false })
-        }
-        // plan_mode: "on" / "off" map to PlanModeKind; the "on" arm is a skew guard (default is "off")
-        ("plan_mode", SettingValue::Enum("off")) => {
-            Some(Action::SetPlanMode(crate::app::actions::PlanModeKind::Off))
-        }
-        ("plan_mode", SettingValue::Enum("on")) => {
-            Some(Action::SetPlanMode(crate::app::actions::PlanModeKind::On))
         }
         // show_tips / display_refresh_auto_cadence: direct bool.
         ("show_tips", SettingValue::Bool(b)) => Some(Action::SetShowTips(*b)),
@@ -1190,10 +1127,9 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         ("invert_scroll", SettingValue::Bool(b)) => set_invert_scroll_inner(app, *b),
         // The effective default is false, so a false rollback restores None (the mirror stays disk-synced)
         ("display_refresh_auto_cadence", SettingValue::Bool(b)) => {
+            set_display_refresh_auto_cadence_inner(app, *b);
             if !*b {
                 app.current_ui.display_refresh.auto_cadence_enabled = None;
-            } else {
-                set_display_refresh_auto_cadence_inner(app, *b);
             }
         }
         ("scroll_lines", SettingValue::Int(i)) => set_scroll_lines_inner(app, *i as u8),
@@ -1226,7 +1162,7 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         // render_mermaid: restore the cache mirror to the canonical value.
         ("render_mermaid", SettingValue::Enum(s)) => {
             if let Some(kind) = crate::appearance::RenderMermaid::from_canonical(s) {
-                set_render_mermaid_inner(kind);
+                set_render_mermaid_inner(app, kind);
             }
         }
         ("model_input_display", SettingValue::Enum(s)) => {
@@ -1236,7 +1172,9 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         }
         // hunk_tracker_mode: restore the in-memory ui mirror.
         ("hunk_tracker_mode", SettingValue::Enum(s)) => {
-            set_hunk_tracker_mode_inner(app, crate::settings::canonical_hunk_tracker_mode(Some(s)));
+            let mode = crate::settings::canonical_hunk_tracker_mode(Some(s));
+            set_hunk_tracker_mode_inner(app, mode);
+            companion_effects.push(Effect::NotifyHunkTrackerMode { mode });
         }
         ("voice_keybind_enabled", SettingValue::Bool(b)) => {
             set_voice_keybind_enabled_inner(app, *b)
@@ -1255,10 +1193,9 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         }
         // show_tips: if the rollback equals the effective default, restore to None (keeps the mirror in sync with disk)
         ("show_tips", SettingValue::Bool(b)) => {
+            set_show_tips_inner(app, *b);
             if Some(*b) == pr13_effective_default("show_tips") {
                 app.show_tips = None;
-            } else {
-                set_show_tips_inner(app, *b);
             }
         }
         // Harness model slots: an empty rollback value restores the slot

@@ -351,6 +351,7 @@ pub(super) fn handle_settings_update(notif: &acp::ExtNotification, app: &mut App
         } else {
             app.tip = None;
         }
+        app.remote_tips = Some(remote_tips);
     }
 
     // Re-resolve dropdown tags only when the update carries the field

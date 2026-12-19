@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::commands::HunkTrackerCommand;
@@ -16,12 +17,17 @@ use crate::types::{
 #[derive(Clone)]
 pub struct HunkTrackerHandle {
     cmd_tx: mpsc::UnboundedSender<HunkTrackerCommand>,
+    /// All clones share this. While it is false the handle sends nothing, the same as [`Self::noop`].
+    tracking: Arc<AtomicBool>,
 }
 
 impl HunkTrackerHandle {
     /// Create a new handle with the given command sender.
     pub(crate) fn new(cmd_tx: mpsc::UnboundedSender<HunkTrackerCommand>) -> Self {
-        Self { cmd_tx }
+        Self {
+            cmd_tx,
+            tracking: Arc::new(AtomicBool::new(true)),
+        }
     }
 
     /// Create a no-op handle that discards all commands.
@@ -30,7 +36,50 @@ impl HunkTrackerHandle {
         let (cmd_tx, _cmd_rx) = mpsc::unbounded_channel();
         // The receiver is dropped immediately, so all sends will return Err
         // but since we use `let _ = send(...)` everywhere, this is fine.
-        Self { cmd_tx }
+        Self {
+            cmd_tx,
+            tracking: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn send(
+        &self,
+        cmd: HunkTrackerCommand,
+    ) -> Result<(), mpsc::error::SendError<HunkTrackerCommand>> {
+        if !self.is_tracking() {
+            return Err(mpsc::error::SendError(cmd));
+        }
+        self.cmd_tx.send(cmd)
+    }
+
+    /// Whether the handle forwards commands to its actor.
+    pub fn is_tracking(&self) -> bool {
+        self.tracking.load(Ordering::Relaxed)
+    }
+
+    /// Turn tracking on in `mode`, or off with `None`, for a running session.
+    /// Turning it off drops the tracked state, so a later start is the same as a new session's.
+    pub fn set_tracking(&self, mode: Option<TrackingMode>) {
+        match mode {
+            Some(mode) => {
+                self.tracking.store(true, Ordering::Relaxed);
+                let _ = self.cmd_tx.send(HunkTrackerCommand::SetMode { mode });
+            }
+            None => {
+                self.tracking.store(false, Ordering::Relaxed);
+                let _ = self
+                    .cmd_tx
+                    .send(HunkTrackerCommand::RestoreState(HunkTrackerSnapshot {
+                        file_states: Default::default(),
+                        turn_index: Default::default(),
+                        session_stats: Default::default(),
+                    }));
+                // An actor in `AllDirty` loads the dirty files only when it enters that mode.
+                let _ = self.cmd_tx.send(HunkTrackerCommand::SetMode {
+                    mode: TrackingMode::AgentOnly,
+                });
+            }
+        }
     }
 
     /// Whether the backing actor has exited (its command receiver was
@@ -49,7 +98,7 @@ impl HunkTrackerHandle {
         prompt_index: usize,
         previous_content: Option<String>,
     ) {
-        let _ = self.cmd_tx.send(HunkTrackerCommand::RecordAgentWrite {
+        let _ = self.send(HunkTrackerCommand::RecordAgentWrite {
             path,
             content,
             prompt_index,
@@ -61,6 +110,7 @@ impl HunkTrackerHandle {
     /// `record_agent_write` under the new cwd cannot be overwritten by the remount rekey.
     pub async fn set_working_dir(&self, working_dir: PathBuf) {
         let (reply_tx, reply_rx) = oneshot::channel();
+        // A paused actor takes this too, so tracking starts later in the right directory.
         if self
             .cmd_tx
             .send(HunkTrackerCommand::SetWorkingDir {
@@ -76,31 +126,27 @@ impl HunkTrackerHandle {
 
     /// Notify of file change from fs_notify.
     pub fn handle_file_change(&self, path: PathBuf) {
-        let _ = self
-            .cmd_tx
-            .send(HunkTrackerCommand::HandleFileChange { path });
+        let _ = self.send(HunkTrackerCommand::HandleFileChange { path });
     }
 
     /// Notify of file deletion from fs_notify.
     pub fn handle_file_deleted(&self, path: PathBuf) {
-        let _ = self
-            .cmd_tx
-            .send(HunkTrackerCommand::HandleFileDeleted { path });
+        let _ = self.send(HunkTrackerCommand::HandleFileDeleted { path });
     }
 
     /// Refresh git dirty cache.
     pub fn refresh_git_dirty_cache(&self) {
-        let _ = self.cmd_tx.send(HunkTrackerCommand::RefreshGitDirtyCache);
+        let _ = self.send(HunkTrackerCommand::RefreshGitDirtyCache);
     }
 
     /// Reset baseline for a file (after commit).
     pub fn reset_baseline(&self, path: PathBuf) {
-        let _ = self.cmd_tx.send(HunkTrackerCommand::ResetBaseline { path });
+        let _ = self.send(HunkTrackerCommand::ResetBaseline { path });
     }
 
     /// Set tracking mode.
     pub fn set_mode(&self, mode: TrackingMode) {
-        let _ = self.cmd_tx.send(HunkTrackerCommand::SetMode { mode });
+        let _ = self.send(HunkTrackerCommand::SetMode { mode });
     }
 
     /// Apply action (accept/reject) to a specific hunk.
@@ -110,7 +156,7 @@ impl HunkTrackerHandle {
         action: HunkAction,
     ) -> Result<(), HunkActionError> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(HunkTrackerCommand::HunkAction {
+        let _ = self.send(HunkTrackerCommand::HunkAction {
             hunk_id: hunk_id.clone(),
             action,
             reply: reply_tx,
@@ -127,7 +173,7 @@ impl HunkTrackerHandle {
         action: HunkAction,
     ) -> Result<Vec<HunkId>, HunkActionError> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(HunkTrackerCommand::FileAction {
+        let _ = self.send(HunkTrackerCommand::FileAction {
             path,
             action,
             reply: reply_tx,
@@ -138,7 +184,7 @@ impl HunkTrackerHandle {
     /// Apply action (accept/reject) to all hunks.
     pub async fn all_action(&self, action: HunkAction) -> Result<Vec<HunkId>, HunkActionError> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(HunkTrackerCommand::AllAction {
+        let _ = self.send(HunkTrackerCommand::AllAction {
             action,
             reply: reply_tx,
         });
@@ -152,7 +198,7 @@ impl HunkTrackerHandle {
         action: HunkAction,
     ) -> Result<Vec<HunkId>, HunkActionError> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(HunkTrackerCommand::TurnAction {
+        let _ = self.send(HunkTrackerCommand::TurnAction {
             prompt_index,
             action,
             reply: reply_tx,
@@ -163,16 +209,14 @@ impl HunkTrackerHandle {
     /// Get all hunks.
     pub async fn get_all_hunks(&self) -> Vec<Arc<Hunk>> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self
-            .cmd_tx
-            .send(HunkTrackerCommand::GetAllHunks { reply: reply_tx });
+        let _ = self.send(HunkTrackerCommand::GetAllHunks { reply: reply_tx });
         reply_rx.await.unwrap_or_default()
     }
 
     /// Get hunks for a specific path.
     pub async fn get_hunks_for_path(&self, path: PathBuf) -> Vec<Arc<Hunk>> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(HunkTrackerCommand::GetHunksForPath {
+        let _ = self.send(HunkTrackerCommand::GetHunksForPath {
             path,
             reply: reply_tx,
         });
@@ -182,7 +226,7 @@ impl HunkTrackerHandle {
     /// Get hunks + file content for a specific path (for diff rendering).
     pub async fn get_file_hunk_data(&self, path: PathBuf) -> FileHunkData {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(HunkTrackerCommand::GetFileHunkData {
+        let _ = self.send(HunkTrackerCommand::GetFileHunkData {
             path,
             reply: reply_tx,
         });
@@ -192,7 +236,7 @@ impl HunkTrackerHandle {
     /// Get hunks by source.
     pub async fn get_hunks_by_source(&self, source: HunkSourceFilter) -> Vec<Arc<Hunk>> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(HunkTrackerCommand::GetHunksBySource {
+        let _ = self.send(HunkTrackerCommand::GetHunksBySource {
             source,
             reply: reply_tx,
         });
@@ -202,7 +246,7 @@ impl HunkTrackerHandle {
     /// Get a specific hunk by ID.
     pub async fn get_hunk(&self, hunk_id: HunkId) -> Option<Arc<Hunk>> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(HunkTrackerCommand::GetHunk {
+        let _ = self.send(HunkTrackerCommand::GetHunk {
             hunk_id,
             reply: reply_tx,
         });
@@ -214,9 +258,7 @@ impl HunkTrackerHandle {
     /// (the agent may have created files via terminal commands like `echo`, `cp`, `mv`, etc.).
     pub async fn get_all_tracked_paths(&self) -> Vec<PathBuf> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self
-            .cmd_tx
-            .send(HunkTrackerCommand::GetAllTrackedPaths { reply: reply_tx });
+        let _ = self.send(HunkTrackerCommand::GetAllTrackedPaths { reply: reply_tx });
         reply_rx.await.unwrap_or_default()
     }
 
@@ -224,9 +266,7 @@ impl HunkTrackerHandle {
     /// AgentOnly mode the underlying scan is scoped to tracked paths, so only their staged state is reported.
     pub async fn get_staged_files(&self) -> HashSet<PathBuf> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self
-            .cmd_tx
-            .send(HunkTrackerCommand::GetStagedFiles { reply: reply_tx });
+        let _ = self.send(HunkTrackerCommand::GetStagedFiles { reply: reply_tx });
         reply_rx.await.unwrap_or_default()
     }
 
@@ -234,16 +274,14 @@ impl HunkTrackerHandle {
     /// tracked file in a single call. Pure in-memory — no git I/O.
     pub async fn get_all_file_contents(&self) -> Vec<FileContentEntry> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self
-            .cmd_tx
-            .send(HunkTrackerCommand::GetAllFileContents { reply: reply_tx });
+        let _ = self.send(HunkTrackerCommand::GetAllFileContents { reply: reply_tx });
         reply_rx.await.unwrap_or_default()
     }
 
     /// Check if path is an agent file.
     pub async fn is_agent_file(&self, path: PathBuf) -> bool {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(HunkTrackerCommand::IsAgentFile {
+        let _ = self.send(HunkTrackerCommand::IsAgentFile {
             path,
             reply: reply_tx,
         });
@@ -253,16 +291,14 @@ impl HunkTrackerHandle {
     /// Get complete session summary (stats + pending turns).
     pub async fn get_session_summary(&self) -> SessionSummary {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self
-            .cmd_tx
-            .send(HunkTrackerCommand::GetSessionSummary { reply: reply_tx });
+        let _ = self.send(HunkTrackerCommand::GetSessionSummary { reply: reply_tx });
         reply_rx.await.unwrap_or_default()
     }
 
     /// Get pending hunks for a specific turn.
     pub async fn get_turn_hunks(&self, prompt_index: usize) -> Vec<Arc<Hunk>> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(HunkTrackerCommand::GetTurnHunks {
+        let _ = self.send(HunkTrackerCommand::GetTurnHunks {
             prompt_index,
             reply: reply_tx,
         });
@@ -271,23 +307,21 @@ impl HunkTrackerHandle {
 
     /// Reset session stats (e.g., after commit).
     pub fn reset_stats(&self) {
-        let _ = self.cmd_tx.send(HunkTrackerCommand::ResetStats);
+        let _ = self.send(HunkTrackerCommand::ResetStats);
     }
 
     /// Refresh all baselines from the current git HEAD and re-read current
     /// content from disk. Call this after a git HEAD/index change to
     /// reconcile stale baselines and fix phantom "file deleted" hunks.
     pub fn refresh_all_baselines(&self) {
-        let _ = self.cmd_tx.send(HunkTrackerCommand::RefreshAllBaselines);
+        let _ = self.send(HunkTrackerCommand::RefreshAllBaselines);
     }
 
     /// Take a snapshot of all hunk tracker state for preservation across session kill/reload cycles (e.g., fork sync-back).
     /// Returns `None` if the actor has been shut down.
     pub async fn snapshot_state(&self) -> Option<HunkTrackerSnapshot> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self
-            .cmd_tx
-            .send(HunkTrackerCommand::SnapshotState { reply: reply_tx });
+        let _ = self.send(HunkTrackerCommand::SnapshotState { reply: reply_tx });
         reply_rx.await.ok()
     }
 
@@ -296,7 +330,7 @@ impl HunkTrackerHandle {
     /// [`snapshot_state`](Self::snapshot_state). `None` if the actor is shut down.
     pub async fn snapshot_turn_delta(&self, prompt_index: usize) -> Option<HunkTurnDelta> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        let _ = self.cmd_tx.send(HunkTrackerCommand::SnapshotTurnDelta {
+        let _ = self.send(HunkTrackerCommand::SnapshotTurnDelta {
             prompt_index,
             reply: reply_tx,
         });
@@ -306,6 +340,6 @@ impl HunkTrackerHandle {
     /// Replaces all current file states, turn index, and session stats in the actor. This is fire-and-forget — doesn't wait
     /// for processing.
     pub fn restore_state(&self, snapshot: HunkTrackerSnapshot) {
-        let _ = self.cmd_tx.send(HunkTrackerCommand::RestoreState(snapshot));
+        let _ = self.send(HunkTrackerCommand::RestoreState(snapshot));
     }
 }

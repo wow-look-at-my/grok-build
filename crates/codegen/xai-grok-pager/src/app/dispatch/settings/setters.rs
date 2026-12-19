@@ -54,8 +54,10 @@ pub(in crate::app::dispatch) fn set_multiline_mode(app: &mut AppView, new: bool)
 
 /// State-only mutation for `render_mermaid`: update the process-wide cache so every block picks up the new value on the next frame.
 /// Rendering reads only the cache; the disk write goes through `PersistSetting`.
-pub(super) fn set_render_mermaid_inner(kind: crate::appearance::RenderMermaid) {
+pub(super) fn set_render_mermaid_inner(app: &mut AppView, kind: crate::appearance::RenderMermaid) {
     crate::appearance::cache::set_render_mermaid(kind);
+    // A message that is already drawn keeps its rows until its heights are invalid.
+    invalidate_all_scrollback_heights(app);
 }
 
 /// Set how ` ```mermaid ` code blocks render (auto/on/off).
@@ -69,7 +71,7 @@ pub(in crate::app::dispatch) fn set_render_mermaid(
     if prev == kind {
         return vec![];
     }
-    set_render_mermaid_inner(kind);
+    set_render_mermaid_inner(app, kind);
     // Refresh modal snapshot so the picker reflects the new value.
     refresh_open_settings_modals(app);
     tracing::info!(
@@ -140,8 +142,8 @@ pub(super) fn set_hunk_tracker_mode_inner(app: &mut AppView, canonical: &str) {
 }
 
 /// Set the hunk-tracker mode (registry-driven path).
-/// SHELL-owned, restart-required: persists to `[ui].hunk_tracker_mode` via `Effect::PersistSetting`.
-/// The agent re-reads the mode only on the next session connect, so the toast cues a restart.
+/// SHELL-owned: persists to `[ui].hunk_tracker_mode` via `Effect::PersistSetting`.
+/// `Effect::NotifyHunkTrackerMode` gives the mode to the agent, which sets it on every running session.
 pub(in crate::app::dispatch) fn set_hunk_tracker_mode(
     app: &mut AppView,
     value: String,
@@ -155,14 +157,15 @@ pub(in crate::app::dispatch) fn set_hunk_tracker_mode(
     set_hunk_tracker_mode_inner(app, canonical);
     refresh_open_settings_modals(app);
     tracing::info!(target: "settings", key = "hunk_tracker_mode", value = canonical, "setting changed");
-    app.show_toast(&format!(
-        "\u{2713} Hunk tracker: {canonical} (restart to apply)"
-    ));
-    vec![Effect::PersistSetting {
-        key: "hunk_tracker_mode",
-        value: crate::settings::SettingValue::Enum(canonical),
-        rollback_value: crate::settings::SettingValue::Enum(prev),
-    }]
+    app.show_toast(&format!("\u{2713} Hunk tracker: {canonical}"));
+    vec![
+        Effect::NotifyHunkTrackerMode { mode: canonical },
+        Effect::PersistSetting {
+            key: "hunk_tracker_mode",
+            value: crate::settings::SettingValue::Enum(canonical),
+            rollback_value: crate::settings::SettingValue::Enum(prev),
+        },
+    ]
 }
 
 /// Mirror the canonical voice-capture mode into `app.current_ui` so `current_value_for` stays in sync.
@@ -294,7 +297,7 @@ pub(super) fn set_remember_tool_approvals_inner(app: &mut AppView, new: bool) {
 }
 
 /// SHELL-owned setter for `remember_tool_approvals`; persists via `Effect::PersistSetting`.
-/// Applies to new sessions (restart-required).
+/// The shell's config watcher sets the gate of every running session.
 pub(in crate::app::dispatch) fn set_remember_tool_approvals(
     app: &mut AppView,
     new: bool,
@@ -312,10 +315,7 @@ pub(in crate::app::dispatch) fn set_remember_tool_approvals(
         value = new,
         "setting changed",
     );
-    app.show_toast(&format!(
-        "{} (restart to apply)",
-        save_success_toast("Remember tool approvals", new),
-    ));
+    app.show_toast(&save_success_toast("Remember tool approvals", new));
     vec![Effect::PersistSetting {
         key: "remember_tool_approvals",
         value: crate::settings::SettingValue::Bool(new),
@@ -329,7 +329,7 @@ pub(super) fn set_ask_user_question_timeout_enabled_inner(app: &mut AppView, new
 }
 
 /// SHELL-owned setter for the ask_user_question timeout gate; persists via `Effect::PersistSetting`.
-/// Applies to new sessions (restart-required).
+/// The shell's config watcher rebuilds the ask tool of every running session when no turn runs.
 pub(in crate::app::dispatch) fn set_ask_user_question_timeout_enabled(
     app: &mut AppView,
     new: bool,
@@ -349,10 +349,7 @@ pub(in crate::app::dispatch) fn set_ask_user_question_timeout_enabled(
         value = new,
         "setting changed",
     );
-    app.show_toast(&format!(
-        "{} (restart to apply)",
-        save_success_toast("Ask-Question timeout", new),
-    ));
+    app.show_toast(&save_success_toast("Ask-Question timeout", new));
     vec![Effect::PersistSetting {
         key: "toolset.ask_user_question.timeout_enabled",
         value: crate::settings::SettingValue::Bool(new),
@@ -402,7 +399,7 @@ pub(super) fn set_memory_setting_inner(
 }
 
 /// SHELL-owned setter for a Memory row; persists via `Effect::PersistSetting`.
-/// Applies after a restart.
+/// A running session reads the embedding model at its next recall.
 pub(in crate::app::dispatch) fn set_memory_setting(
     app: &mut AppView,
     key: crate::settings::SettingKey,
@@ -435,13 +432,7 @@ pub(in crate::app::dispatch) fn set_memory_setting(
         SettingValue::Int(n) => format!("\u{2713} {label}: {n}"),
         SettingValue::Enum(s) => format!("\u{2713} {label}: {s}"),
     };
-    // A running session reads the embedding model at its next recall. It reads every other
-    // memory option when it starts.
-    if key == "memory.embedding.model" {
-        app.show_toast(&shown);
-    } else {
-        app.show_toast(&format!("{shown} (restart to apply)"));
-    }
+    app.show_toast(&shown);
     vec![Effect::PersistSetting {
         key,
         value: new,
@@ -537,7 +528,7 @@ fn refuse_fixed_feature_override(app: &mut AppView, feature: Feature, label: &st
 }
 
 /// Shared body of the `[features]` row setters; persists via `Effect::PersistFeatureOverride`.
-/// An explicit `false` is a real override of a remote `true`, so both values are written. `apply_live_feature` names the rows that apply without a restart.
+/// An explicit `false` is a real override of a remote `true`, so both values are written.
 fn set_feature_override(
     app: &mut AppView,
     feature: Feature,
@@ -551,30 +542,19 @@ fn set_feature_override(
         return vec![];
     }
     let effects = set_feature_override_inner(app, feature, Some(new));
-    let live = apply_live_feature(app, feature);
+    apply_live_feature(app, feature);
     refresh_open_settings_modals(app);
     tracing::info!(target: "settings", key, value = new, "setting changed");
-    let toast = save_success_toast(label, new);
-    if live {
-        app.show_toast(&toast);
-    } else {
-        app.show_toast(&format!("{toast} (restart to apply)"));
-    }
+    app.show_toast(&save_success_toast(label, new));
     effects
 }
 
-/// Push a `[features]` row that applies without a restart into the running pager.
-/// Returns false for a row that agents latch when they are built.
-fn apply_live_feature(app: &mut AppView, feature: Feature) -> bool {
-    match feature {
-        Feature::SessionRecap => {
-            let available = app.session_recap.resolve().value;
-            crate::app::event_loop::apply_session_recap_available(app, available);
-            true
-        }
-        // The shell's config watcher reloads these into every running session.
-        Feature::TwoPassCompaction | Feature::CompactOnModelSwitch => true,
-        _ => false,
+/// Push a `[features]` row into the running pager.
+/// The shell's config watcher reloads the other rows into every running session.
+fn apply_live_feature(app: &mut AppView, feature: Feature) {
+    if feature == Feature::SessionRecap {
+        let available = app.session_recap.resolve().value;
+        crate::app::event_loop::apply_session_recap_available(app, available);
     }
 }
 
@@ -602,14 +582,10 @@ fn clear_feature_override(
         return vec![];
     }
     let effects = set_feature_override_inner(app, feature, None);
-    let live = apply_live_feature(app, feature);
+    apply_live_feature(app, feature);
     refresh_open_settings_modals(app);
     tracing::info!(target: "settings", key, value = "<cleared>", "setting changed");
-    if live {
-        app.show_toast(&format!("\u{2713} {label}: reset"));
-    } else {
-        app.show_toast(&format!("\u{2713} {label}: reset (restart to apply)"));
-    }
+    app.show_toast(&format!("\u{2713} {label}: reset"));
     effects
 }
 
@@ -1804,7 +1780,7 @@ pub(super) fn set_auto_dark_theme_inner(app: &mut AppView, value: &str) {
     }
     let canonical = kind.display_name();
     app.current_ui.auto_dark_theme = Some(canonical.to_string());
-    crate::theme::cache::invalidate_auto_theme_config();
+    crate::theme::cache::set_auto_theme(Some(kind), None);
     if auto_theme_setting_is_live("auto_dark_theme") {
         crate::theme::Theme::apply_kind(kind);
     }
@@ -1911,7 +1887,7 @@ pub(super) fn set_auto_light_theme_inner(app: &mut AppView, value: &str) {
     }
     let canonical = kind.display_name();
     app.current_ui.auto_light_theme = Some(canonical.to_string());
-    crate::theme::cache::invalidate_auto_theme_config();
+    crate::theme::cache::set_auto_theme(None, Some(kind));
     if auto_theme_setting_is_live("auto_light_theme") {
         crate::theme::Theme::apply_kind(kind);
     }
@@ -2421,9 +2397,22 @@ fn clamp_max_thoughts_width(value: i64) -> i64 {
 }
 
 /// State-only mutation for `max_thoughts_width`.
-/// Updates the `app.current_ui.max_thoughts_width` field; the renderer picks up the new value on the next frame.
+/// Thinking blocks wrap at the new width, so every scrollback measures its rows again.
 pub(super) fn set_max_thoughts_width_inner(app: &mut AppView, value: i64) {
-    app.current_ui.max_thoughts_width = clamp_max_thoughts_width(value) as u16;
+    let columns = clamp_max_thoughts_width(value) as u16;
+    app.current_ui.max_thoughts_width = columns;
+    crate::appearance::cache::set_max_thoughts_width(columns);
+    invalidate_all_scrollback_heights(app);
+}
+
+/// A setting that changes how rendered rows look. Each scrollback keeps its rows until its heights are invalid.
+pub(super) fn invalidate_all_scrollback_heights(app: &mut AppView) {
+    for agent in app.agents.values_mut() {
+        agent.scrollback.invalidate_heights();
+        for child in agent.subagent_views.values_mut() {
+            child.scrollback.invalidate_heights();
+        }
+    }
 }
 
 /// Outer dispatcher for `Action::SetMaxThoughtsWidth`: state, refresh, persist, and toast.
@@ -2727,7 +2716,7 @@ pub(in crate::app::dispatch) fn set_thinking_summary_history_min_count(
 // The mirror field stays for compat
 
 // show_tips is a SHELL-OWNED `Option<bool>` setter
-// Changes take effect on next session start (restart_required: true).
+// A change resolves the tip list again in the running pager.
 // The first commit of the default value persists, so the resolver can tell user intent from a managed default
 
 /// Effective-default lookup for the `Option<bool>` AppView mirrors (`show_tips`, ask_user_question timeout).
@@ -2743,9 +2732,37 @@ pub(super) fn pr13_effective_default(key: &str) -> Option<bool> {
     }
 }
 
-/// State-only mutation for `show_tips`.
+/// Set the mirror for `show_tips` and resolve the tip list again.
 pub(super) fn set_show_tips_inner(app: &mut AppView, value: bool) {
     app.show_tips = Some(value);
+    apply_show_tips(app, value);
+}
+
+/// Resolve the tip list with `show` in place of the user key, because the write of it is still pending.
+pub(super) fn apply_show_tips(app: &mut AppView, show: bool) {
+    let requirements = xai_grok_shell::config::load_merged_requirements();
+    let managed = xai_grok_shell::config::load_managed_config().ok();
+    let mut user = xai_grok_shell::config::load_from_disk()
+        .unwrap_or_else(|_| toml::Value::Table(Default::default()));
+    if let toml::Value::Table(root) = &mut user
+        && let toml::Value::Table(cli) = root
+            .entry("cli")
+            .or_insert_with(|| toml::Value::Table(Default::default()))
+    {
+        cli.insert("show_tips".to_owned(), toml::Value::Boolean(show));
+    }
+    app.tips = xai_grok_shell::util::config::resolve_tips(
+        requirements.as_ref(),
+        Some(&user),
+        managed.as_ref(),
+        app.remote_tips.as_deref(),
+    );
+    if app.tips.is_empty() {
+        app.tip = None;
+    } else if app.tip.is_none() {
+        let grok_home = xai_grok_tools::util::grok_home::grok_home();
+        app.tip = xai_grok_shell::util::tips::pick_and_advance(&app.tips, &grok_home);
+    }
 }
 
 /// Outer dispatcher for `Action::SetShowTips`.
@@ -2760,11 +2777,7 @@ pub(in crate::app::dispatch) fn set_show_tips(app: &mut AppView, new: bool) -> V
     set_show_tips_inner(app, new);
     refresh_open_settings_modals(app);
     tracing::info!(target: "settings", key = "show_tips", value = new, "setting changed");
-    // Restart-required: cue in the toast.
-    app.show_toast(&format!(
-        "{} (restart to apply)",
-        save_success_toast("Show tips", new),
-    ));
+    app.show_toast(&save_success_toast("Show tips", new));
     vec![Effect::PersistSetting {
         key: "show_tips",
         value: crate::settings::SettingValue::Bool(new),
@@ -2772,11 +2785,27 @@ pub(in crate::app::dispatch) fn set_show_tips(app: &mut AppView, new: bool) -> V
     }]
 }
 
-// display_refresh_auto_cadence is a SHELL-OWNED nested Option on `[ui.display_refresh].auto_cadence_enabled`. Restart-required.
+// display_refresh_auto_cadence is a SHELL-OWNED nested Option on `[ui.display_refresh].auto_cadence_enabled`.
 
-/// State-only mutation for `display_refresh_auto_cadence`.
+/// Set the mirror for `display_refresh_auto_cadence` and resolve the draw and scroll clocks again.
 pub(super) fn set_display_refresh_auto_cadence_inner(app: &mut AppView, value: bool) {
     app.current_ui.display_refresh.auto_cadence_enabled = Some(value);
+    apply_motion_clocks(
+        app,
+        crate::app::display_refresh_startup::resolve_live(
+            value,
+            app.remote_display_refresh.as_ref(),
+        ),
+    );
+}
+
+/// The event loop reads `motion_clocks` on each draw. The scroll state keeps its own copy.
+pub(super) fn apply_motion_clocks(
+    app: &mut AppView,
+    clocks: crate::app::display_refresh_startup::MotionClocks,
+) {
+    app.motion_clocks = clocks;
+    app.scroll_state.set_redraw_cadence(clocks.scroll_cadence);
 }
 
 /// Outer dispatcher for `Action::SetDisplayRefreshAutoCadence`.
@@ -2797,10 +2826,7 @@ pub(in crate::app::dispatch) fn set_display_refresh_auto_cadence(
         value = new,
         "setting changed",
     );
-    app.show_toast(&format!(
-        "{} (restart to apply)",
-        save_success_toast("Match display refresh rate", new),
-    ));
+    app.show_toast(&save_success_toast("Match display refresh rate", new));
     vec![Effect::PersistSetting {
         key: "display_refresh_auto_cadence",
         value: crate::settings::SettingValue::Bool(new),

@@ -465,16 +465,16 @@ pub enum Action {
     /// Delegates to `set_vim_mode` so the new value is persisted to `ui.vim_mode` in config.json, the same path as the settings modal.
     /// Set vim-style scrollback keybindings. SHELL-owned: persisted to `ui.vim_mode` in config.json via `Effect::PersistSetting`.
     /// Used by the settings modal; the `ToggleVimMode` variant covers the `/vim-mode` slash-command path.
-    /// Toggle the per-tool "Always allow …" prompt options. SHELL-owned; persisted to `[ui].remember_tool_approvals`. Applies to new sessions.
+    /// Toggle the per-tool "Always allow …" prompt options. SHELL-owned; persisted to `[ui].remember_tool_approvals`. Running sessions take it.
     SetRememberToolApprovals(bool),
-    /// Toggle the ask_user_question timeout. SHELL-owned; persisted to `[toolset.ask_user_question].timeout_enabled`. Applies to new sessions.
+    /// Toggle the ask_user_question timeout. SHELL-owned; persisted to `[toolset.ask_user_question].timeout_enabled`.
     SetAskUserQuestionTimeoutEnabled(bool),
     /// Commit one row of the Memory sub-sheet. SHELL-owned; the agent reads it at startup.
     SetMemorySetting {
         key: crate::settings::SettingKey,
         value: crate::settings::SettingValue,
     },
-    /// Save `[features].subagent_model_inheritance` as an explicit override. SHELL-owned; agents latch it when built, so it applies on restart.
+    /// Save `[features].subagent_model_inheritance` as an explicit override.
     SetSubagentModelInheritance(bool),
     /// Delete the saved `[features].subagent_model_inheritance` key so the remote setting or the default applies again.
     /// The reset path uses this instead of writing the compiled default.
@@ -622,9 +622,9 @@ pub enum Action {
     /// Commit one subagent type's model into `[subagents.models].<type>`.
     SetSubagentModel(&'static str, String),
     /// Commit the `show_tips` preference. Persisted to `[cli].show_tips`.
-    /// Restart-required: tips are resolved once at startup.
+    /// The tip list is resolved again at once.
     SetShowTips(bool),
-    /// Commit `[ui.display_refresh].auto_cadence_enabled`. Restart-required: cadence is pinned once at startup.
+    /// Commit `[ui.display_refresh].auto_cadence_enabled`. The draw and scroll clocks are resolved again at once.
     SetDisplayRefreshAutoCadence(bool),
     /// Preview a theme without persisting; updates the live display only.
     /// Used by the picker on Up/Down and Esc (revert).
@@ -637,10 +637,6 @@ pub enum Action {
     /// Open the settings modal (F2, `/settings`, command palette).
     /// If already open, closes it instead of stacking.
     OpenSettings,
-    /// Open settings on a registry key: its chooser, or the browse row when the setting is locked.
-    OpenSettingsFocus {
-        key: &'static str,
-    },
     /// Privacy banner `[Opt in]` (ack only after ACP success).
     PrivacyBannerOptIn,
     /// Privacy banner `[Opt out]` (always writes the decline; ack only after ACP success).
@@ -818,9 +814,6 @@ pub enum Action {
     TriggerDeepSearch,
     /// Force an immediate deep content search, skipping the debounce.
     ForceDeepSearch,
-    SetCodingDataSharing {
-        opted_in: bool,
-    },
     /// `/fork` slash command: parsed args produced by [`crate::slash::commands::fork::parse_fork_args`].
     /// The dispatcher resolves the worktree question (via flag or the local QuestionView modal) before constructing the placeholder.
     Fork(crate::slash::commands::fork::ForkArgs),
@@ -1194,29 +1187,10 @@ pub enum PlanModeKind {
     Off,
 }
 impl PlanModeKind {
-    /// Canonical persisted/wire string for the kind.
-    /// Matches the `EnumChoice.canonical` values in `settings/defs.rs::PLAN_MODE_CHOICES`.
-    pub fn as_canonical(self) -> &'static str {
-        match self {
-            Self::On => "on",
-            Self::Off => "off",
-        }
-    }
-    /// Display label used in the toast and the picker. Mirrors `EnumChoice.display`.
-    pub fn as_display(self) -> &'static str {
-        match self {
-            Self::On => "On",
-            Self::Off => "Off",
-        }
-    }
     /// Bool projection: `On` is `true`, `Off` is `false`.
     /// Used by the dispatcher's idempotency check against `plan_mode_active`.
     pub fn to_bool(self) -> bool {
         matches!(self, Self::On)
-    }
-    /// Construct from a bool (the inverse of [`Self::to_bool`]).
-    pub fn from_bool(b: bool) -> Self {
-        if b { Self::On } else { Self::Off }
     }
 }
 /// What user gesture triggered a turn cancel; sent as `session/cancel`'s `_meta.cancelTrigger`.
@@ -1739,6 +1713,11 @@ pub enum Effect {
         canonical: &'static str,
         session_id: Option<acp::SessionId>,
         persist: PermissionModePersist,
+    },
+    /// Tell the agent the hunk tracker mode that Settings chose. Every running session takes it.
+    NotifyHunkTrackerMode {
+        /// One.
+        mode: &'static str,
     },
     /// Persist a typed setting to `~/.grok/config.json`. On failure,
     /// rolls the in-memory cache back to `rollback_value`.
@@ -3346,6 +3325,12 @@ pub enum TaskResult {
         key: crate::settings::SettingKey,
         value: crate::settings::SettingValue,
     },
+    /// The agent answered `Effect::NotifyHunkTrackerMode`. An error means
+    /// running sessions keep the mode.
+    HunkTrackerModeNotified {
+        mode: &'static str,
+        error: Option<String>,
+    },
     /// Setting persist failed.
     /// Rolls back in-memory cache to `rollback_value` and shows a failure toast.
     SettingPersistFailed {
@@ -3416,75 +3401,10 @@ pub enum TaskResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// `as_canonical` must return the wire strings that the settings picker and dispatcher pattern-match against.
-    #[test]
-    fn plan_mode_kind_as_canonical() {
-        assert_eq!(PlanModeKind::On.as_canonical(), "on");
-        assert_eq!(PlanModeKind::Off.as_canonical(), "off");
-    }
-    /// `as_display` must return user-visible picker labels.
-    #[test]
-    fn plan_mode_kind_as_display() {
-        assert_eq!(PlanModeKind::On.as_display(), "On");
-        assert_eq!(PlanModeKind::Off.as_display(), "Off");
-    }
     /// `to_bool` must map `On` to `true` and `Off` to `false`.
     #[test]
     fn plan_mode_kind_to_bool() {
         assert!(PlanModeKind::On.to_bool());
         assert!(!PlanModeKind::Off.to_bool());
-    }
-    /// `from_bool` must be the inverse of `to_bool`.
-    #[test]
-    fn plan_mode_kind_from_bool_round_trip() {
-        assert_eq!(PlanModeKind::from_bool(true), PlanModeKind::On);
-        assert_eq!(PlanModeKind::from_bool(false), PlanModeKind::Off);
-        for b in [true, false] {
-            assert_eq!(
-                PlanModeKind::from_bool(b).to_bool(),
-                b,
-                "from_bool ∘ to_bool round-trip must be identity",
-            );
-        }
-        for k in [PlanModeKind::On, PlanModeKind::Off] {
-            assert_eq!(
-                PlanModeKind::from_bool(k.to_bool()),
-                k,
-                "to_bool ∘ from_bool round-trip must be identity",
-            );
-        }
-    }
-    /// Drift-guard: `PLAN_MODE_CHOICES` canonicals must match `PlanModeKind::as_canonical`.
-    #[test]
-    fn plan_mode_kind_canonical_strings_match_choices_catalog() {
-        let catalog_canonicals: std::collections::HashSet<&str> =
-            crate::settings::defs::default_settings()
-                .iter()
-                .find(|m| m.key == "plan_mode")
-                .map(|m| match &m.kind {
-                    crate::settings::SettingKind::Enum { choices, .. } => {
-                        choices.iter().map(|c| c.canonical).collect()
-                    }
-                    _ => panic!("plan_mode must be Enum"),
-                })
-                .expect("plan_mode must be registered");
-        assert!(
-            catalog_canonicals.contains(PlanModeKind::On.as_canonical()),
-            "catalog must contain `{}` (from PlanModeKind::On)",
-            PlanModeKind::On.as_canonical(),
-        );
-        assert!(
-            catalog_canonicals.contains(PlanModeKind::Off.as_canonical()),
-            "catalog must contain `{}` (from PlanModeKind::Off)",
-            PlanModeKind::Off.as_canonical(),
-        );
-        assert_eq!(
-            catalog_canonicals.len(),
-            2,
-            "catalog must be exactly {{on, off}} — adding a third \
-             choice requires adding a PlanModeKind variant AND \
-             updating the action_for_enum_commit + action_for_reset \
-             dispatcher arms",
-        );
     }
 }

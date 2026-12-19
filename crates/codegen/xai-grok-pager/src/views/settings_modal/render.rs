@@ -7,13 +7,11 @@ use unicode_width::UnicodeWidthStr;
 use super::state::{
     CONTENT_MIN_WIDTH, MAX_THOUGHTS_WIDTH_WIDENED_MARGIN, MODAL_TITLE, RowEntry,
     STANDARD_MAX_WIDTH, SettingsModalState, SettingsMode, SettingsModeKind,
-    TITLE_LEADING_DECORATION_W, group_children, mode_is_consent_chooser, picker_choices_for_query,
-    picker_takes_text,
+    TITLE_LEADING_DECORATION_W, group_children, picker_choices_for_query, picker_takes_text,
 };
 use crate::render::line_utils::truncate_str;
 use crate::settings::{
-    CodingDataSharingLock, OwnedEnumChoice, SettingKey, SettingKind, SettingMeta, SettingValue,
-    StringValidator,
+    OwnedEnumChoice, SettingKey, SettingKind, SettingMeta, SettingValue, StringValidator,
 };
 use crate::theme::Theme;
 use crate::views::modal_list::render_section_header;
@@ -130,7 +128,7 @@ pub fn render_settings_modal(
     let has_tip_footer = !matches!(
         state.state.mode_kind(),
         SettingsModeKind::EditingString | SettingsModeKind::EditingInt
-    ) && !mode_is_consent_chooser(&state.state.mode);
+    );
     let footer_lines = if has_tip_footer {
         modal_window::footer_lines_with_tip_gap(full_area, &sizing, shortcuts)
     } else {
@@ -174,8 +172,6 @@ pub fn render_settings_modal(
 
     let (inner_area, docs_footer_area) = match state.state.mode_kind() {
         SettingsModeKind::EditingString | SettingsModeKind::EditingInt => (content_area, None),
-        // A consent chooser shows the disclosure and the choices only.
-        _ if mode_is_consent_chooser(&state.state.mode) => (content_area, None),
         _ => modal_window::split_content_for_tip_footer(content_area),
     };
 
@@ -672,17 +668,9 @@ pub(super) fn render_rows(
                     }
                 };
 
-                let lock = state.row_lock(key);
-
                 // Decide 1 vs 2 line layout; fall back to 1 if viewport is tight.
-                let value_display = value_display(meta, value, lock);
-                let show_restart_pill_for_layout = meta.restart_required && is_expanded;
-                let layout_decision = row_layout(
-                    area.width,
-                    meta.label,
-                    &value_display,
-                    show_restart_pill_for_layout,
-                );
+                let value_display = value_display(meta, value);
+                let layout_decision = row_layout(area.width, meta.label, &value_display);
                 let want_two_lines = !matches!(layout_decision, RowLayout::OneLine);
                 // Only allocate 2 lines if the viewport has room.
                 let row_height: u16 = if want_two_lines && y_cursor.saturating_add(2) <= area_end {
@@ -713,7 +701,6 @@ pub(super) fn render_rows(
                     theme,
                     is_expanded,
                     is_hovered,
-                    lock,
                 );
                 if let Some(slot) = state.value_hit_rects.get_mut(row_idx) {
                     *slot = value_rect;
@@ -728,7 +715,7 @@ pub(super) fn render_rows(
                         width: area.width,
                         height: desc_height.min(8), // cap at 8 lines per row to keep scroll sane
                     };
-                    let detail = state.detail_text(key, meta);
+                    let detail = meta.description;
                     render_expanded_description(buf, desc_rect, detail, theme);
                     // Re-measure how many lines the wrapped description actually consumed, so y_cursor advances precisely
                     let consumed = wrapped_description_height(detail, area.width, desc_rect.height);
@@ -816,10 +803,8 @@ fn compute_filtered_row_heights(state: &SettingsModalState, area_width: u16) -> 
                     continue;
                 };
                 let is_expanded = state.expanded_keys.contains(key);
-                let lock = state.row_lock(key);
-                let value_display = value_display(meta, &value, lock);
-                let show_restart_pill = meta.restart_required && is_expanded;
-                let layout = row_layout(area_width, meta.label, &value_display, show_restart_pill);
+                let value_display = value_display(meta, &value);
+                let layout = row_layout(area_width, meta.label, &value_display);
                 let mut h: u16 = match layout {
                     RowLayout::OneLine => 1,
                     RowLayout::TwoLine | RowLayout::TwoLineWithLabelTruncation => 2,
@@ -827,7 +812,7 @@ fn compute_filtered_row_heights(state: &SettingsModalState, area_width: u16) -> 
                 if is_expanded {
                     // Cap matches the forward render loop (`desc_rect.height = ... .min(8)`).
                     h = h.saturating_add(wrapped_description_height(
-                        state.detail_text(key, meta),
+                        meta.description,
                         area_width,
                         8,
                     ));
@@ -1390,7 +1375,7 @@ fn render_picking_group(
                 crate::settings::embedding_model_value_text(model, &state.pager_snapshot)
             }
             Some(v @ (SettingValue::Int(_) | SettingValue::String(_) | SettingValue::Enum(_))) => {
-                value_display(child_meta, v, None)
+                value_display(child_meta, v)
             }
             _ => if on { "on" } else { "off" }.to_string(),
         };
@@ -2191,22 +2176,10 @@ pub(super) const ROW_RIGHT_PAD_W: u16 = 1;
 const ROW_CHEVRON_W: u16 = 2;
 /// Chevron column width, reserved for all rows for alignment.
 pub(super) const ROW_CHEVRON_COL_W: u16 = ROW_CHEVRON_W;
-const ROW_RESTART_PILL_W: u16 = 10; // " · restart", used for layout budgeting only.
-/// Appended to the value column of a locked row (see `SettingsModalState::row_lock`).
-pub(super) const ROW_ADMIN_MANAGED_SUFFIX: &str = " \u{00B7} Admin Managed";
-/// Value column for ZDR-locked rows; replaces the opt-in/out value entirely.
-pub(super) const ROW_ZDR_VALUE: &str = "ZDR";
 
 /// Value-column text, shared by layout, scroll math, and paint.
-pub(super) fn value_display(
-    meta: &SettingMeta,
-    value: &SettingValue,
-    lock: Option<CodingDataSharingLock>,
-) -> String {
-    if lock == Some(CodingDataSharingLock::Zdr) {
-        return ROW_ZDR_VALUE.to_string();
-    }
-    let mut display = match value {
+pub(super) fn value_display(meta: &SettingMeta, value: &SettingValue) -> String {
+    match value {
         SettingValue::Bool(b) => if *b { "on" } else { "off" }.to_string(),
         SettingValue::String(s) => {
             if s.is_empty() && matches!(meta.kind, SettingKind::DynamicEnum { .. }) {
@@ -2219,11 +2192,7 @@ pub(super) fn value_display(
         }
         SettingValue::Enum(e) => display_for_enum_canonical(&meta.kind, e).to_string(),
         SettingValue::Int(i) => i.to_string(),
-    };
-    if lock == Some(CodingDataSharingLock::TeamManaged) {
-        display.push_str(ROW_ADMIN_MANAGED_SUFFIX);
     }
-    display
 }
 
 /// Per-row layout decision.
@@ -2237,17 +2206,7 @@ pub(super) enum RowLayout {
 }
 
 /// Decide whether a setting row needs 1 or 2 logical lines.
-pub(super) fn row_layout(
-    area_width: u16,
-    label: &str,
-    value_display: &str,
-    show_restart_pill: bool,
-) -> RowLayout {
-    let restart_w = if show_restart_pill {
-        ROW_RESTART_PILL_W
-    } else {
-        0
-    };
+pub(super) fn row_layout(area_width: u16, label: &str, value_display: &str) -> RowLayout {
     let label_w = label.width() as u16;
     let value_w = value_display.width() as u16;
     let one_line_total = ROW_TRIANGLE_PREFIX_W
@@ -2255,16 +2214,14 @@ pub(super) fn row_layout(
         .saturating_add(ROW_GAP_MIN_W)
         .saturating_add(value_w)
         .saturating_add(ROW_CHEVRON_COL_W)
-        .saturating_add(restart_w)
         .saturating_add(ROW_RIGHT_PAD_W);
     if one_line_total <= area_width {
         return RowLayout::OneLine;
     }
-    // Two-line: line 1 hosts the label + (optional) restart pill + right pad
+    // Two-line: one line hosts the label + right pad
     // If even that doesn't fit, fall back to label truncation on line 1
     let line1_full = ROW_TRIANGLE_PREFIX_W
         .saturating_add(label_w)
-        .saturating_add(restart_w)
         .saturating_add(ROW_RIGHT_PAD_W);
     if line1_full <= area_width {
         RowLayout::TwoLine
@@ -2315,7 +2272,6 @@ pub(super) fn render_setting_row(
     theme: &Theme,
     is_expanded: bool,
     is_hovered: bool,
-    lock: Option<CodingDataSharingLock>,
 ) -> Rect {
     let bg = settings_list_row_bg(theme, is_selected, is_hovered);
     // Paint the row bg across the full area (1 or 2 lines).
@@ -2334,30 +2290,24 @@ pub(super) fn render_setting_row(
     // Bool(false) renders muted; all other values use accent.
     let value_style = Style::default().fg(theme.accent_user).bg(bg);
     let chevron_style = Style::default().fg(theme.gray).bg(bg);
-    let restart_style = Style::default()
-        .fg(theme.gray_dim)
-        .bg(bg)
-        .add_modifier(Modifier::ITALIC);
     let desc_style = Style::default().fg(theme.gray).bg(bg);
 
-    let value_text = value_display(meta, value, lock);
+    let value_text = value_display(meta, value);
     let value_text = value_text.as_str();
 
-    let value_style = if lock.is_some() || matches!(value, SettingValue::Bool(false)) {
+    let value_style = if matches!(value, SettingValue::Bool(false)) {
         Style::default().fg(theme.gray).bg(bg)
     } else {
         value_style
     };
 
     // Chevron for Enum/String/DynamicEnum (opens picker/editor).
-    // Locked rows can't be entered, so they drop the glyph
-    let show_chevron = lock.is_none()
-        && matches!(
-            (&meta.kind, value),
-            (SettingKind::Enum { .. }, _)
-                | (SettingKind::String { .. }, _)
-                | (SettingKind::DynamicEnum { .. }, _)
-        );
+    let show_chevron = matches!(
+        (&meta.kind, value),
+        (SettingKind::Enum { .. }, _)
+            | (SettingKind::String { .. }, _)
+            | (SettingKind::DynamicEnum { .. }, _)
+    );
     let chevron_str = format!(" {}", crate::glyphs::chevron()); // › falls back to > on legacy ConHost
     let chevron_w = if show_chevron {
         chevron_str.width() as u16
@@ -2365,15 +2315,6 @@ pub(super) fn render_setting_row(
         0
     };
     let value_w = value_text.width() as u16;
-
-    // Pill only while expanded: change-time feedback is the toast's job, and a collapsed non-default row would misread as "restart pending" forever
-    let show_restart_pill = meta.restart_required && is_expanded;
-    let restart_pill_text = " \u{00B7} restart";
-    let restart_w = if show_restart_pill {
-        restart_pill_text.width() as u16
-    } else {
-        0
-    };
 
     // Triangle prefix: "▸" collapsed, "▾" expanded.
     let triangle = if is_expanded { "\u{25BE}" } else { "\u{25B8}" };
@@ -2388,7 +2329,7 @@ pub(super) fn render_setting_row(
     );
 
     // Fall back to one-line if only 1 line was allocated.
-    let layout_decision = row_layout(area.width, meta.label, value_text, show_restart_pill);
+    let layout_decision = row_layout(area.width, meta.label, value_text);
     let layout = if area.height < 2 {
         // Only 1 line is available: collapse to a one-line render and accept that the label might collide with the value column
         RowLayout::OneLine
@@ -2397,14 +2338,13 @@ pub(super) fn render_setting_row(
     };
     let _ = max_label_w;
 
-    // Layout (right-to-left): [restart pill][space][chevron][space][value]
-    // The 1-cell right pad is baked into `restart_x`.
-    let restart_x_line1 = (area.x + area.width).saturating_sub(restart_w + 1);
+    // Layout (right-to-left): [right pad][chevron][space][value]
+    let right_pad_x = (area.x + area.width).saturating_sub(ROW_RIGHT_PAD_W);
 
     match layout {
         RowLayout::OneLine => {
             // Chevron column reserved for all rows for alignment.
-            let chevron_x = restart_x_line1.saturating_sub(ROW_CHEVRON_COL_W);
+            let chevron_x = right_pad_x.saturating_sub(ROW_CHEVRON_COL_W);
             let value_x = chevron_x.saturating_sub(value_w + 1);
 
             let label_text = format!("{triangle} {}", meta.label);
@@ -2439,14 +2379,6 @@ pub(super) fn render_setting_row(
                     chevron_w,
                 );
             }
-            if show_restart_pill && restart_w > 0 {
-                buf.set_span(
-                    restart_x_line1,
-                    area.y,
-                    &Span::styled(restart_pill_text, restart_style),
-                    restart_w,
-                );
-            }
 
             let _ = desc_style;
             let _ = is_selected;
@@ -2461,16 +2393,16 @@ pub(super) fn render_setting_row(
             }
         }
         RowLayout::TwoLine | RowLayout::TwoLineWithLabelTruncation => {
-            // Compute how much horizontal space is available to the label before colliding with the restart pill
+            // The columns the label can use before the right pad
             let label_avail = area
                 .width
-                .saturating_sub(restart_w + 1) // restart pill + right pad
+                .saturating_sub(ROW_RIGHT_PAD_W)
                 .saturating_sub(ROW_TRIANGLE_PREFIX_W);
 
             let label_text_owned: String;
             let label_text: &str = match layout {
                 RowLayout::TwoLineWithLabelTruncation => {
-                    // Truncate the label so triangle + truncated label + restart_pill + right_pad fits on line 1
+                    // Truncate the label so triangle + truncated label + right_pad fits on one line
                     if label_avail == 0 {
                         ""
                     } else {
@@ -2483,7 +2415,7 @@ pub(super) fn render_setting_row(
 
             let full_label_text = format!("{triangle} {label_text}");
             let full_label_w = full_label_text.width() as u16;
-            let label_used = full_label_w.min(area.width.saturating_sub(restart_w + 1));
+            let label_used = full_label_w.min(area.width.saturating_sub(ROW_RIGHT_PAD_W));
 
             if label_used > 0 {
                 buf.set_span(
@@ -2493,16 +2425,9 @@ pub(super) fn render_setting_row(
                     label_used,
                 );
             }
-            if show_restart_pill && restart_w > 0 {
-                buf.set_span(
-                    restart_x_line1,
-                    area.y,
-                    &Span::styled(restart_pill_text, restart_style),
-                    restart_w,
-                );
-            }
 
             // Line 2: right-aligned value + chevron column.
+
             let y2 = area.y + 1;
             let chevron_x_line2 = (area.x + area.width)
                 .saturating_sub(ROW_RIGHT_PAD_W + ROW_CHEVRON_COL_W)
@@ -2668,11 +2593,6 @@ fn render_setting_group_row(
 pub(super) fn build_shortcuts(state: &SettingsModalState) -> Vec<Shortcut<'static>> {
     match &state.state.mode {
         SettingsMode::Browse => {
-            // A locked row (ZDR / team-managed) accepts neither the edit keys nor `d`, so it advertises neither
-            // `→ expand` stays: that is how the user reads the lock reason
-            let locked = state
-                .focused_setting()
-                .is_some_and(|(key, _)| state.row_lock(key).is_some());
             let enter_label = match state.focused_setting() {
                 Some((_, meta)) if matches!(meta.kind, SettingKind::Bool { .. }) => "Enter toggle",
                 _ => "Enter edit",
@@ -2689,18 +2609,16 @@ pub(super) fn build_shortcuts(state: &SettingsModalState) -> Vec<Shortcut<'stati
                     id: 0,
                 },
             ];
-            if !locked {
-                shortcuts.push(Shortcut {
-                    label: "Space toggle",
-                    clickable: false,
-                    id: 0,
-                });
-                shortcuts.push(Shortcut {
-                    label: enter_label,
-                    clickable: false,
-                    id: 0,
-                });
-            }
+            shortcuts.push(Shortcut {
+                label: "Space toggle",
+                clickable: false,
+                id: 0,
+            });
+            shortcuts.push(Shortcut {
+                label: enter_label,
+                clickable: false,
+                id: 0,
+            });
             shortcuts.extend([
                 Shortcut {
                     label: "\u{2192} expand",
@@ -2713,13 +2631,11 @@ pub(super) fn build_shortcuts(state: &SettingsModalState) -> Vec<Shortcut<'stati
                     id: 0,
                 },
             ]);
-            if !locked {
-                shortcuts.push(Shortcut {
-                    label: "d reset",
-                    clickable: false,
-                    id: 0,
-                });
-            }
+            shortcuts.push(Shortcut {
+                label: "d reset",
+                clickable: false,
+                id: 0,
+            });
             shortcuts.push(Shortcut {
                 label: "F2/Esc close",
                 clickable: false,
@@ -2766,7 +2682,6 @@ pub(super) fn build_shortcuts(state: &SettingsModalState) -> Vec<Shortcut<'stati
                 "\u{2191}/\u{2193} nav"
             };
             let esc_label = if *sp { "Esc revert" } else { "Esc cancel" };
-            let consent = crate::settings::is_consent_chooser(key);
             let filtering = picker_takes_text(state, key);
             let mut shortcuts = Vec::new();
             shortcuts.push(Shortcut {
@@ -2798,8 +2713,7 @@ pub(super) fn build_shortcuts(state: &SettingsModalState) -> Vec<Shortcut<'stati
                 clickable: false,
                 id: 0,
             });
-            // Consent choosers hide reset. The key is disabled there too.
-            if !consent && !filtering {
+            if !filtering {
                 shortcuts.push(Shortcut {
                     label: "d reset",
                     clickable: false,

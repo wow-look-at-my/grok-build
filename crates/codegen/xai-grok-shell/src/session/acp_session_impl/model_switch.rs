@@ -633,14 +633,17 @@ impl SessionActor {
             }
             self.inject_baseline_skill_reminder(&mut conversation).await;
             self.chat_state_handle.replace_conversation(conversation);
-        } else {
+        } else if !self.startup_hints.preserve_inherited_system {
             // Mid-session: only the system-message head is safe to touch.
             let mut conversation = self.chat_state_handle.get_conversation().await;
             let _ = replace_or_insert_system_head(&mut conversation, &new_system_prompt);
             self.chat_state_handle.replace_conversation(conversation);
         }
         save_prompt_context(&self.session_info, &new_prompt_context);
-        save_system_prompt(&self.session_info, &new_system_prompt);
+        // A verbatim fork keeps the system prompt of its parent. Only its tools are rebuilt.
+        if !self.startup_hints.preserve_inherited_system {
+            save_system_prompt(&self.session_info, &new_system_prompt);
+        }
         let snapshot = self.chat_state_handle.get_conversation().await;
         persist_chat_history_jsonl_sync(&self.session_info, &snapshot);
         self.mcp_reminder_dirty

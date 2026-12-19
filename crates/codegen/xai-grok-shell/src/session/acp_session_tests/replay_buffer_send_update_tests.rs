@@ -213,6 +213,7 @@ pub(super) async fn make_replay_send_update_fixture() -> ReplaySendUpdateFixture
         active_agent_type: parking_lot::Mutex::new(None),
         allowed_subagent_types: Default::default(),
         mode_agent: Default::default(),
+        settings_rebuild_pending: Default::default(),
         queue_exit_reminder_on_approved_exit: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         emit_local_background_tasks: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         active_skill: parking_lot::Mutex::new(None),
@@ -309,7 +310,9 @@ pub(super) async fn make_replay_send_update_fixture() -> ReplaySendUpdateFixture
         sampler_handle: xai_grok_sampler::SamplerHandle::noop(),
         sampling_gate: None,
         rebuild_spec: crate::session::agent_rebuild::test_rebuild_spec_default(),
-        image_description_model: crate::test_support::TEST_MODEL.to_owned(),
+        image_description_model: parking_lot::Mutex::new(
+            crate::test_support::TEST_MODEL.to_owned(),
+        ),
         image_describe_cache: Arc::new(crate::session::image_describe::ImageDescribeCache::new()),
         subagent_token_records: parking_lot::Mutex::new(HashMap::new()),
         workspace_ops: xai_grok_workspace::WorkspaceOps::for_test(),

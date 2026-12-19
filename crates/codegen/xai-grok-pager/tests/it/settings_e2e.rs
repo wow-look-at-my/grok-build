@@ -59,9 +59,7 @@ const ALL_SETTINGS_EXERCISED: &[&str] = &[
     "scroll_lines",
     "invert_scroll",
     "display_refresh_auto_cadence",
-    "coding_data_sharing",
     "default_selected_permission",
-    "plan_mode",
     "show_tips",
     "show_thinking_blocks",
     "thinking_summaries",
@@ -548,16 +546,16 @@ fn space_on_remember_tool_approvals_dispatches_typed_setter() {
     assert_set_bool_action(outcome, "remember_tool_approvals", false);
 }
 
-/// The Ask-Question timeout row renders in Agent & Approval directly above Plan Mode and reads the resolved default ON.
+/// The Ask-Question timeout row renders in Agent & Approval directly below "Default selected permission" and reads the resolved default ON.
 /// Space dispatches the typed setter toggling it off.
 #[test]
 fn space_on_ask_user_question_timeout_dispatches_typed_setter() {
     let mut s = make_state();
     let row = row_idx_for(&s, "toolset.ask_user_question.timeout_enabled");
     assert_eq!(
-        row_idx_for(&s, "plan_mode"),
-        row + 1,
-        "Ask-Question timeout must render directly above Plan Mode"
+        row_idx_for(&s, "default_selected_permission") + 1,
+        row,
+        "Ask-Question timeout must render directly below Default selected permission"
     );
     navigate_to(&mut s, "toolset.ask_user_question.timeout_enabled");
     let outcome = handle_settings_key(&mut s, &press(KeyCode::Char(' ')));
@@ -1366,9 +1364,6 @@ fn slash_enters_filter_mode_and_chars_go_to_query_no_action_leak() {
             }
             SettingsKeyOutcome::ActionPair(a, b) => {
                 panic!("filter mode leaked ActionPair({a:?}, {b:?}) for char {c:?}");
-            }
-            SettingsKeyOutcome::ActionThenClose(a) => {
-                panic!("filter mode leaked ActionThenClose({a:?}) for char {c:?}");
             }
             SettingsKeyOutcome::Close => {
                 panic!("filter mode unexpectedly closed on char {c:?}");
@@ -2290,7 +2285,6 @@ fn registry_kind_membership_through_pr_14() {
         vec![
             "auto_dark_theme",
             "auto_light_theme",
-            "coding_data_sharing",
             "default_selected_permission",
             "follow_up_behavior",
             "hunk_tracker_mode",
@@ -2298,7 +2292,6 @@ fn registry_kind_membership_through_pr_14() {
             "keep_text_selection",
             "model_input_display",
             "permission_mode",
-            "plan_mode",
             "render_mermaid",
             "scroll_mode",
             "theme",
@@ -2391,7 +2384,6 @@ fn enum_settings_membership_through_pr_14() {
         vec![
             "auto_dark_theme",
             "auto_light_theme",
-            "coding_data_sharing",
             "default_selected_permission",
             "follow_up_behavior",
             "hunk_tracker_mode",
@@ -2399,7 +2391,6 @@ fn enum_settings_membership_through_pr_14() {
             "keep_text_selection",
             "model_input_display",
             "permission_mode",
-            "plan_mode",
             "render_mermaid",
             "scroll_mode",
             "theme",
@@ -2485,13 +2476,11 @@ fn defaults_round_trip_through_registry() {
             "scroll_lines" => SettingValue::Int(3),
             "invert_scroll" => SettingValue::Bool(false),
             "display_refresh_auto_cadence" => SettingValue::Bool(true),
-            "coding_data_sharing" => SettingValue::Enum("opt-out"),
             "default_selected_permission" => SettingValue::Enum("always_allow_all_sessions"),
             "hunk_tracker_mode" => SettingValue::Enum("off"),
             "voice_keybind_enabled" => SettingValue::Bool(true),
             "voice_capture_mode" => SettingValue::Enum("hold"),
             "voice_stt_language" => SettingValue::Enum("en"),
-            "plan_mode" => SettingValue::Enum("off"),
             "show_tips" => SettingValue::Bool(true),
             "show_thinking_blocks" => SettingValue::Bool(true),
             "thinking_summaries" => SettingValue::Bool(true),
@@ -2861,7 +2850,6 @@ fn pr3_esc_in_picker_reverts_to_original() {
             ],
             supports_preview: true,
         },
-        restart_required: false,
     }]);
     let mut s = SettingsModalState::new(
         Arc::new(registry),
@@ -4199,8 +4187,7 @@ fn docs_footer_renders_for_browse_and_picker() {
     }
 }
 
-// Expandable rows and the restart pill on expand/edit. The "restart" pill renders only while the row is expanded
-// (change-time feedback is the toast's job).
+// Expandable rows.
 
 /// Helper: render the modal into a sized buffer and return the full rendered text as a single newline-joined string.
 /// Used by the expand/collapse tests to detect description text in the buffer.
@@ -4271,77 +4258,6 @@ fn left_arrow_collapses_focused_row() {
     assert!(
         !rendered.contains("Reduce padding"),
         "collapsed row's description must NOT appear in the rendered modal, got:\n{rendered}"
-    );
-}
-
-/// Restart-required setting at its registered default, not expanded: the pill is HIDDEN.
-/// Gating the pill on expansion keeps the modal clean for the common "browsing only" case.
-#[test]
-fn restart_pill_hidden_when_not_expanded_and_not_edited() {
-    let mut s = make_state();
-    // `show_tips` is restart_required: true and its registered default is `true` (matches the snapshot's None-to-true fallback in current_value_for) Not expanded.
-    navigate_to(&mut s, "show_tips");
-    assert!(!s.expanded_keys.contains("show_tips"));
-
-    let rendered = render_modal_to_string(&mut s, 120, 30);
-    let restart_lines: Vec<&str> = rendered
-        .lines()
-        .filter(|l| l.contains("Show tips") && l.contains("restart"))
-        .collect();
-    assert!(
-        restart_lines.is_empty(),
-        "restart pill must NOT render on at-default + collapsed restart_required row, \
-         found: {restart_lines:?}"
-    );
-}
-
-/// Same setting, expanded via Right. Pill renders.
-#[test]
-fn restart_pill_visible_when_expanded() {
-    let mut s = make_state();
-    navigate_to(&mut s, "show_tips");
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Right));
-    assert!(s.expanded_keys.contains("show_tips"));
-
-    let rendered = render_modal_to_string(&mut s, 120, 30);
-    let restart_lines: Vec<&str> = rendered
-        .lines()
-        .filter(|l| l.contains("Show tips") && l.contains("restart"))
-        .collect();
-    assert!(
-        !restart_lines.is_empty(),
-        "restart pill must render on expanded restart_required row, got:\n{rendered}"
-    );
-}
-
-/// Edited value (differs from registered default) but collapsed: NO pill.
-/// A collapsed non-default row showing it forever misreads as "restart pending".
-/// That is the exact repro a user hit with a previously-set Off value in a fresh session.
-#[test]
-fn restart_pill_hidden_when_edited_but_collapsed() {
-    use xai_grok_pager::settings::{PagerLocalSnapshot, SettingsRegistry};
-    use xai_grok_shell::agent::config::UiConfig;
-
-    // Construct a state where `show_tips` is NOT at its registered default of `true`
-    let mut s = SettingsModalState::new(
-        Arc::new(SettingsRegistry::defaults()),
-        UiConfig::default(),
-        PagerLocalSnapshot {
-            show_tips: Some(false),
-            ..PagerLocalSnapshot::default()
-        },
-    );
-    navigate_to(&mut s, "show_tips");
-    assert!(!s.expanded_keys.contains("show_tips"));
-
-    let rendered = render_modal_to_string(&mut s, 120, 30);
-    let restart_lines: Vec<&str> = rendered
-        .lines()
-        .filter(|l| l.contains("Show tips") && l.contains("restart"))
-        .collect();
-    assert!(
-        restart_lines.is_empty(),
-        "restart pill must NOT render on edited-but-collapsed row, found: {restart_lines:?}"
     );
 }
 
@@ -5016,387 +4932,6 @@ fn pr8_default_model_and_max_thoughts_width_defaults_roundtrip() {
     );
 }
 
-/// `coding_data_sharing` lives under `Privacy`.
-#[test]
-fn pr9_coding_data_sharing_renders_under_privacy_category() {
-    let reg = SettingsRegistry::defaults();
-    let meta = reg
-        .find("coding_data_sharing")
-        .expect("coding_data_sharing must be registered");
-    assert_eq!(
-        meta.category,
-        SettingCategory::Privacy,
-        "coding_data_sharing must live under Privacy"
-    );
-    assert_eq!(
-        meta.owner,
-        SettingOwner::Shell,
-        "coding_data_sharing is SHELL-owned (auth-metadata-backed, persists via ACP)"
-    );
-}
-
-/// `coding_data_sharing` must be `supports_preview: false` (async ACP).
-#[test]
-fn pr9_coding_data_sharing_does_not_support_preview() {
-    let reg = SettingsRegistry::defaults();
-    let meta = reg
-        .find("coding_data_sharing")
-        .expect("coding_data_sharing must be registered");
-    match &meta.kind {
-        SettingKind::Enum {
-            supports_preview, ..
-        } => {
-            assert!(
-                !supports_preview,
-                "coding_data_sharing MUST be supports_preview: false — every preview \
-                 would fire an async ACP round-trip OR commit-on-every-nav, both \
-                 unacceptable",
-            );
-        }
-        other => panic!("expected Enum kind for coding_data_sharing, got {other:?}"),
-    }
-}
-
-/// Reads from pager snapshot; inverts `_opt_out` bool.
-#[test]
-fn pr9_current_value_for_reads_pager_snapshot_inverts_opt_out() {
-    use xai_grok_pager::settings::current_value_for;
-
-    let ui = UiConfig::default();
-
-    let opted_in_snap = PagerLocalSnapshot {
-        coding_data_sharing_opt_out: false,
-        ..PagerLocalSnapshot::default()
-    };
-    let opted_out_snap = PagerLocalSnapshot {
-        coding_data_sharing_opt_out: true,
-        ..PagerLocalSnapshot::default()
-    };
-
-    assert_eq!(
-        current_value_for("coding_data_sharing", &ui, &opted_in_snap),
-        Some(SettingValue::Enum("opt-in")),
-        "opt_out=false → canonical 'opt-in' (user IS sharing data)",
-    );
-    assert_eq!(
-        current_value_for("coding_data_sharing", &ui, &opted_out_snap),
-        Some(SettingValue::Enum("opt-out")),
-        "opt_out=true → canonical 'opt-out' (user opted OUT of sharing)",
-    );
-}
-
-/// Enter opens picker seeded to current state.
-#[test]
-fn pr9_enter_on_coding_data_sharing_row_enters_picking_enum() {
-    let mut s = make_state();
-    navigate_to(&mut s, "coding_data_sharing");
-    let outcome = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    assert!(
-        matches!(outcome, SettingsKeyOutcome::Changed),
-        "Enter on coding_data_sharing row must transition to PickingEnum, got {outcome:?}"
-    );
-    match &s.mode() {
-        SettingsModalMode::PickingEnum {
-            key,
-            original_value,
-            ..
-        } => {
-            assert_eq!(*key, "coding_data_sharing");
-            assert_eq!(
-                original_value,
-                &SettingValue::Enum("opt-out"),
-                "default snapshot opt_out=true → original 'opt-out'"
-            );
-        }
-        other => panic!("expected PickingEnum mode, got {other:?}"),
-    }
-}
-
-/// Nav in picker must NOT dispatch preview (async ACP).
-#[test]
-fn pr9_coding_data_sharing_picker_nav_does_not_dispatch_preview() {
-    for nav_key in &[
-        KeyCode::Down,
-        KeyCode::Char('j'),
-        KeyCode::Up,
-        KeyCode::Char('k'),
-    ] {
-        let mut s = make_state();
-        navigate_to(&mut s, "coding_data_sharing");
-        let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
-        assert!(matches!(s.mode(), SettingsModalMode::PickingEnum { .. }));
-
-        // Pre-position so the nav key under test has room to move no matter which choice the registry default opens the picker on
-        // (Up needs idx > 0, Down needs idx < last.)
-        if matches!(nav_key, KeyCode::Up | KeyCode::Char('k')) {
-            let _ = handle_settings_key(&mut s, &press(KeyCode::Down));
-        } else {
-            let _ = handle_settings_key(&mut s, &press(KeyCode::Up));
-        }
-
-        let outcome = handle_settings_key(&mut s, &press(*nav_key));
-        assert!(
-            matches!(outcome, SettingsKeyOutcome::Changed),
-            "Nav key {nav_key:?} in coding_data_sharing picker MUST NOT dispatch a preview \
-             Action — that would fire a network round-trip per keystroke. Got {outcome:?}",
-        );
-        assert!(matches!(s.mode(), SettingsModalMode::PickingEnum { .. }));
-    }
-}
-
-/// Enter commits `SetCodingDataSharing { opted_in }` (opt-in maps to true).
-#[test]
-fn pr9_coding_data_sharing_picker_enter_dispatches_set_commit() {
-    let reg = SettingsRegistry::defaults();
-    let meta = reg.find("coding_data_sharing").unwrap();
-    let (default_canonical, choices) = match &meta.kind {
-        SettingKind::Enum {
-            default, choices, ..
-        } => (*default, *choices),
-        _ => panic!("coding_data_sharing must be Enum"),
-    };
-    // Resolve "the other" canonical from the registry rather than hardcoding; robust against future catalog additions
-    let other_canonical = choices
-        .iter()
-        .map(|c| c.canonical)
-        .find(|c| *c != default_canonical)
-        .expect("coding_data_sharing must have ≥2 choices");
-    let expected_opted_in = match other_canonical {
-        "opt-in" => true,
-        "opt-out" => false,
-        _ => panic!("unexpected canonical: {other_canonical:?}"),
-    };
-
-    let mut s = make_state();
-    navigate_to(&mut s, "coding_data_sharing");
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    // Nav to the OTHER choice; direction depends on where the registry default opened the picker, so derive it instead of hardcoding Down
-    let default_idx = choices
-        .iter()
-        .position(|c| c.canonical == default_canonical)
-        .expect("default must be a registry choice");
-    let other_idx = choices
-        .iter()
-        .position(|c| c.canonical == other_canonical)
-        .expect("other choice must be in the registry");
-    let nav = if other_idx > default_idx {
-        KeyCode::Down
-    } else {
-        KeyCode::Up
-    };
-    let _ = handle_settings_key(&mut s, &press(nav));
-    // Enter commits
-    let outcome = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    match outcome {
-        SettingsKeyOutcome::Action(Action::SetCodingDataSharing { opted_in }) => {
-            assert_eq!(
-                opted_in, expected_opted_in,
-                "Enter must commit `{other_canonical}` → SetCodingDataSharing(opted_in={expected_opted_in})"
-            );
-        }
-        other => panic!("expected Action::SetCodingDataSharing commit, got {other:?}"),
-    }
-    assert!(
-        matches!(s.mode(), SettingsModalMode::Browse),
-        "Enter commit must return to Browse"
-    );
-}
-
-/// Esc in non-preview picker returns to Browse without Action.
-#[test]
-fn pr9_coding_data_sharing_picker_esc_does_not_dispatch_action() {
-    let mut s = make_state();
-    navigate_to(&mut s, "coding_data_sharing");
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Down));
-
-    let outcome = handle_settings_key(&mut s, &press(KeyCode::Esc));
-    assert!(
-        matches!(outcome, SettingsKeyOutcome::Changed),
-        "Esc on non-preview Enum picker must NOT emit an Action — \
-         doing so would fire an ACP round-trip on every Esc. Got {outcome:?}"
-    );
-    assert!(
-        matches!(s.mode(), SettingsModalMode::Browse),
-        "Esc must return to Browse"
-    );
-}
-
-/// Picker seeds at "opt-out" when `coding_data_sharing_opt_out: true`.
-#[test]
-fn pr9_picker_seeds_choices_idx_from_pager_snapshot_opt_out_true() {
-    let snapshot = PagerLocalSnapshot {
-        coding_data_sharing_opt_out: true,
-        ..PagerLocalSnapshot::default()
-    };
-    let mut s = SettingsModalState::new(
-        Arc::new(SettingsRegistry::defaults()),
-        UiConfig::default(),
-        snapshot,
-    );
-    navigate_to(&mut s, "coding_data_sharing");
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    let reg = SettingsRegistry::defaults();
-    let opt_out_idx = match &reg.find("coding_data_sharing").unwrap().kind {
-        SettingKind::Enum { choices, .. } => choices
-            .iter()
-            .position(|c| c.canonical == "opt-out")
-            .expect("coding_data_sharing must have 'opt-out' choice"),
-        _ => panic!("coding_data_sharing must be Enum"),
-    };
-    match s.mode() {
-        SettingsModalMode::PickingEnum {
-            choices_idx,
-            ref original_value,
-            ..
-        } => {
-            assert_eq!(
-                choices_idx, opt_out_idx,
-                "picker must seed at the 'opt-out' index when snapshot says opt_out=true"
-            );
-            assert_eq!(
-                original_value,
-                &SettingValue::Enum("opt-out"),
-                "original_value must match the live snapshot"
-            );
-        }
-        ref other => panic!("expected PickingEnum mode, got {other:?}"),
-    }
-}
-
-#[test]
-fn pr9_coding_data_sharing_choices_use_canonical_strings() {
-    let reg = SettingsRegistry::defaults();
-    let meta = reg.find("coding_data_sharing").unwrap();
-    let canonicals: Vec<&str> = match &meta.kind {
-        SettingKind::Enum { choices, .. } => choices.iter().map(|c| c.canonical).collect(),
-        _ => panic!("coding_data_sharing must be Enum"),
-    };
-    assert_eq!(
-        canonicals.len(),
-        2,
-        "coding_data_sharing catalog must be exactly {{opt-in, opt-out}} — adding a \
-         choice requires updating the action_for_enum_commit arm in \
-         views/settings_modal.rs AND the action_for_reset arm in dispatch.rs",
-    );
-    assert!(
-        canonicals.contains(&"opt-in"),
-        "coding_data_sharing must include 'opt-in' canonical"
-    );
-    assert!(
-        canonicals.contains(&"opt-out"),
-        "coding_data_sharing must include 'opt-out' canonical"
-    );
-}
-
-/// Search "privacy" finds exactly `coding_data_sharing`.
-#[test]
-fn pr9_search_privacy_matches_coding_data_sharing() {
-    let reg = SettingsRegistry::defaults();
-    let hits = reg.search("privacy");
-    // The category label "Privacy" appears as a header but is not part of `search()`'s haystack (search ignores categories) Matches come from the meta's keywords, label.
-    let hit_keys: Vec<&str> = hits.iter().map(|m| m.key).collect();
-    assert_eq!(
-        hits.len(),
-        1,
-        "search('privacy') must return EXACTLY one result (coding_data_sharing). \
-         Found {} results: {hit_keys:?}. \
-         If this fails because another setting added 'privacy' to its keywords/label/\
-         description, decide: (a) is 'privacy' a real keyword for that setting? If yes, \
-         loosen this assertion to a presence-only check `hit_keys.contains(&\"coding_data_sharing\")`. \
-         (b) If no, remove 'privacy' from the other setting's haystack — search relevance \
-         is more important than tag promiscuity.",
-        hits.len(),
-    );
-    assert_eq!(
-        hits[0].key, "coding_data_sharing",
-        "search('privacy') unique result must be coding_data_sharing"
-    );
-}
-
-/// First click on unselected row only selects.
-#[test]
-fn pr9_mouse_click_on_unselected_coding_data_sharing_row_only_selects() {
-    let mut s = make_state();
-    synth_rects(&mut s);
-    let row_y = row_idx_for(&s, "coding_data_sharing") as u16;
-
-    let outcome = handle_settings_mouse(
-        &mut s,
-        MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        10,
-        row_y,
-    );
-    assert!(
-        matches!(outcome, SettingsKeyOutcome::Changed),
-        "first body-click on unselected coding_data_sharing row should only select, got: {outcome:?}",
-    );
-    assert_eq!(s.selected, row_y as usize);
-    assert!(matches!(s.mode(), SettingsModalMode::Browse));
-}
-
-/// Second click on selected row opens picker.
-#[test]
-fn pr9_mouse_click_on_selected_coding_data_sharing_row_opens_picker() {
-    let mut s = make_state();
-    synth_rects(&mut s);
-    let row_y = row_idx_for(&s, "coding_data_sharing") as u16;
-
-    // First click: select.
-    let _ = handle_settings_mouse(
-        &mut s,
-        MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        10,
-        row_y,
-    );
-    assert_eq!(s.selected, row_y as usize);
-
-    // Second click on the focused row: open the picker.
-    let outcome = handle_settings_mouse(
-        &mut s,
-        MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        10,
-        row_y,
-    );
-    assert!(
-        matches!(outcome, SettingsKeyOutcome::Changed),
-        "second click on focused Enum row must open picker, got: {outcome:?}",
-    );
-    match &s.mode() {
-        SettingsModalMode::PickingEnum { key, .. } => {
-            assert_eq!(*key, "coding_data_sharing");
-        }
-        _ => panic!("second click on focused coding_data_sharing row must enter PickingEnum"),
-    }
-}
-
-/// Value-column click opens picker in one click.
-#[test]
-fn pr9_mouse_click_on_coding_data_sharing_indicator_opens_picker_in_one_click() {
-    let mut s = make_state();
-    synth_rects(&mut s);
-    let row_y = row_idx_for(&s, "coding_data_sharing") as u16;
-
-    let outcome = handle_settings_mouse(
-        &mut s,
-        MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        72,
-        row_y,
-    );
-    assert!(
-        matches!(outcome, SettingsKeyOutcome::Changed),
-        "value click must open picker in one click, got: {outcome:?}",
-    );
-    match &s.mode() {
-        SettingsModalMode::PickingEnum { key, .. } => {
-            assert_eq!(*key, "coding_data_sharing");
-        }
-        _ => {
-            panic!("value click on coding_data_sharing must enter PickingEnum")
-        }
-    }
-}
-
 /// `default_selected_permission` lives under `Agent` and is SHELL-owned.
 #[test]
 fn default_selected_permission_renders_under_agent_category() {
@@ -5654,355 +5189,6 @@ fn default_selected_permission_mouse_click_on_indicator_opens_picker_in_one_clic
     }
 }
 
-/// `/privacy` takes no arguments: it opens the settings page and nothing
-/// else. The ambiguous forms (`on`/`off`) risked landing on the opposite of
-/// the intent.
-#[test]
-fn pr9_privacy_slash_command_takes_no_arguments() {
-    use xai_grok_pager::slash::commands::builtin_commands;
-    use xai_grok_pager::slash::registry::CommandRegistry;
-
-    let reg = CommandRegistry::new(builtin_commands());
-    let cmd = reg.get("privacy").expect("/privacy must be registered");
-    assert!(
-        !cmd.takes_args(),
-        "/privacy must not advertise an argument slot"
-    );
-    assert_eq!(cmd.usage(), "/privacy");
-}
-
-/// `plan_mode` lives under the `Agent` section: pins the category against drift.
-#[test]
-fn pr10_plan_mode_renders_under_agent_category() {
-    let reg = SettingsRegistry::defaults();
-    let meta = reg.find("plan_mode").expect("plan_mode must be registered");
-    assert_eq!(
-        meta.category,
-        SettingCategory::Agent,
-        "plan_mode must live under Agent"
-    );
-    assert_eq!(
-        meta.owner,
-        SettingOwner::Pager,
-        "plan_mode is PAGER-owned (per-session, NOT persisted to config.toml; \
-         shell drives transitions via ACP CurrentModeUpdate)"
-    );
-}
-
-/// `plan_mode` is an Enum with `supports_preview: false`.
-/// Toggling fires an ACP `session/set_mode` request; per-keystroke preview would either fire N round-trips OR commit on every nav.
-#[test]
-fn pr10_plan_mode_does_not_support_preview() {
-    let reg = SettingsRegistry::defaults();
-    let meta = reg.find("plan_mode").expect("plan_mode must be registered");
-    match &meta.kind {
-        SettingKind::Enum {
-            supports_preview, ..
-        } => {
-            assert!(
-                !supports_preview,
-                "plan_mode MUST be supports_preview: false — preview would \
-                 fire an ACP round-trip per nav OR commit on every keystroke; \
-                 both are unacceptable for an agent-mode transition",
-            );
-        }
-        other => panic!("expected Enum kind for plan_mode, got {other:?}"),
-    }
-}
-
-/// `current_value_for("plan_mode", _, pager)` reads from the pager snapshot's `plan_mode_active` field.
-/// NOT from `UiConfig`: there is no such UiConfig field by design; plan mode is per-session only.
-/// Canonical mapping: `true` maps to "on", `false` to "off".
-#[test]
-fn pr10_current_value_for_reads_pager_snapshot() {
-    use xai_grok_pager::settings::current_value_for;
-
-    let ui = UiConfig::default();
-
-    let off_snap = PagerLocalSnapshot {
-        plan_mode_active: false,
-        ..PagerLocalSnapshot::default()
-    };
-    let on_snap = PagerLocalSnapshot {
-        plan_mode_active: true,
-        ..PagerLocalSnapshot::default()
-    };
-
-    assert_eq!(
-        current_value_for("plan_mode", &ui, &off_snap),
-        Some(SettingValue::Enum("off")),
-        "plan_mode_active=false → canonical 'off' (default state)",
-    );
-    assert_eq!(
-        current_value_for("plan_mode", &ui, &on_snap),
-        Some(SettingValue::Enum("on")),
-        "plan_mode_active=true → canonical 'on'",
-    );
-}
-
-/// Enter on the `plan_mode` row opens PickingEnum mode, seeded to the canonical of the current live state.
-/// Mirrors the theme/permission_mode/coding_data_sharing picker.
-#[test]
-fn pr10_enter_on_plan_mode_row_enters_picking_enum() {
-    let mut s = make_state();
-    navigate_to(&mut s, "plan_mode");
-    let outcome = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    assert!(
-        matches!(outcome, SettingsKeyOutcome::Changed),
-        "Enter on plan_mode row must transition to PickingEnum, got {outcome:?}"
-    );
-    match &s.mode() {
-        SettingsModalMode::PickingEnum {
-            key,
-            original_value,
-            ..
-        } => {
-            assert_eq!(*key, "plan_mode");
-            assert_eq!(
-                original_value,
-                &SettingValue::Enum("off"),
-                "default snapshot plan_mode_active=false → original 'off'"
-            );
-        }
-        other => panic!("expected PickingEnum mode, got {other:?}"),
-    }
-}
-
-/// **Regression test.** Up/Down/j/k nav in the `plan_mode` picker MUST NOT dispatch a preview Action.
-/// That would fire an ACP round-trip per keystroke (the ACP path is eager).
-/// Mirror of `pr6_permission_mode_picker_nav_does_not_dispatch_preview` and `pr9_coding_data_sharing_picker_nav_does_not_dispatch_preview`.
-#[test]
-fn pr10_plan_mode_picker_nav_does_not_dispatch_preview() {
-    for nav_key in &[
-        KeyCode::Down,
-        KeyCode::Char('j'),
-        KeyCode::Up,
-        KeyCode::Char('k'),
-    ] {
-        let mut s = make_state();
-        navigate_to(&mut s, "plan_mode");
-        let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
-        assert!(matches!(s.mode(), SettingsModalMode::PickingEnum { .. }));
-
-        if matches!(nav_key, KeyCode::Up | KeyCode::Char('k')) {
-            let _ = handle_settings_key(&mut s, &press(KeyCode::Down));
-        }
-
-        let outcome = handle_settings_key(&mut s, &press(*nav_key));
-        assert!(
-            matches!(outcome, SettingsKeyOutcome::Changed),
-            "Nav key {nav_key:?} in plan_mode picker MUST NOT dispatch a preview \
-             Action — that would fire an ACP round-trip per keystroke. Got {outcome:?}",
-        );
-        assert!(matches!(s.mode(), SettingsModalMode::PickingEnum { .. }));
-    }
-}
-
-/// Enter on the focused picker choice commits via `Action::SetPlanMode(PlanModeKind)`, the typed setter, not a preview variant.
-/// Pins the canonical-to-PlanModeKind mapping (on maps to On, off to Off).
-#[test]
-fn pr10_plan_mode_picker_enter_dispatches_set_commit() {
-    use xai_grok_pager::app::actions::PlanModeKind;
-
-    let mut s = make_state();
-    navigate_to(&mut s, "plan_mode");
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    // Default snapshot has plan_mode_active=false, so the picker seeds at "off". Down nav moves to "on".
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Down));
-    // Enter commits
-    let outcome = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    match outcome {
-        SettingsKeyOutcome::Action(Action::SetPlanMode(kind)) => {
-            assert_eq!(
-                kind,
-                PlanModeKind::On,
-                "Enter must commit `on` → SetPlanMode(PlanModeKind::On)"
-            );
-        }
-        other => panic!("expected Action::SetPlanMode commit, got {other:?}"),
-    }
-    assert!(
-        matches!(s.mode(), SettingsModalMode::Browse),
-        "Enter commit must return to Browse"
-    );
-}
-
-/// Esc inside the picker for a non-preview Enum returns to Browse without dispatching any Action.
-/// Mirror of `pr9_coding_data_sharing_picker_esc_does_not_dispatch_action`.
-/// Since `plan_mode` has no preview, Esc must NOT re-persist.
-#[test]
-fn pr10_plan_mode_picker_esc_does_not_dispatch_action() {
-    let mut s = make_state();
-    navigate_to(&mut s, "plan_mode");
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Down));
-
-    let outcome = handle_settings_key(&mut s, &press(KeyCode::Esc));
-    assert!(
-        matches!(outcome, SettingsKeyOutcome::Changed),
-        "Esc on non-preview Enum picker must NOT emit an Action — \
-         doing so would fire an ACP round-trip on every Esc. Got {outcome:?}"
-    );
-    assert!(
-        matches!(s.mode(), SettingsModalMode::Browse),
-        "Esc must return to Browse"
-    );
-}
-
-/// Snapshot-driven seeding: `PagerLocalSnapshot { plan_mode_active: true }` makes Enter on the row open the picker seeded at the "on" choice.
-#[test]
-fn pr10_picker_seeds_choices_idx_from_pager_snapshot_plan_mode_active() {
-    let snapshot = PagerLocalSnapshot {
-        plan_mode_active: true,
-        ..PagerLocalSnapshot::default()
-    };
-    let mut s = SettingsModalState::new(
-        Arc::new(SettingsRegistry::defaults()),
-        UiConfig::default(),
-        snapshot,
-    );
-    navigate_to(&mut s, "plan_mode");
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    let reg = SettingsRegistry::defaults();
-    let on_idx = match &reg.find("plan_mode").unwrap().kind {
-        SettingKind::Enum { choices, .. } => choices
-            .iter()
-            .position(|c| c.canonical == "on")
-            .expect("plan_mode must have 'on' choice"),
-        _ => panic!("plan_mode must be Enum"),
-    };
-    match s.mode() {
-        SettingsModalMode::PickingEnum {
-            choices_idx,
-            ref original_value,
-            ..
-        } => {
-            assert_eq!(
-                choices_idx, on_idx,
-                "picker must seed at the 'on' index when snapshot says plan_mode_active=true"
-            );
-            assert_eq!(
-                original_value,
-                &SettingValue::Enum("on"),
-                "original_value must match the live snapshot"
-            );
-        }
-        ref other => panic!("expected PickingEnum mode, got {other:?}"),
-    }
-}
-
-/// The choices catalog includes EXACTLY "off" and "on" with canonical strings matching the dispatcher contract.
-/// Pins the canonical contract; anything else here breaks the `action_for_enum_commit` arm in `views/settings_modal.rs`.
-#[test]
-fn pr10_plan_mode_choices_use_canonical_strings() {
-    let reg = SettingsRegistry::defaults();
-    let meta = reg.find("plan_mode").unwrap();
-    let canonicals: Vec<&str> = match &meta.kind {
-        SettingKind::Enum { choices, .. } => choices.iter().map(|c| c.canonical).collect(),
-        _ => panic!("plan_mode must be Enum"),
-    };
-    assert_eq!(
-        canonicals.len(),
-        2,
-        "plan_mode catalog must be exactly {{off, on}} — adding a choice requires \
-         updating the action_for_enum_commit arm in views/settings_modal.rs AND \
-         the action_for_reset arm in dispatch.rs AND PlanModeKind in actions.rs",
-    );
-    assert!(
-        canonicals.contains(&"off"),
-        "plan_mode must include 'off' canonical"
-    );
-    assert!(
-        canonicals.contains(&"on"),
-        "plan_mode must include 'on' canonical"
-    );
-}
-
-/// First mouse-click on a DIFFERENT (non-selected) `plan_mode` row only SELECTS the row (no picker entry, no Action).
-/// Mirrors the two-stage Bool-row select-then-toggle UX.
-#[test]
-fn pr10_mouse_click_on_unselected_plan_mode_row_only_selects() {
-    let mut s = make_state();
-    synth_rects(&mut s);
-    let row_y = row_idx_for(&s, "plan_mode") as u16;
-
-    let outcome = handle_settings_mouse(
-        &mut s,
-        MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        10,
-        row_y,
-    );
-    assert!(
-        matches!(outcome, SettingsKeyOutcome::Changed),
-        "first body-click on unselected plan_mode row should only select, got: {outcome:?}",
-    );
-    assert_eq!(s.selected, row_y as usize);
-    assert!(matches!(s.mode(), SettingsModalMode::Browse));
-}
-
-/// Second mouse-click on the selected row opens the picker for the Enum row, mirroring the keyboard Enter path.
-#[test]
-fn pr10_mouse_click_on_selected_plan_mode_row_opens_picker() {
-    let mut s = make_state();
-    synth_rects(&mut s);
-    let row_y = row_idx_for(&s, "plan_mode") as u16;
-
-    // First click: select.
-    let _ = handle_settings_mouse(
-        &mut s,
-        MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        10,
-        row_y,
-    );
-    assert_eq!(s.selected, row_y as usize);
-
-    // Second click on the focused row: open the picker.
-    let outcome = handle_settings_mouse(
-        &mut s,
-        MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        10,
-        row_y,
-    );
-    assert!(
-        matches!(outcome, SettingsKeyOutcome::Changed),
-        "second click on focused Enum row must open picker, got: {outcome:?}",
-    );
-    match &s.mode() {
-        SettingsModalMode::PickingEnum { key, .. } => {
-            assert_eq!(*key, "plan_mode");
-        }
-        _ => panic!("second click on focused plan_mode row must enter PickingEnum"),
-    }
-}
-
-/// **Value-column layout.** Value-column click on the plan_mode row opens the
-/// picker in ONE click.
-#[test]
-fn pr10_mouse_click_on_plan_mode_indicator_opens_picker_in_one_click() {
-    let mut s = make_state();
-    synth_rects(&mut s);
-    let row_y = row_idx_for(&s, "plan_mode") as u16;
-
-    let outcome = handle_settings_mouse(
-        &mut s,
-        MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        72,
-        row_y,
-    );
-    assert!(
-        matches!(outcome, SettingsKeyOutcome::Changed),
-        "value click must open picker in one click, got: {outcome:?}",
-    );
-    match &s.mode() {
-        SettingsModalMode::PickingEnum { key, .. } => {
-            assert_eq!(*key, "plan_mode");
-        }
-        _ => {
-            panic!("value click on plan_mode must enter PickingEnum")
-        }
-    }
-}
-
 /// `render_mermaid` lives under `Appearance` and is SHELL-owned (persisted to `[ui].render_mermaid`).
 /// Pins the category and owner against drift.
 #[test]
@@ -6071,7 +5257,6 @@ fn enter_on_render_mermaid_row_enters_picking_enum() {
 }
 
 /// **Regression test.** Up/Down/j/k nav in the `render_mermaid` picker MUST NOT dispatch a preview Action (`supports_preview: false`).
-/// Mirror of `pr10_plan_mode_picker_nav_does_not_dispatch_preview`.
 #[test]
 fn render_mermaid_picker_nav_does_not_dispatch_preview() {
     for nav_key in &[
@@ -6128,7 +5313,6 @@ fn render_mermaid_picker_enter_dispatches_set_commit() {
 }
 
 /// Esc inside the picker for a non-preview Enum returns to Browse without dispatching any Action.
-/// Mirror of `pr10_plan_mode_picker_esc_does_not_dispatch_action`.
 #[test]
 fn render_mermaid_picker_esc_does_not_dispatch_action() {
     let mut s = make_state();
@@ -6326,7 +5510,7 @@ fn mouse_click_on_keep_awake_indicator_opens_picker_in_one_click() {
     }
 }
 
-// hunk_tracker_mode (SHELL Enum, Advanced, restart_required, no preview).
+// hunk_tracker_mode (SHELL Enum, Advanced, no preview).
 // Catalog [agent_only, all_dirty, off]; `disabled` aliases `off` at parse time
 
 /// Enter on the `hunk_tracker_mode` row opens the picker seeded at the default `off`.
@@ -6602,20 +5786,14 @@ fn pr13_mouse_click_on_show_tips_two_stage_select_then_toggle() {
     assert_set_bool_action(outcome, "show_tips", false);
 }
 
-/// CLI-batch settings are all `restart_required: true`.
+/// The CLI-batch settings are SHELL-owned Bool rows.
 #[test]
-fn pr13_cli_batch_all_settings_are_restart_required() {
+fn pr13_cli_batch_settings_are_shell_owned_bools() {
     let reg = SettingsRegistry::defaults();
     for key in ["show_tips"] {
         let meta = reg
             .find(key)
             .unwrap_or_else(|| panic!("registry must contain `{key}` (PR 13)"));
-        assert!(
-            meta.restart_required,
-            "PR-13 setting `{key}` must have restart_required: true \
-             (consumer reads value once at startup; the modal renders \
-             the restart pill when this row is expanded)",
-        );
         // Sanity: these CLI-batch settings are all SHELL-owned Bool.
         assert_eq!(meta.owner, SettingOwner::Shell);
         assert!(matches!(meta.kind, SettingKind::Bool { .. }));
@@ -6676,7 +5854,7 @@ fn pr14_string_settings_use_known_model_validator() {
     }
 }
 
-// Harness model pickers (DynamicEnum per row, restart_required: true)
+// Harness model pickers (DynamicEnum per row)
 //
 // A row is an ungrouped slot from `xai_grok_models::HARNESS_MODEL_SLOTS` or a
 // model group.
@@ -6784,11 +5962,6 @@ fn harness_model_slot_rows_are_registered_model_pickers() {
             .unwrap_or_else(|| panic!("model picker `{}` has no row", row.id()));
         assert_eq!(meta.category, SettingCategory::Models, "for `{key}`");
         assert_eq!(meta.owner, SettingOwner::Shell, "for `{key}`");
-        assert!(
-            !meta.restart_required,
-            "`{key}` must apply live — a `[models]` change re-resolves the slot \
-             in every running session"
-        );
         match &meta.kind {
             SettingKind::DynamicEnum {
                 source, default, ..
@@ -7570,14 +6743,13 @@ fn display_refresh_auto_cadence_mouse_click_two_stage_toggles() {
 }
 
 #[test]
-fn display_refresh_auto_cadence_meta_appearance_shell_restart() {
+fn display_refresh_auto_cadence_meta_appearance_shell() {
     let reg = SettingsRegistry::defaults();
     let meta = reg
         .find("display_refresh_auto_cadence")
         .expect("display_refresh_auto_cadence registered");
     assert_eq!(meta.category, SettingCategory::Appearance);
     assert_eq!(meta.owner, SettingOwner::Shell);
-    assert!(meta.restart_required);
     assert_eq!(meta.label, "Match display refresh rate");
     match &meta.kind {
         SettingKind::Bool { default } => {
@@ -7702,10 +6874,6 @@ fn thinking_summaries_renders_under_appearance_category_shared_owned_live() {
         "thinking_summary_history_min_count",
     ] {
         let meta = reg.find(key).expect("thinking-summary row registered");
-        assert!(
-            !meta.restart_required,
-            "{key}: running sessions reload it, so the row must not ask for a restart"
-        );
         assert!(
             !meta.description.contains("Restart"),
             "{key}: the description must not ask for a restart"

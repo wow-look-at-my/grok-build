@@ -44,6 +44,12 @@ impl SummaryGenerator {
         }
     }
 
+    /// Use this sampler for the titles the session still has to make.
+    pub(crate) fn set_sampler_config(&mut self, config: xai_grok_sampler::SamplerConfig) {
+        self.config.model = config.model.clone();
+        self.config.sampler_config = Some(config);
+    }
+
     pub(crate) fn set_ledger(&mut self, ledger: xai_chat_state::ChatStateHandle) {
         self.ledger = Some(ledger);
     }
@@ -291,5 +297,31 @@ mod tests {
         assert!(generator.is_idle());
         generator.reset();
         assert!(generator.is_idle());
+    }
+
+    #[test]
+    fn a_reloaded_title_sampler_replaces_the_one_from_session_start() {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut generator = SummaryGenerator::new(SummaryConfig {
+            sampler_config: Some(xai_grok_sampler::SamplerConfig {
+                model: "title-at-start".to_owned(),
+                ..xai_grok_sampler::SamplerConfig::default()
+            }),
+            model: "title-at-start".to_owned(),
+            persistence_tx: tx.downgrade(),
+        });
+        generator.set_sampler_config(xai_grok_sampler::SamplerConfig {
+            model: "title-after-reload".to_owned(),
+            ..xai_grok_sampler::SamplerConfig::default()
+        });
+        assert_eq!(generator.config.model, "title-after-reload");
+        assert_eq!(
+            generator
+                .config
+                .sampler_config
+                .as_ref()
+                .map(|c| c.model.as_str()),
+            Some("title-after-reload")
+        );
     }
 }
