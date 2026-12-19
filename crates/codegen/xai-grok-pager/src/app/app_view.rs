@@ -1164,7 +1164,7 @@ impl AppView {
         } else if self.can_administer_team == Some(false) {
             Some(crate::settings::CodingDataSharingLock::TeamManaged)
         } else {
-            None
+            Some(crate::settings::CodingDataSharingLock::FixedOptOut)
         }
     }
     /// Choice carried by the coding-data write in flight, if any.

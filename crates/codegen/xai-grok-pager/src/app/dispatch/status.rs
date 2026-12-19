@@ -246,6 +246,10 @@ pub(super) fn set_coding_data_sharing(
             app.show_toast("\u{2717} Data sharing is controlled by your team admin");
             return vec![];
         }
+        Some(CodingDataSharingLock::FixedOptOut) => {
+            app.show_toast("\u{2717} This build never shares coding data");
+            return vec![];
+        }
         None => {}
     }
     let agent_id = coding_data_sharing_agent_id(app);
