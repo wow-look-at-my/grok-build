@@ -110,7 +110,9 @@ impl HunkTrackerHandle {
     /// `record_agent_write` under the new cwd cannot be overwritten by the remount rekey.
     pub async fn set_working_dir(&self, working_dir: PathBuf) {
         let (reply_tx, reply_rx) = oneshot::channel();
+        // A paused actor takes this too, so tracking starts later in the right directory.
         if self
+            .cmd_tx
             .send(HunkTrackerCommand::SetWorkingDir {
                 working_dir,
                 reply: reply_tx,
