@@ -2370,7 +2370,7 @@ fn set_theme_auto_enables_auto_mode_and_persists_auto() {
 // They therefore cover the same code every entry point ultimately funnels through
 
 /// Idempotent ON: dispatcher sees `prev == new`, toasts but emits NO Effect (saves a wasted ACP round-trip).
-/// State stays unchanged. Mirrors `set_coding_data_sharing_idempotent_opt_in`.
+/// State stays unchanged.
 #[test]
 fn set_plan_mode_idempotent_on() {
     let mut app = test_app_with_agent();
@@ -2414,7 +2414,6 @@ fn set_plan_mode_idempotent_on() {
 }
 
 /// Idempotent OFF: dispatcher sees `prev == new`, toasts but emits NO Effect.
-/// Mirrors `set_coding_data_sharing_idempotent_opt_out`.
 #[test]
 fn set_plan_mode_idempotent_off() {
     let mut app = test_app_with_agent();
