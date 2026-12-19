@@ -2366,7 +2366,7 @@ fn set_theme_auto_enables_auto_mode_and_persists_auto() {
 }
 
 // set_plan_mode dispatch-level coverage.
-// Mirrors the `coding_data_sharing` and `yolo` test patterns
+// Mirrors the `yolo` test pattern
 // They therefore cover the same code every entry point ultimately funnels through
 
 /// Idempotent ON: dispatcher sees `prev == new`, toasts but emits NO Effect (saves a wasted ACP round-trip).
