@@ -1906,6 +1906,7 @@ mod tool_meta_stamp_tests {
                     deny_read_globs: Arc::new(vec![]),
                     in_flight: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                     user_prompt_notify: Arc::new(parking_lot::Mutex::new(None)),
+                    remember_tool_approvals: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 };
                 let captured: Arc<tokio::sync::Mutex<Option<acp::ToolCallUpdate>>> =
                     Arc::new(tokio::sync::Mutex::new(None));
