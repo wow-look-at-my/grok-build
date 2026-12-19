@@ -12,7 +12,7 @@ use super::state::*;
 use crate::app::actions::Action;
 use crate::input::line_editor::LineEditor;
 use crate::settings::{
-    CodingDataSharingLock, EnumChoice, PagerLocalSnapshot, SettingCategory, SettingKey,
+    EnumChoice, PagerLocalSnapshot, SettingCategory, SettingKey,
     SettingKind, SettingMeta, SettingOwner, SettingValue, SettingsRegistry, StringValidator,
 };
 use crate::theme::Theme;
@@ -747,7 +747,6 @@ fn rows_contain_categories_and_settings_through_pr_14() {
             &SettingCategory::Mouse,
             &SettingCategory::Editor,
             &SettingCategory::Agent,
-            &SettingCategory::Privacy,
             &SettingCategory::Models,
             // The Session category has no registered settings, so its header is not emitted
             // Advanced category (first entry: `show_tips`)
@@ -840,8 +839,6 @@ fn rows_contain_categories_and_settings_through_pr_14() {
         "session_recap",
         // SHELL-owned memory options, one group row (Agent category, registered right after session_recap).
         "memory",
-        // SHELL-owned coding_data_sharing (Privacy category).
-        "coding_data_sharing",
         // SHELL-owned default_model (Models category).
         "default_model",
         // SHELL-owned `[model."<id>"] context_window` chooser (Models category).
@@ -2555,33 +2552,12 @@ fn picker_esc_returns_to_browse_after_preview_nav() {
     );
 }
 
-/// `/privacy` deep-link: focus and enter the picker with `close_on_picker_exit`, then Esc closes the modal entirely (not Browse).
-#[test]
-fn deep_link_picker_esc_closes_modal() {
-    let mut s = make_state();
-    assert!(s.focus_key("coding_data_sharing"));
-    assert!(s.try_enter_picking_enum());
-    s.close_on_picker_exit = true;
-    assert!(matches!(s.mode(), SettingsModalMode::PickingEnum { .. }));
-
-    let outcome = handle_settings_key(&mut s, &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    assert!(
-        matches!(outcome, SettingsKeyOutcome::Close),
-        "deep-link Esc must Close, got {outcome:?}"
-    );
-    assert!(
-        !s.close_on_picker_exit,
-        "flag must clear after Esc even when closing"
-    );
-}
-
-/// From Settings, Enter on the Privacy row opens the chooser: Esc returns to Browse.
+/// Enter on an enum row opens the chooser: Esc returns to Browse.
 #[test]
 fn browse_enter_picker_esc_returns_to_browse() {
     let mut s = make_state();
-    assert!(s.focus_key("coding_data_sharing"));
+    assert!(s.focus_key("plan_mode"));
     assert!(s.try_enter_picking_enum());
-    assert!(!s.close_on_picker_exit);
     assert!(matches!(s.mode(), SettingsModalMode::PickingEnum { .. }));
 
     let outcome = handle_settings_key(&mut s, &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -2596,79 +2572,31 @@ fn browse_enter_picker_esc_returns_to_browse() {
     );
 }
 
-/// Deep-link Enter commits the choice and closes the modal (not Browse).
-#[test]
-fn deep_link_commit_closes_modal() {
-    let mut s = make_state();
-    assert!(s.focus_key("coding_data_sharing"));
-    assert!(s.try_enter_picking_enum());
-    s.close_on_picker_exit = true;
-
-    let outcome = handle_settings_key(&mut s, &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match outcome {
-        SettingsKeyOutcome::ActionThenClose(Action::SetCodingDataSharing { opted_in }) => {
-            assert!(!opted_in, "default snapshot is opt-out");
-        }
-        other => panic!("expected ActionThenClose(SetCodingDataSharing), got {other:?}"),
-    }
-    assert!(!s.close_on_picker_exit);
-}
 
 /// Browse-path Enter commits and returns to Browse (not Close).
 #[test]
 fn browse_path_enter_commit_returns_to_browse() {
     let mut s = make_state();
-    assert!(s.focus_key("coding_data_sharing"));
+    assert!(s.focus_key("plan_mode"));
     assert!(s.try_enter_picking_enum());
-    assert!(!s.close_on_picker_exit);
+    assert!(matches!(s.mode(), SettingsModalMode::PickingEnum { .. }));
 
     let outcome = handle_settings_key(&mut s, &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     match outcome {
-        SettingsKeyOutcome::Action(Action::SetCodingDataSharing { opted_in }) => {
-            assert!(!opted_in, "default snapshot is opt-out");
+        SettingsKeyOutcome::Action(Action::SetPlanMode(kind)) => {
+            assert_eq!(
+                kind,
+                crate::app::actions::PlanModeKind::Off,
+                "default snapshot is off"
+            );
         }
-        other => panic!("expected Action(SetCodingDataSharing), got {other:?}"),
+        other => panic!("expected Action(SetPlanMode), got {other:?}"),
     }
     assert!(
         matches!(s.mode(), SettingsModalMode::Browse),
         "browse-path Enter must return to Browse, got {:?}",
         s.mode()
     );
-    assert!(!s.close_on_picker_exit);
-}
-
-/// Deep-link Enter on a preview enum commits via Set* and closes.
-#[test]
-fn deep_link_theme_commit_closes_with_set() {
-    let mut s = make_state();
-    s.transition_to_picking_enum("theme", 0, SettingValue::Enum("groknight"), true);
-    s.close_on_picker_exit = true;
-
-    let outcome = handle_settings_key(&mut s, &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    match outcome {
-        SettingsKeyOutcome::ActionThenClose(Action::SetTheme(name)) => {
-            assert_eq!(name, "auto");
-        }
-        other => panic!("expected ActionThenClose(SetTheme), got {other:?}"),
-    }
-    assert!(!s.close_on_picker_exit);
-}
-
-/// Deep-link Esc on a preview enum reverts the live preview and closes.
-#[test]
-fn deep_link_picker_esc_reverts_preview_and_closes() {
-    let mut s = make_state();
-    s.transition_to_picking_enum("theme", 0, SettingValue::Enum("groknight"), true);
-    s.close_on_picker_exit = true;
-
-    let outcome = handle_settings_key(&mut s, &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    match outcome {
-        SettingsKeyOutcome::ActionThenClose(Action::PreviewTheme(name)) => {
-            assert_eq!(name, "groknight");
-        }
-        other => panic!("expected ActionThenClose(PreviewTheme), got {other:?}"),
-    }
-    assert!(!s.close_on_picker_exit);
 }
 
 /// The picker renders every choice in declaration order, top to bottom.
@@ -3266,7 +3194,7 @@ fn render_picker_long_description_wraps_no_ellipsis() {
 fn picker_long_description_wraps_to_multiple_lines() {
     let entries = vec![SettingMeta {
         key: "wrap_enum",
-        category: SettingCategory::Privacy,
+        category: SettingCategory::Agent,
         owner: SettingOwner::Shared,
         label: "Coding data sharing",
         description: "Controls whether SpaceXAI may retain and train on coding data.",
@@ -3519,7 +3447,7 @@ fn picker_multi_line_choice_hit_rect_spans_all_lines() {
     // Reuse the wrap fixture: long descriptions on both choices.
     let entries = vec![SettingMeta {
         key: "wrap_enum",
-        category: SettingCategory::Privacy,
+        category: SettingCategory::Agent,
         owner: SettingOwner::Shared,
         label: "Coding data sharing",
         description: "Controls whether SpaceXAI may retain coding data.",
@@ -4224,7 +4152,7 @@ fn unfocused_visible_choice(s: &SettingsModalState) -> usize {
 /// The second click on that radio selects and leaves the chooser.
 #[test]
 fn picker_double_click_selects_radio() {
-    let mut s = enter_picker_for("coding_data_sharing");
+    let mut s = enter_picker_for("plan_mode");
     install_picker_choice_rects(&mut s);
     let focused = picker_choice_idx(&s);
     let target = unfocused_visible_choice(&s);
@@ -4245,10 +4173,11 @@ fn picker_double_click_selects_radio() {
 
     let second = click_picker_choice(&mut s, target);
     match second {
-        SettingsKeyOutcome::Action(Action::SetCodingDataSharing { opted_in }) => {
-            assert!(
-                opted_in,
-                "opt-in is the unfocused radio on the default snapshot"
+        SettingsKeyOutcome::Action(Action::SetPlanMode(kind)) => {
+            assert_eq!(
+                kind,
+                crate::app::actions::PlanModeKind::On,
+                "on is the unfocused radio on the default snapshot"
             );
         }
         other => panic!("double-click must select like Enter, got {other:?}"),
@@ -4262,7 +4191,7 @@ fn picker_double_click_selects_radio() {
 /// Two quick clicks on different radios move focus only; they are not a double-click.
 #[test]
 fn picker_clicks_on_different_radios_do_not_select() {
-    let mut s = enter_picker_for("coding_data_sharing");
+    let mut s = enter_picker_for("plan_mode");
     install_picker_choice_rects(&mut s);
     let first_idx = unfocused_visible_choice(&s);
     let second_idx = picker_choice_idx(&s);
@@ -4273,7 +4202,7 @@ fn picker_clicks_on_different_radios_do_not_select() {
     assert!(
         !matches!(
             outcome,
-            SettingsKeyOutcome::Action(_) | SettingsKeyOutcome::ActionThenClose(_)
+            SettingsKeyOutcome::Action(_)
         ),
         "clicking a different radio must not select, got {outcome:?}"
     );
@@ -4283,7 +4212,7 @@ fn picker_clicks_on_different_radios_do_not_select() {
 /// Click A, move focus with the keyboard, then click A again is a new single click.
 #[test]
 fn picker_keyboard_move_cancels_double_click() {
-    let mut s = enter_picker_for("coding_data_sharing");
+    let mut s = enter_picker_for("plan_mode");
     install_picker_choice_rects(&mut s);
     let first = unfocused_visible_choice(&s);
     let _ = click_picker_choice(&mut s, first);
@@ -4305,7 +4234,7 @@ fn picker_keyboard_move_cancels_double_click() {
     assert!(
         !matches!(
             outcome,
-            SettingsKeyOutcome::Action(_) | SettingsKeyOutcome::ActionThenClose(_)
+            SettingsKeyOutcome::Action(_)
         ),
         "click after keyboard nav must not select, got {outcome:?}"
     );
@@ -4315,7 +4244,7 @@ fn picker_keyboard_move_cancels_double_click() {
 /// A click outside the double-click window focuses only, even on the same radio.
 #[test]
 fn picker_stale_click_does_not_select() {
-    let mut s = enter_picker_for("coding_data_sharing");
+    let mut s = enter_picker_for("plan_mode");
     install_picker_choice_rects(&mut s);
     let target = unfocused_visible_choice(&s);
     s.picker_last_click = Some((
@@ -4329,24 +4258,6 @@ fn picker_stale_click_does_not_select() {
         "stale click must only focus, got {outcome:?}"
     );
     assert_eq!(picker_choice_idx(&s), target);
-}
-
-/// Deep-link choosers close the modal on double-click, same as Enter.
-#[test]
-fn picker_double_click_deep_link_closes() {
-    let mut s = enter_picker_for("coding_data_sharing");
-    s.close_on_picker_exit = true;
-    install_picker_choice_rects(&mut s);
-    let focused = picker_choice_idx(&s);
-
-    let _ = click_picker_choice(&mut s, focused);
-    let outcome = click_picker_choice(&mut s, focused);
-    match outcome {
-        SettingsKeyOutcome::ActionThenClose(Action::SetCodingDataSharing { opted_in }) => {
-            assert!(!opted_in);
-        }
-        other => panic!("deep-link double-click must close, got {other:?}"),
-    }
 }
 
 /// Preview enums still preview on the first click; the second click commits.
@@ -4882,7 +4793,7 @@ fn synthetic_long_label_meta() -> SettingMeta {
 fn synthetic_enum_chevron_meta() -> SettingMeta {
     SettingMeta {
         key: "test-enum-with-chevron",
-        category: SettingCategory::Privacy,
+        category: SettingCategory::Agent,
         owner: SettingOwner::Shared,
         label: "Coding data sharing",
         description: "Enum row that opens a picker — chevron suffix applies.",
@@ -5031,17 +4942,17 @@ fn pathologically_narrow_truncates_label_with_ellipsis() {
 }
 
 /// Two-line rows expand `state.row_rects` to span BOTH lines so mouse clicks on either line trigger
-/// the same default action. `coding_data_sharing`'s label plus the value "Opt out", the chevron,
-/// and the row chrome are far wider than the width=28 we render at. So the row drops to two lines.
+/// the same default action. The label of `render_mermaid` plus the value "Auto", the chevron,
+/// and the row chrome are wider than the width=28 we render at. So the row drops to two lines.
 #[test]
 fn two_line_row_hit_rect_spans_both_lines() {
     let mut s = make_state();
     let row_idx = s
         .rows
         .iter()
-        .position(|r| matches!(r, RowEntry::Setting { key, .. } if *key == "coding_data_sharing"))
-        .expect("coding_data_sharing must be registered");
-    // Render at a narrow width so coding_data_sharing forces a two-line layout
+        .position(|r| matches!(r, RowEntry::Setting { key, .. } if *key == "render_mermaid"))
+        .expect("render_mermaid must be registered");
+    // Render at a narrow width so the row forces a two-line layout
     let area = Rect {
         x: 0,
         y: 0,
@@ -5062,7 +4973,7 @@ fn two_line_row_hit_rect_spans_both_lines() {
         rect.height
     );
 
-    // Synthesize a click on line 2 of the row. The mouse handler should fire the default action (open the enum picker for coding_data_sharing).
+    // Synthesize a click on line 2 of the row. The mouse handler should fire the default action (open the enum picker for the row).
     s.list_area = area;
     let click_y = rect.y + 1;
     // Click somewhere in the middle of line 2.
@@ -5095,14 +5006,14 @@ fn two_line_row_hit_rect_spans_both_lines() {
 #[test]
 fn two_line_row_with_expansion_renders_three_segments() {
     let mut s = make_state();
-    // The coding-data row's label + value (with chevron) won't fit on a 28-col line, forcing two-line layout
+    // The Mermaid row label plus value (with chevron) does not fit on a 28-col line, which forces the two-line layout
     let row_idx = s
         .rows
         .iter()
-        .position(|r| matches!(r, RowEntry::Setting { key, .. } if *key == "coding_data_sharing"))
-        .expect("coding_data_sharing must be registered");
+        .position(|r| matches!(r, RowEntry::Setting { key, .. } if *key == "render_mermaid"))
+        .expect("render_mermaid must be registered");
     s.selected = row_idx;
-    s.expanded_keys.insert("coding_data_sharing");
+    s.expanded_keys.insert("render_mermaid");
 
     let area = Rect {
         x: 0,
@@ -5126,7 +5037,7 @@ fn two_line_row_with_expansion_renders_three_segments() {
     let label_line = buf_row_text(&buf, rect.y, area.x, area.width);
     let label = s
         .registry
-        .find("coding_data_sharing")
+        .find("render_mermaid")
         .expect("registered")
         .label;
     let head: String = label
@@ -5138,13 +5049,10 @@ fn two_line_row_with_expansion_renders_three_segments() {
         label_line.contains(&head),
         "line 1 must contain the row label (head {head:?}): {label_line:?}"
     );
-    // The value (display: "Opt out" or similar) is on line 2.
+    // The value display ("Auto") is on line 2.
     let value_line = buf_row_text(&buf, rect.y + 1, area.x, area.width);
-    // Value comes from displaying the canonical-to-display mapping, which uses the synthetic enum's "Third Option" canonical of "opt-out"
-    // The display fallback returns the canonical when the lookup misses
-    // Registry has the real `CodingDataSharing` choices, so display should be "Opt out"
     assert!(
-        value_line.contains("Opt") || value_line.contains("opt") || value_line.contains("out"),
+        value_line.contains("Auto"),
         "line 2 must contain the value text: {value_line:?}"
     );
     // The expanded description renders on line 3 and below.
@@ -5214,12 +5122,11 @@ fn group_row_renders_expanded_description() {
 /// `row_layout`'s width threshold: a label + value that exactly fits picks `OneLine`; one cell narrower picks `TwoLine`.
 #[test]
 fn row_layout_threshold_is_exact() {
-    let label = "Coding data sharing"; // 19 cells
-    let value = "Opt out"; // 7 cells
-    // chrome (triangle + gap + chevron + right pad) = 2 + 1 + 2 + 1 = 6 total = 19 + 7 + 6 = 32 cells (chevron-enabled)
-    assert_eq!(row_layout(32, label, value), RowLayout::OneLine);
-    assert_eq!(row_layout(31, label, value), RowLayout::TwoLine);
-}
+    let label = "Render Mermaid diagrams"; // 23 cells
+    let value = "Auto"; // 4 cells
+    // chrome (triangle + gap + chevron + right pad) = 2 + 1 + 2 + 1 = 6 total = 23 + 4 + 6 = 33 cells (chevron-enabled)
+    assert_eq!(row_layout(33, label, value), RowLayout::OneLine);
+    assert_eq!(row_layout(32, label, value), RowLayout::TwoLine);
 
 /// Sanity: `row_layout` handles bool-without-chevron rows (Bool kind, no `›` suffix).
 /// The chevron column is reserved even for Bool rows, so the chrome cost is the same with and without the glyph.
@@ -6299,50 +6206,6 @@ fn click_settings_breadcrumb_collapses_picker_to_browse() {
     );
 }
 
-/// Breadcrumb is hierarchical up: even with deep-link `close_on_picker_exit`, click returns to Browse (never Close / ActionThenClose).
-#[test]
-fn click_settings_breadcrumb_ignores_close_on_picker_exit() {
-    let area = Rect {
-        x: 0,
-        y: 0,
-        width: 120,
-        height: 30,
-    };
-    let mut s = enter_picker_for("theme");
-    s.close_on_picker_exit = true;
-    let mut buf = Buffer::empty(area);
-    render_settings_modal(&mut buf, area, &mut s, false, None);
-    let rect = s
-        .settings_breadcrumb_rect
-        .expect("PickingEnum must populate breadcrumb rect");
-
-    let outcome = handle_settings_mouse(
-        &mut s,
-        MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        rect.x + rect.width / 2,
-        rect.y,
-    );
-    assert!(
-        !matches!(
-            outcome,
-            SettingsKeyOutcome::Close | SettingsKeyOutcome::ActionThenClose(_)
-        ),
-        "breadcrumb must not dismiss the modal, got {outcome:?}"
-    );
-    match outcome {
-        SettingsKeyOutcome::Action(Action::PreviewTheme(orig)) => {
-            assert_eq!(orig, "groknight");
-        }
-        other => panic!("expected preview revert Action, got {other:?}"),
-    }
-    assert!(
-        matches!(s.mode(), SettingsModalMode::Browse),
-        "breadcrumb must return to Browse, got {:?}",
-        s.mode()
-    );
-    assert!(!s.close_on_picker_exit);
-}
-
 /// Sibling of `click_settings_breadcrumb_collapses_picker_to_browse` that exercises the preview-then-click path.
 /// The user navigates to a different theme via Down arrow (Action::PreviewTheme dispatched live), then clicks the breadcrumb.
 /// The revert Action MUST carry the ORIGINAL value (default theme), not the navigated-to value.
@@ -6613,9 +6476,9 @@ fn hover_breadcrumb_flips_state_and_returns_changed() {
     );
 }
 
-/// `d` must be inert on a consent chooser, not merely hidden from the footer.
+/// A chooser keeps the docs tip, the reset hint and the select hints.
 #[test]
-fn consent_chooser_drops_tip_and_reset() {
+fn picker_footer_keeps_tip_reset_and_select_hints() {
     let area = Rect {
         x: 0,
         y: 0,
@@ -6631,47 +6494,20 @@ fn consent_chooser_drops_tip_and_reset() {
             .join("\n")
     };
 
-    let mut consent = enter_picker_for("coding_data_sharing");
-    let text = screen(&mut consent);
-    assert!(
-        !text.contains("Ask Grok"),
-        "consent chooser must not render the docs tip:\n{text}"
-    );
-    assert!(
-        !text.contains("d reset"),
-        "consent chooser must not offer reset:\n{text}"
-    );
-    assert!(
-        text.contains("Enter select") && text.contains("double-click select"),
-        "the other footer hints must survive:\n{text}"
-    );
-
-    let outcome = handle_settings_key(
-        &mut consent,
-        &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
-    );
-    assert!(
-        matches!(outcome, SettingsKeyOutcome::Unchanged),
-        "`d` must be inert on a consent chooser, got {outcome:?}"
-    );
-    assert!(
-        matches!(consent.mode(), SettingsModalMode::PickingEnum { .. }),
-        "`d` must leave the chooser open, got {:?}",
-        consent.mode()
-    );
-
-    let mut ordinary = enter_picker_for("theme");
-    let text = screen(&mut ordinary);
-    assert!(
-        text.contains("d reset") && text.contains("Ask Grok"),
-        "ordinary pickers keep the tip and the reset hint:\n{text}"
-    );
-    assert!(
-        text.contains("Enter select")
-            && text.contains("double-click select")
-            && !text.contains("Enter commit"),
-        "every chooser selects an answer rather than committing a value:\n{text}"
-    );
+    for key in ["plan_mode", "theme"] {
+        let mut picker = enter_picker_for(key);
+        let text = screen(&mut picker);
+        assert!(
+            text.contains("d reset") && text.contains("Ask Grok"),
+            "{key}: a picker keeps the tip and the reset hint:\n{text}"
+        );
+        assert!(
+            text.contains("Enter select")
+                && text.contains("double-click select")
+                && !text.contains("Enter commit"),
+            "{key}: a chooser selects an answer rather than committing a value:\n{text}"
+        );
+    }
 }
 
 /// The row-list-with-search-bar layout reserves row 1 (below the search bar) for a `─` divider in `gray_dim`; palette parity.
@@ -7627,206 +7463,6 @@ fn preview_remains_clamped_when_pending_exceeds_widened_width() {
     );
 }
 
-fn make_locked_state(lock: CodingDataSharingLock) -> SettingsModalState {
-    SettingsModalState::new(
-        Arc::new(SettingsRegistry::defaults()),
-        UiConfig::default(),
-        PagerLocalSnapshot {
-            coding_data_sharing_lock: Some(lock),
-            ..PagerLocalSnapshot::default()
-        },
-    )
-}
-
-fn coding_data_sharing_row_idx(s: &SettingsModalState) -> usize {
-    s.rows
-        .iter()
-        .position(|r| matches!(r, RowEntry::Setting { key, .. } if *key == "coding_data_sharing"))
-        .expect("coding_data_sharing must be registered")
-}
-
-/// A locked `coding_data_sharing` row must NOT open the enum picker via `try_enter_picking_enum` directly or via the Browse Enter key.
-/// `try_enter_picking_enum` is the shared entry point for Enter, mouse value clicks, and the `focus_key` auto-open path.
-/// With no lock, the same row opens the picker.
-#[test]
-fn locked_coding_data_sharing_row_does_not_open_picker() {
-    for lock in [
-        CodingDataSharingLock::Zdr,
-        CodingDataSharingLock::TeamManaged,
-    ] {
-        let mut s = make_locked_state(lock);
-        s.selected = coding_data_sharing_row_idx(&s);
-        assert!(
-            !s.try_enter_picking_enum(),
-            "try_enter_picking_enum must return false for a locked row ({lock:?})"
-        );
-        assert!(
-            matches!(s.mode(), SettingsModalMode::Browse),
-            "mode must stay Browse for a locked row ({lock:?}), got {:?}",
-            s.mode()
-        );
-        let out = handle_settings_key(&mut s, &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert!(
-            matches!(out, SettingsKeyOutcome::Unchanged),
-            "Enter on a locked row must be a no-op ({lock:?}), got {out:?}"
-        );
-        assert!(matches!(s.mode(), SettingsModalMode::Browse));
-    }
-
-    // Control arm: no lock, so the picker opens (existing behavior)
-    let mut s = make_state();
-    s.selected = coding_data_sharing_row_idx(&s);
-    assert!(s.try_enter_picking_enum());
-    assert!(matches!(s.mode(), SettingsModalMode::PickingEnum { .. }));
-}
-
-/// `d` on a locked row must not open the confirm dialog: the dispatch-time guard would refuse the reset anyway.
-/// It would only refuse after walking the user through a confirmation for a change that cannot happen.
-#[test]
-fn locked_coding_data_sharing_row_refuses_reset() {
-    for lock in [
-        CodingDataSharingLock::Zdr,
-        CodingDataSharingLock::TeamManaged,
-    ] {
-        let mut s = make_locked_state(lock);
-        s.selected = coding_data_sharing_row_idx(&s);
-        let out = handle_settings_key(
-            &mut s,
-            &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
-        );
-        assert!(
-            matches!(out, SettingsKeyOutcome::Unchanged),
-            "`d` on a locked row must be a no-op ({lock:?}), got {out:?}"
-        );
-    }
-
-    // Control arm: no lock, so `d` still opens the confirm dialog
-    let mut s = make_state();
-    s.selected = coding_data_sharing_row_idx(&s);
-    let out = handle_settings_key(
-        &mut s,
-        &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
-    );
-    assert!(
-        matches!(
-            out,
-            SettingsKeyOutcome::Action(Action::OpenResetConfirm {
-                key: "coding_data_sharing"
-            })
-        ),
-        "`d` on an unlocked row must still offer reset, got {out:?}"
-    );
-}
-
-/// `→ expand` stays on a locked row; that is how the lock reason is read.
-#[test]
-fn locked_row_footer_drops_the_keys_it_refuses() {
-    let area = Rect {
-        x: 0,
-        y: 0,
-        width: 120,
-        height: 40,
-    };
-    let screen = |s: &mut SettingsModalState| {
-        let mut buf = Buffer::empty(area);
-        render_settings_modal(&mut buf, area, s, false, None);
-        (0..area.height)
-            .map(|y| buf_row_text(&buf, y, area.x, area.width))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-
-    let mut locked = make_locked_state(CodingDataSharingLock::Zdr);
-    locked.selected = coding_data_sharing_row_idx(&locked);
-    let text = screen(&mut locked);
-    for hint in ["d reset", "Enter edit", "Space toggle"] {
-        assert!(
-            !text.contains(hint),
-            "a locked row must not advertise `{hint}`:\n{text}"
-        );
-    }
-    assert!(
-        text.contains("expand"),
-        "`→ expand` reads the lock reason and must survive:\n{text}"
-    );
-
-    let mut unlocked = make_state();
-    unlocked.selected = coding_data_sharing_row_idx(&unlocked);
-    let text = screen(&mut unlocked);
-    assert!(
-        text.contains("d reset") && text.contains("Enter edit"),
-        "an unlocked row keeps the full footer:\n{text}"
-    );
-}
-
-/// Locked rows drop the `›` enter-affordance and render a per-variant value: ZDR replaces opt-in/out with "ZDR".
-/// Team-managed keeps the value with an " · Admin Managed" suffix.
-/// Unlocked rows keep the plain value and chevron.
-#[test]
-fn locked_coding_data_sharing_row_renders_locked_value_without_chevron() {
-    let area = Rect {
-        x: 0,
-        y: 0,
-        width: 80,
-        height: 60,
-    };
-    let theme = Theme::current();
-    let chevron = crate::glyphs::chevron();
-
-    let mut s = make_locked_state(CodingDataSharingLock::Zdr);
-    let idx = coding_data_sharing_row_idx(&s);
-    s.selected = idx;
-    let mut buf = Buffer::empty(area);
-    render_rows(&mut buf, area, &mut s, &theme);
-    let Some(&rect) = s.row_rects.get(idx) else {
-        panic!("row_rects[{idx}] missing");
-    };
-    let line = buf_row_text(&buf, rect.y, area.x, area.width);
-    assert!(
-        line.contains("ZDR") && !line.contains("Opt"),
-        "ZDR lock must replace the opt-in/out value with `ZDR`: {line:?}"
-    );
-    assert!(
-        !line.contains(chevron),
-        "locked row must not render the `{chevron}` enter affordance: {line:?}"
-    );
-
-    let mut s = make_locked_state(CodingDataSharingLock::TeamManaged);
-    s.selected = idx;
-    let mut buf = Buffer::empty(area);
-    render_rows(&mut buf, area, &mut s, &theme);
-    let Some(&rect) = s.row_rects.get(idx) else {
-        panic!("row_rects[{idx}] missing");
-    };
-    let line = buf_row_text(&buf, rect.y, area.x, area.width);
-    assert!(
-        line.contains("Opt out \u{00B7} Admin Managed"),
-        "team-managed lock must append ` · Admin Managed`: {line:?}"
-    );
-    assert!(
-        !line.contains(chevron),
-        "locked row must not render the `{chevron}` enter affordance: {line:?}"
-    );
-
-    // Control arm: unlocked row shows the plain value and chevron
-    let mut s = make_state();
-    s.selected = idx;
-    let mut buf = Buffer::empty(area);
-    render_rows(&mut buf, area, &mut s, &theme);
-    let Some(&rect) = s.row_rects.get(idx) else {
-        panic!("row_rects[{idx}] missing");
-    };
-    let line = buf_row_text(&buf, rect.y, area.x, area.width);
-    assert!(
-        line.contains("Opt out") && !line.contains("locked"),
-        "unlocked row must show the plain value: {line:?}"
-    );
-    assert!(
-        line.contains(chevron),
-        "unlocked row must keep the `{chevron}` enter affordance: {line:?}"
-    );
-}
-
 /// A `\n` in a description starts a new painted line in the expanded detail instead of rendering as a control cell.
 #[test]
 fn expanded_description_newlines_start_new_lines() {
@@ -7875,71 +7511,6 @@ fn expanded_description_newlines_start_new_lines() {
             "paragraph {head:?} must begin a painted line: {rows:?}"
         );
     }
-}
-
-/// Expanding a locked row replaces the registry description with the lock reason; the unlocked expansion shows the description.
-#[test]
-fn locked_coding_data_sharing_expanded_description_replaces_with_reason() {
-    let area = Rect {
-        x: 0,
-        y: 0,
-        width: 80,
-        height: 60,
-    };
-    let theme = Theme::current();
-    // Word-wrap may split the reason across lines; normalize the whole buffer to a single whitespace-collapsed string before matching
-    let flatten = |buf: &Buffer| -> String {
-        (0..area.height)
-            .map(|y| buf_row_text(buf, y, area.x, area.width))
-            .collect::<Vec<_>>()
-            .join(" ")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-
-    let mut s = make_locked_state(CodingDataSharingLock::TeamManaged);
-    let idx = coding_data_sharing_row_idx(&s);
-    s.selected = idx;
-    s.expanded_keys.insert("coding_data_sharing");
-    let mut buf = Buffer::empty(area);
-    render_rows(&mut buf, area, &mut s, &theme);
-    let text = flatten(&buf);
-    assert!(
-        text.contains("Managed by your team admin."),
-        "expanded locked row must show the lock reason: {text:?}"
-    );
-    // Token from the live description so this survives copy edits.
-    let desc = s
-        .registry
-        .find("coding_data_sharing")
-        .expect("registered")
-        .description;
-    let desc_head: String = desc
-        .split_whitespace()
-        .take(3)
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert!(
-        !text.contains(&desc_head),
-        "locked expansion must replace the description, not append to it: {text:?}"
-    );
-
-    // Control arm: unlocked expansion shows the description only.
-    let mut s = make_state();
-    s.selected = idx;
-    s.expanded_keys.insert("coding_data_sharing");
-    let mut buf = Buffer::empty(area);
-    render_rows(&mut buf, area, &mut s, &theme);
-    let text = flatten(&buf);
-    assert!(
-        text.contains(&desc_head),
-        "expanded row must render the registry description: {text:?}"
-    );
-    assert!(
-        !text.contains("Managed by your team admin."),
-        "unlocked expansion must not mention the team-admin lock: {text:?}"
-    );
 }
 
 /// A model picker with `n` models, opened and drawn by the full modal renderer.

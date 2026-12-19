@@ -227,8 +227,8 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(app: &mut AppView) -> Vec
         // Defensive close in release builds: a silent no-op is worse than one extra branch here
         // Mirrors the same guard in `views/shortcuts_help.rs`
         agent.active_modal = None;
-            return effects;
-}
+        return effects;
+    }
 
     tracing::info!(target: "settings", "opened modal");
 
