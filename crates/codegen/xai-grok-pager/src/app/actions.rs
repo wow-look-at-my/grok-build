@@ -467,14 +467,14 @@ pub enum Action {
     /// Used by the settings modal; the `ToggleVimMode` variant covers the `/vim-mode` slash-command path.
     /// Toggle the per-tool "Always allow …" prompt options. SHELL-owned; persisted to `[ui].remember_tool_approvals`. Running sessions take it.
     SetRememberToolApprovals(bool),
-    /// Toggle the ask_user_question timeout. SHELL-owned; persisted to `[toolset.ask_user_question].timeout_enabled`. Running sessions take it.
+    /// Toggle the ask_user_question timeout. SHELL-owned; persisted to `[toolset.ask_user_question].timeout_enabled`.
     SetAskUserQuestionTimeoutEnabled(bool),
     /// Commit one row of the Memory sub-sheet. SHELL-owned; the agent reads it at startup.
     SetMemorySetting {
         key: crate::settings::SettingKey,
         value: crate::settings::SettingValue,
     },
-    /// Save `[features].subagent_model_inheritance` as an explicit override. SHELL-owned; the shell rebuilds the agent of each running session with it.
+    /// Save `[features].subagent_model_inheritance` as an explicit override.
     SetSubagentModelInheritance(bool),
     /// Delete the saved `[features].subagent_model_inheritance` key so the remote setting or the default applies again.
     /// The reset path uses this instead of writing the compiled default.
