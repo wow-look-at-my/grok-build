@@ -272,6 +272,8 @@ pub use todo_capture::{TodoCaptureError, TodoCaptureOutcome};
 #[path = "acp_session_impl/model_mention.rs"]
 mod model_mention;
 pub use model_mention::{MODEL_MENTION_FAMILIES, ModelMentionSpawn};
+#[path = "acp_session_impl/settings_reload.rs"]
+mod settings_reload;
 #[path = "acp_session_impl/status_line.rs"]
 pub(crate) mod status_line;
 #[path = "acp_session_impl/thinking_summary.rs"]
@@ -948,6 +950,8 @@ pub(crate) struct SessionActor {
     pub(crate) allowed_subagent_types: crate::session::handle::SharedAllowedSubagentTypes,
     /// See [`ModeAgentState`].
     pub(crate) mode_agent: parking_lot::Mutex<ModeAgentState>,
+    /// A config reload changed a tool parameter while a turn ran. The run loop rebuilds the agent at turn end.
+    pub(crate) settings_rebuild_pending: std::sync::atomic::AtomicBool,
     /// Live gate shared with the notification bridge (see `NotificationBridgeConfig::queue_exit_reminder_on_approved_exit`).
     /// Seeded at spawn from the agent definition's harness.
     /// Refreshed by `handle_rebuild_agent_for_definition` so the bridge always agrees with the live harness gate.

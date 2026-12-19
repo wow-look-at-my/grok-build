@@ -296,6 +296,7 @@ async fn create_test_actor(
         required_answer: Default::default(),
         queued_at_turn_start: Default::default(),
         mode_agent: Default::default(),
+        settings_rebuild_pending: Default::default(),
         harness_models: Default::default(),
         streaming_tool_titles: parking_lot::Mutex::new(std::collections::HashMap::new()),
     }

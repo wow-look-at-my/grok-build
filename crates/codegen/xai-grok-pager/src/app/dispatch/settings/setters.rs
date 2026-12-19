@@ -294,7 +294,7 @@ pub(super) fn set_remember_tool_approvals_inner(app: &mut AppView, new: bool) {
 }
 
 /// SHELL-owned setter for `remember_tool_approvals`; persists via `Effect::PersistSetting`.
-/// Applies to new sessions (restart-required).
+/// The shell's config watcher sets the gate of every running session.
 pub(in crate::app::dispatch) fn set_remember_tool_approvals(
     app: &mut AppView,
     new: bool,
@@ -312,10 +312,7 @@ pub(in crate::app::dispatch) fn set_remember_tool_approvals(
         value = new,
         "setting changed",
     );
-    app.show_toast(&format!(
-        "{} (restart to apply)",
-        save_success_toast("Remember tool approvals", new),
-    ));
+    app.show_toast(&save_success_toast("Remember tool approvals", new));
     vec![Effect::PersistSetting {
         key: "remember_tool_approvals",
         value: crate::settings::SettingValue::Bool(new),
@@ -329,7 +326,7 @@ pub(super) fn set_ask_user_question_timeout_enabled_inner(app: &mut AppView, new
 }
 
 /// SHELL-owned setter for the ask_user_question timeout gate; persists via `Effect::PersistSetting`.
-/// Applies to new sessions (restart-required).
+/// The shell's config watcher rebuilds the ask tool of every running session when no turn runs.
 pub(in crate::app::dispatch) fn set_ask_user_question_timeout_enabled(
     app: &mut AppView,
     new: bool,
@@ -349,10 +346,7 @@ pub(in crate::app::dispatch) fn set_ask_user_question_timeout_enabled(
         value = new,
         "setting changed",
     );
-    app.show_toast(&format!(
-        "{} (restart to apply)",
-        save_success_toast("Ask-Question timeout", new),
-    ));
+    app.show_toast(&save_success_toast("Ask-Question timeout", new));
     vec![Effect::PersistSetting {
         key: "toolset.ask_user_question.timeout_enabled",
         value: crate::settings::SettingValue::Bool(new),
@@ -402,7 +396,7 @@ pub(super) fn set_memory_setting_inner(
 }
 
 /// SHELL-owned setter for a Memory row; persists via `Effect::PersistSetting`.
-/// Applies after a restart.
+/// A running session reads the embedding model at its next recall.
 pub(in crate::app::dispatch) fn set_memory_setting(
     app: &mut AppView,
     key: crate::settings::SettingKey,
@@ -435,13 +429,7 @@ pub(in crate::app::dispatch) fn set_memory_setting(
         SettingValue::Int(n) => format!("\u{2713} {label}: {n}"),
         SettingValue::Enum(s) => format!("\u{2713} {label}: {s}"),
     };
-    // A running session reads the embedding model at its next recall. It reads every other
-    // memory option when it starts.
-    if key == "memory.embedding.model" {
-        app.show_toast(&shown);
-    } else {
-        app.show_toast(&format!("{shown} (restart to apply)"));
-    }
+    app.show_toast(&shown);
     vec![Effect::PersistSetting {
         key,
         value: new,
@@ -537,7 +525,7 @@ fn refuse_fixed_feature_override(app: &mut AppView, feature: Feature, label: &st
 }
 
 /// Shared body of the `[features]` row setters; persists via `Effect::PersistFeatureOverride`.
-/// An explicit `false` is a real override of a remote `true`, so both values are written. `apply_live_feature` names the rows that apply without a restart.
+/// An explicit `false` is a real override of a remote `true`, so both values are written.
 fn set_feature_override(
     app: &mut AppView,
     feature: Feature,
@@ -551,30 +539,19 @@ fn set_feature_override(
         return vec![];
     }
     let effects = set_feature_override_inner(app, feature, Some(new));
-    let live = apply_live_feature(app, feature);
+    apply_live_feature(app, feature);
     refresh_open_settings_modals(app);
     tracing::info!(target: "settings", key, value = new, "setting changed");
-    let toast = save_success_toast(label, new);
-    if live {
-        app.show_toast(&toast);
-    } else {
-        app.show_toast(&format!("{toast} (restart to apply)"));
-    }
+    app.show_toast(&save_success_toast(label, new));
     effects
 }
 
-/// Push a `[features]` row that applies without a restart into the running pager.
-/// Returns false for a row that agents latch when they are built.
-fn apply_live_feature(app: &mut AppView, feature: Feature) -> bool {
-    match feature {
-        Feature::SessionRecap => {
-            let available = app.session_recap.resolve().value;
-            crate::app::event_loop::apply_session_recap_available(app, available);
-            true
-        }
-        // The shell's config watcher reloads these into every running session.
-        Feature::TwoPassCompaction | Feature::CompactOnModelSwitch => true,
-        _ => false,
+/// Push a `[features]` row into the running pager.
+/// The shell's config watcher reloads the other rows into every running session.
+fn apply_live_feature(app: &mut AppView, feature: Feature) {
+    if feature == Feature::SessionRecap {
+        let available = app.session_recap.resolve().value;
+        crate::app::event_loop::apply_session_recap_available(app, available);
     }
 }
 
@@ -602,14 +579,10 @@ fn clear_feature_override(
         return vec![];
     }
     let effects = set_feature_override_inner(app, feature, None);
-    let live = apply_live_feature(app, feature);
+    apply_live_feature(app, feature);
     refresh_open_settings_modals(app);
     tracing::info!(target: "settings", key, value = "<cleared>", "setting changed");
-    if live {
-        app.show_toast(&format!("\u{2713} {label}: reset"));
-    } else {
-        app.show_toast(&format!("\u{2713} {label}: reset (restart to apply)"));
-    }
+    app.show_toast(&format!("\u{2713} {label}: reset"));
     effects
 }
 

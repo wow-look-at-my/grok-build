@@ -2108,6 +2108,7 @@ pub(crate) async fn spawn_session_actor(
         active_agent_type: parking_lot::Mutex::new(initial_agent_type),
         allowed_subagent_types: allowed_subagent_types_for_handle.clone(),
         mode_agent: Default::default(),
+        settings_rebuild_pending: Default::default(),
         queue_exit_reminder_on_approved_exit,
         emit_local_background_tasks: emit_local_background_tasks.clone(),
         active_skill: parking_lot::Mutex::new(None),

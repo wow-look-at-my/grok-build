@@ -101,6 +101,9 @@ fn reload_request(update: &ConfigUpdate) -> Option<(InternalMethod, serde_json::
             InternalMethod::ReloadCompactionFeatures,
             serde_json::json!({}),
         ),
+        ConfigUpdate::SessionSettingsChanged => {
+            (InternalMethod::ReloadSessionSettings, serde_json::json!({}))
+        }
         _ => return None,
     })
 }

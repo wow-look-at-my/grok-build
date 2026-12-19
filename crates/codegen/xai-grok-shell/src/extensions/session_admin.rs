@@ -65,6 +65,7 @@ async fn handle_internal(
         InternalMethod::ReloadOutputRateFloor => handle_reload_output_rate_floor(agent),
         InternalMethod::ReloadThinkingSummaries => handle_reload_thinking_summaries(agent),
         InternalMethod::ReloadCompactionFeatures => handle_reload_compaction_features(agent),
+        InternalMethod::ReloadSessionSettings => handle_reload_session_settings(agent),
         InternalMethod::AuthCleared => handle_auth_cleared(agent),
         // Arrives as a notification, so it never reaches this request path.
         InternalMethod::EvictSessions => Err(acp::Error::method_not_found()),
@@ -749,6 +750,67 @@ fn handle_reload_compaction_features(agent: &MvpAgent) -> ExtResult {
     })
 }
 
+/// The `[features]` rows of Settings. A new session and a new subagent read them from the agent's config.
+const SETTINGS_FEATURES: [crate::agent::config::Feature; 3] = [
+    crate::agent::config::Feature::SubagentModelInheritance,
+    crate::agent::config::Feature::TwoPassCompaction,
+    crate::agent::config::Feature::CompactOnModelSwitch,
+];
+
+/// Resolve the settings a session reads at start from the config on disk, and send them to every session.
+/// The agent's own config takes the `[features]` rows too, so the next session starts with them.
+fn handle_reload_session_settings(agent: &MvpAgent) -> ExtResult {
+    let loaded = crate::config::load_effective_config_with_layers()
+        .map_err(|e| acp::Error::internal_error().data(e.to_string()))?;
+    {
+        let mut cfg = agent.cfg.borrow_mut();
+        for feature in SETTINGS_FEATURES {
+            let merged = feature
+                .config_layers(&loaded.layers, &loaded.active_campaigns)
+                .merged();
+            match merged {
+                Some(value) => cfg.feature_values.insert(feature, value),
+                None => cfg.feature_values.remove(&feature),
+            };
+        }
+    }
+    let ui_bool = |key: &str, default: bool| {
+        loaded
+            .config
+            .get("ui")
+            .and_then(|ui| ui.get(key))
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(default)
+    };
+    let cfg = agent.cfg.borrow();
+    let ask_user_question = match serde_json::to_value(
+        crate::util::config::resolve_ask_user_question_params_from_disk(
+            cfg.remote_settings.as_ref(),
+        ),
+    ) {
+        Ok(serde_json::Value::Object(map)) => Some(map),
+        _ => None,
+    };
+    let settings = crate::session::commands::ReloadedSessionSettings {
+        stop_gate_unfinished_todos: ui_bool("stop_gate_unfinished_todos", true),
+        stop_gate_ci_failing: ui_bool("stop_gate_ci_failing", true),
+        split_and_tee_commands: ui_bool(
+            "split_and_tee_commands",
+            xai_grok_shared::ui_config::UiConfig::SPLIT_AND_TEE_COMMANDS_DEFAULT,
+        ),
+        remember_tool_approvals: crate::util::config::remember_tool_approvals_from_disk(),
+        ask_user_question,
+        subagent_model_inheritance: cfg.feature_from_layers(
+            crate::agent::config::Feature::SubagentModelInheritance,
+            &loaded,
+        ),
+    };
+    drop(cfg);
+    send_reload_to_residents(agent, "session settings", || {
+        SessionCommand::ReloadSessionSettings(Box::new(settings.clone()))
+    })
+}
+
 /// Send the command from `command` to every resident session. `what` names the reload in the log.
 fn send_reload_to_residents(
     agent: &MvpAgent,
@@ -770,9 +832,11 @@ fn send_reload_to_residents(
             );
         }
     }
+    let subagents = crate::session::live_children::send_each(&command);
     tracing::info!(
         updated,
         total = session_ids.len(),
+        subagents,
         "{what} reload sent to active sessions"
     );
     ExtMethodResult::success(serde_json::json!({ "updated": updated }))

@@ -204,11 +204,11 @@ mod hunk_tracking_mode {
         );
     }
     #[test]
-    fn plan_disables_actor_forward_and_loc_together() {
+    fn an_off_mode_starts_a_paused_actor_that_settings_can_start() {
         for off in ["off", "disabled", "OFF"] {
             let plan = plan_hunk_tracking(Some(off));
-            assert_eq!(plan.actor_mode, None, "{off} must not spawn the actor");
-            assert!(!plan.enabled(), "{off} must disable the forward + LOC sink");
+            assert_eq!(plan.actor_mode, None, "{off} must not track");
+            assert!(plan.enabled(), "{off} must keep the forward sites");
         }
     }
     #[test]
@@ -5733,8 +5733,7 @@ async fn spawn_seeds_root_conversation_group_in_turn_config() {
                 cwd: cwd.as_str().to_owned(),
             };
             let model_id = agent.models_manager.current_model_id();
-            let mut options =
-                minimal_spawn_options(session_info, cwd, model_id);
+            let mut options = minimal_spawn_options(session_info, cwd, model_id);
             options.is_chat_kind = false;
             let init = acp::InitializeRequest::new(acp::ProtocolVersion::V1).client_capabilities(
                 acp::ClientCapabilities::new()

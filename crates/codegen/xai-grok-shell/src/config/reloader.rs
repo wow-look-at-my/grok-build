@@ -48,6 +48,8 @@ pub enum ConfigUpdate {
     ThinkingSummariesChanged,
     /// `[features].two_pass_compaction` or `[features].compact_on_model_switch` changed. Every resident session re-reads them.
     CompactionFeaturesChanged,
+    /// A setting that a session reads when it starts changed. Every session re-reads them.
+    SessionSettingsChanged,
     /// Updated UI settings; the agent broadcasts `example.invalid/config_changed` to IPC clients.
     Ui { theme: Option<String>, yolo: bool },
 }
@@ -369,6 +371,13 @@ impl ConfigReloader {
                 .send(ConfigUpdate::CompactionFeaturesChanged);
         }
 
+        if session_setting_inputs(&self.last_global_config) != session_setting_inputs(&new_global) {
+            info!("session settings config change detected");
+            let _ = self
+                .config_update_tx
+                .send(ConfigUpdate::SessionSettingsChanged);
+        }
+
         // UI fields (theme, yolo)
         let old_ui = extract_ui_fields(&self.last_global_config);
         let new_ui = extract_ui_fields(&new_global);
@@ -430,6 +439,21 @@ fn compaction_feature_inputs(config: &toml::Value) -> [Option<&toml::Value>; 2] 
     [
         feature_key("two_pass_compaction"),
         feature_key("compact_on_model_switch"),
+    ]
+}
+
+/// Every config value that `ReloadSessionSettings` resolves again.
+fn session_setting_inputs(config: &toml::Value) -> [Option<&toml::Value>; 8] {
+    let key = |table: &str, key: &str| config.get(table).and_then(|table| table.get(key));
+    [
+        key("ui", "stop_gate_unfinished_todos"),
+        key("ui", "stop_gate_ci_failing"),
+        key("ui", "split_and_tee_commands"),
+        key("ui", "remember_tool_approvals"),
+        key("toolset", "ask_user_question"),
+        key("features", "subagent_model_inheritance"),
+        key("features", "two_pass_compaction"),
+        key("features", "compact_on_model_switch"),
     ]
 }
 

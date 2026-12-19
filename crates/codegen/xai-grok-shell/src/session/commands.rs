@@ -23,6 +23,17 @@ pub struct CancellationContext {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trigger: Option<String>,
 }
+/// What config.json resolves to now for the settings a session reads when it starts.
+#[derive(Debug, Clone)]
+pub struct ReloadedSessionSettings {
+    pub stop_gate_unfinished_todos: bool,
+    pub stop_gate_ci_failing: bool,
+    pub split_and_tee_commands: bool,
+    pub remember_tool_approvals: bool,
+    /// `[toolset.ask_user_question]` as the ask tool's parameters.
+    pub ask_user_question: Option<serde_json::Map<String, serde_json::Value>>,
+    pub subagent_model_inheritance: crate::agent::config::Resolved<bool>,
+}
 /// The parent's exact tool schema paired with the selection mode it advertised.
 #[derive(Debug, Clone)]
 pub struct ForkedToolSnapshot {
