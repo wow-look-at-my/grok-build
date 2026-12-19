@@ -1555,122 +1555,6 @@ fn scroll_wheel_advances_selection() {
 // Esc to Browse. The scaffold therefore ships no dead `unimplemented!()` panics. These tests pin
 // the routing.
 
-/// `render_setting_row` produces the "restart" pill when `meta.restart_required == true` AND the
-/// row is expanded. The pill is a property label, not a "restart pending" tracker.
-#[test]
-fn render_setting_row_emits_restart_pill_when_required() {
-    let meta = SettingMeta {
-        key: "test-key",
-        category: SettingCategory::Appearance,
-        owner: crate::settings::SettingOwner::Shared,
-        label: "Test setting",
-        description: "Test description.",
-        keywords: &["test"],
-        kind: SettingKind::Bool { default: false },
-    };
-    let area = Rect {
-        x: 0,
-        y: 0,
-        width: 80,
-        height: 1,
-    };
-    // Arm 1: expanded, so the pill renders even at default value
-    let mut buf = Buffer::empty(area);
-    let theme = Theme::current();
-    render_setting_row(
-        &mut buf,
-        area,
-        &meta,
-        &SettingValue::Bool(false),
-        10,    // max_label_w
-        false, // is_selected
-        &theme,
-        true,  // is_expanded, gate on
-        false, // is_hovered
-        None,
-    );
-    let mut rendered = String::new();
-    for x in 0..area.width {
-        if let Some(cell) = buf.cell((x, 0)) {
-            rendered.push_str(cell.symbol());
-        }
-    }
-    assert!(
-        rendered.contains("restart"),
-        "expanded row must contain the 'restart' pill: {rendered:?}"
-    );
-
-    // Arm 2: edited but collapsed, so NO pill (the reported repro)
-    let mut buf = Buffer::empty(area);
-    render_setting_row(
-        &mut buf,
-        area,
-        &meta,
-        &SettingValue::Bool(true), // edited from default `false`
-        10,
-        false,
-        &theme,
-        false, // is_expanded, off
-        false, // is_hovered
-        None,
-    );
-    let mut rendered = String::new();
-    for x in 0..area.width {
-        if let Some(cell) = buf.cell((x, 0)) {
-            rendered.push_str(cell.symbol());
-        }
-    }
-    assert!(
-        !rendered.contains("restart"),
-        "edited-but-collapsed row must NOT contain the 'restart' pill: {rendered:?}"
-    );
-}
-
-/// Counterpart to `render_setting_row_emits_restart_pill_when_required`: the pill is HIDDEN on any collapsed row.
-/// That keeps the modal uncluttered for the common "I'm just browsing" case.
-#[test]
-fn render_setting_row_hides_restart_pill_when_at_default_and_collapsed() {
-    let meta = SettingMeta {
-        key: "test-key",
-        category: SettingCategory::Appearance,
-        owner: crate::settings::SettingOwner::Shared,
-        label: "Test setting",
-        description: "Test description.",
-        keywords: &["test"],
-        kind: SettingKind::Bool { default: false },
-    };
-    let area = Rect {
-        x: 0,
-        y: 0,
-        width: 80,
-        height: 1,
-    };
-    let mut buf = Buffer::empty(area);
-    let theme = Theme::current();
-    render_setting_row(
-        &mut buf,
-        area,
-        &meta,
-        &SettingValue::Bool(false),
-        10,
-        false,
-        &theme,
-        false, // is_expanded
-        false, // is_hovered
-        None,
-    );
-    let mut rendered = String::new();
-    for x in 0..area.width {
-        if let Some(cell) = buf.cell((x, 0)) {
-            rendered.push_str(cell.symbol());
-        }
-    }
-    assert!(
-        !rendered.contains("restart"),
-        "at-default, not-expanded row must NOT contain the 'restart' pill: {rendered:?}"
-    );
-}
-
 /// Build an editor state pre-positioned at the start of a known buffer for `default_model`.
 /// Catalog populated so the `KnownModel` validator has data to validate against.
 fn editor_render_fixture(buffer: &str, cursor_byte: usize) -> SettingsModalState {
@@ -5333,8 +5217,8 @@ fn row_layout_threshold_is_exact() {
     let label = "Coding data sharing"; // 19 cells
     let value = "Opt out"; // 7 cells
     // chrome (triangle + gap + chevron + right pad) = 2 + 1 + 2 + 1 = 6 total = 19 + 7 + 6 = 32 cells (chevron-enabled)
-    assert_eq!(row_layout(32, label, value, false), RowLayout::OneLine);
-    assert_eq!(row_layout(31, label, value, false), RowLayout::TwoLine);
+    assert_eq!(row_layout(32, label, value), RowLayout::OneLine);
+    assert_eq!(row_layout(31, label, value), RowLayout::TwoLine);
 }
 
 /// Sanity: `row_layout` handles bool-without-chevron rows (Bool kind, no `›` suffix).
@@ -5346,8 +5230,8 @@ fn row_layout_bool_without_chevron() {
     let value = "off"; // 3 cells
     // chrome (triangle + gap + reserved chevron col + right pad) = 2 + 1 + 2 + 1 = 6 cells, identical to the chevron-enabled case
     // total = 31 + 3 + 6 = 40 cells.
-    assert_eq!(row_layout(40, label, value, false), RowLayout::OneLine);
-    assert_eq!(row_layout(39, label, value, false), RowLayout::TwoLine);
+    assert_eq!(row_layout(40, label, value), RowLayout::OneLine);
+    assert_eq!(row_layout(39, label, value), RowLayout::TwoLine);
 }
 
 // User-feedback follow-up: always reserve a blank line between the "Tip · Ask Grok…" docs footer

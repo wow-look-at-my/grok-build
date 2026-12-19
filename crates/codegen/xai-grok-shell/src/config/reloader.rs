@@ -977,6 +977,33 @@ yolo = true
     }
 
     #[test]
+    fn session_setting_inputs_see_every_setting_a_session_reads_at_start() {
+        let base: toml::Value = toml::from_str("[ui]\ntheme = \"dark\"").unwrap();
+        for changed in [
+            "[ui]\ntheme = \"dark\"\nstop_gate_unfinished_todos = false",
+            "[ui]\ntheme = \"dark\"\nstop_gate_ci_failing = false",
+            "[ui]\ntheme = \"dark\"\nsplit_and_tee_commands = true",
+            "[ui]\ntheme = \"dark\"\nremember_tool_approvals = false",
+            "[ui]\ntheme = \"dark\"\n[toolset.ask_user_question]\ntimeout_enabled = false",
+            "[ui]\ntheme = \"dark\"\n[features]\nsubagent_model_inheritance = true",
+            "[ui]\ntheme = \"dark\"\n[features]\ntwo_pass_compaction = false",
+            "[ui]\ntheme = \"dark\"\n[features]\ncompact_on_model_switch = true",
+        ] {
+            let other: toml::Value = toml::from_str(changed).unwrap();
+            assert_ne!(
+                session_setting_inputs(&base),
+                session_setting_inputs(&other),
+                "{changed}"
+            );
+        }
+        let unrelated: toml::Value = toml::from_str("[ui]\ntheme = \"light\"").unwrap();
+        assert_eq!(
+            session_setting_inputs(&base),
+            session_setting_inputs(&unrelated)
+        );
+    }
+
+    #[test]
     fn compaction_feature_inputs_see_both_flags_and_nothing_else() {
         let base: toml::Value = toml::from_str("[features]\nsession_recap = true").unwrap();
         for changed in [

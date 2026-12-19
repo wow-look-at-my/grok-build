@@ -1366,24 +1366,74 @@ fn pr13_show_tips_rollback_from_none_state_restores_none() {
              after the failed persist"
     );
 }
-/// Toast text includes the "(restart to apply)" cue, matching the modal pill so the toast and the modal give the same restart feedback.
-/// Mirror of `set_auto_compact_threshold_percent_toast_includes_restart_marker`.
+/// The Show tips row applies to the running pager: off removes the tip that is on screen, and on resolves the list again.
 #[test]
-fn pr13_set_show_tips_toast_includes_restart_marker() {
+fn show_tips_applies_to_the_running_pager() {
     let mut app = test_app_with_agent();
+    app.remote_tips = Some(vec!["a remote tip".to_owned()]);
+    app.tips = vec!["a remote tip".to_owned()];
+    app.tip = Some("a remote tip".to_owned());
     let _ = dispatch(Action::SetShowTips(false), &mut app);
+    assert!(app.tips.is_empty(), "off must empty the tip list");
+    assert_eq!(app.tip, None, "off must remove the tip on screen");
     let toast = read_toast(&app);
     assert!(
-        toast.contains("Show tips"),
-        "toast must include the setting label, got {toast:?}"
+        toast.contains("Show tips") && toast.contains("off"),
+        "toast must name the setting and the value, got {toast:?}"
     );
     assert!(
-        toast.contains("off"),
-        "toast must include the value, got {toast:?}"
+        !toast.contains("restart"),
+        "the change is live, so the toast must not ask for a restart, got {toast:?}"
+    );
+    let _ = dispatch(Action::SetShowTips(true), &mut app);
+    assert!(
+        app.tips.iter().any(|tip| tip == "a remote tip"),
+        "on must resolve the tip list again, got {:?}",
+        app.tips
+    );
+    assert!(app.tip.is_some(), "on must pick a tip to show");
+}
+/// The auto-cadence row resolves the draw and scroll clocks of the running pager.
+#[test]
+fn display_refresh_auto_cadence_off_sets_the_default_clocks_at_once() {
+    use crate::app::display_refresh_startup::MotionClocks;
+    let mut app = test_app_with_agent();
+    let fast = std::time::Duration::from_millis(7);
+    app.motion_clocks = MotionClocks {
+        min_draw_interval: fast,
+        scroll_cadence: fast,
+    };
+    app.current_ui.display_refresh.auto_cadence_enabled = Some(true);
+    let _ = dispatch(Action::SetDisplayRefreshAutoCadence(false), &mut app);
+    if std::env::var_os("GROK_MIN_DRAW_MS").is_none()
+        && std::env::var_os("GROK_SCROLL_CADENCE_MS").is_none()
+    {
+        assert_eq!(app.motion_clocks, MotionClocks::default());
+    }
+    assert!(!read_toast(&app).contains("restart"));
+}
+/// A hunk tracker change goes to the agent, so running sessions take the mode.
+#[test]
+fn hunk_tracker_mode_change_notifies_the_agent() {
+    let mut app = test_app_with_agent();
+    let effects = dispatch(Action::SetHunkTrackerMode("all_dirty".to_owned()), &mut app);
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::NotifyHunkTrackerMode { mode: "all_dirty" })),
+        "the mode must be sent to the agent, got {effects:?}"
+    );
+    assert!(!read_toast(&app).contains("restart"));
+    let rollback = apply_setting_rollback(
+        &mut app,
+        "hunk_tracker_mode",
+        &crate::settings::SettingValue::Enum("off"),
     );
     assert!(
-        toast.contains("restart to apply"),
-        "toast must include the deferred-effect cue, got {toast:?}"
+        rollback
+            .iter()
+            .any(|effect| matches!(effect, Effect::NotifyHunkTrackerMode { mode: "off" })),
+        "a failed write must send the old mode back to the agent, got {rollback:?}"
     );
 }
 /// The write a dispatch issued for the row, if any; panics on anything but a single `PersistFeatureOverride`.
@@ -1415,7 +1465,7 @@ fn subagent_model_inheritance_persists_overrides_and_reset_deletes_the_key() {
     let effects = dispatch(Action::SetSubagentModelInheritance(true), &mut app);
     assert_eq!(Some(Some(true)), issued_feature_override(effects));
     assert_eq!(Some(true), app.subagent_model_inheritance.config.user);
-    assert!(read_toast(&app).contains("restart to apply"));
+    assert!(!read_toast(&app).contains("restart"));
     let _ = handle_feature_override_persisted(&mut app, feature, Ok(Some(true)));
     let effects = dispatch(Action::SetSubagentModelInheritance(false), &mut app);
     assert_eq!(Some(Some(false)), issued_feature_override(effects));

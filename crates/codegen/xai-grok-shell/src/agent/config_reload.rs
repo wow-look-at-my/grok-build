@@ -186,6 +186,14 @@ mod tests {
     }
 
     #[test]
+    fn a_session_setting_change_reloads_every_session() {
+        assert_eq!(
+            method_of(&ConfigUpdate::SessionSettingsChanged),
+            Some("example.invalid/internal/reload_session_settings"),
+        );
+    }
+
+    #[test]
     fn a_ui_change_is_not_a_reload() {
         assert_eq!(
             method_of(&ConfigUpdate::Ui {

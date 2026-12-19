@@ -558,7 +558,7 @@ pub(crate) fn test_rebuild_spec_default() -> Arc<AgentRebuildSpec> {
         task_model_selection: LatchedTaskModelSelection::default(),
         compaction_policy: CompactionPolicySlot::new(CompactionPolicy::default()),
         reminder_policy: ReloadSlot::new(ReminderPolicy::default()),
-        reads_ui_config: false,
+        reads_ui_config: true,
         memory_enabled: false,
         memory_global_path: None,
         memory_workspace_path: None,

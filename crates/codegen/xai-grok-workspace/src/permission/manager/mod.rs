@@ -3939,6 +3939,48 @@ mod tests {
                 .await;
         }
 
+        /// A config reload sets the gate on the handle. The running actor reads it on its next request.
+        #[tokio::test]
+        async fn remember_tool_approvals_changes_in_a_running_manager() {
+            tokio::task::LocalSet::new()
+                .run_until(async {
+                    let tmp = tempfile::tempdir().unwrap();
+                    let cwd = AbsPathBuf::new(tmp.path().to_path_buf()).unwrap();
+                    let (mgr, _events) = manager_with_recording_client_remember(
+                        &cwd,
+                        None,
+                        SelectingClient::new(true),
+                        ClientType::Generic,
+                        false,
+                    );
+                    let gate_seen = |mgr: PermissionHandle| async move {
+                        let request = PermissionRequest::new(
+                            AccessKind::Bash("rm -rf ./build".into()),
+                            tool_call(),
+                        );
+                        tokio::time::timeout(
+                            std::time::Duration::from_secs(5),
+                            mgr.request(request),
+                        )
+                        .await
+                        .expect("the request resolves")
+                        .event
+                        .expect("the actor path returns an event")
+                        .remember_tool_approvals
+                    };
+                    assert!(!mgr.remembers_tool_approvals());
+                    assert_eq!(gate_seen(mgr.clone()).await, Some(false));
+                    mgr.set_remember_tool_approvals(true);
+                    assert!(mgr.remembers_tool_approvals());
+                    assert_eq!(
+                        gate_seen(mgr.clone()).await,
+                        Some(true),
+                        "the running actor must use the new gate on its next request"
+                    );
+                })
+                .await;
+        }
+
         #[tokio::test]
         async fn denial_limit_prompt_retains_block_findings_under_allow_and_reject() {
             use crate::permission::auto_mode::ClassifierSecurityFinding;

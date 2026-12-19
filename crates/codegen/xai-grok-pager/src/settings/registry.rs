@@ -1809,8 +1809,6 @@ mod tests {
         assert_eq!(*children, ["memory.embedding.model"]);
         for &key in *children {
             let meta = reg.find(key).expect("every Memory child is registered");
-            // A session reads the model at each recall.
-            assert!(!meta.restart_required, "`{key}`");
             assert_eq!(meta.owner, SettingOwner::Shell);
         }
         assert!(
@@ -2207,11 +2205,6 @@ mod tests {
                 ),
                 "`{key}` must be a model picker whose empty default means inherit"
             );
-            assert!(
-                !meta.restart_required,
-                "`{key}` must apply live — a `[models]` change re-resolves the \
-                 slot in every running session"
-            );
         }
     }
 
@@ -2307,16 +2300,11 @@ mod tests {
         );
     }
 
-    /// Every row applies to a running pager and its running sessions.
+    /// Every row applies to a running pager and its running sessions, so no row tells the user to restart.
     #[test]
-    fn no_setting_needs_a_restart() {
+    fn no_setting_description_asks_for_a_restart() {
         let reg = SettingsRegistry::defaults();
         for meta in reg.all() {
-            assert!(
-                !meta.restart_required,
-                "`{}` must apply without a restart",
-                meta.key
-            );
             let description = meta.description.to_lowercase();
             assert!(
                 !description.contains("restart") && !description.contains("new sessions only"),

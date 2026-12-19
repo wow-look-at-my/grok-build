@@ -4198,8 +4198,7 @@ fn docs_footer_renders_for_browse_and_picker() {
     }
 }
 
-// Expandable rows and the restart pill on expand/edit. The "restart" pill renders only while the row is expanded
-// (change-time feedback is the toast's job).
+// Expandable rows.
 
 /// Helper: render the modal into a sized buffer and return the full rendered text as a single newline-joined string.
 /// Used by the expand/collapse tests to detect description text in the buffer.
@@ -4270,77 +4269,6 @@ fn left_arrow_collapses_focused_row() {
     assert!(
         !rendered.contains("Reduce padding"),
         "collapsed row's description must NOT appear in the rendered modal, got:\n{rendered}"
-    );
-}
-
-/// Restart-required setting at its registered default, not expanded: the pill is HIDDEN.
-/// Gating the pill on expansion keeps the modal clean for the common "browsing only" case.
-#[test]
-fn restart_pill_hidden_when_not_expanded_and_not_edited() {
-    let mut s = make_state();
-    // `show_tips` is restart_required: true and its registered default is `true` (matches the snapshot's None-to-true fallback in current_value_for) Not expanded.
-    navigate_to(&mut s, "show_tips");
-    assert!(!s.expanded_keys.contains("show_tips"));
-
-    let rendered = render_modal_to_string(&mut s, 120, 30);
-    let restart_lines: Vec<&str> = rendered
-        .lines()
-        .filter(|l| l.contains("Show tips") && l.contains("restart"))
-        .collect();
-    assert!(
-        restart_lines.is_empty(),
-        "restart pill must NOT render on at-default + collapsed restart_required row, \
-         found: {restart_lines:?}"
-    );
-}
-
-/// Same setting, expanded via Right. Pill renders.
-#[test]
-fn restart_pill_visible_when_expanded() {
-    let mut s = make_state();
-    navigate_to(&mut s, "show_tips");
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Right));
-    assert!(s.expanded_keys.contains("show_tips"));
-
-    let rendered = render_modal_to_string(&mut s, 120, 30);
-    let restart_lines: Vec<&str> = rendered
-        .lines()
-        .filter(|l| l.contains("Show tips") && l.contains("restart"))
-        .collect();
-    assert!(
-        !restart_lines.is_empty(),
-        "restart pill must render on expanded restart_required row, got:\n{rendered}"
-    );
-}
-
-/// Edited value (differs from registered default) but collapsed: NO pill.
-/// A collapsed non-default row showing it forever misreads as "restart pending".
-/// That is the exact repro a user hit with a previously-set Off value in a fresh session.
-#[test]
-fn restart_pill_hidden_when_edited_but_collapsed() {
-    use xai_grok_pager::settings::{PagerLocalSnapshot, SettingsRegistry};
-    use xai_grok_shell::agent::config::UiConfig;
-
-    // Construct a state where `show_tips` is NOT at its registered default of `true`
-    let mut s = SettingsModalState::new(
-        Arc::new(SettingsRegistry::defaults()),
-        UiConfig::default(),
-        PagerLocalSnapshot {
-            show_tips: Some(false),
-            ..PagerLocalSnapshot::default()
-        },
-    );
-    navigate_to(&mut s, "show_tips");
-    assert!(!s.expanded_keys.contains("show_tips"));
-
-    let rendered = render_modal_to_string(&mut s, 120, 30);
-    let restart_lines: Vec<&str> = rendered
-        .lines()
-        .filter(|l| l.contains("Show tips") && l.contains("restart"))
-        .collect();
-    assert!(
-        restart_lines.is_empty(),
-        "restart pill must NOT render on edited-but-collapsed row, found: {restart_lines:?}"
     );
 }
 
@@ -6325,7 +6253,7 @@ fn mouse_click_on_keep_awake_indicator_opens_picker_in_one_click() {
     }
 }
 
-// hunk_tracker_mode (SHELL Enum, Advanced, restart_required, no preview).
+// hunk_tracker_mode (SHELL Enum, Advanced, no preview).
 // Catalog [agent_only, all_dirty, off]; `disabled` aliases `off` at parse time
 
 /// Enter on the `hunk_tracker_mode` row opens the picker seeded at the default `off`.
@@ -6601,20 +6529,14 @@ fn pr13_mouse_click_on_show_tips_two_stage_select_then_toggle() {
     assert_set_bool_action(outcome, "show_tips", false);
 }
 
-/// CLI-batch settings are all `restart_required: true`.
+/// The CLI-batch settings are SHELL-owned Bool rows.
 #[test]
-fn pr13_cli_batch_all_settings_are_restart_required() {
+fn pr13_cli_batch_settings_are_shell_owned_bools() {
     let reg = SettingsRegistry::defaults();
     for key in ["show_tips"] {
         let meta = reg
             .find(key)
             .unwrap_or_else(|| panic!("registry must contain `{key}` (PR 13)"));
-        assert!(
-            meta.restart_required,
-            "PR-13 setting `{key}` must have restart_required: true \
-             (consumer reads value once at startup; the modal renders \
-             the restart pill when this row is expanded)",
-        );
         // Sanity: these CLI-batch settings are all SHELL-owned Bool.
         assert_eq!(meta.owner, SettingOwner::Shell);
         assert!(matches!(meta.kind, SettingKind::Bool { .. }));
@@ -6675,7 +6597,7 @@ fn pr14_string_settings_use_known_model_validator() {
     }
 }
 
-// Harness model pickers (DynamicEnum per row, restart_required: true)
+// Harness model pickers (DynamicEnum per row)
 //
 // A row is an ungrouped slot from `xai_grok_models::HARNESS_MODEL_SLOTS` or a
 // model group.
@@ -6783,11 +6705,6 @@ fn harness_model_slot_rows_are_registered_model_pickers() {
             .unwrap_or_else(|| panic!("model picker `{}` has no row", row.id()));
         assert_eq!(meta.category, SettingCategory::Models, "for `{key}`");
         assert_eq!(meta.owner, SettingOwner::Shell, "for `{key}`");
-        assert!(
-            !meta.restart_required,
-            "`{key}` must apply live — a `[models]` change re-resolves the slot \
-             in every running session"
-        );
         match &meta.kind {
             SettingKind::DynamicEnum {
                 source, default, ..
@@ -7569,14 +7486,13 @@ fn display_refresh_auto_cadence_mouse_click_two_stage_toggles() {
 }
 
 #[test]
-fn display_refresh_auto_cadence_meta_appearance_shell_restart() {
+fn display_refresh_auto_cadence_meta_appearance_shell() {
     let reg = SettingsRegistry::defaults();
     let meta = reg
         .find("display_refresh_auto_cadence")
         .expect("display_refresh_auto_cadence registered");
     assert_eq!(meta.category, SettingCategory::Appearance);
     assert_eq!(meta.owner, SettingOwner::Shell);
-    assert!(meta.restart_required);
     assert_eq!(meta.label, "Match display refresh rate");
     match &meta.kind {
         SettingKind::Bool { default } => {
@@ -7701,10 +7617,6 @@ fn thinking_summaries_renders_under_appearance_category_shared_owned_live() {
         "thinking_summary_history_min_count",
     ] {
         let meta = reg.find(key).expect("thinking-summary row registered");
-        assert!(
-            !meta.restart_required,
-            "{key}: running sessions reload it, so the row must not ask for a restart"
-        );
         assert!(
             !meta.description.contains("Restart"),
             "{key}: the description must not ask for a restart"

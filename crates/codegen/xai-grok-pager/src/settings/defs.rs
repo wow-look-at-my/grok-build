@@ -1715,7 +1715,7 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool { default: true },
         },
         // Contextual hints: one Advanced row that opens a sub-sheet of per-tip toggles
-        // It applies live (restart_required: false); the group carries no value and its children are hidden from the top-level list
+        // The group carries no value and its children are hidden from the top-level list
         SettingMeta {
             key: "contextual_hints",
             category: SettingCategory::Advanced,
