@@ -54,8 +54,10 @@ pub(in crate::app::dispatch) fn set_multiline_mode(app: &mut AppView, new: bool)
 
 /// State-only mutation for `render_mermaid`: update the process-wide cache so every block picks up the new value on the next frame.
 /// Rendering reads only the cache; the disk write goes through `PersistSetting`.
-pub(super) fn set_render_mermaid_inner(kind: crate::appearance::RenderMermaid) {
+pub(super) fn set_render_mermaid_inner(app: &mut AppView, kind: crate::appearance::RenderMermaid) {
     crate::appearance::cache::set_render_mermaid(kind);
+    // A message that is already drawn keeps its rows until its heights are invalid.
+    invalidate_all_scrollback_heights(app);
 }
 
 /// Set how ` ```mermaid ` code blocks render (auto/on/off).
@@ -69,7 +71,7 @@ pub(in crate::app::dispatch) fn set_render_mermaid(
     if prev == kind {
         return vec![];
     }
-    set_render_mermaid_inner(kind);
+    set_render_mermaid_inner(app, kind);
     // Refresh modal snapshot so the picker reflects the new value.
     refresh_open_settings_modals(app);
     tracing::info!(
@@ -140,8 +142,8 @@ pub(super) fn set_hunk_tracker_mode_inner(app: &mut AppView, canonical: &str) {
 }
 
 /// Set the hunk-tracker mode (registry-driven path).
-/// SHELL-owned, restart-required: persists to `[ui].hunk_tracker_mode` via `Effect::PersistSetting`.
-/// The agent re-reads the mode only on the next session connect, so the toast cues a restart.
+/// SHELL-owned: persists to `[ui].hunk_tracker_mode` via `Effect::PersistSetting`.
+/// `Effect::NotifyHunkTrackerMode` gives the mode to the agent, which sets it on every running session.
 pub(in crate::app::dispatch) fn set_hunk_tracker_mode(
     app: &mut AppView,
     value: String,
@@ -155,14 +157,15 @@ pub(in crate::app::dispatch) fn set_hunk_tracker_mode(
     set_hunk_tracker_mode_inner(app, canonical);
     refresh_open_settings_modals(app);
     tracing::info!(target: "settings", key = "hunk_tracker_mode", value = canonical, "setting changed");
-    app.show_toast(&format!(
-        "\u{2713} Hunk tracker: {canonical} (restart to apply)"
-    ));
-    vec![Effect::PersistSetting {
-        key: "hunk_tracker_mode",
-        value: crate::settings::SettingValue::Enum(canonical),
-        rollback_value: crate::settings::SettingValue::Enum(prev),
-    }]
+    app.show_toast(&format!("\u{2713} Hunk tracker: {canonical}"));
+    vec![
+        Effect::NotifyHunkTrackerMode { mode: canonical },
+        Effect::PersistSetting {
+            key: "hunk_tracker_mode",
+            value: crate::settings::SettingValue::Enum(canonical),
+            rollback_value: crate::settings::SettingValue::Enum(prev),
+        },
+    ]
 }
 
 /// Mirror the canonical voice-capture mode into `app.current_ui` so `current_value_for` stays in sync.
@@ -2394,9 +2397,22 @@ fn clamp_max_thoughts_width(value: i64) -> i64 {
 }
 
 /// State-only mutation for `max_thoughts_width`.
-/// Updates the `app.current_ui.max_thoughts_width` field; the renderer picks up the new value on the next frame.
+/// Thinking blocks wrap at the new width, so every scrollback measures its rows again.
 pub(super) fn set_max_thoughts_width_inner(app: &mut AppView, value: i64) {
-    app.current_ui.max_thoughts_width = clamp_max_thoughts_width(value) as u16;
+    let columns = clamp_max_thoughts_width(value) as u16;
+    app.current_ui.max_thoughts_width = columns;
+    crate::appearance::cache::set_max_thoughts_width(columns);
+    invalidate_all_scrollback_heights(app);
+}
+
+/// A setting that changes how rendered rows look. Each scrollback keeps its rows until its heights are invalid.
+pub(super) fn invalidate_all_scrollback_heights(app: &mut AppView) {
+    for agent in app.agents.values_mut() {
+        agent.scrollback.invalidate_heights();
+        for child in agent.subagent_views.values_mut() {
+            child.scrollback.invalidate_heights();
+        }
+    }
 }
 
 /// Outer dispatcher for `Action::SetMaxThoughtsWidth`: state, refresh, persist, and toast.

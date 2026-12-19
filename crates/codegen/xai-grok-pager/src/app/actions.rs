@@ -1740,6 +1740,11 @@ pub enum Effect {
         session_id: Option<acp::SessionId>,
         persist: PermissionModePersist,
     },
+    /// Tell the agent the hunk tracker mode that Settings chose. Every running session takes it.
+    NotifyHunkTrackerMode {
+        /// One.
+        mode: &'static str,
+    },
     /// Persist a typed setting to `~/.grok/config.json`. On failure,
     /// rolls the in-memory cache back to `rollback_value`.
     PersistSetting {
@@ -3345,6 +3350,12 @@ pub enum TaskResult {
     SettingPersisted {
         key: crate::settings::SettingKey,
         value: crate::settings::SettingValue,
+    },
+    /// The agent answered `Effect::NotifyHunkTrackerMode`. An error means
+    /// running sessions keep the mode.
+    HunkTrackerModeNotified {
+        mode: &'static str,
+        error: Option<String>,
     },
     /// Setting persist failed.
     /// Rolls back in-memory cache to `rollback_value` and shows a failure toast.

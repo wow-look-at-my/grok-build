@@ -140,7 +140,9 @@ pub(crate) struct AgentRebuildSpec {
     /// replaces it so a later zero-turn rebuild renders the same prompt as a fresh spawn.
     pub memory_v2_access: MemoryV2AccessSlot,
     pub memory_v2_exposed: bool,
-    pub web_search_config: WebSearchConfig,
+    pub web_search_config: ReloadSlot<WebSearchConfig>,
+    /// False when the session started with web search turned off. A model reload then leaves it off.
+    pub web_search_allowed: bool,
     /// `[toolset.web_search]` domain policy, resolved once at spawn.
     /// It is applied to both search paths (the hosted `tool_overrides` merge and the client-side `WebSearchConfig`) so they never diverge.
     pub web_search_domains: Option<xai_grok_sampling_types::WebSearchOptions>,
@@ -260,6 +262,7 @@ impl AgentRebuildSpec {
             memory_v2_access,
             memory_v2_exposed,
             web_search_config,
+            web_search_allowed: _,
             web_search_domains,
             backend_search,
             web_fetch_config,
@@ -356,7 +359,7 @@ impl AgentRebuildSpec {
         .with_system_prompt_label(system_prompt_label)
         .with_session_env(session_env.clone())
         .with_state_path(bridge_state_path.clone())
-        .with_web_search_config(web_search_config.clone())
+        .with_web_search_config(web_search_config.get())
         .with_backend_search(*backend_search)
         .with_image_gen_config(image_gen_config.clone())
         .with_video_gen_config(video_gen_config.clone())
@@ -562,7 +565,8 @@ pub(crate) fn test_rebuild_spec_default() -> Arc<AgentRebuildSpec> {
         memory_backend: None,
         memory_v2_access: MemoryV2AccessSlot::new(None),
         memory_v2_exposed: false,
-        web_search_config: WebSearchConfig::default(),
+        web_search_config: ReloadSlot::new(WebSearchConfig::default()),
+        web_search_allowed: true,
         web_search_domains: None,
         backend_search: false,
         web_fetch_config: WebFetchConfig::Disabled,
@@ -659,7 +663,7 @@ mod legacy_tests {
                 Arc::get_mut(&mut spec).expect("test rebuild spec should be uniquely owned");
             spec_mut.web_search_domains = domains;
             spec_mut.backend_search = true;
-            spec_mut.web_search_config = WebSearchConfig::Enabled {
+            spec_mut.web_search_config = ReloadSlot::new(WebSearchConfig::Enabled {
                 api_key: "test-key".to_string(),
                 base_url: "https://api.example.invalid/v1".to_string(),
                 model: "grok-4".to_string(),
@@ -667,7 +671,7 @@ mod legacy_tests {
                 alpha_test_key: None,
                 allowed_domains: None,
                 excluded_domains: None,
-            };
+            });
             spec
         };
         tokio::task::LocalSet::new()

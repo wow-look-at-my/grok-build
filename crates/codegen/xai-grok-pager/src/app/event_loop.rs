@@ -1474,6 +1474,7 @@ pub(crate) async fn run(
     crate::appearance::set_tab_width(initial_config.scrollback.display.tab_width);
     app.set_appearance(initial_config);
     app.current_ui = load_initial_ui_config();
+    crate::appearance::cache::set_max_thoughts_width(app.current_ui.max_thoughts_width);
     crate::app::status_line::metrics::global().report_config(&app.current_ui.status_line);
     let show_timeline = crate::appearance::cache::load_show_timeline();
     app.current_ui.show_timeline = Some(show_timeline);
@@ -2833,6 +2834,9 @@ pub(crate) fn apply_session_recap_available(app: &mut AppView, available: bool) 
     app.session_recap_available = available;
     for agent in app.agents.values_mut() {
         agent.set_session_recap_available(available);
+        for child in agent.subagent_views.values_mut() {
+            child.set_session_recap_available(available);
+        }
     }
     app.welcome_prompt.set_recap_visible(available);
     if let Some(dashboard) = app.dashboard.as_mut() {

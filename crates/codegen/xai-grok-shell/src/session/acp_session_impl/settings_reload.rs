@@ -65,6 +65,74 @@ impl SessionActor {
         }
     }
 
+    /// Handle [`SessionCommand::ReloadAuxModels`]. The image description model is read at each
+    /// use. The web search model is part of the built agent, so a change rebuilds the agent.
+    pub(crate) async fn handle_reload_aux_models(
+        &self,
+        image_description: String,
+        web_search: Option<xai_grok_sampler::SamplerConfig>,
+    ) {
+        use xai_grok_tools::implementations::WebSearchConfig;
+        *self.image_description_model.lock() = image_description;
+        let spec = &self.rebuild_spec;
+        let Some(new) = web_search else {
+            return;
+        };
+        let Some(new_key) = new.api_key.clone() else {
+            return;
+        };
+        if !spec.web_search_allowed {
+            return;
+        }
+        let alpha_test_key = self
+            .chat_state_handle
+            .get_credentials()
+            .await
+            .alpha_test_key;
+        let mut rebuild = false;
+        spec.web_search_config.update(|config| match config {
+            WebSearchConfig::Enabled {
+                api_key,
+                base_url,
+                model,
+                extra_headers,
+                ..
+            } => {
+                if *model != new.model || *base_url != new.base_url {
+                    *api_key = new_key;
+                    *base_url = new.base_url.clone();
+                    *model = new.model.clone();
+                    *extra_headers = new.extra_headers.clone();
+                    rebuild = true;
+                }
+            }
+            WebSearchConfig::Disabled => {
+                let domains = spec.web_search_domains.as_ref();
+                *config = WebSearchConfig::Enabled {
+                    api_key: new_key,
+                    base_url: new.base_url.clone(),
+                    model: new.model.clone(),
+                    extra_headers: new.extra_headers.clone(),
+                    alpha_test_key,
+                    allowed_domains: domains.and_then(|d| d.allowed_domains.clone()),
+                    excluded_domains: domains.and_then(|d| d.excluded_domains.clone()),
+                };
+                rebuild = true;
+            }
+        });
+        let is_subagent =
+            spec.prompt_audience == xai_grok_agent::prompt::context::PromptAudience::Subagent;
+        if rebuild && !is_subagent {
+            tracing::info!(
+                session_id = %self.session_info.id.0,
+                model = %new.model,
+                "web search model reloaded from config"
+            );
+            self.settings_rebuild_pending.store(true, Ordering::Relaxed);
+            self.apply_pending_settings_rebuild().await;
+        }
+    }
+
     /// Copy the rebuild slot's gates onto the live agent. A task on this thread can hold the
     /// agent across an await, so retry until it lets go.
     fn apply_reminder_policy_when_free(self: &Arc<Self>) {

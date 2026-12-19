@@ -1225,7 +1225,7 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         // render_mermaid: restore the cache mirror to the canonical value.
         ("render_mermaid", SettingValue::Enum(s)) => {
             if let Some(kind) = crate::appearance::RenderMermaid::from_canonical(s) {
-                set_render_mermaid_inner(kind);
+                set_render_mermaid_inner(app, kind);
             }
         }
         ("model_input_display", SettingValue::Enum(s)) => {
@@ -1235,7 +1235,9 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         }
         // hunk_tracker_mode: restore the in-memory ui mirror.
         ("hunk_tracker_mode", SettingValue::Enum(s)) => {
-            set_hunk_tracker_mode_inner(app, crate::settings::canonical_hunk_tracker_mode(Some(s)));
+            let mode = crate::settings::canonical_hunk_tracker_mode(Some(s));
+            set_hunk_tracker_mode_inner(app, mode);
+            companion_effects.push(Effect::NotifyHunkTrackerMode { mode });
         }
         ("voice_keybind_enabled", SettingValue::Bool(b)) => {
             set_voice_keybind_enabled_inner(app, *b)

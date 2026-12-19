@@ -516,6 +516,12 @@ pub enum SessionCommand {
     ReloadContextWindow,
     /// Take the settings that the session read from config.json when it started.
     ReloadSessionSettings(Box<ReloadedSessionSettings>),
+    /// Take the models of the `web_search` and `image_description` slots after a model reload.
+    ReloadAuxModels {
+        image_description: String,
+        /// The sampler of the web search model for this session's endpoint. `None`: no model resolves there.
+        web_search: Option<Box<xai_grok_sampler::SamplerConfig>>,
+    },
     /// Signals then report the override model rather than the agent-level default.
     /// `SetSessionModel` does NOT update `primaryModelId` in signals; the resolved model is already tracked via inference responses.
     /// Keeps the existing base_url, api_key, and other config; only the `model` field in the `x-grok-model-override` header changes.

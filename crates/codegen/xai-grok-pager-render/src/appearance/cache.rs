@@ -208,6 +208,20 @@ pub fn set_follow_up_behavior(value: FollowUpBehavior) {
 }
 
 thread_local! {
+    static MAX_THOUGHTS_WIDTH: Cell<u16> = const { Cell::new(u16::MAX) };
+}
+
+/// The column budget of a thinking block's body. No limit until [`set_max_thoughts_width`] runs.
+pub fn max_thoughts_width() -> u16 {
+    MAX_THOUGHTS_WIDTH.with(Cell::get)
+}
+
+/// Set the column budget of a thinking block's body from `[ui].max_thoughts_width`.
+pub fn set_max_thoughts_width(columns: u16) {
+    MAX_THOUGHTS_WIDTH.with(|c| c.set(columns));
+}
+
+thread_local! {
     static SHOW_THINKING_BLOCKS_CURRENT: Cell<bool> =
         const { Cell::new(SHOW_THINKING_BLOCKS_DEFAULT) };
     static SHOW_THINKING_BLOCKS_LOADED: Cell<bool> = const { Cell::new(false) };

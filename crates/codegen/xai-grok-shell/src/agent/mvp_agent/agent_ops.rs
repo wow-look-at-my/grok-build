@@ -131,7 +131,7 @@ impl MvpAgent {
         }
         session_ids.len()
     }
-    pub(super) fn resolve_image_description_model(&self) -> String {
+    pub(crate) fn resolve_image_description_model(&self) -> String {
         self.cfg
             .borrow()
             .image_description_model
@@ -2379,7 +2379,7 @@ impl MvpAgent {
         )
     }
     /// `session_base_url` is where the session's own model sends.
-    pub(super) fn prepare_web_search_sampling_config(
+    pub(crate) fn prepare_web_search_sampling_config(
         &self,
         session_base_url: &str,
     ) -> Option<SamplingConfig> {

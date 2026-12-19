@@ -950,6 +950,9 @@ pub(super) async fn run_session(
                         SessionCommand::ReloadContextWindow => {
                             session.handle_reload_context_window().await;
                         }
+                        SessionCommand::ReloadAuxModels { image_description, web_search } => {
+                            session.handle_reload_aux_models(image_description, web_search.map(|config| *config)).await;
+                        }
                         SessionCommand::ReloadSessionSettings(settings) => {
                             session.handle_reload_session_settings(*settings).await;
                         }

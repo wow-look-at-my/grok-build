@@ -35,6 +35,11 @@ pub(crate) struct GetHunksRequest {
 }
 
 #[derive(Debug, Deserialize)]
+pub(crate) struct SetModeRequest {
+    pub mode: String,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct GetFilesRequest {
     #[serde(default)]
@@ -299,6 +304,20 @@ pub async fn handle(
     args: &acp::ExtRequest,
 ) -> ExtResult {
     match args.method.as_ref() {
+        // Settings changed the mode. Every running session takes it, and so does each later one.
+        "example.invalid/hunk-tracker/set-mode" => {
+            let req = parse_params::<SetModeRequest>(args)?;
+            let mode = crate::agent::mvp_agent::set_hunk_mode_override(&req.mode);
+            let mut updated = 0u32;
+            for session_id in agent.resident_ids() {
+                if let Some(handle) = agent.resident_handle(&session_id) {
+                    handle.tool_context.hunk_tracker_handle.set_tracking(mode);
+                    updated += 1;
+                }
+            }
+            tracing::info!(mode = %req.mode, updated, "hunk tracker mode set for running sessions");
+            to_ext_response(Ok(serde_json::json!({ "updated": updated })))
+        }
         // ───────────────────────────────────────────────────────────────
         // Queries
         // ───────────────────────────────────────────────────────────────
