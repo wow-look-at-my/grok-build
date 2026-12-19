@@ -59,13 +59,22 @@ fn send_while_idle_with_nonempty_shared_queue_routes_to_server() {
 // The dispatcher mutates optimistically and rolls back on failure, matching the `set_yolo_mode` pattern minus its toasts
 // Guards (ZDR, non-admin team) toast and short-circuit; they are the only paths that still speak up, because nothing else on screen would
 
+/// The coding-data write, as the feedback trace card makes it.
+fn set_sharing(app: &mut AppView, opted_in: bool) -> Vec<Effect> {
+    crate::app::dispatch::status::set_coding_data_sharing(
+        app,
+        opted_in,
+        xai_grok_telemetry::events::CodingDataConsentSource::FeedbackTraceCard,
+    )
+}
+
 /// Idle unchanged opt-in skips ACP and still acks: the only direction allowed to skip the write.
 #[test]
 fn set_coding_data_sharing_unchanged_opt_in_skips_acp_and_acks() {
     let mut app = test_app_with_agent();
     app.privacy_notice_rollout = true;
     app.coding_data_retention_opt_out = false;
-    let effects = dispatch(Action::SetCodingDataSharing { opted_in: true }, &mut app);
+    let effects = set_sharing(&mut app, true);
     assert!(
         effects
             .iter()
@@ -96,7 +105,7 @@ fn set_coding_data_sharing_blocked_by_zdr() {
     let mut app = test_app_with_agent();
     app.is_zdr = true;
     app.coding_data_retention_opt_out = false;
-    let effects = dispatch(Action::SetCodingDataSharing { opted_in: false }, &mut app);
+    let effects = set_sharing(&mut app, false);
     assert!(effects.is_empty(), "ZDR block must NOT emit Effect");
     assert!(
         app.privacy_banner_acked.is_none(),
@@ -126,7 +135,7 @@ fn set_coding_data_sharing_blocked_by_zdr_even_if_idempotent() {
     let mut app = test_app_with_agent();
     app.is_zdr = true;
     app.coding_data_retention_opt_out = false;
-    let effects = dispatch(Action::SetCodingDataSharing { opted_in: true }, &mut app);
+    let effects = set_sharing(&mut app, true);
     assert!(effects.is_empty());
     assert!(app.privacy_banner_acked.is_none());
     assert!(app.coding_data_pending_write.is_none());
@@ -140,7 +149,7 @@ fn set_coding_data_sharing_blocked_non_admin() {
     let mut app = test_app_with_agent();
     app.can_administer_team = Some(false);
     app.coding_data_retention_opt_out = false;
-    let effects = dispatch(Action::SetCodingDataSharing { opted_in: false }, &mut app);
+    let effects = set_sharing(&mut app, false);
     assert!(effects.is_empty());
     assert!(app.privacy_banner_acked.is_none());
     assert!(app.coding_data_pending_write.is_none());
@@ -156,7 +165,7 @@ fn set_coding_data_sharing_blocked_non_admin() {
 fn set_coding_data_sharing_produces_effect_and_optimistic_mutation() {
     let mut app = test_app_with_agent();
     app.coding_data_retention_opt_out = false; // currently opted-in
-    let effects = dispatch(Action::SetCodingDataSharing { opted_in: false }, &mut app);
+    let effects = set_sharing(&mut app, false);
     assert!(
         !effects
             .iter()
@@ -198,7 +207,7 @@ fn set_coding_data_sharing_produces_effect_and_optimistic_mutation() {
         app.agents
             .get(&AgentId(0))
             .is_some_and(|a| a.toast.is_none()),
-        "changing this setting must not toast — the settings row is the feedback",
+        "a write must not toast",
     );
 }
 
@@ -255,7 +264,7 @@ fn coding_data_sharing_updated_corrects_state_if_server_disagrees() {
     );
 }
 
-/// The agent of this build answers opt-out to an opt-in. The row goes back and a toast says why.
+/// The agent of this build answers opt-out to an opt-in. The mirror goes back and a toast says why.
 #[test]
 fn coding_data_sharing_opt_in_that_the_agent_refuses_says_so() {
     let mut app = test_app_with_agent();
@@ -275,7 +284,7 @@ fn coding_data_sharing_opt_in_that_the_agent_refuses_says_so() {
     );
     assert!(
         app.coding_data_retention_opt_out,
-        "the row shows the kept value"
+        "the mirror holds the kept value"
     );
     assert!(
         read_toast(&app).contains("stays opted out"),
@@ -351,85 +360,12 @@ fn coding_data_sharing_failed_rolls_back_to_opt_out() {
     );
 }
 
-/// Optimistic mutation refreshes any open settings modal.
-/// Without this refresh, the modal indicator would stay at the pre-toggle value until a manual re-render.
-#[test]
-fn set_coding_data_sharing_refreshes_open_modal_snapshot() {
-    let mut app = test_app_with_agent();
-    app.coding_data_retention_opt_out = false;
-    // Open a settings modal (capture initial snapshot).
-    let _ = dispatch(Action::OpenSettings, &mut app);
-    // Verify snapshot reads opted-in.
-    let agent_id = AgentId(0);
-    {
-        let state = match app
-            .agents
-            .get(&agent_id)
-            .and_then(|a| a.active_modal.as_ref())
-        {
-            Some(crate::views::modal::ActiveModal::Settings { state }) => state,
-            _ => panic!("expected Settings modal open after OpenSettings dispatch"),
-        };
-        assert!(
-            !state.pager_snapshot.coding_data_sharing_opt_out,
-            "initial snapshot must read opt_out=false (opted-in)",
-        );
-    }
-    // Dispatch the toggle.
-    let _ = dispatch(Action::SetCodingDataSharing { opted_in: false }, &mut app);
-    // Snapshot now reflects the optimistic mutation.
-    let state = match app
-        .agents
-        .get(&agent_id)
-        .and_then(|a| a.active_modal.as_ref())
-    {
-        Some(crate::views::modal::ActiveModal::Settings { state }) => state,
-        _ => panic!("Settings modal must still be open after SetCodingDataSharing dispatch"),
-    };
-    assert!(
-        state.pager_snapshot.coding_data_sharing_opt_out,
-        "snapshot must refresh to reflect opt_out=true (opted-out) after dispatch",
-    );
-}
-
-/// Rollback also refreshes the modal: the user sees the reverted value, not the stale optimistic one.
-#[test]
-fn coding_data_sharing_failed_refreshes_open_modal_snapshot() {
-    let mut app = test_app_with_agent();
-    app.coding_data_retention_opt_out = false;
-    let _ = dispatch(Action::OpenSettings, &mut app);
-    // Optimistic flip.
-    let _ = dispatch(Action::SetCodingDataSharing { opted_in: false }, &mut app);
-    // ACP failure.
-    let seq = app.coding_data_write_seq;
-    let _ = dispatch(
-        Action::TaskComplete(TaskResult::CodingDataSharingFailed {
-            agent_id: AgentId(0),
-            error: "x".into(),
-            seq,
-        }),
-        &mut app,
-    );
-    let state = match app
-        .agents
-        .get(&AgentId(0))
-        .and_then(|a| a.active_modal.as_ref())
-    {
-        Some(crate::views::modal::ActiveModal::Settings { state }) => state,
-        _ => panic!("Settings modal must still be open after rollback TaskResult"),
-    };
-    assert!(
-        !state.pager_snapshot.coding_data_sharing_opt_out,
-        "rollback must refresh snapshot back to opt_out=false (opted-in)",
-    );
-}
-
 #[test]
 fn set_coding_data_sharing_is_silent_in_both_directions() {
     for opted_in in [true, false] {
         let mut app = test_app_with_agent();
         app.coding_data_retention_opt_out = opted_in; // a real change either way
-        let _ = dispatch(Action::SetCodingDataSharing { opted_in }, &mut app);
+        let _ = set_sharing(&mut app, opted_in);
         assert!(
             app.agents
                 .get(&AgentId(0))
@@ -613,7 +549,7 @@ fn set_coding_data_sharing_no_agents_still_emits_effect() {
     app.agents.clear();
     app.active_view = ActiveView::Welcome;
     app.coding_data_retention_opt_out = true;
-    let effects = dispatch(Action::SetCodingDataSharing { opted_in: true }, &mut app);
+    let effects = set_sharing(&mut app, true);
     assert_eq!(effects.len(), 1, "no-agent path must still emit Effect");
     assert!(
         matches!(
@@ -681,7 +617,7 @@ fn capability_tri_state_gates_banner_row_and_write() {
         let row = format!("{capability:?} rollout={rollout} pick={pick}");
         assert_eq!(banner, app.privacy_banner_should_show(), "{row} banner");
         assert_eq!(lock, app.coding_data_sharing_lock(), "{row} lock");
-        let effects = dispatch(Action::SetCodingDataSharing { opted_in: pick }, &mut app);
+        let effects = set_sharing(&mut app, pick);
         let wrote = effects
             .iter()
             .any(|e| matches!(e, Effect::SetCodingDataSharing { opted_in: o, .. } if *o == pick));
@@ -722,14 +658,14 @@ fn personal_account_sees_the_banner_without_a_capability() {
     app.team_name = None;
     app.can_administer_team = None;
 
-    // The banner is hard-disabled in this build; the Settings choice below is the ask that stays live.
+    // The banner is hard-disabled in this build; the write below is the path that stays live.
     assert!(!app.privacy_banner_should_show());
     assert_eq!(
         None,
         app.coding_data_sharing_lock(),
         "personal team id is not team context; an unresolved capability must not lock the choice"
     );
-    let effects = dispatch(Action::SetCodingDataSharing { opted_in: true }, &mut app);
+    let effects = set_sharing(&mut app, true);
     assert!(
         effects
             .iter()
@@ -760,51 +696,6 @@ fn hydration_asks_only_for_unresolved_team_principals() {
             "team_principal={team_principal} {capability:?} api_key={api_key} {email:?}"
         );
     }
-}
-
-/// The open modal renders from a copied snapshot: the row must lock there too and a chooser open on it must close; a slower answer after that changes nothing.
-#[test]
-fn hydrated_denial_locks_open_settings_row_and_closes_chooser() {
-    use crate::settings::CodingDataSharingLock;
-    use crate::views::modal::ActiveModal;
-    use crate::views::settings_modal::SettingsModalMode;
-
-    let mut app = test_app_with_agent();
-    app.account_email = Some("a@acme.test".into());
-    app.coding_data_retention_opt_out = true;
-    let _ = dispatch(
-        Action::OpenSettingsFocus {
-            key: "coding_data_sharing",
-        },
-        &mut app,
-    );
-    let chooser_open = |app: &AppView| {
-        let Some(ActiveModal::Settings { state }) =
-            &app.agents.get(&AgentId(0)).unwrap().active_modal
-        else {
-            panic!("settings modal must stay open")
-        };
-        (
-            state.row_lock("coding_data_sharing"),
-            matches!(state.mode(), SettingsModalMode::PickingEnum { .. }),
-        )
-    };
-    assert_eq!(chooser_open(&app), (None, true));
-
-    for late in [Some(false), Some(true)] {
-        let _ = dispatch(
-            Action::TaskComplete(TaskResult::TeamCapabilityHydrated {
-                identity: app.auth_identity(),
-                can_administer_team: late,
-            }),
-            &mut app,
-        );
-        assert_eq!(
-            chooser_open(&app),
-            (Some(CodingDataSharingLock::TeamManaged), false)
-        );
-    }
-    assert!(app.coding_data_retention_opt_out);
 }
 
 /// A late answer for the previous account must not land on the new one; two users without an email are not the same account, nor is the same user re-signed-in as a User principal.
@@ -984,7 +875,7 @@ fn stale_mirror_does_not_coalesce_an_opposite_choice() {
     for pending in [true, false] {
         let mut app = privacy_banner_ready_app();
         app.coding_data_retention_opt_out = pending;
-        let _ = dispatch(Action::SetCodingDataSharing { opted_in: pending }, &mut app);
+        let _ = set_sharing(&mut app, pending);
 
         // Background refresh still carries the pre-write value
         let meta = serde_json::to_value(xai_grok_login::AuthMeta {
@@ -1009,10 +900,7 @@ fn stale_mirror_does_not_coalesce_an_opposite_choice() {
             "pending untouched"
         );
 
-        let effects = dispatch(
-            Action::SetCodingDataSharing { opted_in: !pending },
-            &mut app,
-        );
+        let effects = set_sharing(&mut app, !pending);
         assert!(
             matches!(
                 effects.as_slice(),
@@ -1027,7 +915,7 @@ fn stale_mirror_does_not_coalesce_an_opposite_choice() {
     }
 }
 
-/// Already-out opt-out from Settings still writes: the local "out" may be the unconfirmed fail-safe default.
+/// An already-out opt-out still writes: the local "out" may be the unconfirmed fail-safe default.
 /// The banner is hard-disabled in this build, so its [Opt out] is inert.
 #[test]
 fn already_out_opt_out_writes_and_acks_on_success() {
@@ -1041,7 +929,7 @@ fn already_out_opt_out_writes_and_acks_on_success() {
     assert_eq!(app.coding_data_write_seq, 0);
 
     let mut app = privacy_banner_ready_app();
-    let effects = dispatch(Action::SetCodingDataSharing { opted_in: false }, &mut app);
+    let effects = set_sharing(&mut app, false);
     assert!(
         matches!(
             effects.as_slice(),
@@ -1051,11 +939,11 @@ fn already_out_opt_out_writes_and_acks_on_success() {
                 ..
             }]
         ),
-        "Settings: already-out must still write, and only write: {effects:?}"
+        "already-out must still write, and only write: {effects:?}"
     );
     assert!(
         app.privacy_banner_acked.is_none(),
-        "Settings: no ack before the reply"
+        "no ack before the reply"
     );
 
     let ack_effects = dispatch(
@@ -1070,19 +958,19 @@ fn already_out_opt_out_writes_and_acks_on_success() {
         ack_effects
             .iter()
             .any(|e| matches!(e, Effect::PersistPrivacyBannerAcked { .. })),
-        "Settings: success must persist the ack: {ack_effects:?}"
+        "success must persist the ack: {ack_effects:?}"
     );
     assert!(!app.privacy_banner_should_show());
 }
 
-/// A Settings opt-out must not raise the banner mid-write: the optimistic "out" is unconfirmed, and a banner
+/// An opt-out write must not raise the banner mid-write: the optimistic "out" is unconfirmed, and a banner
 /// there would re-ask the choice the user just made, with buttons that no-op until the reply lands.
 #[test]
-fn settings_opt_out_does_not_reveal_banner_while_inflight() {
+fn opt_out_write_does_not_reveal_banner_while_inflight() {
     let mut app = privacy_banner_ready_app();
     app.coding_data_retention_opt_out = false;
 
-    let _ = dispatch(Action::SetCodingDataSharing { opted_in: false }, &mut app);
+    let _ = set_sharing(&mut app, false);
     assert!(
         !app.privacy_banner_should_show(),
         "the pending write already carries the user's answer"
@@ -1105,7 +993,7 @@ fn settings_opt_out_does_not_reveal_banner_while_inflight() {
 #[test]
 fn opt_out_failure_keeps_a_mid_flight_auth_meta_value() {
     let mut app = privacy_banner_ready_app();
-    let _ = dispatch(Action::SetCodingDataSharing { opted_in: false }, &mut app);
+    let _ = set_sharing(&mut app, false);
     let seq = app.coding_data_write_seq;
 
     app.apply_auth_meta(&xai_grok_login::AuthMeta {
@@ -1135,12 +1023,12 @@ fn opt_out_failure_keeps_a_mid_flight_auth_meta_value() {
 #[test]
 fn superseded_opt_in_success_is_kept_when_later_opt_out_fails() {
     let mut app = privacy_banner_ready_app();
-    let _ = dispatch(Action::SetCodingDataSharing { opted_in: true }, &mut app);
+    let _ = set_sharing(&mut app, true);
     app.apply_auth_meta(&xai_grok_login::AuthMeta {
         coding_data_retention_opt_out: true,
         ..Default::default()
     });
-    let _ = dispatch(Action::SetCodingDataSharing { opted_in: false }, &mut app);
+    let _ = set_sharing(&mut app, false);
     assert_eq!(app.coding_data_write_seq, 2);
 
     let _ = dispatch(
@@ -1177,8 +1065,8 @@ fn stale_reply_after_newer_success_or_double_failure_keeps_opt_in() {
         let mut app = privacy_banner_ready_app();
         app.coding_data_retention_opt_out = false;
 
-        // Write 1: Settings opt-out from currently in.
-        let write1 = dispatch(Action::SetCodingDataSharing { opted_in: false }, &mut app);
+        // Write 1: opt-out from currently in.
+        let write1 = set_sharing(&mut app, false);
         assert!(
             write1.iter().any(|e| matches!(
                 e,
@@ -1191,8 +1079,8 @@ fn stale_reply_after_newer_success_or_double_failure_keeps_opt_in() {
         );
         assert_eq!(app.coding_data_write_seq, 1);
 
-        // Write 2: the user opts in from settings, and it answers first.
-        let _ = dispatch(Action::SetCodingDataSharing { opted_in: true }, &mut app);
+        // Write 2: the user opts in, and it answers first.
+        let _ = set_sharing(&mut app, true);
         assert_eq!(app.coding_data_write_seq, 2);
         let newer_reply = if newer_ok {
             TaskResult::CodingDataSharingUpdated {
@@ -1258,15 +1146,15 @@ fn privacy_banner_opt_out_is_idempotent() {
     );
 }
 
-/// A duplicate Settings opt-out rides the pending write: a second write would supersede the first and drop its reply for nothing new.
+/// A duplicate opt-out rides the pending write: a second write would supersede the first and drop its reply for nothing new.
 #[test]
-fn duplicate_settings_opt_out_rides_the_pending_write() {
+fn duplicate_opt_out_rides_the_pending_write() {
     let mut app = privacy_banner_ready_app();
     app.coding_data_retention_opt_out = false;
-    let first = dispatch(Action::SetCodingDataSharing { opted_in: false }, &mut app);
+    let first = set_sharing(&mut app, false);
     assert_eq!(first.len(), 1, "changed opt-out must write: {first:?}");
 
-    let again = dispatch(Action::SetCodingDataSharing { opted_in: false }, &mut app);
+    let again = set_sharing(&mut app, false);
     assert!(
         again.is_empty(),
         "duplicate must not write or ack: {again:?}"
@@ -1278,9 +1166,9 @@ fn duplicate_settings_opt_out_rides_the_pending_write() {
 /// Re-committing Opt in while the first write is inflight must not ack.
 /// That ack would survive a later ACP failure and hide the banner.
 #[test]
-fn settings_opt_in_recommitted_while_inflight_does_not_ack() {
+fn opt_in_recommitted_while_inflight_does_not_ack() {
     let mut app = privacy_banner_ready_app();
-    let first = dispatch(Action::SetCodingDataSharing { opted_in: true }, &mut app);
+    let first = set_sharing(&mut app, true);
     assert!(
         first
             .iter()
@@ -1298,7 +1186,7 @@ fn settings_opt_in_recommitted_while_inflight_does_not_ack() {
     let seq = app.coding_data_write_seq;
     assert_eq!(seq, 1);
 
-    let again = dispatch(Action::SetCodingDataSharing { opted_in: true }, &mut app);
+    let again = set_sharing(&mut app, true);
     assert!(
         !again
             .iter()
@@ -1331,16 +1219,16 @@ fn settings_opt_in_recommitted_while_inflight_does_not_ack() {
     assert!(!app.privacy_banner_should_show());
 }
 
-/// A Settings pick before the notice is rolled out must not stamp an ack that would hide the banner when the cohort turns on.
+/// A write before the notice is rolled out must not stamp an ack that would hide the banner when the cohort turns on.
 #[test]
-fn settings_choice_does_not_ack_when_rollout_off() {
+fn write_does_not_ack_when_rollout_off() {
     for opted_in in [true, false] {
         let mut app = test_app_with_agent();
         app.privacy_notice_rollout = false;
         app.coding_data_retention_opt_out = true;
         app.auth_state = AuthState::Done;
         app.trust_state = TrustState::Done;
-        let effects = dispatch(Action::SetCodingDataSharing { opted_in }, &mut app);
+        let effects = set_sharing(&mut app, opted_in);
         assert!(
             !effects
                 .iter()

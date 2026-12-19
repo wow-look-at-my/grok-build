@@ -496,6 +496,7 @@ pub struct PagerLocalSnapshot {
     pub current_model_name: Option<String>,
     /// `(display_name, ModelId)` pairs from the active session's catalog.
     /// Cloned into the snapshot so the modal's validator and resolver are self-contained (the modal outlives the borrow on `app.agents`).
+    pub available_models: Vec<(String, acp::ModelId)>,
     /// Whether plan mode is active.
     /// Uses effective state (`pending.unwrap_or(active)`) so rapid toggles don't double-send.
     /// Refreshed on all mutation paths including ACP `CurrentModeUpdate`.
