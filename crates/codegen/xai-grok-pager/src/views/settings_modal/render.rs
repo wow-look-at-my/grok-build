@@ -1377,7 +1377,7 @@ fn render_picking_group(
                 crate::settings::embedding_model_value_text(model, &state.pager_snapshot)
             }
             Some(v @ (SettingValue::Int(_) | SettingValue::String(_) | SettingValue::Enum(_))) => {
-                value_display(child_meta, v, None)
+                value_display(child_meta, v)
             }
             _ => if on { "on" } else { "off" }.to_string(),
         };
@@ -2197,8 +2197,8 @@ pub(super) fn value_display(
         }
         SettingValue::Enum(e) => display_for_enum_canonical(&meta.kind, e).to_string(),
         SettingValue::Int(i) => i.to_string(),
-    };
     }
+}
 
 /// Per-row layout decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
