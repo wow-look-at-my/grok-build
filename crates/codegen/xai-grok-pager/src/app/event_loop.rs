@@ -1362,6 +1362,7 @@ pub(crate) async fn run(
         }
         app.sync_session_announcement_slash_gate();
         let remote_tips = remote_settings.as_ref().and_then(|s| s.tips.as_deref());
+        app.remote_tips = remote_tips.map(<[String]>::to_vec);
         app.tips = resolve_tips(
             requirements.as_ref(),
             user_config.as_ref(),
@@ -1397,8 +1398,15 @@ pub(crate) async fn run(
         managed_config.as_ref(),
         remote_settings.as_ref(),
     );
-    let min_draw_interval = motion.min_draw_interval;
-    let scroll_cadence = motion.scroll_cadence;
+    app.motion_clocks = motion;
+    // Only the display-refresh tier is read from this copy.
+    app.remote_display_refresh =
+        remote_settings
+            .as_ref()
+            .map(|settings| xai_grok_shell::util::config::RemoteSettings {
+                display_refresh: settings.display_refresh.clone(),
+                ..Default::default()
+            });
     {
         let ctx = crate::terminal::terminal_context();
         let query = crate::diagnostics::probes::LiveTmuxProbe;
@@ -1466,6 +1474,7 @@ pub(crate) async fn run(
     crate::appearance::set_tab_width(initial_config.scrollback.display.tab_width);
     app.set_appearance(initial_config);
     app.current_ui = load_initial_ui_config();
+    crate::appearance::cache::set_max_thoughts_width(app.current_ui.max_thoughts_width);
     crate::app::status_line::metrics::global().report_config(&app.current_ui.status_line);
     let show_timeline = crate::appearance::cache::load_show_timeline();
     app.current_ui.show_timeline = Some(show_timeline);
@@ -1773,7 +1782,8 @@ pub(crate) async fn run(
     }
     schedule_tick(&mut animation_tick_at, &app, tick_interval);
     let mut resize_debounce_at: Option<Instant> = None;
-    app.scroll_state.set_redraw_cadence(scroll_cadence);
+    app.scroll_state
+        .set_redraw_cadence(app.motion_clocks.scroll_cadence);
     const ACP_DRAIN_BATCH_MAX: usize = 32;
     let mut reconnect_reinit: Option<ReconnectReinit> = None;
     let mut reconnect_abort_handle: Option<tokio::task::AbortHandle> = None;
@@ -2237,7 +2247,7 @@ pub(crate) async fn run(
                     resize_debounce_at = None;
                     // Cap paint rate so terminal input isn't starved during heavy ACP streaming
                     let now = Instant::now();
-                    if presenter.request_throttled(now, min_draw_interval) {
+                    if presenter.request_throttled(now, app.motion_clocks.min_draw_interval) {
                         app.update_notifications();
                     }
                 }
@@ -2697,7 +2707,7 @@ pub(crate) async fn run(
                         if needs_draw {
                             schedule_tick(&mut animation_tick_at, &app, tick_interval);
                             let now = Instant::now();
-                            if presenter.request_throttled(now, min_draw_interval) {
+                            if presenter.request_throttled(now, app.motion_clocks.min_draw_interval) {
                                 app.update_notifications();
                             }
                         }
@@ -2824,6 +2834,9 @@ pub(crate) fn apply_session_recap_available(app: &mut AppView, available: bool) 
     app.session_recap_available = available;
     for agent in app.agents.values_mut() {
         agent.set_session_recap_available(available);
+        for child in agent.subagent_views.values_mut() {
+            child.set_session_recap_available(available);
+        }
     }
     app.welcome_prompt.set_recap_visible(available);
     if let Some(dashboard) = app.dashboard.as_mut() {

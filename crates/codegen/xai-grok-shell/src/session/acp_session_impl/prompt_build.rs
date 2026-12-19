@@ -843,12 +843,13 @@ impl SessionActor {
             &xai_chat_state::compaction_utils::extract_user_query(&original_user_message),
         );
         let active_session_config = self.reconstruct_full_config().await;
+        let image_description_model = self.image_description_model.lock().clone();
         let resolved_describe = self
-            .resolve_aux_sampler_config(&self.image_description_model)
+            .resolve_aux_sampler_config(&image_description_model)
             .await
             // The compiled default lives on the first-party endpoint.
             .filter(|cfg| {
-                self.image_description_model != crate::models::default_image_description_model()
+                image_description_model != crate::models::default_image_description_model()
                     || cfg.base_url == active_session_config.base_url
             });
         let (describe_model, sampler_config) =

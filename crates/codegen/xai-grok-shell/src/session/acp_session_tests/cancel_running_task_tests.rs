@@ -219,6 +219,7 @@ async fn persist_ack_waits_for_disk_flush_before_success() {
                 active_agent_type: parking_lot::Mutex::new(None),
                 allowed_subagent_types: Default::default(),
                 mode_agent: Default::default(),
+                settings_rebuild_pending: Default::default(),
                 queue_exit_reminder_on_approved_exit: Arc::new(std::sync::atomic::AtomicBool::new(
                     false,
                 )),
@@ -316,7 +317,9 @@ async fn persist_ack_waits_for_disk_flush_before_success() {
                 sampler_handle: xai_grok_sampler::SamplerHandle::noop(),
                 sampling_gate: None,
                 rebuild_spec: crate::session::agent_rebuild::test_rebuild_spec_default(),
-                image_description_model: crate::test_support::TEST_MODEL.to_owned(),
+                image_description_model: parking_lot::Mutex::new(
+                    crate::test_support::TEST_MODEL.to_owned(),
+                ),
                 image_describe_cache: Arc::new(
                     crate::session::image_describe::ImageDescribeCache::new(),
                 ),
@@ -761,6 +764,7 @@ async fn first_turn_memory_injection_disabled_does_not_persist_to_chat_history()
                 active_agent_type: parking_lot::Mutex::new(None),
                 allowed_subagent_types: Default::default(),
                 mode_agent: Default::default(),
+                settings_rebuild_pending: Default::default(),
                 queue_exit_reminder_on_approved_exit: Arc::new(std::sync::atomic::AtomicBool::new(
                     false,
                 )),
@@ -858,7 +862,9 @@ async fn first_turn_memory_injection_disabled_does_not_persist_to_chat_history()
                 sampler_handle: xai_grok_sampler::SamplerHandle::noop(),
                 sampling_gate: None,
                 rebuild_spec: crate::session::agent_rebuild::test_rebuild_spec_default(),
-                image_description_model: crate::test_support::TEST_MODEL.to_owned(),
+                image_description_model: parking_lot::Mutex::new(
+                    crate::test_support::TEST_MODEL.to_owned(),
+                ),
                 image_describe_cache: Arc::new(
                     crate::session::image_describe::ImageDescribeCache::new(),
                 ),
@@ -1097,7 +1103,7 @@ async fn cancel_running_task_teardown_clears_running_and_pending_work() {
                 ),
                 models_manager: Default::default(),
                 display_cwd: std::sync::OnceLock::new(),
-                active_agent_type: parking_lot::Mutex::new(None), allowed_subagent_types: Default::default(), mode_agent: Default::default(),
+                active_agent_type: parking_lot::Mutex::new(None), allowed_subagent_types: Default::default(), mode_agent: Default::default(), settings_rebuild_pending: Default::default(),
                 queue_exit_reminder_on_approved_exit: Arc::new(
                     std::sync::atomic::AtomicBool::new(false),
                 ),
@@ -1216,7 +1222,7 @@ async fn cancel_running_task_teardown_clears_running_and_pending_work() {
                 sampler_handle: xai_grok_sampler::SamplerHandle::noop(),
                 sampling_gate: None,
                 rebuild_spec: crate::session::agent_rebuild::test_rebuild_spec_default(),
-                image_description_model: crate::test_support::TEST_MODEL.to_owned(),
+                image_description_model: parking_lot::Mutex::new(crate::test_support::TEST_MODEL.to_owned()),
                 image_describe_cache: Arc::new(
                     crate::session::image_describe::ImageDescribeCache::new(),
                 ),
@@ -2715,7 +2721,7 @@ async fn cancel_propagates_to_sampler_handle_so_no_further_emission() {
                 ),
                 models_manager: Default::default(),
                 display_cwd: std::sync::OnceLock::new(),
-                active_agent_type: parking_lot::Mutex::new(None), allowed_subagent_types: Default::default(), mode_agent: Default::default(),
+                active_agent_type: parking_lot::Mutex::new(None), allowed_subagent_types: Default::default(), mode_agent: Default::default(), settings_rebuild_pending: Default::default(),
                 queue_exit_reminder_on_approved_exit: Arc::new(
                     std::sync::atomic::AtomicBool::new(false),
                 ),
@@ -2834,7 +2840,7 @@ async fn cancel_propagates_to_sampler_handle_so_no_further_emission() {
                 sampler_handle: sampler_handle.clone(),
                 sampling_gate: None,
                 rebuild_spec: crate::session::agent_rebuild::test_rebuild_spec_default(),
-                image_description_model: crate::test_support::TEST_MODEL.to_owned(),
+                image_description_model: parking_lot::Mutex::new(crate::test_support::TEST_MODEL.to_owned()),
                 image_describe_cache: Arc::new(
                     crate::session::image_describe::ImageDescribeCache::new(),
                 ),

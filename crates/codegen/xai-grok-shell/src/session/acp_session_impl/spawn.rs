@@ -1304,16 +1304,17 @@ pub(crate) async fn spawn_session_actor(
         bridge_state_path: bridge_state_path.clone(),
         session_env: tool_context.session_env.clone(),
         models_manager: models_manager.clone(),
-        task_model_policy: TaskModelPolicyInputs {
+        task_model_policy: crate::session::agent_rebuild::ReloadSlot::new(TaskModelPolicyInputs {
             inheritance: subagent_model_inheritance,
             remote_fetch_enabled: models_manager.is_models_fetch_enabled(),
             forked_selection,
-        },
+        }),
         task_model_selection: task_model_selection.clone(),
         compaction_policy: crate::session::agent_rebuild::CompactionPolicySlot::new(
             compaction_policy,
         ),
-        reminder_policy,
+        reminder_policy: crate::session::agent_rebuild::ReloadSlot::new(reminder_policy),
+        reads_ui_config: effective_cfg.is_some(),
         memory_enabled: memory_config
             .as_ref()
             .is_some_and(|mc| mc.enabled && mc.mode.is_legacy()),
@@ -1337,7 +1338,10 @@ pub(crate) async fn spawn_session_actor(
         memory_backend: memory_backend_for_spec,
         memory_v2_access: crate::session::agent_rebuild::MemoryV2AccessSlot::new(memory_v2_access),
         memory_v2_exposed: memory_v2_exposed(memory_config.as_ref()),
-        web_search_config: web_search_config.clone(),
+        web_search_config: crate::session::agent_rebuild::ReloadSlot::new(
+            web_search_config.clone(),
+        ),
+        web_search_allowed: !disable_web_search,
         web_search_domains,
         backend_search: backend_tools_enabled,
         web_fetch_config: web_fetch_config.clone(),
@@ -1368,7 +1372,7 @@ pub(crate) async fn spawn_session_actor(
         usage_sink: Some(crate::session::billed_client::session_usage_sink(
             &chat_state_handle,
         )),
-        tool_params_json: tool_params_json.clone(),
+        tool_params_json: crate::session::agent_rebuild::ReloadSlot::new(tool_params_json.clone()),
         subagent_event_tx: tool_context.subagent_event_tx.clone(),
         parent_messenger: tool_context.parent_messenger.clone(),
         subagent_coordinator_sender: tool_context.subagent_coordinator_sender.clone(),
@@ -2107,6 +2111,7 @@ pub(crate) async fn spawn_session_actor(
         active_agent_type: parking_lot::Mutex::new(initial_agent_type),
         allowed_subagent_types: allowed_subagent_types_for_handle.clone(),
         mode_agent: Default::default(),
+        settings_rebuild_pending: Default::default(),
         queue_exit_reminder_on_approved_exit,
         emit_local_background_tasks: emit_local_background_tasks.clone(),
         active_skill: parking_lot::Mutex::new(None),
@@ -2222,7 +2227,7 @@ pub(crate) async fn spawn_session_actor(
         sampler_handle,
         sampling_gate,
         rebuild_spec: rebuild_spec.clone(),
-        image_description_model,
+        image_description_model: parking_lot::Mutex::new(image_description_model),
         image_describe_cache: Arc::new(crate::session::image_describe::ImageDescribeCache::new()),
         subagent_token_records: parking_lot::Mutex::new(HashMap::new()),
         workspace_ops: workspace_ops.clone(),

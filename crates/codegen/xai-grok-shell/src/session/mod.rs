@@ -7,6 +7,7 @@ pub mod crashed;
 pub(crate) mod doom_loop_telemetry;
 pub(crate) mod fork_status;
 pub mod handle;
+pub(crate) mod live_children;
 pub(crate) mod memory_state;
 pub mod merge;
 pub(crate) mod message_delivery;

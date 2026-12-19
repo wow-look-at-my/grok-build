@@ -48,6 +48,8 @@ pub enum ConfigUpdate {
     ThinkingSummariesChanged,
     /// `[features].two_pass_compaction` or `[features].compact_on_model_switch` changed. Every resident session re-reads them.
     CompactionFeaturesChanged,
+    /// A setting that a session reads when it starts changed. Every session re-reads them.
+    SessionSettingsChanged,
     /// Updated UI settings; the agent broadcasts `example.invalid/config_changed` to IPC clients.
     Ui { theme: Option<String>, yolo: bool },
 }
@@ -369,6 +371,13 @@ impl ConfigReloader {
                 .send(ConfigUpdate::CompactionFeaturesChanged);
         }
 
+        if session_setting_inputs(&self.last_global_config) != session_setting_inputs(&new_global) {
+            info!("session settings config change detected");
+            let _ = self
+                .config_update_tx
+                .send(ConfigUpdate::SessionSettingsChanged);
+        }
+
         // UI fields (theme, yolo)
         let old_ui = extract_ui_fields(&self.last_global_config);
         let new_ui = extract_ui_fields(&new_global);
@@ -430,6 +439,21 @@ fn compaction_feature_inputs(config: &toml::Value) -> [Option<&toml::Value>; 2] 
     [
         feature_key("two_pass_compaction"),
         feature_key("compact_on_model_switch"),
+    ]
+}
+
+/// Every config value that `ReloadSessionSettings` resolves again.
+fn session_setting_inputs(config: &toml::Value) -> [Option<&toml::Value>; 8] {
+    let key = |table: &str, key: &str| config.get(table).and_then(|table| table.get(key));
+    [
+        key("ui", "stop_gate_unfinished_todos"),
+        key("ui", "stop_gate_ci_failing"),
+        key("ui", "split_and_tee_commands"),
+        key("ui", "remember_tool_approvals"),
+        key("toolset", "ask_user_question"),
+        key("features", "subagent_model_inheritance"),
+        key("features", "two_pass_compaction"),
+        key("features", "compact_on_model_switch"),
     ]
 }
 
@@ -949,6 +973,33 @@ yolo = true
         assert_eq!(
             thinking_summary_inputs(&base),
             thinking_summary_inputs(&unrelated)
+        );
+    }
+
+    #[test]
+    fn session_setting_inputs_see_every_setting_a_session_reads_at_start() {
+        let base: toml::Value = toml::from_str("[ui]\ntheme = \"dark\"").unwrap();
+        for changed in [
+            "[ui]\ntheme = \"dark\"\nstop_gate_unfinished_todos = false",
+            "[ui]\ntheme = \"dark\"\nstop_gate_ci_failing = false",
+            "[ui]\ntheme = \"dark\"\nsplit_and_tee_commands = true",
+            "[ui]\ntheme = \"dark\"\nremember_tool_approvals = false",
+            "[ui]\ntheme = \"dark\"\n[toolset.ask_user_question]\ntimeout_enabled = false",
+            "[ui]\ntheme = \"dark\"\n[features]\nsubagent_model_inheritance = true",
+            "[ui]\ntheme = \"dark\"\n[features]\ntwo_pass_compaction = false",
+            "[ui]\ntheme = \"dark\"\n[features]\ncompact_on_model_switch = true",
+        ] {
+            let other: toml::Value = toml::from_str(changed).unwrap();
+            assert_ne!(
+                session_setting_inputs(&base),
+                session_setting_inputs(&other),
+                "{changed}"
+            );
+        }
+        let unrelated: toml::Value = toml::from_str("[ui]\ntheme = \"light\"").unwrap();
+        assert_eq!(
+            session_setting_inputs(&base),
+            session_setting_inputs(&unrelated)
         );
     }
 

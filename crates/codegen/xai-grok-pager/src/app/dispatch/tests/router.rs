@@ -1896,17 +1896,6 @@ fn pager_registry_default_matches_agent_view_new_initializer() {
                     agent.multiline_mode,
                 );
             }
-            ("plan_mode", SettingKind::Enum { default, .. }) => {
-                let effective = agent.plan_mode_pending.unwrap_or(agent.plan_mode_active);
-                let expected = if effective { "on" } else { "off" };
-                assert_eq!(
-                    *default, expected,
-                    "registry default for `plan_mode` (`{default}`) drifts from \
-                         AgentView::new's initializer (effective={effective} → \
-                         expected `{expected}`). Update one to match the other — \
-                         the registry is the contract surface.",
-                );
-            }
             ("respect_manual_folds", SettingKind::Bool { default }) => {
                 let live = agent
                     .scrollback

@@ -447,17 +447,6 @@ Inside a session this opens the usage modal with the account allowance plus that
 
 For persisted per-turn token and cost totals of any local session, use `grok usage <session-id> [turn]` from the shell. See [Session Management](17-sessions.md#the-grok-usage-subcommand).
 
-### `/privacy`
-
-Open Settings on **Coding data, retention, and training**, where you choose
-**Opt in** or **Opt out**. Takes no arguments.
-
-```
-/privacy
-```
-
-This setting does not touch `features.telemetry`, `trace_upload`, or your external OTEL settings — see [Monitoring Usage](24-monitoring-usage.md#related-settings). On team accounts only a team admin can change it. Admins can also enable or disable Zero Data Retention for the team ([how to enable ZDR](https://docs.example.invalid/developers/faq/security#how-to-enable-zdr)). When the choice is not yours to make, the row says so — `ZDR` or `· Admin Managed` — instead of opening the chooser. ZDR locks coding-data sharing. It does not mute external OTEL or `user.email` — see [ZDR and this stream](24-monitoring-usage.md#zdr-and-this-stream).
-
 ---
 
 ## Configuration and UI

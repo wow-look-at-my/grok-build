@@ -15,11 +15,21 @@ use xai_grok_shell::util::config::{
 const CADENCE_ENV_MIN_MS: u64 = 1;
 const CADENCE_ENV_MAX_MS: u64 = 100;
 
-/// Paint clocks resolved once at startup (fixed for the event-loop lifetime).
-#[derive(Debug, Clone, Copy)]
+/// Paint clocks. Resolved at startup, and again when the auto-cadence Settings row changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MotionClocks {
     pub min_draw_interval: Duration,
     pub scroll_cadence: Duration,
+}
+
+impl Default for MotionClocks {
+    fn default() -> Self {
+        let cadence = Duration::from_millis(DISPLAY_REFRESH_DEFAULT_CADENCE_MS);
+        Self {
+            min_draw_interval: cadence,
+            scroll_cadence: cadence,
+        }
+    }
 }
 
 /// Pure parse for cadence ms: trimmed empty or invalid input falls back to `default_ms`; the result clamps to 1..=100.
@@ -61,13 +71,54 @@ struct StartupTel {
     cadence: MotionCadence,
 }
 
-/// Resolve policy, pin motion clocks, and spawn terminal and display-refresh telemetry off the first-paint path.
+/// Resolve policy, set the motion clocks, and spawn terminal and display-refresh telemetry off the first-paint path.
 pub fn start(
     requirements: Option<&TomlValue>,
     user: Option<&TomlValue>,
     managed: Option<&TomlValue>,
     remote: Option<&RemoteSettings>,
 ) -> MotionClocks {
+    let (clocks, tel) = resolve(requirements, user, managed, remote);
+    spawn_terminal_and_display_refresh_telemetry(tel);
+    clocks
+}
+
+/// The clocks for a running pager after the auto-cadence row changed.
+/// `user_auto_cadence` replaces the user key, because the write of the new value is still pending.
+pub fn resolve_live(user_auto_cadence: bool, remote: Option<&RemoteSettings>) -> MotionClocks {
+    let requirements = xai_grok_shell::config::load_merged_requirements();
+    let managed = xai_grok_shell::config::load_managed_config().ok();
+    let mut user = xai_grok_shell::config::load_from_disk()
+        .unwrap_or_else(|_| TomlValue::Table(Default::default()));
+    set_user_auto_cadence(&mut user, user_auto_cadence);
+    resolve(requirements.as_ref(), Some(&user), managed.as_ref(), remote).0
+}
+
+/// Write `[ui.display_refresh].auto_cadence_enabled` into a user config value.
+fn set_user_auto_cadence(user: &mut TomlValue, enabled: bool) {
+    let mut table = user;
+    for key in ["ui", "display_refresh"] {
+        let TomlValue::Table(map) = table else {
+            return;
+        };
+        table = map
+            .entry(key)
+            .or_insert_with(|| TomlValue::Table(Default::default()));
+    }
+    if let TomlValue::Table(map) = table {
+        map.insert(
+            "auto_cadence_enabled".to_owned(),
+            TomlValue::Boolean(enabled),
+        );
+    }
+}
+
+fn resolve(
+    requirements: Option<&TomlValue>,
+    user: Option<&TomlValue>,
+    managed: Option<&TomlValue>,
+    remote: Option<&RemoteSettings>,
+) -> (MotionClocks, StartupTel) {
     let policy = resolve_display_refresh(requirements, user, managed, remote);
     let default_cadence_ms = DISPLAY_REFRESH_DEFAULT_CADENCE_MS;
     let (min_draw_env_set, min_draw_env_ms) =
@@ -104,8 +155,7 @@ pub fn start(
         auto_cadence_enabled: policy.auto_cadence_enabled,
         cadence,
     };
-    spawn_terminal_and_display_refresh_telemetry(tel);
-    clocks
+    (clocks, tel)
 }
 
 fn spawn_terminal_and_display_refresh_telemetry(tel: StartupTel) {

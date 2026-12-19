@@ -204,42 +204,23 @@ fn handle_picking_enum(state: &mut SettingsModalState, key: &KeyEvent) -> Settin
                     .and_then(|c| action_for_enum_commit(setting_key, c))
             };
             // Commit the focused choice.
-            let close = std::mem::take(&mut state.close_on_picker_exit);
-            if !close {
-                state.transition_to_browse();
-            }
-            match (close, commit) {
-                (true, Some(action)) => SettingsKeyOutcome::ActionThenClose(action),
-                (true, None) => SettingsKeyOutcome::Close,
-                (false, Some(action)) => SettingsKeyOutcome::Action(action),
-                (false, None) => SettingsKeyOutcome::Changed,
+            state.transition_to_browse();
+            match commit {
+                Some(action) => SettingsKeyOutcome::Action(action),
+                None => SettingsKeyOutcome::Changed,
             }
         }
         KeyCode::Esc => {
-            let close = std::mem::take(&mut state.close_on_picker_exit);
-            if !close {
-                state.transition_to_browse();
-            }
+            state.transition_to_browse();
             if let SettingValue::Enum(orig) = &original_value
                 && let Some(action) = action_for_enum(setting_key, orig)
             {
-                return if close {
-                    SettingsKeyOutcome::ActionThenClose(action)
-                } else {
-                    SettingsKeyOutcome::Action(action)
-                };
+                return SettingsKeyOutcome::Action(action);
             }
-            if close {
-                SettingsKeyOutcome::Close
-            } else {
-                SettingsKeyOutcome::Changed
-            }
+            SettingsKeyOutcome::Changed
         }
         // `d` reset: close the picker, revert the preview if applicable, then open the reset-confirm overlay
-        // Consent choosers opt out entirely (no footer hint, no hidden shortcut); reset stays reachable from the browse row
-        KeyCode::Char('d')
-            if key.modifiers.is_empty() && !crate::settings::is_consent_chooser(setting_key) =>
-        {
+        KeyCode::Char('d') if key.modifiers.is_empty() => {
             state.transition_to_browse();
             if supports_preview
                 && let SettingValue::Enum(orig) = &original_value
@@ -847,11 +828,6 @@ fn handle_browse(state: &mut SettingsModalState, key: &KeyEvent) -> SettingsKeyO
                 Some((_, meta)) if matches!(meta.kind, SettingKind::Group { .. }) => {
                     SettingsKeyOutcome::Unchanged
                 }
-                // A locked row isn't the user's to change, by `d` any more than by Enter (which `try_enter_picking_enum` refuses)
-                // The dispatch-time guard would catch it anyway, but only after a confirm dialog for a change that cannot happen
-                Some((key, _meta)) if state.row_lock(key).is_some() => {
-                    SettingsKeyOutcome::Unchanged
-                }
                 Some((key, _meta)) => SettingsKeyOutcome::Action(Action::OpenResetConfirm { key }),
                 // The focused row is a header (or out of bounds), so `d` has nothing to reset
                 None => SettingsKeyOutcome::Unchanged,
@@ -955,15 +931,13 @@ pub fn handle_settings_mouse(
     column: u16,
     row: u16,
 ) -> SettingsKeyOutcome {
-    // The breadcrumb is hierarchical "up": always return to Browse, never dismiss via `close_on_picker_exit`
-    // Clearing the deep-link flag first lets the sub-pane Esc handlers do the preview revert
+    // The breadcrumb is hierarchical "up": always return to Browse
     if matches!(
         kind,
         MouseEventKind::Down(crossterm::event::MouseButton::Left)
     ) && let Some(rect) = state.settings_breadcrumb_rect
         && rect_contains(rect, column, row)
     {
-        state.close_on_picker_exit = false;
         let synthetic = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
         match state.state.mode_kind() {
             SettingsModeKind::PickingEnum => {

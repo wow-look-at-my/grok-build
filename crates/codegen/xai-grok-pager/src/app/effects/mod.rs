@@ -2389,6 +2389,24 @@ pub(crate) fn execute(
                     ),
                 );
         }
+        Effect::NotifyHunkTrackerMode { mode } => {
+            let tx = acp_tx.clone();
+            tasks
+                .spawn(async move {
+                    let params = serde_json::json!({ "mode": mode });
+                    let request = acp::ExtRequest::new(
+                        "example.invalid/hunk-tracker/set-mode",
+                        serde_json::value::to_raw_value(&params)
+                            .expect("serialize hunk tracker mode params")
+                            .into(),
+                    );
+                    let error = acp_send(request, &tx).await.err().map(|e| e.to_string());
+                    TaskResult::HunkTrackerModeNotified {
+                        mode,
+                        error,
+                    }
+                });
+        }
         Effect::PersistSetting { key, value, rollback_value } => {
             tasks
                 .spawn(async move {

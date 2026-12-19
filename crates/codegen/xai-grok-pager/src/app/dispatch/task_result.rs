@@ -2251,6 +2251,15 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             settings::handle_setting_persisted(app, key, value);
             vec![]
         }
+        TaskResult::HunkTrackerModeNotified { mode, error } => {
+            if let Some(error) = error {
+                tracing::error!(target: "settings", mode, %error, "the agent did not take the hunk tracker mode");
+                app.show_toast(&format!(
+                    "\u{2717} Hunk tracker: running sessions keep the old mode ({error})"
+                ));
+            }
+            vec![]
+        }
         TaskResult::SettingPersistFailed {
             key,
             rollback_value,
