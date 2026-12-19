@@ -897,6 +897,9 @@ pub(crate) struct SessionActor {
     pub(crate) required_answer: required_answer::RequiredAnswer,
     /// Prompt ids queued when the running turn was promoted.
     pub(crate) queued_at_turn_start: std::cell::RefCell<std::collections::HashSet<String>>,
+    /// `!` commands that started before their queue row reached the model, by prompt id.
+    pub(crate) user_bash_runs:
+        std::cell::RefCell<std::collections::HashMap<String, tool_dispatch::UserBashRun>>,
     /// Skill-announcement reminders that arrived while a turn was running.
     /// Flushed at the same safe points as `pending_interjections`, plus on cancel/idle.
     /// The flush also delivers the plan tracker's buffered mid-turn activation reminder (see `activate_plan_mode_mid_turn`).
@@ -1794,6 +1797,9 @@ mod subagent_usage_fold_tests;
 #[cfg(test)]
 #[path = "acp_session_tests/turn_completion_emit_tests.rs"]
 mod turn_completion_emit_tests;
+#[cfg(test)]
+#[path = "acp_session_tests/user_bash_tests.rs"]
+mod user_bash_tests;
 #[cfg(test)]
 mod tool_meta_stamp_tests {
     //! Pin the `example.invalid/tool` stamps on the harness emission paths.

@@ -1404,9 +1404,9 @@ pub(super) fn dispatch_send_bash_command(app: &mut AppView, command: String) -> 
     ));
 
     // Server-authoritative immediate send for bash while running
-    // A bash command typed while a turn is RUNNING is sent to the agent immediately (it's already a `session/prompt` with bash meta)
+    // A bash command typed while a turn is RUNNING is sent to the agent immediately, and the agent starts it at once
     // It is echoed into the shared queue with `kind="bash"`
-    let bash_immediate = immediate_server_send_eligible(agent);
+    let bash_immediate = super::queue::bash_immediate_send_eligible(agent);
     tracing::debug!(
         target: "qtrace",
         pid = std::process::id(),

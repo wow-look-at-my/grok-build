@@ -295,6 +295,7 @@ async fn create_test_actor(
         interjection_cancel_requested: std::sync::atomic::AtomicBool::new(false),
         required_answer: Default::default(),
         queued_at_turn_start: Default::default(),
+        user_bash_runs: Default::default(),
         mode_agent: Default::default(),
         harness_models: Default::default(),
         streaming_tool_titles: parking_lot::Mutex::new(std::collections::HashMap::new()),

@@ -859,11 +859,19 @@ pub(super) async fn run_session(
                                 Some(tu) => (Some(tu.gcs_config), Some(tu.artifact_tracker)),
                                 None => (None, None),
                             };
+                            let input_origin = InputOrigin::new(origin);
+                            // A `!` command never waits for the running turn. Only its result waits, in the queue.
+                            if let Some(command) = session
+                                .starts_user_bash_early(&input_origin, &prompt_blocks, send_now)
+                                .await
+                            {
+                                SessionActor::launch_user_bash(&session, &prompt_id, command).await;
+                            }
                             let cancel_for_send_now = session
                                 .queue_input(QueueInputRequest {
                                     prompt_blocks,
                                     prompt_id,
-                                    input_origin: InputOrigin::new(origin),
+                                    input_origin,
                                     prompt_mode,
                                     trace_gcs_config,
                                     artifact_tracker,

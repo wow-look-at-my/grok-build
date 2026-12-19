@@ -6,6 +6,51 @@ use super::*;
 /// Number of output lines to show in final bash mode output summary
 const BASH_MODE_FINAL_OUTPUT_LINES: usize = 10;
 const BASH_MODE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// How long a delivery waits for an early `!` command to end before it tells the model that the command still runs.
+const USER_BASH_DELIVERY_GRACE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// How a `!` command ended.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum UserBashOutcome {
+    Finished {
+        history_output: String,
+        exit_code: i32,
+    },
+    /// The user moved the command to the background. It still runs.
+    Backgrounded,
+}
+
+/// A `!` command that started before its queue row reached the model.
+pub(crate) struct UserBashRun {
+    pub(crate) command: String,
+    pub(crate) outcome: tokio::sync::watch::Receiver<Option<UserBashOutcome>>,
+    /// The model has the notice that the command still runs.
+    pub(crate) notice_sent: bool,
+    /// Dropping the record of a command that still runs stops the command.
+    pub(crate) task: crate::util::AbortOnDrop,
+}
+
+/// The user message that tells the model about a `!` command.
+pub(crate) fn user_bash_message(command: &str, outcome: &UserBashOutcome) -> String {
+    match outcome {
+        UserBashOutcome::Finished {
+            history_output,
+            exit_code,
+        } => format!(
+            "I executed a terminal command: `{command}`\n\nOutput:\n```\n{history_output}\n```\n\n[exit code: {exit_code}]"
+        ),
+        UserBashOutcome::Backgrounded => format!(
+            "I started a terminal command: `{command}`\n\nIt still runs, in the background."
+        ),
+    }
+}
+
+/// The user message that tells the model about a `!` command that still runs.
+pub(crate) fn user_bash_running_notice(command: &str) -> String {
+    format!(
+        "I started a terminal command: `{command}`\n\nIt still runs. Its output follows when it ends."
+    )
+}
 
 /// Phase 2: dispatch a tool call through [`WorkspaceOps::call_tool`].
 ///
@@ -189,11 +234,226 @@ impl SessionActor {
         env
     }
 
+    /// Whether a `!` command must start now, ahead of its queue row.
+    /// An idle session starts the row's own turn at once, so only a busy session needs this.
+    /// A send-now row cancels the running turn and runs next, and that cancel would move an early run to the background.
+    pub(super) async fn starts_user_bash_early(
+        &self,
+        input_origin: &InputOrigin,
+        prompt_blocks: &[acp::ContentBlock],
+        send_now: bool,
+    ) -> Option<String> {
+        if send_now || !input_origin.policy().authority.is_human_intent() {
+            return None;
+        }
+        let command = Self::extract_bash_command(prompt_blocks)?;
+        state_is_busy(&*self.state.lock().await).then_some(command)
+    }
+
+    /// Start a `!` command while its queue row waits.
+    /// The row keeps the command's place among the messages the model reads.
+    pub(super) async fn launch_user_bash(session: &Arc<Self>, prompt_id: &str, command: String) {
+        let tool_call_id = session.announce_user_bash(&command).await;
+        let (outcome_tx, outcome) = tokio::sync::watch::channel(None);
+        let actor = Arc::clone(session);
+        let run_command = command.clone();
+        let task = xai_spawn::spawn_local(async move {
+            let outcome = actor.run_user_bash(tool_call_id, run_command).await;
+            let _ = outcome_tx.send(Some(outcome));
+        });
+        session.user_bash_runs.borrow_mut().insert(
+            prompt_id.to_string(),
+            UserBashRun {
+                command,
+                outcome,
+                notice_sent: false,
+                task: crate::util::AbortOnDrop(task),
+            },
+        );
+    }
+
+    /// Send the execute block that shows a `!` command in the TUI.
+    async fn announce_user_bash(&self, command: &str) -> acp::ToolCallId {
+        let tool_call_id = acp::ToolCallId::from(format!("bash-mode-{}", uuid::Uuid::new_v4()));
+
+        use xai_grok_tools::types::ToolInput;
+        // Use the stripped command as the description so the pager shows the real command (not a generic label) while satisfying the required field
+        let title_command = xai_grok_tools::util::strip_redundant_session_cd(
+            command,
+            self.tool_context.cwd.as_path(),
+        );
+        let tool_input = ToolInput::Bash(BashToolInput {
+            command: command.to_string(),
+            timeout: None,
+            description: title_command.clone().into_owned(),
+            is_background: false,
+            block_until_ms: None,
+        });
+        // Bash mode has no model-issued wire name; resolve the toolset's execute tool by kind so the example.invalid/tool identity still stamps
+        let bash_marker = serde_json::json!({"bash_mode": true}).as_object().cloned();
+        let exec_wire = {
+            let agent = self.agent.borrow();
+            agent
+                .tool_bridge()
+                .toolset()
+                .tool_name_for_kind(xai_grok_tools::types::tool::ToolKind::Execute)
+        };
+        let bash_meta = match exec_wire {
+            Some(wire) => self.stamp_tool_meta(bash_marker.clone(), &wire, Some(&tool_input)),
+            None => bash_marker,
+        };
+        self.send_update(
+            acp::SessionUpdate::ToolCall(
+                acp::ToolCall::new(tool_call_id.clone(), format!("Execute `{title_command}`"))
+                    .kind(acp::ToolKind::Execute)
+                    .status(acp::ToolCallStatus::InProgress)
+                    .content(Vec::new())
+                    .locations(Vec::new())
+                    .raw_input(serde_json::to_value(&tool_input).ok())
+                    .meta(bash_meta),
+            ),
+            None,
+        )
+        .await;
+        tool_call_id
+    }
+
+    /// Run a `!` command to its end and close its execute block.
+    async fn run_user_bash(
+        &self,
+        tool_call_id: acp::ToolCallId,
+        command: String,
+    ) -> UserBashOutcome {
+        let request = TerminalRunRequest {
+            tool_call_id: tool_call_id.clone(),
+            command: command.clone(),
+            cwd: self.tool_context.cwd.clone(),
+            env: self.bash_mode_env(),
+            timeout: BASH_MODE_TIMEOUT,
+            output_byte_limit: 1_048_576,
+            stream: true,      // Enable streaming for bash mode
+            output_file: None, // No file logging for interactive bash mode
+        };
+
+        let result = self.tool_context.terminal.run(request).await;
+
+        let (output, exit_code, timed_out, signal) = match result {
+            Ok(res) => (
+                res.combined_output,
+                res.exit_code.unwrap_or(-1),
+                res.timed_out,
+                res.signal,
+            ),
+            Err(e) => (format!("Error running command: {}", e), -1, false, None),
+        };
+
+        // The background task closes the block of a backgrounded command.
+        if signal.as_deref() == Some("backgrounded") {
+            return UserBashOutcome::Backgrounded;
+        }
+
+        // Full stdout for the TUI; prompt/history keep a last-N tail so dumps do not inflate the next turn
+        let full_output = output.trim_end().to_string();
+        let lines: Vec<&str> = full_output.lines().collect();
+        let total_lines = lines.len();
+        let history_output = if total_lines > BASH_MODE_FINAL_OUTPUT_LINES {
+            let start = total_lines - BASH_MODE_FINAL_OUTPUT_LINES;
+            let last_lines = lines.get(start..).unwrap_or(&[]).join("\n");
+            format!("... ({} lines)\n{}", total_lines, last_lines)
+        } else {
+            full_output.clone()
+        };
+
+        let final_status = if exit_code == 0 && signal.is_none() {
+            acp::ToolCallStatus::Completed
+        } else {
+            acp::ToolCallStatus::Failed
+        };
+        let bash_output = BashOutput {
+            output_for_prompt: BashOutput::make_output_for_prompt(&history_output),
+            output: full_output.as_bytes().to_vec(),
+            exit_code,
+            command,
+            truncated: false,
+            signal,
+            timed_out,
+            description: None,
+            current_dir: self.tool_context.cwd.to_string(),
+            output_file: String::new(),
+            total_bytes: full_output.len(),
+            output_delta: None,
+            was_bare_echo: false,
+        };
+        self.send_update(
+            acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
+                tool_call_id,
+                acp::ToolCallUpdateFields::new()
+                    .status(Some(final_status))
+                    .raw_output(serde_json::to_value(ToolsToolOutput::Bash(bash_output)).ok()),
+            )),
+            None,
+        )
+        .await;
+
+        UserBashOutcome::Finished {
+            history_output,
+            exit_code,
+        }
+    }
+
+    /// Prompt ids of the early `!` commands whose outcome is known.
+    pub(super) fn settled_user_bash_ids(&self) -> std::collections::HashSet<String> {
+        self.user_bash_runs
+            .borrow()
+            .iter()
+            .filter(|(_, run)| run.outcome.borrow().is_some())
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Give each of these early `!` commands a short time to end.
+    /// The grace starts at the first command and covers them all, so a delivery waits once.
+    pub(super) async fn await_user_bash_grace(&self, prompt_ids: &[String]) {
+        let deadline = tokio::time::Instant::now() + USER_BASH_DELIVERY_GRACE;
+        for prompt_id in prompt_ids {
+            let Some(mut outcome) = self
+                .user_bash_runs
+                .borrow()
+                .get(prompt_id)
+                .filter(|run| !run.notice_sent)
+                .map(|run| run.outcome.clone())
+            else {
+                continue;
+            };
+            let _ = tokio::time::timeout_at(deadline, outcome.wait_for(Option::is_some)).await;
+        }
+    }
+
+    /// The user message that tells the model about a settled early `!` command, and removes its record.
+    /// `None` when the command has no record or no outcome yet.
+    pub(super) fn take_settled_user_bash_message(&self, prompt_id: &str) -> Option<String> {
+        let mut runs = self.user_bash_runs.borrow_mut();
+        let outcome = runs.get(prompt_id)?.outcome.borrow().clone()?;
+        let run = runs.remove(prompt_id)?;
+        Some(user_bash_message(&run.command, &outcome))
+    }
+
+    /// The notice for an early `!` command that still runs, one time for each command.
+    pub(super) fn take_user_bash_running_notice(&self, prompt_id: &str) -> Option<String> {
+        let mut runs = self.user_bash_runs.borrow_mut();
+        let run = runs.get_mut(prompt_id)?;
+        if run.notice_sent || run.outcome.borrow().is_some() {
+            return None;
+        }
+        run.notice_sent = true;
+        Some(user_bash_running_notice(&run.command))
+    }
+
     /// Handle a direct bash command from bash mode.
-    /// Runs the command with streaming output and sends updates to the TUI.
+    /// A command that started early is awaited here. Any other command runs here with streaming output.
     pub(super) async fn handle_direct_bash_command(
         &self,
-        _prompt_id: &str,
+        prompt_id: &str,
         command: String,
         prompt_blocks: &[acp::ContentBlock],
     ) -> PromptTurnResult {
@@ -228,136 +488,37 @@ impl SessionActor {
         // Bash turns bypass `handle_prompt`'s commit point; the command is now in the ordered persistence stream, so a send-now may cancel this turn
         self.mark_front_message_committed().await;
 
-        // Run the bash command with streaming enabled
-        let tool_call_id = acp::ToolCallId::from(format!("bash-mode-{}", uuid::Uuid::new_v4()));
-
-        // Send initial ToolCall to register with TUI
-
-        use xai_grok_tools::types::ToolInput;
-        // Use the stripped command as the description so the pager shows the real command (not a generic label) while satisfying the required field
-        let title_command = xai_grok_tools::util::strip_redundant_session_cd(
-            &command,
-            self.tool_context.cwd.as_path(),
-        );
-        let tool_input = ToolInput::Bash(BashToolInput {
-            command: command.clone(),
-            timeout: None,
-            description: title_command.clone().into_owned(),
-            is_background: false,
-            block_until_ms: None,
-        });
-        // Bash mode has no model-issued wire name; resolve the toolset's execute tool by kind so the example.invalid/tool identity still stamps
-        let bash_marker = serde_json::json!({"bash_mode": true}).as_object().cloned();
-        let exec_wire = {
-            let agent = self.agent.borrow();
-            agent
-                .tool_bridge()
-                .toolset()
-                .tool_name_for_kind(xai_grok_tools::types::tool::ToolKind::Execute)
-        };
-        let bash_meta = match exec_wire {
-            Some(wire) => self.stamp_tool_meta(bash_marker.clone(), &wire, Some(&tool_input)),
-            None => bash_marker,
-        };
-        self.send_update(
-            acp::SessionUpdate::ToolCall(
-                acp::ToolCall::new(tool_call_id.clone(), format!("Execute `{title_command}`"))
-                    .kind(acp::ToolKind::Execute)
-                    .status(acp::ToolCallStatus::InProgress)
-                    .content(Vec::new())
-                    .locations(Vec::new())
-                    .raw_input(serde_json::to_value(&tool_input).ok())
-                    .meta(bash_meta),
-            ),
-            None,
-        )
-        .await;
-
-        let request = TerminalRunRequest {
-            tool_call_id: tool_call_id.clone(),
-            command: command.clone(),
-            cwd: self.tool_context.cwd.clone(),
-            env: self.bash_mode_env(),
-            timeout: BASH_MODE_TIMEOUT,
-            output_byte_limit: 1_048_576, // 1 MiB
-            stream: true,                 // Enable streaming for bash mode
-            output_file: None,            // No file logging for interactive bash mode
+        let early = self.user_bash_runs.borrow_mut().remove(prompt_id);
+        // An early run keeps the command it started with, whatever a later queue edit wrote.
+        let (command, outcome) = match early {
+            // `run` lives to the end of this arm. A cancel of this turn drops it, and that stops the command.
+            Some(mut run) => {
+                let outcome = match run.outcome.wait_for(Option::is_some).await {
+                    Ok(settled) => settled.clone(),
+                    Err(_) => None,
+                }
+                .unwrap_or(UserBashOutcome::Finished {
+                    history_output: "The command ended with no result.".to_string(),
+                    exit_code: -1,
+                });
+                (run.command.clone(), outcome)
+            }
+            None => {
+                let tool_call_id = self.announce_user_bash(&command).await;
+                let outcome = self.run_user_bash(tool_call_id, command.clone()).await;
+                (command, outcome)
+            }
         };
 
-        let result = self.tool_context.terminal.run(request).await;
-
-        // Format the output
-        let (output, exit_code, timed_out, signal) = match result {
-            Ok(res) => (
-                res.combined_output,
-                res.exit_code.unwrap_or(-1),
-                res.timed_out,
-                res.signal,
-            ),
-            Err(e) => (format!("Error running command: {}", e), -1, false, None),
-        };
-
-        // Full stdout for the TUI; prompt/history keep a last-N tail so dumps do not inflate the next turn
-        let full_output = output.trim_end().to_string();
-        let lines: Vec<&str> = full_output.lines().collect();
-        let total_lines = lines.len();
-        let history_output = if total_lines > BASH_MODE_FINAL_OUTPUT_LINES {
-            let start = total_lines - BASH_MODE_FINAL_OUTPUT_LINES;
-            let last_lines = lines.get(start..).unwrap_or(&[]).join("\n");
-            format!("... ({} lines)\n{}", total_lines, last_lines)
-        } else {
-            full_output.clone()
-        };
-
-        let is_backgrounded = signal.as_deref() == Some("backgrounded");
-
-        // Send final tool call update
-        // For backgrounded commands, don't mark as completed/failed; let the background task do that
-        if !is_backgrounded {
-            let final_status = if exit_code == 0 && signal.is_none() {
-                acp::ToolCallStatus::Completed
-            } else {
-                acp::ToolCallStatus::Failed
-            };
-            let bash_output = BashOutput {
-                output_for_prompt: BashOutput::make_output_for_prompt(&history_output),
-                output: full_output.as_bytes().to_vec(),
-                exit_code,
-                command: command.clone(),
-                truncated: false,
-                signal: signal.clone(),
-                timed_out,
-                description: None,
-                current_dir: self.tool_context.cwd.to_string(),
-                output_file: String::new(),
-                total_bytes: full_output.len(),
-                output_delta: None,
-                was_bare_echo: false,
-            };
-            self.send_update(
-                acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
-                    tool_call_id,
-                    acp::ToolCallUpdateFields::new()
-                        .status(Some(final_status))
-                        .raw_output(serde_json::to_value(ToolsToolOutput::Bash(bash_output)).ok()),
-                )),
-                None,
-            )
-            .await;
-        }
-
-        // No AgentMessageChunk summary is sent here: the execute block already shows the full output, so an agent copy would duplicate scrollback
-        // Old sessions that persisted one still replay fine
-
-        // Build a single user message for chat history that includes command, output, and exit code
-        let user_message = format!(
-            "I executed a terminal command: `{}`\n\nOutput:\n```\n{}\n```\n\n[exit code: {}]",
-            command, history_output, exit_code
-        );
+        // No AgentMessageChunk summary is sent here: the execute block
+        // already shows the full output, so an agent copy duplicates
+        // scrollback.
 
         // Add to chat history as a user message only
         self.chat_state_handle
-            .push_user_message(ConversationItem::user(&user_message));
+            .push_user_message(ConversationItem::user(user_bash_message(
+                &command, &outcome,
+            )));
 
         self.chat_state_handle.flush();
 

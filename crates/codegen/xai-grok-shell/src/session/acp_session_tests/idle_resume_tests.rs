@@ -240,6 +240,7 @@ async fn test_e2e_idle_resume_refreshes_model_metadata() {
                 interjection_cancel_requested: std::sync::atomic::AtomicBool::new(false),
                 required_answer: Default::default(),
                 queued_at_turn_start: Default::default(),
+                user_bash_runs: Default::default(),
                 pending_skill_reminders: Mutex::new(Vec::new()),
                 idle_flush_timeout: None,
                 dream_check_timeout: None,

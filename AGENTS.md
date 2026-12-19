@@ -79,6 +79,13 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 [docs/a-blocking-wait-is-a-gap-in-queue-mode-too.md](docs/a-blocking-wait-is-a-gap-in-queue-mode-too.md) holds this section.
 
+## A `!` command starts when it arrives
+
+- A `!` prompt that reaches a busy session starts at once (`starts_user_bash_early`, `launch_user_bash` in `acp_session_impl/tool_dispatch.rs`). Its queue row stays, and only holds the place of its result among the queued messages.
+- The harvest delivers that row at a gap, in queue order with the text rows: the result when the command ended, else one notice. That notice is one that it still runs. A row no gap takes runs as its own turn, which awaits the same run and starts no second one.
+- The record of a run lives in `SessionActor::user_bash_runs`. A cancel of the row's own turn drops the record and stops the command.
+- The command runs on the session's `AsyncTerminalRunner`, not on the tool terminal backend. So it is no background task: the model cannot read, wait for or stop it.
+
 ## Background waits and the goal check
 
 [docs/background-waits-and-the-goal-check.md](docs/background-waits-and-the-goal-check.md) holds this section: no tool waits on a background task. The goal checker holds while background work runs.
