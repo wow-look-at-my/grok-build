@@ -3072,6 +3072,71 @@ impl ReloadHarness {
             .expect("plugins/reload");
     }
 }
+/// A change to config.json reaches a running agent. The reload resolves the settings a session reads at start,
+/// sends them to a running subagent session. It puts the `[features]` row into the agent's own config, where
+/// the next session reads it.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_session_settings_reload_resolves_the_config_on_disk_for_running_and_new_sessions() {
+    use crate::agent::config::Feature;
+    use crate::session::SessionCommand;
+    let repo = tempfile::tempdir().unwrap();
+    let h = ReloadHarness::launched_in(repo.path(), &crate::agent::config::Config::default());
+    let inheritance = !Feature::SubagentModelInheritance.default_enabled();
+    assert_ne!(
+        h.agent
+            .cfg
+            .borrow()
+            .is_feature_enabled(Feature::SubagentModelInheritance),
+        inheritance
+    );
+    std::fs::write(
+        h._home.path().join("config.json"),
+        serde_json::json!({
+            "features": { "subagent_model_inheritance": inheritance },
+            "ui": {
+                "stop_gate_ci_failing": false,
+                "split_and_tee_commands": true,
+                "remember_tool_approvals": false,
+            },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (child_tx, mut child_rx) = tokio::sync::mpsc::unbounded_channel();
+    crate::session::live_children::register(&child_tx);
+
+    let request = acp::ExtRequest::new(
+        crate::leader::protocol::InternalMethod::ReloadSessionSettings.name(),
+        serde_json::value::to_raw_value(&serde_json::json!({}))
+            .unwrap()
+            .into(),
+    );
+    crate::extensions::session_admin::handle(&h.agent, &request)
+        .await
+        .expect("the reload must succeed");
+
+    assert_eq!(
+        h.agent
+            .cfg
+            .borrow()
+            .is_feature_enabled(Feature::SubagentModelInheritance),
+        inheritance,
+        "a new session reads the feature from the agent's config"
+    );
+    let mut reloaded = None;
+    while let Ok(command) = child_rx.try_recv() {
+        if let SessionCommand::ReloadSessionSettings(settings) = command {
+            reloaded = Some(settings);
+        }
+    }
+    let settings = reloaded.expect("a running subagent session must get the reload");
+    assert_eq!(settings.subagent_model_inheritance.value, inheritance);
+    assert!(!settings.stop_gate_ci_failing);
+    assert!(settings.stop_gate_unfinished_todos);
+    assert!(settings.split_and_tee_commands);
+    assert!(!settings.remember_tool_approvals);
+}
 fn write_plugin_manifest(dir: &std::path::Path, name: &str) {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join("plugin.json"), format!(r#"{{"name": "{name}"}}"#)).unwrap();
