@@ -62,7 +62,7 @@ impl SessionActor {
         }
     }
 
-    /// Handle [`SessionCommand::ReloadAuxModels`]. The image description model is read at each
+    /// Handle [`SessionCommand::ReloadAuxModels`]. The title sampler goes to the persistence actor. The image description model is read at each
     /// use. The web search model is part of the built agent, so a change rebuilds the agent.
     pub(crate) async fn handle_reload_aux_models(
         &self,
@@ -71,6 +71,14 @@ impl SessionActor {
     ) {
         use xai_grok_tools::implementations::WebSearchConfig;
         *self.image_description_model.lock() = image_description;
+        // An unset `session_summary` slot inherits the session model, as the title refresh does.
+        let title_sampler = match self.resolve_slot_sampler("session_summary").await {
+            Some((_, config)) => config,
+            None => self.reconstruct_full_config().await,
+        };
+        let _ = self.notifications.persistence_tx.send(
+            crate::session::persistence::PersistenceMsg::TitleSampler(Box::new(title_sampler)),
+        );
         let spec = &self.rebuild_spec;
         let Some(new) = web_search else {
             return;
