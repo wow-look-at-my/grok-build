@@ -1780,7 +1780,7 @@ pub(super) fn set_auto_dark_theme_inner(app: &mut AppView, value: &str) {
     }
     let canonical = kind.display_name();
     app.current_ui.auto_dark_theme = Some(canonical.to_string());
-    crate::theme::cache::invalidate_auto_theme_config();
+    crate::theme::cache::set_auto_theme(Some(kind), None);
     if auto_theme_setting_is_live("auto_dark_theme") {
         crate::theme::Theme::apply_kind(kind);
     }
@@ -1887,7 +1887,7 @@ pub(super) fn set_auto_light_theme_inner(app: &mut AppView, value: &str) {
     }
     let canonical = kind.display_name();
     app.current_ui.auto_light_theme = Some(canonical.to_string());
-    crate::theme::cache::invalidate_auto_theme_config();
+    crate::theme::cache::set_auto_theme(None, Some(kind));
     if auto_theme_setting_is_live("auto_light_theme") {
         crate::theme::Theme::apply_kind(kind);
     }

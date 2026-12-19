@@ -2061,6 +2061,9 @@ impl AppView {
         self.set_appearance(config);
         for agent in self.agents.values_mut() {
             agent.prompt.set_compact(derived);
+            for child in agent.subagent_views.values_mut() {
+                child.prompt.set_compact(derived);
+            }
         }
     }
     /// Viewport height (rows) of the surface a scroll would move.

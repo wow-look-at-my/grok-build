@@ -119,6 +119,8 @@ impl SessionActor {
                 };
                 rebuild = true;
             }
+            // A Kagi search uses no model.
+            WebSearchConfig::Kagi { .. } => {}
         });
         let is_subagent =
             spec.prompt_audience == xai_grok_agent::prompt::context::PromptAudience::Subagent;

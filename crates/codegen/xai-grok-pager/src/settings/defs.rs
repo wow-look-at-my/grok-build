@@ -567,7 +567,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.compact_mode,
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "show_timestamps",
@@ -580,7 +579,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 // `Option<bool>`: `None` is treated as `true`
                 default: ui_default.show_timestamps.unwrap_or(true),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "show_timeline",
@@ -593,7 +591,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 // Single source: UiConfig::SHOW_TIMELINE_DEFAULT (opt-in).
                 default: ui_default.show_timeline_enabled(),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "dashboard_preview",
@@ -607,7 +604,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.dashboard_preview_enabled(),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "page_flip_on_send",
@@ -623,7 +619,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.page_flip_on_send_enabled(),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "combine_queued_prompts",
@@ -638,7 +633,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.combine_queued_prompts.unwrap_or(false),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "follow_up_behavior",
@@ -664,7 +658,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: FOLLOW_UP_BEHAVIOR_CHOICES,
                 supports_preview: false,
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "confirm_before_rewind",
@@ -677,7 +670,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.confirm_before_rewind_enabled(),
             },
-            restart_required: false,
         },
         // PAGER-owned: applied live to the sleep inhibitor, persisted to `[ui.notifications].keep_awake`
         SettingMeta {
@@ -704,7 +696,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: KEEP_AWAKE_CHOICES,
                 supports_preview: false,
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "stop_gate_unfinished_todos",
@@ -730,7 +721,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.stop_gate_unfinished_todos_enabled(),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "stop_gate_ci_failing",
@@ -756,7 +746,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.stop_gate_ci_failing_enabled(),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "required_answer",
@@ -782,7 +771,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.required_answer_enabled(),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "split_and_tee_commands",
@@ -793,7 +781,8 @@ pub(crate) fn default_settings_with_subagent_rows(
                           call per command. Every stage of a piped command keeps its full \
                           output, and a trailing | tail runs as a view over it, so the model \
                           reads more of an output instead of running the command again. \
-                          Local terminals only. Applies to new sessions.",
+                          Local terminals only. A running session takes the change after \
+                          its current turn.",
             keywords: &[
                 "split",
                 "tee",
@@ -808,7 +797,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.split_and_tee_commands_enabled(),
             },
-            restart_required: true,
         },
         // SHARED. `[ui].min_output_tokens_per_sec`, `Option<u32>` widened to `i64`.
         SettingMeta {
@@ -839,7 +827,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 min: MIN_OUTPUT_TOKENS_PER_SEC_MIN,
                 max: MIN_OUTPUT_TOKENS_PER_SEC_MAX,
             },
-            restart_required: false,
         },
         // SHARED. `[ui].output_rate_sustained_secs`, `Option<u32>` widened to `i64`.
         SettingMeta {
@@ -865,7 +852,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 min: OUTPUT_RATE_SUSTAINED_SECS_MIN,
                 max: OUTPUT_RATE_SUSTAINED_SECS_MAX,
             },
-            restart_required: false,
         },
         // SHARED. `[ui].output_rate_window_secs`, `Option<u32>` widened to `i64`.
         SettingMeta {
@@ -885,7 +871,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 min: OUTPUT_RATE_WINDOW_SECS_MIN,
                 max: OUTPUT_RATE_WINDOW_SECS_MAX,
             },
-            restart_required: false,
         },
         // SHARED. `[ui].output_rate_max_retries`, `Option<u32>` widened to `i64`.
         SettingMeta {
@@ -910,7 +895,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 min: OUTPUT_RATE_MAX_RETRIES_MIN,
                 max: OUTPUT_RATE_MAX_RETRIES_MAX,
             },
-            restart_required: false,
         },
         // SHARED. `[ui].ttft_timeout_secs`, `Option<u32>` widened to `i64`.
         SettingMeta {
@@ -932,7 +916,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 min: TTFT_TIMEOUT_SECS_MIN,
                 max: TTFT_TIMEOUT_SECS_MAX,
             },
-            restart_required: false,
         },
         // The sub-screen that holds every slow-output row above.
         SettingMeta {
@@ -959,7 +942,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Group {
                 children: OUTPUT_RATE_FLOOR_CHILDREN,
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "theme",
@@ -982,7 +964,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: THEME_CHOICES,
                 supports_preview: true,
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "auto_dark_theme",
@@ -997,7 +978,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: CONCRETE_THEME_CHOICES,
                 supports_preview: true,
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "auto_light_theme",
@@ -1012,7 +992,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: CONCRETE_THEME_CHOICES,
                 supports_preview: true,
             },
-            restart_required: false,
         },
         // SHELL-owned: persisted to `[ui].render_mermaid`, with a pager-side process-wide cache mirror (like `vim_mode`)
         // The default is pinned to "auto" by `defaults_match_ui_config_default`
@@ -1037,7 +1016,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: RENDER_MERMAID_CHOICES,
                 supports_preview: false,
             },
-            restart_required: false,
         },
         // Security-relevant: "always-approve" bypasses all permission prompts.
         // The modal reads live state from `PagerLocalSnapshot.yolo_mode` (not `ui.permission_mode`) to reflect Ctrl+O toggles immediately
@@ -1068,10 +1046,9 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: PERMISSION_MODE_CHOICES,
                 supports_preview: false,
             },
-            restart_required: false,
         },
         // SHELL-owned `[ui].remember_tool_approvals`. It gates the per-tool "Always allow …" prompt options.
-        // `restart_required` because the value is resolved at permission-manager spawn (also fed by env/requirements/managed/remote settings)
+        // The shell's config watcher sets the gate of every running permission manager (env/requirements/managed/remote settings feed it too)
         SettingMeta {
             key: "remember_tool_approvals",
             category: SettingCategory::Agent,
@@ -1079,7 +1056,7 @@ pub(crate) fn default_settings_with_subagent_rows(
             label: "Remember tool approvals",
             description: "Show \"Always allow\" options in permission prompts so you can stop \
                           being re-asked about a specific command or tool. Applies in ask and \
-                          Auto-review; Always-approve still skips all prompts. Restart required.",
+                          Auto-review; Always-approve still skips all prompts.",
             keywords: &[
                 "permission",
                 "approve",
@@ -1098,7 +1075,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 // The const is shared with the resolver, so the modal shows the effective default when the user layer is unset
                 default: xai_grok_shell::util::config::DEFAULT_REMEMBER_TOOL_APPROVALS,
             },
-            restart_required: true,
         },
         // PAGER-owned; default pinned by `defaults_match_pager_state`.
         SettingMeta {
@@ -1109,7 +1085,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             description: "When on, Enter inserts a newline and Shift+Enter sends. Resets each session.",
             keywords: &["multiline", "newline", "input", "editor", "enter"],
             kind: SettingKind::Bool { default: false },
-            restart_required: false,
         },
         // SHELL-owned. It reads from `pager.current_model_name` (not `cfg.models.default`) so the modal reflects `/model` switches.
         // The empty-string default means "no opinion": the shell's resolution applies
@@ -1125,7 +1100,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 source: DynamicEnumSource::ActiveModelCatalog,
                 supports_preview: false,
             },
-            restart_required: false,
         },
         // SHELL-owned `[model."<id>"] context_window`, one value per model.
         SettingMeta {
@@ -1150,10 +1124,9 @@ pub(crate) fn default_settings_with_subagent_rows(
                 "model",
             ],
             kind: SettingKind::ModelContextLimits,
-            restart_required: false,
         },
         // SHELL-owned `[features].subagent_model_inheritance`, a registry feature row rather than a `[ui]` key
-        // `restart_required` because each agent latches the mode when it is built; the row's value is the next-start resolution
+        // The mode is part of the built agent, so the shell rebuilds the agent of a running session when no turn runs
         // Each `\n` starts a new line in the expanded detail (a Bool row never reaches the single-line sub-pane header)
         SettingMeta {
             key: "subagent_model_inheritance",
@@ -1161,8 +1134,7 @@ pub(crate) fn default_settings_with_subagent_rows(
             owner: SettingOwner::Shell,
             label: "Subagent model inheritance",
             description: "On: Grok cannot set models for subagents\n\
-                          Off: Grok may choose a different model for a subagent. Takes effect \
-                          after restart.\n\
+                          Off: Grok may choose a different model for a subagent.\n\
                           NOTE: This setting only applies when all models are xAI \
                           \"model_family\". You likely don't need to configure this setting.",
             keywords: &[
@@ -1184,7 +1156,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: Feature::SubagentModelInheritance.default_enabled(),
             },
-            restart_required: true,
         },
         // SHARED. `u16` in UiConfig, widened to `i64` for registry.
         // Width changes apply on the next render frame.
@@ -1208,7 +1179,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 min: MAX_THOUGHTS_WIDTH_MIN,
                 max: MAX_THOUGHTS_WIDTH_MAX,
             },
-            restart_required: false,
         },
         // SHELL-owned: `[ui].show_thinking_blocks` with a process-wide cache. Default ON.
         SettingMeta {
@@ -1228,7 +1198,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.show_thinking_blocks.unwrap_or(true),
             },
-            restart_required: false,
         },
         // SHELL-owned: `[ui].prompt_suggestions` with a process-wide cache. Default ON.
         // The `GROK_PROMPT_SUGGESTIONS` env var overrides at runtime.
@@ -1253,7 +1222,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.prompt_suggestions.unwrap_or(true),
             },
-            restart_required: false,
         },
         // PAGER-owned, persisted to `scrollback.scroll.respect_manual_folds` in pager.json (NOT config.json)
         // The live value is the appearance config (`AppView::set_appearance` fans changes out to every agent)
@@ -1271,7 +1239,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: crate::appearance::ScrollConfig::default().respect_manual_folds,
             },
-            restart_required: false,
         },
         // SHELL-owned: `[ui].group_tool_verbs` with a process-wide cache. Default ON.
         SettingMeta {
@@ -1288,7 +1255,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.group_tool_verbs.unwrap_or(true),
             },
-            restart_required: false,
         },
         // SHELL-owned: `[ui].collapsed_edit_blocks` with a process-wide cache
         // Default OFF (rollout flag; remote settings / managed config can enable).
@@ -1316,7 +1282,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.collapsed_edit_blocks.unwrap_or(false),
             },
-            restart_required: false,
         },
         // SHARED: `[ui].thinking_summaries`.
         SettingMeta {
@@ -1338,7 +1303,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.thinking_summaries_enabled(),
             },
-            restart_required: false,
         },
         // SHARED: `[ui].thinking_summary_history_window_secs`.
         SettingMeta {
@@ -1367,7 +1331,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 min: THINKING_SUMMARY_HISTORY_WINDOW_SECS_MIN,
                 max: THINKING_SUMMARY_HISTORY_WINDOW_SECS_MAX,
             },
-            restart_required: false,
         },
         // SHARED: `[ui].thinking_summary_history_min_count`.
         SettingMeta {
@@ -1394,7 +1357,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 min: THINKING_SUMMARY_HISTORY_MIN_COUNT_MIN,
                 max: THINKING_SUMMARY_HISTORY_MIN_COUNT_MAX,
             },
-            restart_required: false,
         },
         // SHELL-owned: persisted to `[ui].model_input_display`, with a pager-side cache mirror like `render_mermaid`.
         SettingMeta {
@@ -1421,17 +1383,15 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: MODEL_INPUT_DISPLAY_CHOICES,
                 supports_preview: false,
             },
-            restart_required: false,
         },
-        // SHELL-owned: `[ui.display_refresh].auto_cadence_enabled`. Restart-required (cadence pinned at startup).
+        // SHELL-owned: `[ui.display_refresh].auto_cadence_enabled`. The setter resolves the draw and scroll clocks again.
         SettingMeta {
             key: "display_refresh_auto_cadence",
             category: SettingCategory::Appearance,
             owner: SettingOwner::Shell,
             label: "Match display refresh rate",
             description: "On high-refresh displays, the TUI will stream/scroll faster \
-                          to match the display. Off keeps the classic ~60 Hz cadence. \
-                          Restart required.",
+                          to match the display. Off keeps the classic ~60 Hz cadence.",
             keywords: &[
                 "display", "refresh", "rate", "hz", "cadence", "fps", "smooth", "scroll", "stream",
                 "high", "120", "144",
@@ -1443,7 +1403,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                     .auto_cadence_enabled
                     .unwrap_or(DISPLAY_REFRESH_DEFAULT_AUTO_CADENCE_ENABLED),
             },
-            restart_required: true,
         },
         // SHELL-owned, persisted to `ui.scroll_speed` in config.json.
         SettingMeta {
@@ -1460,7 +1419,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 min: 1,
                 max: 100,
             },
-            restart_required: false,
         },
         // SHELL-owned `auto` | `wheel` | `trackpad` on `[ui].scroll_mode`.
         SettingMeta {
@@ -1483,7 +1441,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: SCROLL_MODE_CHOICES,
                 supports_preview: false,
             },
-            restart_required: false,
         },
         // SHELL-owned, persisted to `[ui].scroll_lines`. One knob covers BOTH wheel and trackpad lines-per-tick.
         // The registered default 3 matches most terminal profiles
@@ -1503,7 +1460,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 min: 1,
                 max: 10,
             },
-            restart_required: false,
         },
         // SHELL-owned: `[ui].invert_scroll` with a process-wide cache. Default OFF.
         SettingMeta {
@@ -1524,7 +1480,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.invert_scroll.unwrap_or(false),
             },
-            restart_required: false,
         },
         // SHELL-owned `flash` | `hold` | `word_select` on `[ui].keep_text_selection`. The compile-time default is `flash`.
         // The default can be set remotely via the `keep_text_selection_default` soft-default
@@ -1555,7 +1510,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: TEXT_SELECTION_CHOICES,
                 supports_preview: false,
             },
-            restart_required: false,
         },
         // SHELL-owned. Do not put "telemetry" in keywords: that word is the config-file analytics toggle (Monitoring /
         // Configuration docs).
@@ -1583,7 +1537,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: CODING_DATA_SHARING_CHOICES,
                 supports_preview: false,
             },
-            restart_required: false,
         },
         // SHELL-owned, persisted to `ui.default_selected_permission` in config.json. Canonical
         // `always_allow_all_sessions` (the effective default) lands the first prompt's cursor on the enable-always-approve
@@ -1613,10 +1566,8 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: DEFAULT_SELECTED_PERMISSION_CHOICES,
                 supports_preview: false,
             },
-            restart_required: false,
         },
-        // SHELL-owned `[toolset.ask_user_question].timeout_enabled`. `restart_required` because the value is resolved when
-        // an agent is built, like `remember_tool_approvals`.
+        // SHELL-owned `[toolset.ask_user_question].timeout_enabled`.
         SettingMeta {
             key: "toolset.ask_user_question.timeout_enabled",
             category: SettingCategory::Agent,
@@ -1638,7 +1589,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ask_user_question::DEFAULT_ASK_USER_QUESTION_TIMEOUT_ENABLED,
             },
-            restart_required: true,
         },
         // PAGER-owned, set over ACP. Reads from `PagerLocalSnapshot.plan_mode_active`.
         // The default "off" matches `AgentView::new`'s `plan_mode_active = false`
@@ -1656,7 +1606,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: PLAN_MODE_CHOICES,
                 supports_preview: false,
             },
-            restart_required: false,
         },
         // SHELL-owned `[features].two_pass_compaction`, a registry feature row like `subagent_model_inheritance`.
         SettingMeta {
@@ -1676,7 +1625,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: Feature::TwoPassCompaction.default_enabled(),
             },
-            restart_required: false,
         },
         // SHELL-owned `[features].compact_on_model_switch`. The config watcher reloads it into every running session.
         SettingMeta {
@@ -1696,7 +1644,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: Feature::CompactOnModelSwitch.default_enabled(),
             },
-            restart_required: false,
         },
         // SHELL-owned `[features].session_recap`. The shell re-reads it on each recap request, so it applies live.
         SettingMeta {
@@ -1709,7 +1656,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: Feature::SessionRecap.default_enabled(),
             },
-            restart_required: false,
         },
         // The memory row. Memory has no switch: this picks a model, and Automatic works.
         SettingMeta {
@@ -1736,7 +1682,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 supports_preview: false,
             },
             // A running session reads the choice at its next recall.
-            restart_required: false,
         },
         // The sub-screen that holds every memory row above.
         SettingMeta {
@@ -1756,21 +1701,18 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Group {
                 children: MEMORY_CHILDREN,
             },
-            restart_required: false,
         },
-        // SHELL-owned startup-time settings (restart_required: true).
-        // The running pager doesn't re-read these mid-session.
+        // SHELL-owned. The setter resolves the tip list again in the running pager.
         SettingMeta {
             key: "show_tips",
             category: SettingCategory::Advanced,
             owner: SettingOwner::Shell,
             label: "Show tips",
-            description: "Show the tip-of-the-day banner on startup. Restart required.",
+            description: "Show the tip-of-the-day banner.",
             keywords: &[
                 "tips", "tip", "show", "banner", "welcome", "startup", "launch",
             ],
             kind: SettingKind::Bool { default: true },
-            restart_required: true,
         },
         // Contextual hints: one Advanced row that opens a sub-sheet of per-tip toggles
         // It applies live (restart_required: false); the group carries no value and its children are hidden from the top-level list
@@ -1816,17 +1758,15 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Group {
                 children: CONTEXTUAL_HINTS_CHILDREN,
             },
-            restart_required: false,
         },
-        // SHELL-owned, persisted to `[ui].hunk_tracker_mode`. Restart-required: the mode is read once when the session connects.
+        // SHELL-owned, persisted to `[ui].hunk_tracker_mode`. The pager also sends the mode to the agent, which sets it on every running session.
         SettingMeta {
             key: "hunk_tracker_mode",
             category: SettingCategory::Advanced,
             owner: SettingOwner::Shell,
             label: "Hunk tracker",
             description: "Which file changes the agent tracks as hunks. \
-                          Off disables tracking (and LOC stats) entirely. \
-                          Restart required.",
+                          Off disables tracking (and LOC stats) entirely.",
             keywords: &[
                 "hunk", "tracker", "tracking", "diff", "changes", "git", "loc", "off", "disable",
             ],
@@ -1835,7 +1775,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: HUNK_TRACKER_MODE_CHOICES,
                 supports_preview: false,
             },
-            restart_required: true,
         },
         // SHELL-owned, persisted to `[ui].voice_keybind_enabled`. Default ON: `None` (inherit) reads as `true`.
         // Off disables only the Ctrl+Space / F8 chord; `/voice` (and Esc / the recording-row `[stop]`) keep working
@@ -1863,7 +1802,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.voice_keybind_enabled.unwrap_or(true),
             },
-            restart_required: false,
         },
         // SHELL-owned, persisted to `[ui].voice_capture_mode`
         // The `hold` choice is hidden on terminals without key-release reporting (see `effective_enum_choices`)
@@ -1895,7 +1833,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: VOICE_CAPTURE_MODE_CHOICES,
                 supports_preview: false,
             },
-            restart_required: false,
         },
         // SHELL-owned, persisted to `[ui].voice_stt_language`. Applied live to the next voice capture (no restart).
         // Default English; System (`auto`) follows the process locale when it maps to a Grok STT language
@@ -1914,7 +1851,6 @@ pub(crate) fn default_settings_with_subagent_rows(
                 choices: VOICE_STT_LANGUAGE_CHOICES,
                 supports_preview: false,
             },
-            restart_required: false,
         },
         // Contextual-hint children (hidden from the top-level list; reached via the group sub-sheet)
         // Default ON: `None` (inherit) reads as `true`
@@ -1928,7 +1864,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.contextual_hints.undo.unwrap_or(true),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "contextual_hints.plan_mode",
@@ -1941,7 +1876,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.contextual_hints.plan_mode.unwrap_or(true),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "contextual_hints.image_input",
@@ -1954,7 +1888,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.contextual_hints.image_input.unwrap_or(true),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "contextual_hints.send_now",
@@ -1976,7 +1909,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.contextual_hints.send_now.unwrap_or(true),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "contextual_hints.small_screen",
@@ -1989,7 +1921,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.contextual_hints.small_screen.unwrap_or(true),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "contextual_hints.word_select",
@@ -2012,7 +1943,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.contextual_hints.word_select.unwrap_or(true),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "contextual_hints.export_copy",
@@ -2025,7 +1955,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.contextual_hints.export_copy.unwrap_or(true),
             },
-            restart_required: false,
         },
         SettingMeta {
             key: "contextual_hints.ssh_wrap",
@@ -2045,7 +1974,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Bool {
                 default: ui_default.contextual_hints.ssh_wrap.unwrap_or(true),
             },
-            restart_required: false,
         },
     ]
     .into_iter()
@@ -2072,7 +2000,6 @@ fn subagent_model_settings(
                 source: DynamicEnumSource::ActiveModelCatalog,
                 supports_preview: false,
             },
-            restart_required: false,
         })
         .collect()
 }
@@ -2080,9 +2007,9 @@ fn subagent_model_settings(
 /// One picker per harness model slot, under Models. The rows are built from
 /// `xai_grok_models::HARNESS_MODEL_SLOTS` rather than written out here, so a
 /// slot added to the harness cannot ship without a settings row. Each row is
-/// SHELL-owned and writes its slot into the `[models]` table. A restart is
-/// required, because a slot is resolved when a session actor is built and a
-/// running session keeps the model it started with. A slot in a model group
+/// SHELL-owned and writes its slot into the `[models]` table. The shell's
+/// config watcher reloads the slots, and a running session resolves a slot
+/// again at its next use. A slot in a model group
 /// has no row. The group's row takes the place of its first member, and it
 /// writes `[model_groups.<id>] model`.
 fn harness_model_settings() -> Vec<SettingMeta> {
@@ -2098,7 +2025,6 @@ fn harness_model_settings() -> Vec<SettingMeta> {
             source: DynamicEnumSource::ActiveModelCatalog,
             supports_preview: false,
         },
-        restart_required: false,
     };
     xai_grok_models::HARNESS_MODEL_SLOTS
         .iter()

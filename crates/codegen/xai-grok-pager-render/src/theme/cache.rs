@@ -166,6 +166,21 @@ pub fn auto_theme_config() -> AutoThemeConfig {
     *guard.get_or_insert_with(load_auto_theme_config)
 }
 
+/// Put a new `auto_dark_theme` or `auto_light_theme` into the cache. The
+/// write to config.json can still be pending, and a read of the file then
+/// gives the theme.
+#[allow(clippy::disallowed_methods)] // Poison takes the cache back; it re-reads disk.
+pub fn set_auto_theme(dark: Option<ThemeKind>, light: Option<ThemeKind>) {
+    let mut guard = AUTO_THEME_CONFIG.lock().unwrap_or_else(|e| e.into_inner());
+    let config = guard.get_or_insert_with(load_auto_theme_config);
+    if dark.is_some() {
+        config.dark_theme = dark;
+    }
+    if light.is_some() {
+        config.light_theme = light;
+    }
+}
+
 /// Call after updating `auto_dark_theme` or `auto_light_theme` in config so subsequent lookups see the new values.
 /// Used by the settings modal and the `/theme auto` slash command.
 pub fn invalidate_auto_theme_config() {

@@ -465,16 +465,16 @@ pub enum Action {
     /// Delegates to `set_vim_mode` so the new value is persisted to `ui.vim_mode` in config.json, the same path as the settings modal.
     /// Set vim-style scrollback keybindings. SHELL-owned: persisted to `ui.vim_mode` in config.json via `Effect::PersistSetting`.
     /// Used by the settings modal; the `ToggleVimMode` variant covers the `/vim-mode` slash-command path.
-    /// Toggle the per-tool "Always allow …" prompt options. SHELL-owned; persisted to `[ui].remember_tool_approvals`. Applies to new sessions.
+    /// Toggle the per-tool "Always allow …" prompt options. SHELL-owned; persisted to `[ui].remember_tool_approvals`. Running sessions take it.
     SetRememberToolApprovals(bool),
-    /// Toggle the ask_user_question timeout. SHELL-owned; persisted to `[toolset.ask_user_question].timeout_enabled`. Applies to new sessions.
+    /// Toggle the ask_user_question timeout. SHELL-owned; persisted to `[toolset.ask_user_question].timeout_enabled`. Running sessions take it.
     SetAskUserQuestionTimeoutEnabled(bool),
     /// Commit one row of the Memory sub-sheet. SHELL-owned; the agent reads it at startup.
     SetMemorySetting {
         key: crate::settings::SettingKey,
         value: crate::settings::SettingValue,
     },
-    /// Save `[features].subagent_model_inheritance` as an explicit override. SHELL-owned; agents latch it when built, so it applies on restart.
+    /// Save `[features].subagent_model_inheritance` as an explicit override. SHELL-owned; the shell rebuilds the agent of each running session with it.
     SetSubagentModelInheritance(bool),
     /// Delete the saved `[features].subagent_model_inheritance` key so the remote setting or the default applies again.
     /// The reset path uses this instead of writing the compiled default.
@@ -622,9 +622,9 @@ pub enum Action {
     /// Commit one subagent type's model into `[subagents.models].<type>`.
     SetSubagentModel(&'static str, String),
     /// Commit the `show_tips` preference. Persisted to `[cli].show_tips`.
-    /// Restart-required: tips are resolved once at startup.
+    /// The tip list is resolved again at once.
     SetShowTips(bool),
-    /// Commit `[ui.display_refresh].auto_cadence_enabled`. Restart-required: cadence is pinned once at startup.
+    /// Commit `[ui.display_refresh].auto_cadence_enabled`. The draw and scroll clocks are resolved again at once.
     SetDisplayRefreshAutoCadence(bool),
     /// Preview a theme without persisting; updates the live display only.
     /// Used by the picker on Up/Down and Esc (revert).

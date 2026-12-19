@@ -611,7 +611,6 @@ fn render_setting_row_selected_is_reversed_on_terminal_theme() {
         description: "Test description.",
         keywords: &["test"],
         kind: SettingKind::Bool { default: false },
-        restart_required: false,
     };
     let area = Rect {
         x: 0,
@@ -685,7 +684,6 @@ fn render_setting_row_shows_full_label_when_one_line_fits() {
         description: "Test description.",
         keywords: &["test"],
         kind: SettingKind::Bool { default: false },
-        restart_required: false,
     };
     let area = Rect {
         x: 0,
@@ -1569,7 +1567,6 @@ fn render_setting_row_emits_restart_pill_when_required() {
         description: "Test description.",
         keywords: &["test"],
         kind: SettingKind::Bool { default: false },
-        restart_required: true,
     };
     let area = Rect {
         x: 0,
@@ -1641,7 +1638,6 @@ fn render_setting_row_hides_restart_pill_when_at_default_and_collapsed() {
         description: "Test description.",
         keywords: &["test"],
         kind: SettingKind::Bool { default: false },
-        restart_required: true,
     };
     let area = Rect {
         x: 0,
@@ -1695,7 +1691,6 @@ fn editor_render_fixture(buffer: &str, cursor_byte: usize) -> SettingsModalState
             default: "",
             validator: StringValidator::KnownModel,
         },
-        restart_required: false,
     };
     let registry = SettingsRegistry::from_entries(vec![synthetic_meta]);
     let snapshot = PagerLocalSnapshot {
@@ -2541,7 +2536,6 @@ fn synthetic_enum_meta() -> SettingMeta {
             choices: TEST_ENUM_CHOICES,
             supports_preview: true,
         },
-        restart_required: false,
     }
 }
 
@@ -3052,7 +3046,6 @@ fn picker_string_original_value_fills_committed_marker() {
             choices: CLEAR_SENTINEL_CHOICES,
             supports_preview: false,
         },
-        restart_required: false,
     }];
     let mut s2 = SettingsModalState::new(
         Arc::new(SettingsRegistry::from_entries(entries)),
@@ -3279,7 +3272,6 @@ fn render_picker_drops_description_when_wrap_block_exceeds_height() {
             choices: TEST_ENUM_CHOICES,
             supports_preview: false,
         },
-        restart_required: false,
     };
     let registry = SettingsRegistry::from_entries(vec![synthetic_meta]);
     let mut s = SettingsModalState::new(
@@ -3337,7 +3329,6 @@ fn render_picker_long_description_wraps_no_ellipsis() {
             }],
             supports_preview: true,
         },
-        restart_required: false,
     }];
     let mut s = SettingsModalState::new(
         Arc::new(SettingsRegistry::from_entries(entries)),
@@ -3412,7 +3403,6 @@ fn picker_long_description_wraps_to_multiple_lines() {
             ],
             supports_preview: false,
         },
-        restart_required: false,
     }];
     let mut s = SettingsModalState::new(
         Arc::new(SettingsRegistry::from_entries(entries)),
@@ -3533,7 +3523,6 @@ fn picker_short_description_stays_one_line() {
             ],
             supports_preview: true,
         },
-        restart_required: false,
     }];
     let mut s = SettingsModalState::new(
         Arc::new(SettingsRegistry::from_entries(entries)),
@@ -3600,7 +3589,6 @@ fn picker_no_description_renders_symbol_and_display_only() {
             ],
             supports_preview: true,
         },
-        restart_required: false,
     }];
     let mut s = SettingsModalState::new(
         Arc::new(SettingsRegistry::from_entries(entries)),
@@ -3668,7 +3656,6 @@ fn picker_multi_line_choice_hit_rect_spans_all_lines() {
             ],
             supports_preview: false,
         },
-        restart_required: false,
     }];
     let mut s = SettingsModalState::new(
         Arc::new(SettingsRegistry::from_entries(entries)),
@@ -3785,7 +3772,6 @@ fn picker_scroll_offset_accounts_for_variable_height() {
             ],
             supports_preview: true,
         },
-        restart_required: false,
     }];
     let registry = Arc::new(SettingsRegistry::from_entries(entries));
     // Focus the LAST choice (c4); the scroll math must keep it in view
@@ -3853,7 +3839,6 @@ fn render_picker_truncates_long_display_with_ellipsis() {
             }],
             supports_preview: true,
         },
-        restart_required: false,
     }];
     let mut s = SettingsModalState::new(
         Arc::new(SettingsRegistry::from_entries(entries)),
@@ -3902,7 +3887,6 @@ fn render_picker_truncates_long_title_with_ellipsis() {
             }],
             supports_preview: true,
         },
-        restart_required: false,
     }];
     let mut s = SettingsModalState::new(
         Arc::new(SettingsRegistry::from_entries(entries)),
@@ -3979,7 +3963,6 @@ fn render_picker_shows_more_indicator_when_choices_overflow() {
             ],
             supports_preview: true,
         },
-        restart_required: false,
     }];
     let mut s = SettingsModalState::new(
         Arc::new(SettingsRegistry::from_entries(entries)),
@@ -5009,7 +4992,6 @@ fn synthetic_long_label_meta() -> SettingMeta {
         description: "Long-label test for Commit 13 two-line layout.",
         keywords: &["test"],
         kind: SettingKind::Bool { default: false },
-        restart_required: false,
     }
 }
 
@@ -5026,7 +5008,6 @@ fn synthetic_enum_chevron_meta() -> SettingMeta {
             choices: TEST_ENUM_CHOICES,
             supports_preview: true,
         },
-        restart_required: false,
     }
 }
 
@@ -5785,7 +5766,6 @@ fn bool_off_value_renders_in_dim_color() {
         description: "",
         keywords: &[],
         kind: SettingKind::Bool { default: false },
-        restart_required: false,
     };
     let area = Rect {
         x: 0,
@@ -5869,7 +5849,6 @@ fn chevron_column_is_at_constant_right_offset() {
         description: "",
         keywords: &[],
         kind: SettingKind::Bool { default: false },
-        restart_required: false,
     };
     let enum_meta = synthetic_enum_chevron_meta();
     let area = Rect {
@@ -6231,7 +6210,6 @@ fn picker_description_word_wraps_no_ellipsis() {
             choices: TEST_ENUM_CHOICES,
             supports_preview: false,
         },
-        restart_required: false,
     };
     let registry = SettingsRegistry::from_entries(vec![synthetic_meta]);
     let mut s = SettingsModalState::new(
@@ -7412,7 +7390,6 @@ fn max_thoughts_width_preview_only_renders_for_max_thoughts_width_key() {
             min: 0,
             max: 200,
         },
-        restart_required: false,
     };
     let registry = SettingsRegistry::from_entries(vec![synthetic_meta]);
     let mut s = SettingsModalState::new(

@@ -366,9 +366,6 @@ pub struct SettingMeta {
     /// All lowercase, no empty strings; `keywords_lowercase_and_non_empty` enforces this.
     pub keywords: &'static [&'static str],
     pub kind: SettingKind,
-    /// When `true`, the value takes effect only on next session start.
-    /// Renders a "restart" pill on the row while it is expanded.
-    pub restart_required: bool,
 }
 
 /// A typed value carried by `Action::Set*` payloads, modal preview state, and the rollback path on persist failure.
@@ -2310,6 +2307,26 @@ mod tests {
         );
     }
 
+    /// Every row applies to a running pager and its running sessions.
+    #[test]
+    fn no_setting_needs_a_restart() {
+        let reg = SettingsRegistry::defaults();
+        for meta in reg.all() {
+            assert!(
+                !meta.restart_required,
+                "`{}` must apply without a restart",
+                meta.key
+            );
+            let description = meta.description.to_lowercase();
+            assert!(
+                !description.contains("restart") && !description.contains("new sessions only"),
+                "`{}` tells the user to restart: {}",
+                meta.key,
+                meta.description
+            );
+        }
+    }
+
     /// Keywords must be lowercase and non-empty.
     #[test]
     fn keywords_lowercase_and_non_empty() {
@@ -2367,7 +2384,6 @@ mod tests {
                 min: 0,
                 max: 200,
             },
-            restart_required: false,
         };
         // The same key registered twice panics
         let _ = SettingsRegistry::from_entries(vec![dup_meta.clone(), dup_meta]);

@@ -2861,7 +2861,6 @@ fn pr3_esc_in_picker_reverts_to_original() {
             ],
             supports_preview: true,
         },
-        restart_required: false,
     }]);
     let mut s = SettingsModalState::new(
         Arc::new(registry),
