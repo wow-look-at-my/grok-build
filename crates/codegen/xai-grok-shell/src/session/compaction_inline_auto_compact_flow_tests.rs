@@ -1692,9 +1692,9 @@ async fn a_settings_reload_applies_to_a_running_session_and_rebuilds_its_tools()
         })
         .await;
 }
-/// A verbatim fork sends its parent's prompt and tools. A reload changes its gates and leaves its agent alone.
+/// A verbatim fork sends the system prompt of its parent. A reload rebuilds its tools and leaves that prompt alone.
 #[tokio::test(flavor = "current_thread")]
-async fn a_settings_reload_does_not_rebuild_a_verbatim_fork() {
+async fn a_settings_reload_rebuilds_the_tools_of_a_verbatim_fork_and_keeps_its_prompt() {
     use crate::agent::config::{ConfigSource, Resolved};
     use crate::session::commands::ReloadedSessionSettings;
     let local = tokio::task::LocalSet::new();
@@ -1705,12 +1705,17 @@ async fn a_settings_reload_does_not_rebuild_a_verbatim_fork() {
             let mut actor =
                 create_test_actor(10_000, 200_000, 85, gateway_tx, persistence_tx).await;
             actor.forked_tool_override = Some(Vec::new());
+            actor.startup_hints.preserve_inherited_system = true;
             let actor = Arc::new(actor);
             actor
                 .rebuild_spec
                 .tool_params_json
                 .update(|params| params.bash = Some(serde_json::Map::new()));
             let before = Arc::as_ptr(actor.agent.borrow().tool_bridge());
+            let head_before = format!(
+                "{:?}",
+                actor.chat_state_handle.get_conversation().await.first()
+            );
             actor
                 .handle_reload_session_settings(ReloadedSessionSettings {
                     stop_gate_unfinished_todos: false,
@@ -1721,14 +1726,22 @@ async fn a_settings_reload_does_not_rebuild_a_verbatim_fork() {
                     subagent_model_inheritance: Resolved::new(true, ConfigSource::Config),
                 })
                 .await;
-            assert_eq!(
+            assert_ne!(
                 before,
                 Arc::as_ptr(actor.agent.borrow().tool_bridge()),
-                "a rebuild replaces the system prompt the fork shares with its parent"
+                "the fork must take the changed bash parameter"
+            );
+            let head_after = format!(
+                "{:?}",
+                actor.chat_state_handle.get_conversation().await.first()
+            );
+            assert_eq!(
+                head_before, head_after,
+                "the fork keeps the system prompt of its parent"
             );
             assert!(
                 !actor.agent.borrow().reminder_policy().stop_gate_ci_failing,
-                "the fork still takes the gates"
+                "the fork takes the gates"
             );
         })
         .await;

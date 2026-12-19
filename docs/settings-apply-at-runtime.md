@@ -22,7 +22,7 @@ No row of the Settings sheet needs a restart or a new session. `SettingMeta` has
 ## Subagents
 
 - A running subagent session is not in the session registry. `session::live_children` holds its command channel, and `send_reload_to_residents` sends each reload there too.
-- A subagent takes the policy changes and the rebuild, like its parent. A verbatim fork (`fork_context`) keeps its agent: it sends its parent's system prompt and tool list, and a rebuild replaces both.
+- A subagent takes the policy changes and the rebuild, like its parent. A verbatim fork (`fork_context`) rebuilds its tools and keeps the system prompt of its parent (`preserve_inherited_system`).
 
 ## Model slots
 
