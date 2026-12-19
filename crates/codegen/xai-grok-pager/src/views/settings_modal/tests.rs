@@ -633,7 +633,6 @@ fn render_setting_row_selected_is_reversed_on_terminal_theme() {
         &theme,
         false,
         false,
-        None,
     );
     for x in [0u16, 4, 40, 79] {
         assert!(
@@ -658,7 +657,6 @@ fn render_setting_row_selected_is_reversed_on_terminal_theme() {
         &theme,
         false,
         false,
-        None,
     );
     assert!(
         buf.cell((4, 0)).is_some_and(|c| !c
@@ -703,7 +701,6 @@ fn render_setting_row_shows_full_label_when_one_line_fits() {
         &theme,
         false, // is_expanded
         false, // is_hovered
-        None,
     );
     let mut rendered = String::new();
     for x in 0..area.width {
@@ -1137,7 +1134,6 @@ fn selected_browse_row_label_is_bold() {
         &theme,
         false,
         false,
-        None,
     );
 
     assert!(
@@ -4830,7 +4826,6 @@ fn narrow_terminal_drops_value_to_second_line() {
         &theme,
         false,
         false, // is_hovered
-        None,
     );
     let line1 = buf_row_text(&buf, 0, area.x, area.width);
     let line2 = buf_row_text(&buf, 1, area.x, area.width);
@@ -4886,7 +4881,6 @@ fn wide_terminal_keeps_value_on_first_line() {
         &theme,
         false,
         false, // is_hovered
-        None,
     );
     let line1 = buf_row_text(&buf, 0, area.x, area.width);
     let line2 = buf_row_text(&buf, 1, area.x, area.width);
@@ -4927,7 +4921,6 @@ fn pathologically_narrow_truncates_label_with_ellipsis() {
         &theme,
         false,
         false, // is_hovered
-        None,
     );
     let line1 = buf_row_text(&buf, 0, area.x, area.width);
     let line2 = buf_row_text(&buf, 1, area.x, area.width);
@@ -5578,7 +5571,6 @@ fn bool_off_value_renders_in_dim_color() {
         &theme,
         false,
         false,
-        None,
     );
     // Use `find_text_col` so the column index is the actual buffer position, not a byte offset cast to u16 (which only works for ASCII content)
     let off_col = find_text_col(&buf_off, 0, "off").expect("must find `off` substring");
@@ -5607,7 +5599,6 @@ fn bool_off_value_renders_in_dim_color() {
         &theme,
         false,
         false,
-        None,
     );
     let on_col = find_text_col(&buf_on, 0, "on").expect("must find `on` substring");
     let on_cell = buf_on.cell((on_col, 0)).expect("on cell");
@@ -5662,7 +5653,6 @@ fn chevron_column_is_at_constant_right_offset() {
         &theme,
         false,
         false,
-        None,
     );
 
     // Enum row; chevron column contains the `›` glyph
@@ -5677,7 +5667,6 @@ fn chevron_column_is_at_constant_right_offset() {
         &theme,
         false,
         false,
-        None,
     );
 
     // The chevron column is a 2-cell block at `area.right - ROW_RIGHT_PAD_W - ROW_CHEVRON_COL_W` (i.e. `area.right - 3` in this fixture).
@@ -5740,7 +5729,6 @@ fn chevron_column_is_at_constant_right_offset() {
         &theme,
         false,
         false,
-        None,
     );
     let _ = render_setting_row(
         &mut buf_multi,
@@ -5752,7 +5740,6 @@ fn chevron_column_is_at_constant_right_offset() {
         &theme,
         false,
         false,
-        None,
     );
     // Bool row's `off` ends at column N; Enum row's `›` glyph lands at column M
     // The contract: N == M's column minus 1 (the gap between value and chevron column)
@@ -5802,7 +5789,6 @@ fn chevron_column_aligns_across_one_and_two_line_layouts() {
         &theme,
         false,
         false,
-        None,
     );
     let area_one = Rect {
         x: 0,
@@ -5821,7 +5807,6 @@ fn chevron_column_aligns_across_one_and_two_line_layouts() {
         &theme,
         false,
         false,
-        None,
     );
     // The column offset from the area's right edge is constant: `area.right - ROW_RIGHT_PAD_W - 1` is the `›` glyph position
     // The chevron span " ›" is 2 cells; the second cell holds the glyph

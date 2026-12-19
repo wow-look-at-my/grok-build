@@ -548,229 +548,6 @@ fn dispatch_open_settings_opens_then_close_on_reentry() {
         );
     }
 }
-/// A focused open on an agent whose settings modal is already open must reopen focused on the requested row, not toggle the modal closed.
-#[test]
-fn dispatch_open_settings_focus_reopens_when_already_open() {
-    use crate::views::modal::ActiveModal;
-    use crate::views::settings_modal::SettingsModalMode;
-    let mut app = test_app_with_agent();
-    let _ = dispatch(Action::OpenSettings, &mut app);
-    let agent = app.agents.get(&AgentId(0)).unwrap();
-    assert!(matches!(
-        agent.active_modal,
-        Some(ActiveModal::Settings { .. })
-    ));
-    let _ = dispatch(
-        Action::OpenSettingsFocus {
-            key: "coding_data_sharing",
-        },
-        &mut app,
-    );
-    let agent = app.agents.get(&AgentId(0)).unwrap();
-    let Some(ActiveModal::Settings { state }) = &agent.active_modal else {
-        panic!("focused re-entry must keep the settings modal open")
-    };
-    assert_eq!(
-        state.focused_setting().map(|(k, _)| k),
-        Some("coding_data_sharing"),
-        "focused re-entry must land on the requested row"
-    );
-    assert!(
-        matches!(state.mode(), SettingsModalMode::PickingEnum { .. }),
-        "focused re-entry must open the chooser, got {:?}",
-        state.mode()
-    );
-    assert!(
-        state.close_on_picker_exit,
-        "focused re-entry must arm close_on_picker_exit"
-    );
-}
-/// Chooser when editable, browse row when locked.
-/// The team arms pin that the lock keys on the capability, not on team name or role.
-#[test]
-fn dispatch_open_settings_focus_skips_the_chooser_only_when_locked() {
-    use crate::views::modal::ActiveModal;
-    use crate::views::settings_modal::SettingsModalMode;
-    let open_focused = |app: &mut AppView| -> SettingsModalMode {
-        let _ = dispatch(
-            Action::OpenSettingsFocus {
-                key: "coding_data_sharing",
-            },
-            app,
-        );
-        let agent = app.agents.get(&AgentId(0)).unwrap();
-        let Some(ActiveModal::Settings { state }) = &agent.active_modal else {
-            panic!("settings modal must be open")
-        };
-        assert_eq!(
-            state.focused_setting().map(|(k, _)| k),
-            Some("coding_data_sharing"),
-            "every landing focuses the row"
-        );
-        state.mode()
-    };
-    let mut app = test_app_with_agent();
-    assert!(
-        matches!(
-            open_focused(&mut app),
-            SettingsModalMode::PickingEnum { .. }
-        ),
-        "an editable setting opens its chooser"
-    );
-    let mut app = test_app_with_agent();
-    app.is_zdr = true;
-    assert!(
-        matches!(open_focused(&mut app), SettingsModalMode::Browse),
-        "ZDR must stop at the row that says so"
-    );
-    let mut app = test_app_with_agent();
-    app.team_name = Some("acme".to_string());
-    app.can_administer_team = Some(false);
-    assert!(
-        matches!(open_focused(&mut app), SettingsModalMode::Browse),
-        "a team-managed lock must stop at the row that says so"
-    );
-    for capability in [Some(true), None] {
-        let mut app = test_app_with_agent();
-        app.team_name = Some("acme".to_string());
-        app.team_role = Some("member".to_string());
-        app.can_administer_team = capability;
-        assert!(
-            matches!(
-                open_focused(&mut app),
-                SettingsModalMode::PickingEnum { .. }
-            ),
-            "{capability:?} is not locked"
-        );
-    }
-}
-/// Focused open that enters the chooser sets `close_on_picker_exit` so Esc dismisses the modal.
-/// Locked landings stay in Browse with the flag clear; chrome Esc already closes.
-#[test]
-fn dispatch_open_settings_focus_sets_close_on_picker_exit_when_chooser_opens() {
-    use crate::views::modal::ActiveModal;
-    use crate::views::settings_modal::SettingsModalMode;
-    let mut app = test_app_with_agent();
-    let _ = dispatch(
-        Action::OpenSettingsFocus {
-            key: "coding_data_sharing",
-        },
-        &mut app,
-    );
-    let agent = app.agents.get(&AgentId(0)).unwrap();
-    let Some(ActiveModal::Settings { state }) = &agent.active_modal else {
-        panic!("settings modal must be open")
-    };
-    assert!(
-        matches!(state.mode(), SettingsModalMode::PickingEnum { .. }),
-        "editable focus must open the chooser"
-    );
-    assert!(
-        state.close_on_picker_exit,
-        "deep-link chooser open must set close_on_picker_exit"
-    );
-    let mut app = test_app_with_agent();
-    app.is_zdr = true;
-    let _ = dispatch(
-        Action::OpenSettingsFocus {
-            key: "coding_data_sharing",
-        },
-        &mut app,
-    );
-    let agent = app.agents.get(&AgentId(0)).unwrap();
-    let Some(ActiveModal::Settings { state }) = &agent.active_modal else {
-        panic!("settings modal must be open")
-    };
-    assert!(matches!(state.mode(), SettingsModalMode::Browse));
-    assert!(
-        !state.close_on_picker_exit,
-        "locked focus must not set close_on_picker_exit"
-    );
-}
-/// Plain OpenSettings does not set `close_on_picker_exit`.
-#[test]
-fn dispatch_open_settings_does_not_set_close_on_picker_exit() {
-    use crate::views::modal::ActiveModal;
-    let mut app = test_app_with_agent();
-    let _ = dispatch(Action::OpenSettings, &mut app);
-    let agent = app.agents.get(&AgentId(0)).unwrap();
-    let Some(ActiveModal::Settings { state }) = &agent.active_modal else {
-        panic!("settings modal must be open")
-    };
-    assert!(!state.close_on_picker_exit);
-}
-/// Full path: after a `/privacy`-style focus open, Esc dismisses the settings modal.
-#[test]
-fn open_settings_focus_esc_closes_settings_modal() {
-    use crate::views::modal::ActiveModal;
-    use crate::views::settings_modal::SettingsModalMode;
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-    let mut app = test_app_with_agent();
-    let id = AgentId(0);
-    let _ = dispatch(
-        Action::OpenSettingsFocus {
-            key: "coding_data_sharing",
-        },
-        &mut app,
-    );
-    {
-        let agent = app.agents.get(&id).unwrap();
-        let Some(ActiveModal::Settings { state }) = &agent.active_modal else {
-            panic!("settings modal must be open")
-        };
-        assert!(matches!(
-            state.mode(),
-            SettingsModalMode::PickingEnum { .. }
-        ));
-        assert!(state.close_on_picker_exit);
-    }
-    let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    let _ = app.handle_input(&esc);
-    assert!(
-        app.agents.get(&id).unwrap().active_modal.is_none(),
-        "deep-link Esc must dismiss the settings modal"
-    );
-}
-/// Full path: after a `/privacy`-style focus open, Enter commits and dismisses.
-#[test]
-fn open_settings_focus_enter_closes_settings_modal() {
-    use crate::app::app_view::InputOutcome;
-    use crate::views::modal::ActiveModal;
-    use crate::views::settings_modal::SettingsModalMode;
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-    let mut app = test_app_with_agent();
-    let id = AgentId(0);
-    let _ = dispatch(
-        Action::OpenSettingsFocus {
-            key: "coding_data_sharing",
-        },
-        &mut app,
-    );
-    {
-        let agent = app.agents.get(&id).unwrap();
-        let Some(ActiveModal::Settings { state }) = &agent.active_modal else {
-            panic!("settings modal must be open")
-        };
-        assert!(matches!(
-            state.mode(),
-            SettingsModalMode::PickingEnum { .. }
-        ));
-        assert!(state.close_on_picker_exit);
-    }
-    let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-    let outcome = app.handle_input(&enter);
-    assert!(
-        app.agents.get(&id).unwrap().active_modal.is_none(),
-        "deep-link Enter must dismiss the settings modal"
-    );
-    assert!(
-        matches!(
-            outcome,
-            InputOutcome::Action(Action::SetCodingDataSharing { .. })
-        ),
-        "deep-link Enter must commit SetCodingDataSharing, got {outcome:?}"
-    );
-}
 /// Browse path: OpenSettings, enter the picker, then Esc keeps the modal open in Browse.
 #[test]
 fn open_settings_enter_picker_esc_stays_open_in_browse() {
@@ -785,9 +562,8 @@ fn open_settings_enter_picker_esc_stays_open_in_browse() {
         let Some(ActiveModal::Settings { state }) = &mut agent.active_modal else {
             panic!("settings modal must be open")
         };
-        assert!(state.focus_key("coding_data_sharing"));
+        assert!(state.focus_key("plan_mode"));
         assert!(state.try_enter_picking_enum());
-        assert!(!state.close_on_picker_exit);
     }
     let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     let _ = app.handle_input(&esc);
@@ -800,41 +576,6 @@ fn open_settings_enter_picker_esc_stays_open_in_browse() {
         "browse-path Esc must return to Browse, got {:?}",
         state.mode()
     );
-}
-/// `ActionThenClose` closes the modal and forwards the preview-revert Action through `apply_settings_outcome` (handle_input path).
-#[test]
-fn deep_link_preview_esc_closes_modal_and_forwards_revert_action() {
-    use crate::app::app_view::InputOutcome;
-    use crate::views::modal::ActiveModal;
-    use crate::views::settings_modal::SettingsModalMode;
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-    let mut app = test_app_with_agent();
-    let id = AgentId(0);
-    let _ = dispatch(Action::OpenSettingsFocus { key: "theme" }, &mut app);
-    {
-        let agent = app.agents.get(&id).unwrap();
-        let Some(ActiveModal::Settings { state }) = &agent.active_modal else {
-            panic!("settings modal must be open")
-        };
-        assert!(
-            matches!(state.mode(), SettingsModalMode::PickingEnum { .. }),
-            "deep-link to theme must open the picker, got {:?}",
-            state.mode()
-        );
-        assert!(state.close_on_picker_exit);
-    }
-    let esc = Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-    let outcome = app.handle_input(&esc);
-    assert!(
-        app.agents.get(&id).unwrap().active_modal.is_none(),
-        "ActionThenClose must clear active_modal"
-    );
-    match outcome {
-        InputOutcome::Action(Action::PreviewTheme(name)) => {
-            assert_eq!(name, "groknight");
-        }
-        other => panic!("expected Action(PreviewTheme), got {other:?}"),
-    }
 }
 /// `dispatch_open_reset_confirm` moves the Settings modal state into the `ResetSettingsConfirm` variant so it survives the confirm dialog.
 /// The dispatch arm is only reachable from an open Settings modal (the `d` keystroke in `views/settings_modal.rs::handle_browse`).
@@ -972,43 +713,6 @@ fn dispatch_confirm_reset_setting_reset_on_already_default_is_no_op_with_toast()
     assert!(
         toast_text.contains("already at default"),
         "expected 'already at default' toast, got: {toast_text:?}",
-    );
-}
-/// Browse `d` then `y` on the coding-data row writes even when the local value already reads as the default "opt-out":
-/// that value may be the unconfirmed fail-safe, so "already at default" must not drop a confirmed decline.
-#[test]
-fn reset_via_keys_writes_consent_decline_even_when_already_default() {
-    use crate::app::app_view::InputOutcome;
-    use crate::views::modal::ActiveModal;
-    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
-    let mut app = test_app_with_agent();
-    app.coding_data_retention_opt_out = true;
-    let _ = dispatch(Action::OpenSettings, &mut app);
-    {
-        let agent = app.agents.get_mut(&AgentId(0)).expect("agent must exist");
-        let Some(ActiveModal::Settings { state }) = agent.active_modal.as_mut() else {
-            panic!("settings modal must be open");
-        };
-        assert!(state.focus_key("coding_data_sharing"));
-    }
-    let press = |c| Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
-    let InputOutcome::Action(open) = app.handle_input(&press('d')) else {
-        panic!("`d` on the coding-data row must open the reset confirm");
-    };
-    let _ = dispatch(open, &mut app);
-    let InputOutcome::Action(confirm) = app.handle_input(&press('y')) else {
-        panic!("`y` must confirm the reset");
-    };
-    let effects = dispatch(confirm, &mut app);
-    assert!(
-        matches!(
-            effects.as_slice(),
-            [Effect::SetCodingDataSharing {
-                opted_in: false,
-                ..
-            }]
-        ),
-        "an already-default consent reset must still reach the server: {effects:?}",
     );
 }
 /// `refresh_open_settings_modals` walks into `ResetSettingsConfirm.settings_state`.
@@ -1783,9 +1487,6 @@ fn move_setting_away_from_default(app: &mut AppView, key: crate::settings::Setti
         }
         "max_thoughts_width" => {
             let _ = dispatch(Action::SetMaxThoughtsWidth(200), app);
-        }
-        "coding_data_sharing" => {
-            let _ = dispatch(Action::SetCodingDataSharing { opted_in: true }, app);
         }
         "plan_mode" => {
             let _ = dispatch(
