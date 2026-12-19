@@ -519,7 +519,7 @@ pub(super) fn handle_coding_data_sharing_failed(
 }
 
 /// Stamp `[privacy].privacy_banner_acked` (in memory and on disk).
-/// No-op when the notice is not rolled out: a Settings pick must not hide a notice the user has not been shown.
+/// No-op when the notice is not rolled out: a write must not hide a notice the user has not been shown.
 pub(in crate::app::dispatch) fn ack_privacy_banner(app: &mut AppView) -> Vec<Effect> {
     if !app.privacy_notice_rollout {
         return vec![];
@@ -529,7 +529,7 @@ pub(in crate::app::dispatch) fn ack_privacy_banner(app: &mut AppView) -> Vec<Eff
     vec![Effect::PersistPrivacyBannerAcked { acked_at }]
 }
 
-/// `[Opt in]`: opt in via the settings path.
+/// `[Opt in]`: opt in.
 /// Ack only after ACP success, so a failed round trip leaves the banner up instead of recording a change that did not happen.
 pub(in crate::app::dispatch) fn dispatch_privacy_banner_opt_in(app: &mut AppView) -> Vec<Effect> {
     if app.coding_data_pending_write.is_some() || !app.privacy_banner_should_show() {

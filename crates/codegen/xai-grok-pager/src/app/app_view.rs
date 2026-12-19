@@ -1157,7 +1157,7 @@ impl AppView {
             team_principal: self.is_team_principal,
         }
     }
-    /// Why `coding_data_sharing` is locked for this user (`None` means editable).
+    /// Why the coding-data-sharing choice is locked for this user (`None` means editable).
     pub fn coding_data_sharing_lock(&self) -> Option<crate::settings::CodingDataSharingLock> {
         if self.is_zdr {
             Some(crate::settings::CodingDataSharingLock::Zdr)

@@ -76,7 +76,6 @@ const TEAM_PRINCIPAL_FIELDS: &str = r#",
     "principal_id": "6f1c1d3e-0000-4000-8000-000000000000",
     "team_id": "6f1c1d3e-0000-4000-8000-000000000000""#;
 
-
 pub fn seed_fake_oauth_team_member_can_administer(
     content: &ContentController,
     user: &str,
