@@ -1402,10 +1402,25 @@ async fn compaction_on_messages_feeds_the_thinking_summaries_to_the_summarizer()
         })
         .await;
 }
-/// The `compact_on_model_switch` setting compacts at the first turn after any model change.
+/// A thinking item with words. `blob` makes it a signed one.
+fn thinking_item(blob: Option<&str>) -> ConversationItem {
+    ConversationItem::Reasoning(xai_grok_sampling_types::rs::ReasoningItem {
+        id: "r1".into(),
+        summary: vec![xai_grok_sampling_types::rs::SummaryPart::SummaryText(
+            xai_grok_sampling_types::rs::SummaryTextContent {
+                text: "weighing the options".into(),
+            },
+        )],
+        content: None,
+        encrypted_content: blob.map(str::to_owned),
+        status: None,
+    })
+}
+/// The `compact_on_model_switch` setting compacts at the first turn after a model change that strands thinking.
 /// With the setting off, a switch to a window of the same size does not compact.
+/// Unsigned thinking of another model strands nothing, so that switch does not compact.
 #[tokio::test(flavor = "current_thread")]
-async fn the_compact_on_model_switch_setting_compacts_after_every_switch() {
+async fn the_compact_on_model_switch_setting_compacts_after_a_switch_that_strands_thinking() {
     use crate::session::compaction_config::PreviousModelInfo;
     let local = tokio::task::LocalSet::new();
     local
@@ -1424,7 +1439,8 @@ async fn the_compact_on_model_switch_setting_compacts_after_every_switch() {
             actor.chat_state_handle.replace_conversation(vec![
                 ConversationItem::system("sys"),
                 ConversationItem::user("hello"),
-                ConversationItem::assistant("hi"),
+                thinking_item(Some("sig-from-opus")),
+                ConversationItem::assistant_with_model("hi", "claude-opus-5-5"),
                 ConversationItem::user("next"),
             ]);
             let switched_from_another_model = || {
@@ -1457,12 +1473,28 @@ async fn the_compact_on_model_switch_setting_compacts_after_every_switch() {
                     false,
                 );
             }
+            let signed_history = actor.chat_state_handle.get_conversation().await;
+            actor.chat_state_handle.replace_conversation(vec![
+                ConversationItem::system("sys"),
+                ConversationItem::user("hello"),
+                thinking_item(None),
+                ConversationItem::assistant_with_model("hi", "qwen3-coder"),
+                ConversationItem::user("next"),
+            ]);
+            switched_from_another_model();
+            actor.maybe_compact_on_model_switch().await.unwrap();
+            assert!(
+                server.requests().is_empty(),
+                "unsigned thinking moves to the new model, so the switch must not compact"
+            );
+
+            actor.chat_state_handle.replace_conversation(signed_history);
             switched_from_another_model();
             actor.maybe_compact_on_model_switch().await.unwrap();
             assert_eq!(
                 server.requests().len(),
                 1,
-                "with the setting on, the switch must compact once"
+                "with the setting on, a switch that strands signed thinking must compact once"
             );
 
             // The history is now a summary. A second switch has no model output to compact.
@@ -1497,7 +1529,8 @@ async fn a_model_switch_in_the_middle_of_a_turn_compacts_before_the_next_request
             actor.chat_state_handle.replace_conversation(vec![
                 ConversationItem::system("sys"),
                 ConversationItem::user("hello"),
-                ConversationItem::assistant("hi"),
+                thinking_item(Some("sig-from-opus")),
+                ConversationItem::assistant_with_model("hi", "claude-opus-5-5"),
                 ConversationItem::user("next"),
             ]);
             {
@@ -1618,7 +1651,8 @@ async fn a_config_reload_applies_the_compaction_flags_to_a_running_session() {
             actor.chat_state_handle.replace_conversation(vec![
                 ConversationItem::system("sys"),
                 ConversationItem::user("hello"),
-                ConversationItem::assistant("hi"),
+                thinking_item(Some("sig-from-opus")),
+                ConversationItem::assistant_with_model("hi", "claude-opus-5-5"),
                 ConversationItem::user("next"),
             ]);
             assert!(!actor.two_pass_active());
