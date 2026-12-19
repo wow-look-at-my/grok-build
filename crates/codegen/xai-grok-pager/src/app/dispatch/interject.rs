@@ -143,16 +143,15 @@ pub(super) fn dispatch_interrupt_with_queued_prompts(app: &mut AppView) -> Vec<E
         }
         let session_id = agent.session.session_id.clone();
         let running = agent.session.current_prompt_id.clone();
-        // The shell folds only steering text into a running turn. A queued bash
-        // row is executed from its block meta. A slash invocation is resolved by
-        // the shell only when its own turn starts, so both keep their own turn
-        // (`wire_row_is_steering_text` mirrors the shell's rule).
+        // The shell folds steering text and the result of a `!` row into a running turn.
+        // It resolves a slash invocation only when that row's own turn starts.
+        // `wire_row_reaches_running_turn` mirrors the shell's rule.
         let (server_rows, stuck_server) = agent
             .shared_queue
             .iter()
             .filter(|e| Some(e.id.as_str()) != running.as_deref())
             .fold((0usize, 0usize), |(deliverable, stuck), e| {
-                if crate::views::queue_pane::wire_row_is_steering_text(e) {
+                if crate::views::queue_pane::wire_row_reaches_running_turn(e) {
                     (deliverable + 1, stuck)
                 } else {
                     (deliverable, stuck + 1)
@@ -212,11 +211,9 @@ pub(super) fn dispatch_interrupt_with_queued_prompts(app: &mut AppView) -> Vec<E
     if let Some(agent) = app.agents.get_mut(&id) {
         agent.show_toast(match (delivered_any, stuck_any) {
             (true, false) => "Interrupting — sending queued messages",
-            (true, true) => {
-                "Interrupting — messages sent; bash/command rows run when this turn ends"
-            }
+            (true, true) => "Interrupting — messages sent; command rows run when this turn ends",
             // Only rows that own their turn are queued: nothing can be folded into this turn.
-            (false, _) => "Nothing to send now — bash/command rows run when this turn ends",
+            (false, _) => "Nothing to send now — command rows run when this turn ends",
         });
     }
     crate::unified_log::info(

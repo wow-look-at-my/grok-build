@@ -37,16 +37,21 @@ fn combine_queued_prompts_enabled() -> bool {
 /// **Server-busy (`is_turn_running() || !shared_queue.is_empty()`):** the immediate-send path is for prompts that must queue server-side rather than start a turn locally.
 /// **FIFO guard ([`row_holds_later_text`]):** a prompt may not jump onto the server queue past a local plain row or a `/plan` description. A pager command row (`/compact`, `/loop`) does not hold it. That text reaches the running turn at its next gap.
 pub(super) fn immediate_server_send_eligible(agent: &AgentView) -> bool {
-    let wake_running = agent.running_wake_turn.is_some();
-    let server_busy =
-        agent.session.state.is_turn_running() || wake_running || !agent.shared_queue.is_empty();
-    server_busy
-        && agent.session.session_id.is_some()
+    bash_immediate_send_eligible(agent)
         && !agent
             .session
             .pending_prompts
             .iter()
             .any(row_holds_later_text)
+}
+
+/// [`immediate_server_send_eligible`] without the FIFO guard. The shell starts a `!` command when it arrives, so a parked local row must not hold the command back.
+pub(super) fn bash_immediate_send_eligible(agent: &AgentView) -> bool {
+    let wake_running = agent.running_wake_turn.is_some();
+    let server_busy =
+        agent.session.state.is_turn_running() || wake_running || !agent.shared_queue.is_empty();
+    server_busy
+        && agent.session.session_id.is_some()
         && !matches!(agent.prompt_mode, PromptMode::EditingQueued { .. })
         && !agent.session.model_switch_pending
         && !agent.session.loading_replay

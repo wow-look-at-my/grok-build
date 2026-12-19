@@ -6791,3 +6791,66 @@ fn migration_stops_at_a_row_it_cannot_carry() {
         "order is preserved and the newest prompt stays behind them"
     );
 }
+
+/// A `!` command never waits in the local queue while the shell is busy. The shell starts it when it arrives, so a parked local row must not hold it back.
+#[test]
+fn a_bang_command_mid_turn_goes_to_the_shell_past_a_parked_local_row() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    dispatch(Action::SendPrompt("first".into()), &mut app);
+    {
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.session.state = AgentState::TurnRunning;
+        agent.session.enqueue_prompt("skill-row".into());
+        agent
+            .session
+            .pending_prompts
+            .front_mut()
+            .unwrap()
+            .wire_blocks = Some(vec![acp::ContentBlock::Text(acp::TextContent::new(
+            "<skill/>".to_string(),
+        ))]);
+    }
+
+    let effects = dispatch(Action::SendBashCommand("make test".into()), &mut app);
+
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::SendBashCommand { command, .. }] if command == "make test"
+        ),
+        "the command goes to the shell now: {effects:?}"
+    );
+    let queued: Vec<&str> = app.agents[&id]
+        .session
+        .pending_prompts
+        .iter()
+        .map(|p| p.text.as_str())
+        .collect();
+    assert_eq!(queued, vec!["skill-row"], "the parked row stays local");
+}
+
+/// A plain row stuck in the local queue reaches the shell ahead of the `!` command typed after it.
+#[test]
+fn a_bang_command_mid_turn_follows_the_stuck_local_rows_it_migrates() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    dispatch(Action::SendPrompt("first".into()), &mut app);
+    {
+        let agent = app.agents.get_mut(&id).unwrap();
+        agent.session.state = AgentState::TurnRunning;
+        agent.session.enqueue_prompt("stuck".into());
+    }
+
+    let effects = dispatch(Action::SendBashCommand("ls".into()), &mut app);
+
+    let sent: Vec<&str> = effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::SendPrompt { text, .. } => Some(text.as_str()),
+            Effect::SendBashCommand { command, .. } => Some(command.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, vec!["stuck", "ls"], "{effects:?}");
+}

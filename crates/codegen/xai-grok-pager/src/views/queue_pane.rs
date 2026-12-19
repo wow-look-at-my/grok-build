@@ -108,6 +108,12 @@ pub fn wire_row_is_steering_text(entry: &QueueEntryWire) -> bool {
         && !xai_prompt_queue::is_slash_invocation(&entry.text)
 }
 
+/// Whether the shell folds a server-queue row into a RUNNING turn at the next
+/// gap.
+pub fn wire_row_reaches_running_turn(entry: &QueueEntryWire) -> bool {
+    wire_row_is_steering_text(entry) || kind_from_wire(&entry.kind) == QueueEntryKind::BashCommand
+}
+
 impl QueuedPromptEntry {
     /// Create a new entry from a `QueuedPrompt` and its current position.
     pub(crate) fn new(prompt: &QueuedPrompt, position: usize, mutation: QueueMutation) -> Self {
