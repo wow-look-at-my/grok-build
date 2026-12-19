@@ -220,8 +220,7 @@ fn handle_picking_enum(state: &mut SettingsModalState, key: &KeyEvent) -> Settin
             SettingsKeyOutcome::Changed
         }
         // `d` reset: close the picker, revert the preview if applicable, then open the reset-confirm overlay
-        KeyCode::Char('d')
-            if key.modifiers.is_empty() => {
+        KeyCode::Char('d') if key.modifiers.is_empty() => {
             state.transition_to_browse();
             if supports_preview
                 && let SettingValue::Enum(orig) = &original_value

@@ -12,8 +12,8 @@ use super::state::*;
 use crate::app::actions::Action;
 use crate::input::line_editor::LineEditor;
 use crate::settings::{
-    EnumChoice, PagerLocalSnapshot, SettingCategory, SettingKey,
-    SettingKind, SettingMeta, SettingOwner, SettingValue, SettingsRegistry, StringValidator,
+    EnumChoice, PagerLocalSnapshot, SettingCategory, SettingKey, SettingKind, SettingMeta,
+    SettingOwner, SettingValue, SettingsRegistry, StringValidator,
 };
 use crate::theme::Theme;
 use xai_grok_shell::agent::config::UiConfig;
@@ -2568,7 +2568,6 @@ fn browse_enter_picker_esc_returns_to_browse() {
     );
 }
 
-
 /// Browse-path Enter commits and returns to Browse (not Close).
 #[test]
 fn browse_path_enter_commit_returns_to_browse() {
@@ -4196,10 +4195,7 @@ fn picker_clicks_on_different_radios_do_not_select() {
     let _ = click_picker_choice(&mut s, first_idx);
     let outcome = click_picker_choice(&mut s, second_idx);
     assert!(
-        !matches!(
-            outcome,
-            SettingsKeyOutcome::Action(_)
-        ),
+        !matches!(outcome, SettingsKeyOutcome::Action(_)),
         "clicking a different radio must not select, got {outcome:?}"
     );
     assert_eq!(picker_choice_idx(&s), second_idx);
@@ -4228,10 +4224,7 @@ fn picker_keyboard_move_cancels_double_click() {
 
     let outcome = click_picker_choice(&mut s, first);
     assert!(
-        !matches!(
-            outcome,
-            SettingsKeyOutcome::Action(_)
-        ),
+        !matches!(outcome, SettingsKeyOutcome::Action(_)),
         "click after keyboard nav must not select, got {outcome:?}"
     );
     assert_eq!(picker_choice_idx(&s), first);
@@ -5028,11 +5021,7 @@ fn two_line_row_with_expansion_renders_three_segments() {
     );
     // The row label is on line 1. A 28-col row truncates a long label, so match the head of the live copy rather than the whole string.
     let label_line = buf_row_text(&buf, rect.y, area.x, area.width);
-    let label = s
-        .registry
-        .find("render_mermaid")
-        .expect("registered")
-        .label;
+    let label = s.registry.find("render_mermaid").expect("registered").label;
     let head: String = label
         .split_whitespace()
         .take(2)
@@ -5120,6 +5109,7 @@ fn row_layout_threshold_is_exact() {
     // chrome (triangle + gap + chevron + right pad) = 2 + 1 + 2 + 1 = 6 total = 23 + 4 + 6 = 33 cells (chevron-enabled)
     assert_eq!(row_layout(33, label, value), RowLayout::OneLine);
     assert_eq!(row_layout(32, label, value), RowLayout::TwoLine);
+}
 
 /// Sanity: `row_layout` handles bool-without-chevron rows (Bool kind, no `›` suffix).
 /// The chevron column is reserved even for Bool rows, so the chrome cost is the same with and without the glyph.

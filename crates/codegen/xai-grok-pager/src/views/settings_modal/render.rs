@@ -7,13 +7,11 @@ use unicode_width::UnicodeWidthStr;
 use super::state::{
     CONTENT_MIN_WIDTH, MAX_THOUGHTS_WIDTH_WIDENED_MARGIN, MODAL_TITLE, RowEntry,
     STANDARD_MAX_WIDTH, SettingsModalState, SettingsMode, SettingsModeKind,
-    TITLE_LEADING_DECORATION_W, group_children, picker_choices_for_query,
-    picker_takes_text,
+    TITLE_LEADING_DECORATION_W, group_children, picker_choices_for_query, picker_takes_text,
 };
 use crate::render::line_utils::truncate_str;
 use crate::settings::{
-    OwnedEnumChoice, SettingKey, SettingKind, SettingMeta, SettingValue,
-    StringValidator,
+    OwnedEnumChoice, SettingKey, SettingKind, SettingMeta, SettingValue, StringValidator,
 };
 use crate::theme::Theme;
 use crate::views::modal_list::render_section_header;
@@ -2180,10 +2178,7 @@ const ROW_CHEVRON_W: u16 = 2;
 pub(super) const ROW_CHEVRON_COL_W: u16 = ROW_CHEVRON_W;
 
 /// Value-column text, shared by layout, scroll math, and paint.
-pub(super) fn value_display(
-    meta: &SettingMeta,
-    value: &SettingValue,
-) -> String {
+pub(super) fn value_display(meta: &SettingMeta, value: &SettingValue) -> String {
     match value {
         SettingValue::Bool(b) => if *b { "on" } else { "off" }.to_string(),
         SettingValue::String(s) => {
@@ -2308,11 +2303,11 @@ pub(super) fn render_setting_row(
 
     // Chevron for Enum/String/DynamicEnum (opens picker/editor).
     let show_chevron = matches!(
-            (&meta.kind, value),
-            (SettingKind::Enum { .. }, _)
-                | (SettingKind::String { .. }, _)
-                | (SettingKind::DynamicEnum { .. }, _)
-        );
+        (&meta.kind, value),
+        (SettingKind::Enum { .. }, _)
+            | (SettingKind::String { .. }, _)
+            | (SettingKind::DynamicEnum { .. }, _)
+    );
     let chevron_str = format!(" {}", crate::glyphs::chevron()); // › falls back to > on legacy ConHost
     let chevron_w = if show_chevron {
         chevron_str.width() as u16
@@ -2614,16 +2609,16 @@ pub(super) fn build_shortcuts(state: &SettingsModalState) -> Vec<Shortcut<'stati
                     id: 0,
                 },
             ];
-                shortcuts.push(Shortcut {
-                    label: "Space toggle",
-                    clickable: false,
-                    id: 0,
-                });
-                shortcuts.push(Shortcut {
-                    label: enter_label,
-                    clickable: false,
-                    id: 0,
-                });
+            shortcuts.push(Shortcut {
+                label: "Space toggle",
+                clickable: false,
+                id: 0,
+            });
+            shortcuts.push(Shortcut {
+                label: enter_label,
+                clickable: false,
+                id: 0,
+            });
             shortcuts.extend([
                 Shortcut {
                     label: "\u{2192} expand",
@@ -2636,11 +2631,11 @@ pub(super) fn build_shortcuts(state: &SettingsModalState) -> Vec<Shortcut<'stati
                     id: 0,
                 },
             ]);
-                shortcuts.push(Shortcut {
-                    label: "d reset",
-                    clickable: false,
-                    id: 0,
-                });
+            shortcuts.push(Shortcut {
+                label: "d reset",
+                clickable: false,
+                id: 0,
+            });
             shortcuts.push(Shortcut {
                 label: "F2/Esc close",
                 clickable: false,
