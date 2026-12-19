@@ -46,8 +46,6 @@ pub enum SettingsKeyOutcome {
     /// Forward two actions in order (first must resolve before second).
     /// Used by `d`-reset-in-picker to revert preview before opening the reset-confirm overlay.
     ActionPair(Action, Action),
-    /// Close the modal and dispatch `Action` (deep-link Esc revert or Enter commit).
-    ActionThenClose(Action),
     /// Internal state mutation, no action.
     Changed,
     /// No-op.
@@ -235,9 +233,6 @@ pub struct SettingsModalState {
     /// Row under the mouse cursor for hover highlighting.
     /// Indexes `rows` in Browse, `picker_choice_rects` in PickingEnum, always `None` in EditingValue.
     pub hover_row: Option<usize>,
-    /// When true, Esc/Enter from `PickingEnum` close the modal instead of returning to Browse.
-    /// Set by deep-link open (`OpenSettingsFocus` / `/privacy`); cleared on leave from the picker.
-    pub close_on_picker_exit: bool,
     /// The group sheet and child index that opened the current editor or picker.
     pub(super) group_return: Option<(SettingKey, usize)>,
     /// Last left-click on a picker radio: `(choice index, when)`.
@@ -285,7 +280,6 @@ impl SettingsModalState {
             breadcrumb_hovered: false,
             expanded_keys: std::collections::HashSet::new(),
             hover_row: None,
-            close_on_picker_exit: false,
             group_return: None,
             picker_last_click: None,
             picker_query: String::new(),
@@ -306,8 +300,8 @@ impl SettingsModalState {
         }
     }
 
-    /// Focus a setting by registry key (Browse mode).
-    /// Returns whether the key was found; no-op if missing.
+    /// Focus a setting by registry key (Browse mode). Returns whether the key was found.
+    #[cfg(test)]
     pub fn focus_key(&mut self, key: &str) -> bool {
         if let Some(idx) = self
             .rows
@@ -564,7 +558,6 @@ impl SettingsModalState {
         self.hover_row = None;
         self.settings_breadcrumb_rect = None;
         self.breadcrumb_hovered = false;
-        self.close_on_picker_exit = false;
         self.picker_last_click = None;
         self.picker_query.clear();
         self.picker_search_active = false;

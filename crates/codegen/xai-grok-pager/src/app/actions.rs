@@ -637,10 +637,6 @@ pub enum Action {
     /// Open the settings modal (F2, `/settings`, command palette).
     /// If already open, closes it instead of stacking.
     OpenSettings,
-    /// Open settings on a registry key: its chooser, or the browse row when the setting is locked.
-    OpenSettingsFocus {
-        key: &'static str,
-    },
     /// Privacy banner `[Opt in]` (ack only after ACP success).
     PrivacyBannerOptIn,
     /// Privacy banner `[Opt out]` (always writes the decline; ack only after ACP success).

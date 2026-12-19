@@ -35,5 +35,4 @@ mod pty_xtversion;
 mod scripted_scenarios;
 mod scroll_correctness_ptyctl;
 mod scroll_matrix_curated;
-mod settings_locked_row_e2e;
 mod x10_mouse_leak;

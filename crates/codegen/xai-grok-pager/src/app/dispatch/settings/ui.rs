@@ -168,9 +168,7 @@ pub(in crate::app::dispatch) fn dispatch_open_howto_guides(app: &mut AppView) ->
 
 /// Open the settings modal. Reads the live `UiConfig` snapshot (sans-IO).
 /// Only one settings modal can be open; `debug_assert!` catches routing bugs.
-/// When not on an agent view, switches to an existing agent or creates a placeholder session so the modal can mount.
-pub(in crate::app::dispatch) fn dispatch_open_settings(
-    app: &mut AppView,
+pub(in crate::app::dispatch) fn dispatch_open_settings(app: &mut AppView) -> Vec<Effect> {
     focus_key: Option<&'static str>,
 ) -> Vec<Effect> {
     use crate::views::modal::ActiveModal;
@@ -223,17 +221,14 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(
     };
 
     if matches!(&agent.active_modal, Some(ActiveModal::Settings { .. })) {
-        if focus_key.is_none() {
-            debug_assert!(
-                false,
-                "OpenSettings dispatched while settings modal is already open — input routing bug"
-            );
-            // Defensive close in release builds: a silent no-op is worse than one extra branch here
-            // Mirrors the same guard in `views/shortcuts_help.rs`
-            agent.active_modal = None;
-            return effects;
-        }
+        debug_assert!(
+            false,
+            "OpenSettings dispatched while settings modal is already open — input routing bug"
+        );
+        // Defensive close in release builds: a silent no-op is worse than one extra branch here
+        // Mirrors the same guard in `views/shortcuts_help.rs`
         agent.active_modal = None;
+            return effects;
     }
 
     tracing::info!(target: "settings", "opened modal");
@@ -279,19 +274,11 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(
         memory_settings: memory_settings_from_app,
         embedding: agent.session.models.embedding.clone(),
     };
-    let mut state = Box::new(SettingsModalState::new(
+    let state = Box::new(SettingsModalState::new(
         registry,
         ui_snapshot,
         pager_snapshot,
     ));
-    if let Some(key) = focus_key
-        && state.focus_key(key)
-    {
-        // Try the chooser
-        if state.try_enter_picking_enum() {
-            state.close_on_picker_exit = true;
-        }
-    }
     agent.active_modal = Some(ActiveModal::Settings { state });
     effects
 }
