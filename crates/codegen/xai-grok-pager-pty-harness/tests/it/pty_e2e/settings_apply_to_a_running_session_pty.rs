@@ -3,7 +3,7 @@
 use super::common::*;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
-/// The first row of every permission prompt.
+/// A row of every permission prompt.
 const PROMPT_OPEN: &str = "No, reject";
 /// The row that `[ui].remember_tool_approvals` gates.
 const REMEMBER_ROW: &str = "Always allow";
@@ -40,6 +40,18 @@ fn prompt_until_permission_card(harness: &mut PtyHarness, prompt: &str) -> Strin
         .unwrap_or_else(|_| panic!("the permission prompt opens\n{}", harness.screen_contents()));
     harness.update(Duration::from_millis(300));
     harness.screen_contents()
+}
+
+/// Press the number of the "Yes, proceed" row of the prompt in `card`. The number changes with the rows above it.
+fn allow_once(harness: &mut PtyHarness, card: &str) {
+    let digit = card
+        .lines()
+        .find(|line| line.contains("Yes, proceed"))
+        .and_then(|line| line.chars().find(char::is_ascii_digit))
+        .unwrap_or_else(|| panic!("the prompt has a `Yes, proceed` row\n{card}"));
+    harness
+        .inject_keys(digit.to_string().as_bytes())
+        .expect("allow once");
 }
 
 /// Turn the "Remember tool approvals" row off in `/settings`.
@@ -107,7 +119,7 @@ async fn a_settings_change_applies_to_the_running_session() {
         first_card.contains(REMEMBER_ROW),
         "with the setting on, the prompt must offer to remember the approval\n{first_card}"
     );
-    harness.inject_keys(b"1").expect("allow once");
+    allow_once(&mut harness, &first_card);
     harness
         .wait_for_text(FIRST_DONE, Duration::from_secs(90))
         .expect("the first turn settles");
@@ -121,7 +133,7 @@ async fn a_settings_change_applies_to_the_running_session() {
     let mut second_card = String::new();
     for attempt in 0..5 {
         if attempt > 0 {
-            harness.inject_keys(b"1").expect("allow once");
+            allow_once(&mut harness, &second_card);
             harness
                 .wait_for_text_absent(PROMPT_OPEN, TIMEOUT)
                 .expect("the prompt closes");
@@ -139,7 +151,7 @@ async fn a_settings_change_applies_to_the_running_session() {
         !second_card.contains(REMEMBER_ROW),
         "the running session must take the change: the prompt still offers to remember\n{second_card}"
     );
-    harness.inject_keys(b"1").expect("allow once");
+    allow_once(&mut harness, &second_card);
     harness
         .wait_for_text(SECOND_DONE, Duration::from_secs(90))
         .expect("the second turn settles");
