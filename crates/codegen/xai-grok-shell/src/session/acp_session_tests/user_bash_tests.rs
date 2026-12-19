@@ -290,3 +290,67 @@ async fn a_cancel_of_the_own_turn_stops_the_early_command() {
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_removed_row_stops_its_running_command() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let terminal = GatedTerminal::new(false);
+            let actor = actor_with(terminal.clone()).await;
+            start_running_turn(&actor).await;
+            submit_bash(&actor, "b1", "sleep 600").await;
+            until("the command starts", || terminal.started() == 1).await;
+
+            assert!(actor.handle_remove_queued_prompt("b1", 0, None).await);
+            assert!(actor.user_bash_runs.borrow().is_empty());
+            until("the run is dropped with the row", || {
+                terminal.release.receiver_count() == 0
+            })
+            .await;
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_edited_row_runs_its_new_command_in_place_of_the_old_one() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let terminal = GatedTerminal::new(false);
+            let actor = actor_with(terminal.clone()).await;
+            start_running_turn(&actor).await;
+            submit_bash(&actor, "b1", "sleep 600").await;
+            until("the first command starts", || terminal.started() == 1).await;
+
+            assert!(
+                actor
+                    .handle_edit_queued_prompt("b1", "echo edited".to_string(), None)
+                    .await
+            );
+            assert!(
+                actor.user_bash_runs.borrow().is_empty(),
+                "the run of the old text is retired"
+            );
+            SessionActor::launch_edited_user_bash(&actor, "b1").await;
+            until("the edited command starts", || terminal.started() == 2).await;
+            assert_eq!(
+                actor
+                    .user_bash_runs
+                    .borrow()
+                    .get("b1")
+                    .map(|run| run.command.clone())
+                    .as_deref(),
+                Some("echo edited")
+            );
+
+            terminal.release.send_replace(true);
+            until("the edited command ends", || {
+                !actor.settled_user_bash_ids().is_empty()
+            })
+            .await;
+            assert!(actor.harvest_queued_prompts_into_interjections(true).await);
+            let delivered = buffered(&actor);
+            assert_eq!(delivered.len(), 1, "{delivered:?}");
+            assert!(delivered[0].contains("I executed a terminal command: `echo edited`"));
+        })
+        .await;
+}
