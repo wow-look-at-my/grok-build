@@ -2727,7 +2727,7 @@ pub(in crate::app::dispatch) fn set_thinking_summary_history_min_count(
 // The mirror field stays for compat
 
 // show_tips is a SHELL-OWNED `Option<bool>` setter
-// Changes take effect on next session start (restart_required: true).
+// A change resolves the tip list again in the running pager.
 // The first commit of the default value persists, so the resolver can tell user intent from a managed default
 
 /// Effective-default lookup for the `Option<bool>` AppView mirrors (`show_tips`, ask_user_question timeout).
@@ -2743,9 +2743,37 @@ pub(super) fn pr13_effective_default(key: &str) -> Option<bool> {
     }
 }
 
-/// State-only mutation for `show_tips`.
+/// Set the mirror for `show_tips` and resolve the tip list again.
 pub(super) fn set_show_tips_inner(app: &mut AppView, value: bool) {
     app.show_tips = Some(value);
+    apply_show_tips(app, value);
+}
+
+/// Resolve the tip list with `show` in place of the user key, because the write of it is still pending.
+pub(super) fn apply_show_tips(app: &mut AppView, show: bool) {
+    let requirements = xai_grok_shell::config::load_merged_requirements();
+    let managed = xai_grok_shell::config::load_managed_config().ok();
+    let mut user = xai_grok_shell::config::load_from_disk()
+        .unwrap_or_else(|_| toml::Value::Table(Default::default()));
+    if let toml::Value::Table(root) = &mut user
+        && let toml::Value::Table(cli) = root
+            .entry("cli")
+            .or_insert_with(|| toml::Value::Table(Default::default()))
+    {
+        cli.insert("show_tips".to_owned(), toml::Value::Boolean(show));
+    }
+    app.tips = xai_grok_shell::util::config::resolve_tips(
+        requirements.as_ref(),
+        Some(&user),
+        managed.as_ref(),
+        app.remote_tips.as_deref(),
+    );
+    if app.tips.is_empty() {
+        app.tip = None;
+    } else if app.tip.is_none() {
+        let grok_home = xai_grok_tools::util::grok_home::grok_home();
+        app.tip = xai_grok_shell::util::tips::pick_and_advance(&app.tips, &grok_home);
+    }
 }
 
 /// Outer dispatcher for `Action::SetShowTips`.
@@ -2760,11 +2788,7 @@ pub(in crate::app::dispatch) fn set_show_tips(app: &mut AppView, new: bool) -> V
     set_show_tips_inner(app, new);
     refresh_open_settings_modals(app);
     tracing::info!(target: "settings", key = "show_tips", value = new, "setting changed");
-    // Restart-required: cue in the toast.
-    app.show_toast(&format!(
-        "{} (restart to apply)",
-        save_success_toast("Show tips", new),
-    ));
+    app.show_toast(&save_success_toast("Show tips", new));
     vec![Effect::PersistSetting {
         key: "show_tips",
         value: crate::settings::SettingValue::Bool(new),
@@ -2772,11 +2796,27 @@ pub(in crate::app::dispatch) fn set_show_tips(app: &mut AppView, new: bool) -> V
     }]
 }
 
-// display_refresh_auto_cadence is a SHELL-OWNED nested Option on `[ui.display_refresh].auto_cadence_enabled`. Restart-required.
+// display_refresh_auto_cadence is a SHELL-OWNED nested Option on `[ui.display_refresh].auto_cadence_enabled`.
 
-/// State-only mutation for `display_refresh_auto_cadence`.
+/// Set the mirror for `display_refresh_auto_cadence` and resolve the draw and scroll clocks again.
 pub(super) fn set_display_refresh_auto_cadence_inner(app: &mut AppView, value: bool) {
     app.current_ui.display_refresh.auto_cadence_enabled = Some(value);
+    apply_motion_clocks(
+        app,
+        crate::app::display_refresh_startup::resolve_live(
+            value,
+            app.remote_display_refresh.as_ref(),
+        ),
+    );
+}
+
+/// The event loop reads `motion_clocks` on each draw. The scroll state keeps its own copy.
+pub(super) fn apply_motion_clocks(
+    app: &mut AppView,
+    clocks: crate::app::display_refresh_startup::MotionClocks,
+) {
+    app.motion_clocks = clocks;
+    app.scroll_state.set_redraw_cadence(clocks.scroll_cadence);
 }
 
 /// Outer dispatcher for `Action::SetDisplayRefreshAutoCadence`.
@@ -2797,10 +2837,7 @@ pub(in crate::app::dispatch) fn set_display_refresh_auto_cadence(
         value = new,
         "setting changed",
     );
-    app.show_toast(&format!(
-        "{} (restart to apply)",
-        save_success_toast("Match display refresh rate", new),
-    ));
+    app.show_toast(&save_success_toast("Match display refresh rate", new));
     vec![Effect::PersistSetting {
         key: "display_refresh_auto_cadence",
         value: crate::settings::SettingValue::Bool(new),

@@ -966,6 +966,12 @@ pub struct AppView {
     pub coding_data_write_seq: u64,
     /// Persisted `[cli].show_tips` mirror. `None` means no override (default `true`).
     pub show_tips: Option<bool>,
+    /// The remote tier of the tip list. The Show tips row resolves the list again from it.
+    pub remote_tips: Option<Vec<String>>,
+    /// The draw and scroll clocks. The event loop reads them on every use.
+    pub motion_clocks: crate::app::display_refresh_startup::MotionClocks,
+    /// The remote tier of the display-refresh policy, kept for a later resolve.
+    pub remote_display_refresh: Option<xai_grok_shell::util::config::RemoteSettings>,
     /// Persisted `[toolset.ask_user_question].timeout_enabled` mirror, seeded from the effective TOML merge like `show_tips`.
     /// `None` means unset in TOML (default `true`); toggles write the user layer.
     pub ask_user_question_timeout_enabled: Option<bool>,
@@ -1512,6 +1518,9 @@ impl AppView {
             coding_data_pending_write: None,
             coding_data_write_seq: 0,
             show_tips: None,
+            remote_tips: None,
+            motion_clocks: Default::default(),
+            remote_display_refresh: None,
             ask_user_question_timeout_enabled: None,
             memory_settings: Default::default(),
             memory_recall_line: "".into(),

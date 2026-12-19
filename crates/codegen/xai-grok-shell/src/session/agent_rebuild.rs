@@ -101,6 +101,20 @@ impl CompactionPolicySlot {
         edit(&mut self.0.lock());
     }
 }
+/// A spec input that a config reload replaces. A later rebuild reads the new value.
+pub(crate) struct ReloadSlot<T>(parking_lot::Mutex<T>);
+impl<T: Clone> ReloadSlot<T> {
+    pub(crate) fn new(value: T) -> Self {
+        Self(parking_lot::Mutex::new(value))
+    }
+    pub(crate) fn get(&self) -> T {
+        self.0.lock().clone()
+    }
+    /// Run `edit` on the stored value.
+    pub(crate) fn update(&self, edit: impl FnOnce(&mut T)) {
+        edit(&mut self.0.lock());
+    }
+}
 /// Cached recipe for building a session-scoped [`Agent`].
 /// See module docs for the invariant: this is the only construction site for `Agent` in the shell crate.
 /// Cloning is intentionally not derived; the spec lives behind an [`Arc`] and is shared by cloning that `Arc`.
@@ -112,10 +126,12 @@ pub(crate) struct AgentRebuildSpec {
     pub bridge_state_path: PathBuf,
     pub session_env: Arc<HashMap<String, String>>,
     pub models_manager: crate::agent::remote_config::ModelsManager,
-    pub task_model_policy: TaskModelPolicyInputs,
+    pub task_model_policy: ReloadSlot<TaskModelPolicyInputs>,
     pub task_model_selection: LatchedTaskModelSelection,
     pub compaction_policy: CompactionPolicySlot,
-    pub reminder_policy: ReminderPolicy,
+    pub reminder_policy: ReloadSlot<ReminderPolicy>,
+    /// True when the session read `[ui]` from the config at spawn. Only such a session takes a reload of those keys.
+    pub reads_ui_config: bool,
     pub memory_enabled: bool,
     pub memory_global_path: Option<String>,
     pub memory_workspace_path: Option<String>,
@@ -158,7 +174,7 @@ pub(crate) struct AgentRebuildSpec {
     pub attribution_callback: Option<xai_grok_tools::SharedAttributionCallback>,
     /// The session's sink, which bills the model calls tools make (`web_search`).
     pub usage_sink: Option<xai_grok_sampler::SharedUsageSink>,
-    pub tool_params_json: ResolvedToolParamsJson,
+    pub tool_params_json: ReloadSlot<ResolvedToolParamsJson>,
     pub subagent_event_tx: Option<UnboundedSender<SubagentEvent>>,
     /// Route from this session to the one that spawned it, for `send_message`.
     pub parent_messenger: Option<xai_grok_tools::implementations::grok_build::ParentMessenger>,
@@ -236,6 +252,7 @@ impl AgentRebuildSpec {
             task_model_selection,
             compaction_policy,
             reminder_policy,
+            reads_ui_config: _,
             memory_enabled,
             memory_global_path,
             memory_workspace_path,
@@ -321,6 +338,8 @@ impl AgentRebuildSpec {
             env.insert("GROK_SESSION_ID".to_string(), session_id_str.clone());
             Arc::new(env)
         };
+        let task_model_policy = &task_model_policy.get();
+        let tool_params_json = tool_params_json.get();
         let presentation = latch_task_model_presentation(models_manager, task_model_policy).await;
         let mut builder = AgentBuilder::new(
             working_directory.clone(),
@@ -329,7 +348,7 @@ impl AgentRebuildSpec {
         )
         .from_definition(definition)
         .with_compaction_policy(compaction_policy.get())
-        .with_reminder_policy(reminder_policy.clone())
+        .with_reminder_policy(reminder_policy.get())
         .with_memory_enabled(*memory_enabled)
         .with_memory_paths(memory_global_path.clone(), memory_workspace_path.clone())
         .with_memory_v2_access(memory_v2_access.get(), *memory_v2_exposed)
@@ -525,17 +544,18 @@ pub(crate) fn test_rebuild_spec_default() -> Arc<AgentRebuildSpec> {
             .join("tool_state.json"),
         session_env: Arc::new(HashMap::new()),
         models_manager: crate::agent::remote_config::ModelsManager::default(),
-        task_model_policy: TaskModelPolicyInputs {
+        task_model_policy: ReloadSlot::new(TaskModelPolicyInputs {
             inheritance: crate::agent::config::Resolved::new(
                 false,
                 crate::agent::config::ConfigSource::Default,
             ),
             remote_fetch_enabled: false,
             forked_selection: None,
-        },
+        }),
         task_model_selection: LatchedTaskModelSelection::default(),
         compaction_policy: CompactionPolicySlot::new(CompactionPolicy::default()),
-        reminder_policy: ReminderPolicy::default(),
+        reminder_policy: ReloadSlot::new(ReminderPolicy::default()),
+        reads_ui_config: false,
         memory_enabled: false,
         memory_global_path: None,
         memory_workspace_path: None,
@@ -571,7 +591,7 @@ pub(crate) fn test_rebuild_spec_default() -> Arc<AgentRebuildSpec> {
         api_key_provider: None,
         attribution_callback: None,
         usage_sink: None,
-        tool_params_json: ResolvedToolParamsJson::default(),
+        tool_params_json: ReloadSlot::new(ResolvedToolParamsJson::default()),
         subagent_event_tx: None,
         parent_messenger: None,
         subagent_coordinator_sender: None,

@@ -1190,10 +1190,9 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         ("invert_scroll", SettingValue::Bool(b)) => set_invert_scroll_inner(app, *b),
         // The effective default is false, so a false rollback restores None (the mirror stays disk-synced)
         ("display_refresh_auto_cadence", SettingValue::Bool(b)) => {
+            set_display_refresh_auto_cadence_inner(app, *b);
             if !*b {
                 app.current_ui.display_refresh.auto_cadence_enabled = None;
-            } else {
-                set_display_refresh_auto_cadence_inner(app, *b);
             }
         }
         ("scroll_lines", SettingValue::Int(i)) => set_scroll_lines_inner(app, *i as u8),
@@ -1255,10 +1254,9 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         }
         // show_tips: if the rollback equals the effective default, restore to None (keeps the mirror in sync with disk)
         ("show_tips", SettingValue::Bool(b)) => {
+            set_show_tips_inner(app, *b);
             if Some(*b) == pr13_effective_default("show_tips") {
                 app.show_tips = None;
-            } else {
-                set_show_tips_inner(app, *b);
             }
         }
         // Harness model slots: an empty rollback value restores the slot
