@@ -40,9 +40,7 @@ The external stream is:
 
 ### ZDR and this stream
 
-Zero Data Retention does **not** disable this stream. ZDR turns
-off SpaceXAI-side retention (product analytics, session-trace upload,
-coding-data sharing). It does not mute `GROK_EXTERNAL_OTEL`.
+Zero Data Retention does **not** disable this stream. ZDR turns off SpaceXAI-side retention (product analytics, session-trace upload, coding-data sharing). It does not mute `GROK_EXTERNAL_OTEL`.
 
 When the stream is on:
 

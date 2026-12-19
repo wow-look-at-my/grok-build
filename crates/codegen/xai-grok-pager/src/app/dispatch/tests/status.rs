@@ -963,7 +963,7 @@ fn already_out_opt_out_writes_and_acks_on_success() {
     assert!(!app.privacy_banner_should_show());
 }
 
-/// An opt-out write must not raise the banner mid-write: the optimistic "out" is unconfirmed, and a banner
+/// An opt-out write must not raise the banner mid-write: the optimistic "out" is unconfirmed. A banner
 /// there would re-ask the choice the user just made, with buttons that no-op until the reply lands.
 #[test]
 fn opt_out_write_does_not_reveal_banner_while_inflight() {
@@ -1065,7 +1065,6 @@ fn stale_reply_after_newer_success_or_double_failure_keeps_opt_in() {
         let mut app = privacy_banner_ready_app();
         app.coding_data_retention_opt_out = false;
 
-        // Write 1: opt-out from currently in.
         let write1 = set_sharing(&mut app, false);
         assert!(
             write1.iter().any(|e| matches!(
@@ -1079,7 +1078,6 @@ fn stale_reply_after_newer_success_or_double_failure_keeps_opt_in() {
         );
         assert_eq!(app.coding_data_write_seq, 1);
 
-        // Write 2: the user opts in, and it answers first.
         let _ = set_sharing(&mut app, true);
         assert_eq!(app.coding_data_write_seq, 2);
         let newer_reply = if newer_ok {

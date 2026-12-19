@@ -543,7 +543,6 @@ pub const PAGER_COMMAND_KEYS: &[&str] = &[
     "plugins",
     "preferences",
     "prefs",
-    "privacy",
     "proxies",
     "queue",
     "quit",
