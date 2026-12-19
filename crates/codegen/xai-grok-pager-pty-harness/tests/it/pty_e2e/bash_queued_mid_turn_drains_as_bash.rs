@@ -2,9 +2,8 @@
 #[allow(unused_imports)]
 use super::common::*;
 
-/// A `!` row queued mid-turn stays real bash under empty-Enter send-now.
-/// The row is promoted to run NOW as its own bash turn (silent cancel of the running turn, no "Turn cancelled by user" marker).
-/// It never leaks to the model as prompt/interjection text and never renders a "❯ !…" block.
+/// A `!` command typed mid-turn runs at once as real bash. An empty Enter then hands its result to the running turn.
+/// The model reads the result as a message, the turn is not cancelled, and the row never renders a "❯ !…" block.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore]
 #[cfg(unix)]
@@ -18,7 +17,11 @@ async fn bash_queued_mid_turn_drains_as_bash() {
         }
         s
     };
-    let _turn_one = content.expect_agent_turn("running turn before queued bash send-now", step_one);
+    let _turn_one = content.expect_agent_turn("running turn before the bash command", step_one);
+    let _turn_two = content.expect_agent_turn(
+        "continuation that reads the bash result",
+        "STEPTWO read the command result.",
+    );
 
     let project = tempfile::tempdir().expect("create project dir");
     std::fs::create_dir_all(project.path().join(".git")).expect("create .git");
@@ -50,35 +53,46 @@ async fn bash_queued_mid_turn_drains_as_bash() {
         .inject_keys(b"!printf 'QBASH_%s_OK\\n' MIDTURN\r")
         .expect("submit bash-mode command mid-turn");
     harness
-        .wait_for_text("QBASH_%s_OK", Duration::from_secs(10))
-        .expect("bash command visible as a queued row");
+        .wait_for_text("QBASH_MIDTURN_OK", Duration::from_secs(15))
+        .unwrap_or_else(|_| {
+            panic!(
+                "the command did not run while the turn was streaming\nscreen:\n{}",
+                harness.screen_contents()
+            )
+        });
+    harness
+        .wait_for_text("Run (user)", Duration::from_secs(15))
+        .expect("Run (user) chrome for the bash command");
 
     harness.inject_keys(b"\r").expect("empty Enter send-now");
     harness
-        .wait_for_text("QBASH_MIDTURN_OK", Duration::from_secs(30))
-        .expect("queued bash command executed now (send-now)");
-    harness
-        .wait_for_text("Run (user)", Duration::from_secs(15))
-        .expect("Run (user) chrome for the promoted bash turn");
+        .wait_for_text("STEPTWO", Duration::from_secs(30))
+        .unwrap_or_else(|_| {
+            panic!(
+                "the turn did not continue with the command result\nscreen:\n{}\nrequests:\n{}",
+                harness.screen_contents(),
+                content.server().request_log_summary(),
+            )
+        });
 
-    // Bash rows never render a user-prompt block (the execute block IS the visual entry)
-    // A "❯ !printf…" block would mean the row went to the model as text instead of executing
+    // A "❯ !printf…" block would mean the row went to the model as a prompt instead of executing
     assert!(
         !harness.contains_text("\u{276F} !printf"),
         "bash row must not render a user-prompt block\nscreen:\n{}",
         harness.screen_contents()
     );
-    // The send-now cancel of one turn is silent.
     assert!(
         !harness.contains_text("Turn cancelled by user"),
-        "send-now cancel must not render a cancelled marker\nscreen:\n{}",
+        "the delivery must not render a cancelled marker\nscreen:\n{}",
         harness.screen_contents()
     );
 
     let users = all_user_message_blobs(&content);
     assert!(
-        !users.iter().any(|u| u.contains("QBASH")),
-        "bash command leaked to the model as a prompt/interjection: {users:#?}"
+        users.iter().any(|u| {
+            u.contains("I executed a terminal command") && u.contains("QBASH_MIDTURN_OK")
+        }),
+        "the model must read the command and its output: {users:#?}"
     );
 
     assert!(
