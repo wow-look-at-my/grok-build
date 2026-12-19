@@ -798,6 +798,8 @@ impl SessionActor {
                 .position(|item| item.editable_queue_meta_matches(id, expected_version, owner))
         {
             Self::remove_pending_row(&mut state, pos);
+            // The row is the command: a removed row stops a command that still runs.
+            self.user_bash_runs.borrow_mut().remove(id);
             true
         } else {
             // A remove that misses (row gone or version stale) still clears a leaked hold; a protected row is a no-op
@@ -865,6 +867,7 @@ impl SessionActor {
             mutated = true;
             // Client-edited text wins (LWW).
             if let Some(new_text) = new_text.filter(|t| !t.trim().is_empty()) {
+                self.retire_user_bash_run_on_edit(id, new_text);
                 Self::apply_queued_prompt_edit(&mut item, new_text.to_string(), owner);
             }
             // A command row is promoted instead of steered: `resolve` reads only
@@ -913,6 +916,7 @@ impl SessionActor {
         {
             // The send-now no-opped but the row is still queued: keep the edit as an LWW write so it isn't silently lost
             // Stale versions get no fallback (LWW); the running turn is never edited
+            self.retire_user_bash_run_on_edit(id, new_text);
             Self::apply_queued_prompt_edit(item, new_text.to_string(), owner);
             mutated = true;
             tracing::info!(
@@ -1015,6 +1019,7 @@ impl SessionActor {
             if keep {
                 kept.push_back(item);
             } else {
+                self.user_bash_runs.borrow_mut().remove(&item.prompt_id);
                 Self::respond_removed_prompt(item.respond_to);
                 cleared_any = true;
             }
@@ -1049,6 +1054,7 @@ impl SessionActor {
             .position(|item| item.is_queue_editable() && item.has_queue_id(id))
         {
             if let Some(item) = state.pending_inputs.get_mut(pos) {
+                self.retire_user_bash_run_on_edit(id, &new_text);
                 Self::apply_queued_prompt_edit(item, new_text, editor);
             }
             should_broadcast = true;

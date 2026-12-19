@@ -272,6 +272,42 @@ impl SessionActor {
         );
     }
 
+    /// An edit replaces the command of a `!` row. The run of the text stops,
+    /// and its result reaches nobody.
+    pub(super) fn retire_user_bash_run_on_edit(&self, prompt_id: &str, new_text: &str) {
+        let mut runs = self.user_bash_runs.borrow_mut();
+        if runs
+            .get(prompt_id)
+            .is_some_and(|run| run.command != new_text)
+        {
+            runs.remove(prompt_id);
+        }
+    }
+
+    /// Start the command of an edited `!` row, which has no run after [`Self::retire_user_bash_run_on_edit`].
+    pub(super) async fn launch_edited_user_bash(session: &Arc<Self>, prompt_id: &str) {
+        if session.user_bash_runs.borrow().contains_key(prompt_id) {
+            return;
+        }
+        let command = {
+            let state = session.state.lock().await;
+            if state.running_prompt_id() == Some(prompt_id) {
+                return;
+            }
+            state
+                .pending_inputs
+                .iter()
+                .find(|item| item.prompt_id == prompt_id)
+                .filter(|item| {
+                    item.input_origin.policy().authority.is_human_intent() && !item.send_now
+                })
+                .and_then(|item| Self::extract_bash_command(&item.prompt_blocks))
+        };
+        if let Some(command) = command {
+            Self::launch_user_bash(session, prompt_id, command).await;
+        }
+    }
+
     /// Send the execute block that shows a `!` command in the TUI.
     async fn announce_user_bash(&self, command: &str) -> acp::ToolCallId {
         let tool_call_id = acp::ToolCallId::from(format!("bash-mode-{}", uuid::Uuid::new_v4()));

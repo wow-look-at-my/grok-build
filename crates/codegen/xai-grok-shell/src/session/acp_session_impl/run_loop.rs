@@ -1235,6 +1235,7 @@ pub(super) async fn run_session(
                             // Re-kick so a previously held front can start.
                             if session.handle_edit_queued_prompt(&id, new_text, editor.as_deref()).await {
                                 session.release_hook_block_hold("queue_edit").await;
+                                SessionActor::launch_edited_user_bash(&session, &id).await;
                             }
                             SessionActor::maybe_start_running_task(session.clone(), completion_tx.clone()).await;
                         }
