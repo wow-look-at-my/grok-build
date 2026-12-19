@@ -1151,11 +1151,6 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
             prompt,
         } => super::notes::dispatch_spawn_model_agent(app, family, effort, prompt),
         Action::SendRecap { auto } => dispatch_send_recap(app, auto),
-        Action::SetCodingDataSharing { opted_in } => set_coding_data_sharing(
-            app,
-            opted_in,
-            xai_grok_telemetry::events::CodingDataConsentSource::Settings,
-        ),
         Action::ToggleYolo => dispatch_toggle_yolo(app),
         Action::ToggleMultiline => dispatch_toggle_multiline(app),
         Action::ToggleCompactMode => dispatch_toggle_compact_mode(app),

@@ -8,7 +8,7 @@ use crate::app::actions::Action;
 use crate::input::line_editor::LineEditor;
 use crate::settings::context_limits::{self, ContextLimitTarget};
 use crate::settings::{
-    CodingDataSharingLock, EnumChoice, OwnedEnumChoice, PagerLocalSnapshot, SettingCategory,
+    EnumChoice, OwnedEnumChoice, PagerLocalSnapshot, SettingCategory,
     SettingKey, SettingKind, SettingMeta, SettingValue, SettingsRegistry, StringValidator,
     current_value_for, dynamic_enum_choices,
 };
@@ -143,7 +143,6 @@ pub(super) enum SettingsMode {
     },
 }
 
-/// Is the open sub-pane a [`crate::settings::is_consent_chooser`] pane?
 impl std::fmt::Debug for SettingsMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -192,13 +191,6 @@ impl std::fmt::Debug for SettingsMode {
                 .finish(),
         }
     }
-}
-
-pub(super) fn mode_is_consent_chooser(mode: &SettingsMode) -> bool {
-    matches!(
-        mode,
-        SettingsMode::PickingEnum { key, .. } if crate::settings::is_consent_chooser(key)
-    )
 }
 
 /// Settings modal state. Boxed inside `ActiveModal::Settings` to avoid clippy `large_enum_variant`.
@@ -302,21 +294,6 @@ impl SettingsModalState {
         }
     }
 
-    /// Why a Browse row cannot be edited (`None` means editable).
-    /// Consulted by both render and input.
-    pub fn row_lock(&self, key: SettingKey) -> Option<CodingDataSharingLock> {
-        if key == "coding_data_sharing" {
-            self.pager_snapshot.coding_data_sharing_lock
-        } else {
-            None
-        }
-    }
-
-    /// The expanded-row text: a lock reason replaces the description.
-    pub fn detail_text(&self, key: SettingKey, meta: &SettingMeta) -> &'static str {
-        self.row_lock(key)
-            .map_or(meta.description, CodingDataSharingLock::reason)
-    }
 
     /// The currently-focused setting row, if any.
     pub fn focused_setting(&self) -> Option<(SettingKey, &SettingMeta)> {
@@ -670,9 +647,6 @@ impl SettingsModalState {
         let Some((key, _)) = self.focused_setting() else {
             return false;
         };
-        if self.row_lock(key).is_some() {
-            return false;
-        }
         self.try_enter_picking_enum_for(key)
     }
 
@@ -1099,7 +1073,6 @@ pub(super) fn action_for_enum(key: SettingKey, choice: &'static str) -> Option<A
         "auto_light_theme" => Some(Action::PreviewAutoLightTheme(choice.to_string())),
         // No preview for settings with irreversible side effects.
         "permission_mode" => None,
-        "coding_data_sharing" => None,
         "plan_mode" => None,
         "render_mermaid" => None,
         "model_input_display" => None,
@@ -1132,11 +1105,6 @@ pub(super) fn action_for_enum_commit(key: SettingKey, choice: &'static str) -> O
             "default" => Some(Action::SetPermissionMode(
                 crate::app::actions::PermissionModeKind::Default,
             )),
-            _ => None,
-        },
-        "coding_data_sharing" => match choice {
-            "opt-in" => Some(Action::SetCodingDataSharing { opted_in: true }),
-            "opt-out" => Some(Action::SetCodingDataSharing { opted_in: false }),
             _ => None,
         },
         "plan_mode" => match choice {

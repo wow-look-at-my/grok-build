@@ -53,8 +53,6 @@ pub(crate) fn refresh_open_settings_modals(app: &mut AppView) {
     }
     let ui_snapshot = app.current_ui.clone();
     // Capture app-level fields before the mut-borrow loop.
-    let coding_data_sharing_opt_out_from_app = app.coding_data_retention_opt_out;
-    let coding_data_sharing_lock_from_app = app.coding_data_sharing_lock();
     let show_tips_from_app = app.show_tips;
     let respect_manual_folds_from_app = app.appearance.scrollback.scroll.respect_manual_folds;
     let auto_mode_gate_from_app = app.auto_mode_gate;
@@ -92,8 +90,6 @@ pub(crate) fn refresh_open_settings_modals(app: &mut AppView) {
                     .iter()
                     .map(|(id, info)| (info.name.clone(), id.clone()))
                     .collect(),
-                coding_data_sharing_opt_out: coding_data_sharing_opt_out_from_app,
-                coding_data_sharing_lock: coding_data_sharing_lock_from_app,
                 // Prefer optimistic pending over confirmed active.
                 plan_mode_active: agent.plan_mode_pending.unwrap_or(agent.plan_mode_active),
                 show_tips: show_tips_from_app,
@@ -123,14 +119,6 @@ pub(crate) fn refresh_open_settings_modals(app: &mut AppView) {
                 memory_settings: memory_settings_from_app.clone(),
                 embedding: agent.session.models.embedding.clone(),
             };
-            if coding_data_sharing_lock_from_app.is_some()
-                && matches!(
-                    state.mode(),
-                    SettingsModalMode::PickingEnum { key, .. } if crate::settings::is_consent_chooser(key)
-                )
-            {
-                state.transition_to_browse();
-            }
         }
     }
 }
@@ -218,8 +206,6 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(
     }
     let context_limits_from_app = app.model_context_limits.clone();
     // Capture app-level fields before the mut-borrow on the agent.
-    let coding_data_sharing_opt_out_from_app = app.coding_data_retention_opt_out;
-    let coding_data_sharing_lock_from_app = app.coding_data_sharing_lock();
     let show_tips_from_app = app.show_tips;
     let respect_manual_folds_from_app = app.appearance.scrollback.scroll.respect_manual_folds;
     let auto_mode_gate_from_app = app.auto_mode_gate;
@@ -264,8 +250,6 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(
             .iter()
             .map(|(id, info)| (info.name.clone(), id.clone()))
             .collect(),
-        coding_data_sharing_opt_out: coding_data_sharing_opt_out_from_app,
-        coding_data_sharing_lock: coding_data_sharing_lock_from_app,
         // Prefer optimistic pending over confirmed active.
         plan_mode_active: agent.plan_mode_pending.unwrap_or(agent.plan_mode_active),
         show_tips: show_tips_from_app,
@@ -303,7 +287,7 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(
     if let Some(key) = focus_key
         && state.focus_key(key)
     {
-        // Try the chooser; a locked row keeps Browse (`try_enter_picking_enum` refuses when `row_lock` is set)
+        // Try the chooser
         if state.try_enter_picking_enum() {
             state.close_on_picker_exit = true;
         }
@@ -420,7 +404,6 @@ pub(in crate::app::dispatch) fn dispatch_confirm_reset_setting(
             };
 
             // Gate idempotent reset: a value already at its default only shows a toast
-            // Not for the coding-data setter, which owns that decision: its local "opt-out" may be the unconfirmed fail-safe, so it writes anyway
             // Nor for a `[features]` override, where reset deletes the key: a saved value equal to the default is still an override
             let pager_snapshot = build_pager_snapshot(app);
             let current_value =
@@ -428,8 +411,7 @@ pub(in crate::app::dispatch) fn dispatch_confirm_reset_setting(
             if current_value.as_ref() == Some(&default_value)
                 && !matches!(
                     action,
-                    Action::SetCodingDataSharing { .. }
-                        | Action::ClearSubagentModelInheritance
+                    Action::ClearSubagentModelInheritance
                         | Action::ClearTwoPassCompaction
                         | Action::ClearCompactOnModelSwitch
                         | Action::ClearSessionRecap
@@ -633,8 +615,6 @@ pub(crate) fn build_pager_snapshot(app: &AppView) -> crate::settings::PagerLocal
         auto_mode: agent_auto_mode(app),
         current_model_name: agent_current_model_name(app),
         available_models: agent_available_models(app),
-        coding_data_sharing_opt_out: app.coding_data_retention_opt_out,
-        coding_data_sharing_lock: app.coding_data_sharing_lock(),
         plan_mode_active: agent_plan_mode(app),
         show_tips: app.show_tips,
         scroll_speed: crate::appearance::cache::load_scroll_speed(),
@@ -863,13 +843,6 @@ pub(in crate::app::dispatch) fn action_for_reset(
         }
         ("thinking_summary_history_min_count", SettingValue::Int(i)) => {
             Some(Action::SetThinkingSummaryHistoryMinCount(*i))
-        }
-        // coding_data_sharing: "opt-in" / "opt-out" map to bool; both arms are needed (registry default is "opt-out")
-        ("coding_data_sharing", SettingValue::Enum("opt-in")) => {
-            Some(Action::SetCodingDataSharing { opted_in: true })
-        }
-        ("coding_data_sharing", SettingValue::Enum("opt-out")) => {
-            Some(Action::SetCodingDataSharing { opted_in: false })
         }
         // plan_mode: "on" / "off" map to PlanModeKind; the "on" arm is a skew guard (default is "off")
         ("plan_mode", SettingValue::Enum("off")) => {
