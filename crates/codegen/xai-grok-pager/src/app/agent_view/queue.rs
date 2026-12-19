@@ -147,13 +147,13 @@ impl AgentView {
         Some(outcome)
     }
 
-    /// Whether any queued row can be folded into the running turn as user text
-    /// — the shell's `deliverable_mid_turn` rule, evaluated on what this client
-    /// can see. This covers a plain prompt row, server-owned or local. Bash and
-    /// client-expanded slash rows own their turn and never qualify, and so does a
-    /// row whose text is a slash invocation (`wire_row_is_steering_text`). The
-    /// shell's drain resolves no builtin, so folding it in would deliver the
-    /// literal `/cmd args` to the model.
+    /// Whether any queued row can be folded into the running turn as user
+    /// text — the shell's `deliverable_mid_turn` rule, evaluated on what
+    /// this client can see. This covers a plain prompt row, server-owned or
+    /// local, and a server-owned `!` row, whose command the shell already
+    /// started. A local bash row and a client-expanded slash row own their
+    /// turn and never qualify. The client-expanded slash row so does a row
+    /// whose text is a slash invocation (`wire_row_reaches_running_turn`).
     pub(crate) fn queue_has_interjectable_row(&self) -> bool {
         // A protected row is never delivered from here: a read-only pane mirrors a queue this view cannot address.
         let mutation = self.queue.mutation();
@@ -161,7 +161,7 @@ impl AgentView {
         let server = self.shared_queue.iter().any(|e| {
             Some(e.id.as_str()) != running
                 && ServerRowCapabilities::for_pane(&e.kind, mutation).can_send_now()
-                && crate::views::queue_pane::wire_row_is_steering_text(e)
+                && crate::views::queue_pane::wire_row_reaches_running_turn(e)
         });
         server
             || (ServerRowCapabilities::for_local(mutation).can_send_now()
