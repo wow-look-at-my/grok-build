@@ -56,10 +56,7 @@ impl SessionActor {
             ?settings,
             "session settings reloaded from config"
         );
-        // A subagent keeps the tools it started with. It has a short life, and its tool list can be a copy of its parent's.
-        let is_subagent =
-            spec.prompt_audience == xai_grok_agent::prompt::context::PromptAudience::Subagent;
-        if rebuild && !is_subagent {
+        if rebuild && !self.mirrors_parent() {
             self.settings_rebuild_pending.store(true, Ordering::Relaxed);
             self.apply_pending_settings_rebuild().await;
         }
@@ -122,9 +119,7 @@ impl SessionActor {
             // A Kagi search uses no model.
             WebSearchConfig::Kagi { .. } => {}
         });
-        let is_subagent =
-            spec.prompt_audience == xai_grok_agent::prompt::context::PromptAudience::Subagent;
-        if rebuild && !is_subagent {
+        if rebuild && !self.mirrors_parent() {
             tracing::info!(
                 session_id = %self.session_info.id.0,
                 model = %new.model,
@@ -133,6 +128,12 @@ impl SessionActor {
             self.settings_rebuild_pending.store(true, Ordering::Relaxed);
             self.apply_pending_settings_rebuild().await;
         }
+    }
+
+    /// A verbatim fork sends its parent's system prompt and tool list. A rebuild replaces both,
+    /// so this child keeps the agent it started with.
+    fn mirrors_parent(&self) -> bool {
+        self.forked_tool_override.is_some()
     }
 
     /// Copy the rebuild slot's gates onto the live agent. A task on this thread can hold the

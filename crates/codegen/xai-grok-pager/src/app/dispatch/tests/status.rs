@@ -255,6 +255,35 @@ fn coding_data_sharing_updated_corrects_state_if_server_disagrees() {
     );
 }
 
+/// The agent of this build answers opt-out to an opt-in. The row goes back and a toast says why.
+#[test]
+fn coding_data_sharing_opt_in_that_the_agent_refuses_says_so() {
+    let mut app = test_app_with_agent();
+    app.coding_data_retention_opt_out = false;
+    app.coding_data_pending_write = Some(PendingCodingDataWrite {
+        opted_in: true,
+        rollback_to_opted_in: false,
+    });
+    let seq = app.coding_data_write_seq;
+    let _ = dispatch(
+        Action::TaskComplete(TaskResult::CodingDataSharingUpdated {
+            agent_id: AgentId(0),
+            opted_in: false,
+            seq,
+        }),
+        &mut app,
+    );
+    assert!(
+        app.coding_data_retention_opt_out,
+        "the row shows the kept value"
+    );
+    assert!(
+        read_toast(&app).contains("stays opted out"),
+        "a refused choice must not go back in silence, got: {}",
+        read_toast(&app)
+    );
+}
+
 /// `TaskResult::CodingDataSharingFailed` reverts the optimistic mutation and shows a failure toast.
 /// Pins the rollback contract.
 /// The failure toast uses the standardised "coding data sharing" wording.

@@ -464,10 +464,22 @@ pub(super) fn handle_coding_data_sharing_updated(
         "ACP update confirmed; mirror re-anchored",
     );
     // Ack whichever way the server settled the value: the user answered and the server accepted
-    if app.coding_data_pending_write.take().is_some() {
+    if let Some(pending) = app.coding_data_pending_write.take() {
+        if pending.opted_in != opted_in {
+            app.show_toast(coding_data_sharing_refused_toast(opted_in));
+        }
         return ack_privacy_banner(app);
     }
     vec![]
+}
+
+/// The agent kept a value other than the one the user picked. The row shows the kept value.
+fn coding_data_sharing_refused_toast(kept_opted_in: bool) -> &'static str {
+    if kept_opted_in {
+        "\u{26A0} Coding data sharing stays opted in: the server did not take the change"
+    } else {
+        "\u{26A0} Coding data sharing stays opted out: this build does not share coding data"
+    }
 }
 
 /// Well-known-error marker the API forwards verbatim in its `error` string when the caller lacks the team-management permission.

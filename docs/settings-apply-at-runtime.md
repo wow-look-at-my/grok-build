@@ -22,12 +22,12 @@ No row of the Settings sheet needs a restart or a new session. `SettingMeta` has
 ## Subagents
 
 - A running subagent session is not in the session registry. `session::live_children` holds its command channel, and `send_reload_to_residents` sends each reload there too.
-- A subagent takes the policy changes. It keeps the tools it started with: its tool list can be a copy of its parent's, and its life is short.
+- A subagent takes the policy changes and the rebuild, like its parent. A verbatim fork (`fork_context`) keeps its agent: it sends its parent's system prompt and tool list, and a rebuild replaces both.
 
 ## Model slots
 
 - `ReloadModels` marks every harness slot stale, so a session resolves a slot again at its next use.
-- The `web_search` model is part of the built agent. The `image_description` model is a field of the session. `ReloadAuxModels` sends both to each resident session after a model reload.
+- The `web_search` model is part of the built agent. The `image_description` model is a field of the session. The session title sampler belongs to the persistence actor (`PersistenceMsg::TitleSampler`). `ReloadAuxModels` sends all of them to each resident session after a model reload.
 - `handle_reload_models` runs `resolve_subagents` again. The next spawn reads the new `[subagents]` models.
 
 ## The hunk tracker

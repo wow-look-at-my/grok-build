@@ -913,11 +913,17 @@ async fn send_aux_models_to_residents(agent: &MvpAgent) {
         let web_search = agent
             .prepare_web_search_sampling_config(&sampling.base_url)
             .map(Box::new);
+        let title = agent
+            .build_summary_client(&sampling)
+            .ok()
+            .and_then(|(config, _)| config)
+            .map(Box::new);
         if handle
             .cmd_tx
             .send(SessionCommand::ReloadAuxModels {
                 image_description: image_description.clone(),
                 web_search,
+                title,
             })
             .is_err()
         {

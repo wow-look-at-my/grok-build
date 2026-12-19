@@ -521,6 +521,8 @@ pub enum SessionCommand {
         image_description: String,
         /// The sampler of the web search model for this session's endpoint. `None`: no model resolves there.
         web_search: Option<Box<xai_grok_sampler::SamplerConfig>>,
+        /// The sampler of the session title model for this session.
+        title: Option<Box<xai_grok_sampler::SamplerConfig>>,
     },
     /// Signals then report the override model rather than the agent-level default.
     /// `SetSessionModel` does NOT update `primaryModelId` in signals; the resolved model is already tracked via inference responses.

@@ -1692,6 +1692,47 @@ async fn a_settings_reload_applies_to_a_running_session_and_rebuilds_its_tools()
         })
         .await;
 }
+/// A verbatim fork sends its parent's prompt and tools. A reload changes its gates and leaves its agent alone.
+#[tokio::test(flavor = "current_thread")]
+async fn a_settings_reload_does_not_rebuild_a_verbatim_fork() {
+    use crate::agent::config::{ConfigSource, Resolved};
+    use crate::session::commands::ReloadedSessionSettings;
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _gateway_rx) = mpsc::unbounded_channel();
+            let (persistence_tx, _persistence_rx) = mpsc::unbounded_channel();
+            let mut actor =
+                create_test_actor(10_000, 200_000, 85, gateway_tx, persistence_tx).await;
+            actor.forked_tool_override = Some(Vec::new());
+            let actor = Arc::new(actor);
+            actor
+                .rebuild_spec
+                .tool_params_json
+                .update(|params| params.bash = Some(serde_json::Map::new()));
+            let before = Arc::as_ptr(actor.agent.borrow().tool_bridge());
+            actor
+                .handle_reload_session_settings(ReloadedSessionSettings {
+                    stop_gate_unfinished_todos: false,
+                    stop_gate_ci_failing: false,
+                    split_and_tee_commands: true,
+                    remember_tool_approvals: true,
+                    ask_user_question: None,
+                    subagent_model_inheritance: Resolved::new(true, ConfigSource::Config),
+                })
+                .await;
+            assert_eq!(
+                before,
+                Arc::as_ptr(actor.agent.borrow().tool_bridge()),
+                "a rebuild replaces the system prompt the fork shares with its parent"
+            );
+            assert!(
+                !actor.agent.borrow().reminder_policy().stop_gate_ci_failing,
+                "the fork still takes the gates"
+            );
+        })
+        .await;
+}
 /// A config reload turns both compaction flags on in a running session, with no restart.
 /// A later agent rebuild keeps the reloaded flags.
 #[tokio::test(flavor = "current_thread")]

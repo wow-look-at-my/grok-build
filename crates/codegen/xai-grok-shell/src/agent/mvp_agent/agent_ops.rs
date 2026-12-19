@@ -147,7 +147,7 @@ impl MvpAgent {
             .unwrap_or(crate::models::default_session_summary_model())
             .to_owned()
     }
-    pub(super) fn build_summary_client(
+    pub(crate) fn build_summary_client(
         &self,
         primary: &SamplingConfig,
     ) -> Result<(Option<SamplingConfig>, String), acp::Error> {

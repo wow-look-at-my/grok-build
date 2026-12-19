@@ -950,7 +950,10 @@ pub(super) async fn run_session(
                         SessionCommand::ReloadContextWindow => {
                             session.handle_reload_context_window().await;
                         }
-                        SessionCommand::ReloadAuxModels { image_description, web_search } => {
+                        SessionCommand::ReloadAuxModels { image_description, web_search, title } => {
+                            if let Some(title) = title {
+                                let _ = session.notifications.persistence_tx.send(crate::session::persistence::PersistenceMsg::TitleSampler(title));
+                            }
                             session.handle_reload_aux_models(image_description, web_search.map(|config| *config)).await;
                         }
                         SessionCommand::ReloadSessionSettings(settings) => {
