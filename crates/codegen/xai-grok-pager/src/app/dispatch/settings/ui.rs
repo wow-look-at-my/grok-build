@@ -168,9 +168,8 @@ pub(in crate::app::dispatch) fn dispatch_open_howto_guides(app: &mut AppView) ->
 
 /// Open the settings modal. Reads the live `UiConfig` snapshot (sans-IO).
 /// Only one settings modal can be open; `debug_assert!` catches routing bugs.
+/// When not on an agent view, switches to an existing agent or creates a placeholder session so the modal can mount.
 pub(in crate::app::dispatch) fn dispatch_open_settings(app: &mut AppView) -> Vec<Effect> {
-    focus_key: Option<&'static str>,
-) -> Vec<Effect> {
     use crate::views::modal::ActiveModal;
     use crate::views::settings_modal::SettingsModalState;
 
@@ -229,7 +228,7 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(app: &mut AppView) -> Vec
         // Mirrors the same guard in `views/shortcuts_help.rs`
         agent.active_modal = None;
             return effects;
-    }
+}
 
     tracing::info!(target: "settings", "opened modal");
 
