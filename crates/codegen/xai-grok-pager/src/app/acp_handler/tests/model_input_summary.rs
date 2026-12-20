@@ -18,7 +18,7 @@ fn notif(session_id: &str, update: XaiSessionUpdate) -> acp::ExtNotification {
     )
 }
 
-/// The collapsed text of every "Sent to the model" row, in transcript order.
+/// The collapsed text of every "Sent to the model" row, bullet included, in transcript order.
 fn collapsed_model_input_rows(app: &mut AppView) -> Vec<String> {
     let ctx = BlockContext {
         mode: DisplayMode::Collapsed,
@@ -65,8 +65,8 @@ fn a_summary_lands_on_the_row_with_its_id() {
     assert_eq!(
         collapsed_model_input_rows(&mut app),
         [
-            "Sent to the model · background task · Task a finished.",
-            "Sent to the model · background task · Task b finished.",
+            "◆ Sent to the model · background task · Task a finished.",
+            "◆ Sent to the model · background task · Task b finished.",
         ],
         "before a summary lands, the first line stands in for it"
     );
@@ -105,8 +105,8 @@ fn a_summary_lands_on_the_row_with_its_id() {
     assert_eq!(
         collapsed_model_input_rows(&mut app),
         [
-            "Sent to the model · background task · no summary: model call failed",
-            "Sent to the model · background task · task b failed with exit 1",
+            "◆ Sent to the model · background task · no summary: model call failed",
+            "◆ Sent to the model · background task · task b failed with exit 1",
         ]
     );
 }
