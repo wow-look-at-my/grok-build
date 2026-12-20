@@ -4010,7 +4010,7 @@ mod tests {
           },
           {
             "name": "write",
-            "description": "Create or overwrite a file.\n\n- Writing to an existing path replaces the file.\n- Parent directories are created for you.\n- Do not use this tool to duplicate or relocate an existing file. Relocating code is `cp`/`git mv` (or the copy_file/move_file tools) plus a minimal edit — never a full rewrite of the destination. search_replace is not a relocate mechanism either.",
+            "description": "Create a new file.\n\n- The path must not hold a file that has content. This tool never replaces one.\n- Parent directories are created for you.\n- Do not use this tool to duplicate or relocate an existing file. Relocating code is `cp`/`git mv` (or the copy_file/move_file tools) plus a minimal edit — never a full rewrite of the destination. search_replace is not a relocate mechanism either.",
             "parameters": {
               "$schema": "http://json-schema.org/draft-07/schema#",
               "required": [
