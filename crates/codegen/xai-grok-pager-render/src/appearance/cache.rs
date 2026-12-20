@@ -952,12 +952,16 @@ mod tests {
             ModelInputDisplay::Collapsed
         );
         assert_eq!(
-            model_input_display_from_config_str(Some("garbage")),
+            model_input_display_from_config_str(Some("expanded")),
             ModelInputDisplay::Expanded
         );
         assert_eq!(
+            model_input_display_from_config_str(Some("garbage")),
+            ModelInputDisplay::Collapsed
+        );
+        assert_eq!(
             model_input_display_from_config_str(None),
-            ModelInputDisplay::Expanded
+            ModelInputDisplay::Collapsed
         );
     }
 
