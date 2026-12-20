@@ -131,7 +131,7 @@ fn open_tool_loop_lost_its_thinking(req: &ConversationRequest, plan: &ThinkingRe
 /// each optionally behind a gateway prefix and ahead of a dated snapshot. The
 /// first one- or two-digit component is the major, which is what keeps a
 /// snapshot stamp from being read as a version.
-fn claude_version(model: &str) -> Option<(u32, u32)> {
+pub(super) fn claude_version(model: &str) -> Option<(u32, u32)> {
     let tail = model.to_ascii_lowercase();
     let tail = tail.split("claude").nth(1)?;
     let mut parts = tail
