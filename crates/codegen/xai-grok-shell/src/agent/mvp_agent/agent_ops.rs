@@ -131,7 +131,7 @@ impl MvpAgent {
         }
         session_ids.len()
     }
-    pub(super) fn resolve_image_description_model(&self) -> String {
+    pub(crate) fn resolve_image_description_model(&self) -> String {
         self.cfg
             .borrow()
             .image_description_model
@@ -2379,7 +2379,7 @@ impl MvpAgent {
         )
     }
     /// `session_base_url` is where the session's own model sends.
-    pub(super) fn prepare_web_search_sampling_config(
+    pub(crate) fn prepare_web_search_sampling_config(
         &self,
         session_base_url: &str,
     ) -> Option<SamplingConfig> {
@@ -4304,15 +4304,15 @@ impl MvpAgent {
             std::sync::Arc::new(TerminalRunner::new(notifier, session_info.id.clone()))
         };
         let startup_hints = startup_hints_from_meta(session_meta, init.meta.as_ref());
-        let hunk_plan = plan_hunk_tracking(
-            init
-                .client_capabilities
-                .meta
-                .as_ref()
-                .and_then(|m| m.get("example.invalid/hunkTracker"))
-                .and_then(|v| v.get("mode"))
-                .and_then(|v| v.as_str()),
-        );
+        let client_hunk_mode = init
+            .client_capabilities
+            .meta
+            .as_ref()
+            .and_then(|m| m.get("example.invalid/hunkTracker"))
+            .and_then(|v| v.get("mode"))
+            .and_then(|v| v.as_str());
+        let hunk_mode_override = client_hunk_mode.and_then(|_| super::hunk_mode_override());
+        let hunk_plan = plan_hunk_tracking(hunk_mode_override.as_deref().or(client_hunk_mode));
         let incremental_bash_output = init
             .client_capabilities
             .meta
@@ -4328,20 +4328,22 @@ impl MvpAgent {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         let hunk_tracking_enabled = hunk_plan.enabled();
-        let (hunk_tracker_handle, hunk_event_rx) = match hunk_plan.actor_mode {
-            Some(mode) => {
-                let cancel = CancellationToken::new();
-                let (hunk_event_tx, hunk_event_rx) = tokio::sync::mpsc::unbounded_channel();
-                let handle = HunkTrackerActor::spawn(
-                    session_info.id.0.to_string(),
-                    cwd.as_path().to_path_buf(),
-                    hunk_event_tx,
-                    mode,
-                    cancel.clone(),
-                );
-                (handle, Some((hunk_event_rx, cancel)))
+        let (hunk_tracker_handle, hunk_event_rx) = if hunk_plan.actor {
+            let cancel = CancellationToken::new();
+            let (hunk_event_tx, hunk_event_rx) = tokio::sync::mpsc::unbounded_channel();
+            let handle = HunkTrackerActor::spawn(
+                session_info.id.0.to_string(),
+                cwd.as_path().to_path_buf(),
+                hunk_event_tx,
+                hunk_plan.actor_mode.unwrap_or_default(),
+                cancel.clone(),
+            );
+            if hunk_plan.actor_mode.is_none() {
+                handle.set_tracking(None);
             }
-            None => (xai_hunk_tracker::HunkTrackerHandle::noop(), None),
+            (handle, Some((hunk_event_rx, cancel)))
+        } else {
+            (xai_hunk_tracker::HunkTrackerHandle::noop(), None)
         };
         let has_xai_auth = self.auth_manager.current().is_some_and(|a| a.is_xai_auth());
         let loc_tracking_enabled = hunk_tracking_enabled && has_xai_auth

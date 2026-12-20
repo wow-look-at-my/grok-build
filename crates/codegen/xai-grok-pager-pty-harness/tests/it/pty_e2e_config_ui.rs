@@ -46,6 +46,8 @@ mod same_agent_type_switch_no_modal;
 mod sandbox_pathbox_settings_save;
 #[path = "pty_e2e/sandbox_workspace_model_switch.rs"]
 mod sandbox_workspace_model_switch;
+#[path = "pty_e2e/settings_apply_to_a_running_session_pty.rs"]
+mod settings_apply_to_a_running_session_pty;
 #[path = "pty_e2e/show_thinking_blocks_toggle_hides_existing_pty.rs"]
 mod show_thinking_blocks_toggle_hides_existing_pty;
 #[path = "pty_e2e/subscription_watch_and_gate_verify_pty.rs"]

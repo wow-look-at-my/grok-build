@@ -101,6 +101,9 @@ fn reload_request(update: &ConfigUpdate) -> Option<(InternalMethod, serde_json::
             InternalMethod::ReloadCompactionFeatures,
             serde_json::json!({}),
         ),
+        ConfigUpdate::SessionSettingsChanged => {
+            (InternalMethod::ReloadSessionSettings, serde_json::json!({}))
+        }
         _ => return None,
     })
 }
@@ -179,6 +182,14 @@ mod tests {
         assert_eq!(
             method_of(&ConfigUpdate::ModelsChanged),
             Some("example.invalid/internal/reload_models"),
+        );
+    }
+
+    #[test]
+    fn a_session_setting_change_reloads_every_session() {
+        assert_eq!(
+            method_of(&ConfigUpdate::SessionSettingsChanged),
+            Some("example.invalid/internal/reload_session_settings"),
         );
     }
 

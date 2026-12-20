@@ -285,7 +285,9 @@ async fn create_test_actor(
         sampler_handle: xai_grok_sampler::SamplerHandle::noop(),
         sampling_gate: None,
         rebuild_spec: crate::session::agent_rebuild::test_rebuild_spec_default(),
-        image_description_model: crate::test_support::TEST_MODEL.to_owned(),
+        image_description_model: parking_lot::Mutex::new(
+            crate::test_support::TEST_MODEL.to_owned(),
+        ),
         image_describe_cache: Arc::new(crate::session::image_describe::ImageDescribeCache::new()),
         subagent_token_records: parking_lot::Mutex::new(std::collections::HashMap::new()),
         workspace_ops: xai_grok_workspace::WorkspaceOps::for_test(),
@@ -295,7 +297,9 @@ async fn create_test_actor(
         interjection_cancel_requested: std::sync::atomic::AtomicBool::new(false),
         required_answer: Default::default(),
         queued_at_turn_start: Default::default(),
+        user_bash_runs: Default::default(),
         mode_agent: Default::default(),
+        settings_rebuild_pending: Default::default(),
         harness_models: Default::default(),
         streaming_tool_titles: parking_lot::Mutex::new(std::collections::HashMap::new()),
     }
@@ -1625,6 +1629,153 @@ async fn a_config_reload_while_the_agent_is_borrowed_applies_when_it_is_free() {
                     .compaction_policy()
                     .compact_on_model_switch,
                 "the deferred reload must apply the newest flags"
+            );
+        })
+        .await;
+}
+/// A settings reload reaches a running session. The stop gates and split mode change on the live agent, and a
+/// changed tool parameter rebuilds the agent when no turn runs.
+#[tokio::test(flavor = "current_thread")]
+async fn a_settings_reload_applies_to_a_running_session_and_rebuilds_its_tools() {
+    use crate::agent::config::{ConfigSource, Resolved};
+    use crate::session::commands::ReloadedSessionSettings;
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _gateway_rx) = mpsc::unbounded_channel();
+            let (persistence_tx, _persistence_rx) = mpsc::unbounded_channel();
+            let actor =
+                Arc::new(create_test_actor(10_000, 200_000, 85, gateway_tx, persistence_tx).await);
+            actor
+                .rebuild_spec
+                .tool_params_json
+                .update(|params| params.bash = Some(serde_json::Map::new()));
+            let settings = |gates: bool, split: bool, inheritance: bool| ReloadedSessionSettings {
+                stop_gate_unfinished_todos: gates,
+                stop_gate_ci_failing: gates,
+                split_and_tee_commands: split,
+                remember_tool_approvals: true,
+                ask_user_question: None,
+                subagent_model_inheritance: Resolved::new(inheritance, ConfigSource::Config),
+            };
+            let bridge = |actor: &SessionActor| Arc::as_ptr(actor.agent.borrow().tool_bridge());
+
+            let before = bridge(&actor);
+            actor
+                .handle_reload_session_settings(settings(false, false, false))
+                .await;
+            {
+                let agent = actor.agent.borrow();
+                let policy = agent.reminder_policy();
+                assert!(
+                    !policy.stop_gate_unfinished_todos && !policy.stop_gate_ci_failing,
+                    "the reload must turn both stop gates off on the live agent"
+                );
+            }
+            assert!(
+                !actor
+                    .rebuild_spec
+                    .reminder_policy
+                    .get()
+                    .stop_gate_ci_failing,
+                "a later rebuild must keep the reloaded gates"
+            );
+
+            actor
+                .handle_reload_session_settings(settings(true, true, false))
+                .await;
+            let after_split = bridge(&actor);
+            assert_ne!(
+                before, after_split,
+                "split-and-tee is a bash tool parameter, so the agent must be rebuilt"
+            );
+            {
+                let agent = actor.agent.borrow();
+                let policy = agent.reminder_policy();
+                assert!(policy.split_joined_commands && policy.stop_gate_ci_failing);
+            }
+            assert_eq!(
+                actor
+                    .rebuild_spec
+                    .tool_params_json
+                    .get()
+                    .bash
+                    .and_then(|bash| bash.get("capture_pipeline_stages").cloned()),
+                Some(serde_json::Value::Bool(true))
+            );
+
+            actor
+                .handle_reload_session_settings(settings(true, true, true))
+                .await;
+            assert_ne!(
+                after_split,
+                bridge(&actor),
+                "subagent model inheritance is part of the task tool, so the agent must be rebuilt"
+            );
+            assert!(actor.rebuild_spec.task_model_policy.get().inheritance.value);
+
+            let unchanged = bridge(&actor);
+            actor
+                .handle_reload_session_settings(settings(true, true, true))
+                .await;
+            assert_eq!(
+                unchanged,
+                bridge(&actor),
+                "a reload that changes nothing must not rebuild the agent"
+            );
+        })
+        .await;
+}
+/// A verbatim fork sends the system prompt of its parent. A reload rebuilds its tools and leaves that prompt alone.
+#[tokio::test(flavor = "current_thread")]
+async fn a_settings_reload_rebuilds_the_tools_of_a_verbatim_fork_and_keeps_its_prompt() {
+    use crate::agent::config::{ConfigSource, Resolved};
+    use crate::session::commands::ReloadedSessionSettings;
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _gateway_rx) = mpsc::unbounded_channel();
+            let (persistence_tx, _persistence_rx) = mpsc::unbounded_channel();
+            let mut actor =
+                create_test_actor(10_000, 200_000, 85, gateway_tx, persistence_tx).await;
+            actor.forked_tool_override = Some(Vec::new());
+            actor.startup_hints.preserve_inherited_system = true;
+            let actor = Arc::new(actor);
+            actor
+                .rebuild_spec
+                .tool_params_json
+                .update(|params| params.bash = Some(serde_json::Map::new()));
+            let before = Arc::as_ptr(actor.agent.borrow().tool_bridge());
+            let head_before = format!(
+                "{:?}",
+                actor.chat_state_handle.get_conversation().await.first()
+            );
+            actor
+                .handle_reload_session_settings(ReloadedSessionSettings {
+                    stop_gate_unfinished_todos: false,
+                    stop_gate_ci_failing: false,
+                    split_and_tee_commands: true,
+                    remember_tool_approvals: true,
+                    ask_user_question: None,
+                    subagent_model_inheritance: Resolved::new(true, ConfigSource::Config),
+                })
+                .await;
+            assert_ne!(
+                before,
+                Arc::as_ptr(actor.agent.borrow().tool_bridge()),
+                "the fork must take the changed bash parameter"
+            );
+            let head_after = format!(
+                "{:?}",
+                actor.chat_state_handle.get_conversation().await.first()
+            );
+            assert_eq!(
+                head_before, head_after,
+                "the fork keeps the system prompt of its parent"
+            );
+            assert!(
+                !actor.agent.borrow().reminder_policy().stop_gate_ci_failing,
+                "the fork takes the gates"
             );
         })
         .await;

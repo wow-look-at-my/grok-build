@@ -859,11 +859,19 @@ pub(super) async fn run_session(
                                 Some(tu) => (Some(tu.gcs_config), Some(tu.artifact_tracker)),
                                 None => (None, None),
                             };
+                            let input_origin = InputOrigin::new(origin);
+                            // A `!` command never waits for the running turn. Only its result waits, in the queue.
+                            if let Some(command) = session
+                                .starts_user_bash_early(&input_origin, &prompt_blocks, send_now)
+                                .await
+                            {
+                                SessionActor::launch_user_bash(&session, &prompt_id, command).await;
+                            }
                             let cancel_for_send_now = session
                                 .queue_input(QueueInputRequest {
                                     prompt_blocks,
                                     prompt_id,
-                                    input_origin: InputOrigin::new(origin),
+                                    input_origin,
                                     prompt_mode,
                                     trace_gcs_config,
                                     artifact_tracker,
@@ -949,6 +957,12 @@ pub(super) async fn run_session(
                         }
                         SessionCommand::ReloadContextWindow => {
                             session.handle_reload_context_window().await;
+                        }
+                        SessionCommand::ReloadAuxModels { image_description, web_search } => {
+                            session.handle_reload_aux_models(image_description, web_search.map(|config| *config)).await;
+                        }
+                        SessionCommand::ReloadSessionSettings(settings) => {
+                            session.handle_reload_session_settings(*settings).await;
                         }
                         SessionCommand::OverrideModelName { model_name, extra_headers, context_window } => {
                             // Update the actor's SamplingConfig model, headers, and context window
@@ -1227,6 +1241,7 @@ pub(super) async fn run_session(
                             // Re-kick so a previously held front can start.
                             if session.handle_edit_queued_prompt(&id, new_text, editor.as_deref()).await {
                                 session.release_hook_block_hold("queue_edit").await;
+                                SessionActor::launch_edited_user_bash(&session, &id).await;
                             }
                             SessionActor::maybe_start_running_task(session.clone(), completion_tx.clone()).await;
                         }
@@ -2512,6 +2527,7 @@ pub(super) async fn run_session(
                     }
                     // A Shift+Tab to another agent during the turn.
                     session.apply_pending_mode_agent().await;
+                    session.apply_pending_settings_rebuild().await;
                     // Drain monitor events that were routed to the mid-turn buffer but arrived after the turn ended
                     // The is_turn_active check races the buffer push
                     session.drain_monitor_buffer_to_pending().await;

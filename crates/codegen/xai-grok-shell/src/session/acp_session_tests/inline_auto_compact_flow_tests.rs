@@ -166,6 +166,7 @@ async fn create_test_actor(
         interjection_cancel_requested: std::sync::atomic::AtomicBool::new(false),
         required_answer: Default::default(),
         queued_at_turn_start: Default::default(),
+        user_bash_runs: Default::default(),
         pending_skill_reminders: Mutex::new(Vec::new()),
         idle_flush_timeout: None,
         dream_check_timeout: None,
@@ -189,6 +190,7 @@ async fn create_test_actor(
         active_agent_type: parking_lot::Mutex::new(None),
         allowed_subagent_types: Default::default(),
         mode_agent: Default::default(),
+        settings_rebuild_pending: Default::default(),
         queue_exit_reminder_on_approved_exit: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         emit_local_background_tasks: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         active_skill: parking_lot::Mutex::new(None),
@@ -281,7 +283,9 @@ async fn create_test_actor(
         image_strip_rewrite_barrier: ImageStripRewriteBarrier::new(),
         sampler_handle: xai_grok_sampler::SamplerHandle::noop(),
         sampling_gate: None,
-        image_description_model: crate::test_support::TEST_MODEL.to_owned(),
+        image_description_model: parking_lot::Mutex::new(
+            crate::test_support::TEST_MODEL.to_owned(),
+        ),
         image_describe_cache: Arc::new(crate::session::image_describe::ImageDescribeCache::new()),
         subagent_token_records: parking_lot::Mutex::new(HashMap::new()),
         workspace_ops: xai_grok_workspace::WorkspaceOps::for_test(),
@@ -631,6 +635,7 @@ async fn create_test_actor_with_memory(
         interjection_cancel_requested: std::sync::atomic::AtomicBool::new(false),
         required_answer: Default::default(),
         queued_at_turn_start: Default::default(),
+        user_bash_runs: Default::default(),
         pending_skill_reminders: Mutex::new(Vec::new()),
         idle_flush_timeout: memory_config
             .as_ref()
@@ -662,6 +667,7 @@ async fn create_test_actor_with_memory(
         active_agent_type: parking_lot::Mutex::new(None),
         allowed_subagent_types: Default::default(),
         mode_agent: Default::default(),
+        settings_rebuild_pending: Default::default(),
         queue_exit_reminder_on_approved_exit: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         emit_local_background_tasks: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         active_skill: parking_lot::Mutex::new(None),
@@ -757,7 +763,9 @@ async fn create_test_actor_with_memory(
         image_strip_rewrite_barrier: ImageStripRewriteBarrier::new(),
         sampler_handle: xai_grok_sampler::SamplerHandle::noop(),
         sampling_gate: None,
-        image_description_model: crate::test_support::TEST_MODEL.to_owned(),
+        image_description_model: parking_lot::Mutex::new(
+            crate::test_support::TEST_MODEL.to_owned(),
+        ),
         image_describe_cache: Arc::new(crate::session::image_describe::ImageDescribeCache::new()),
         subagent_token_records: parking_lot::Mutex::new(HashMap::new()),
         workspace_ops: xai_grok_workspace::WorkspaceOps::for_test(),

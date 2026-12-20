@@ -1154,7 +1154,8 @@ pub async fn run_leader(
                         | ConfigUpdate::ModelsCacheChanged
                         | ConfigUpdate::OutputRateFloorChanged
                         | ConfigUpdate::ThinkingSummariesChanged
-                        | ConfigUpdate::CompactionFeaturesChanged => {
+                        | ConfigUpdate::CompactionFeaturesChanged
+                        | ConfigUpdate::SessionSettingsChanged => {
                             warn!("config change arrived before the agent was built");
                         }
                         ConfigUpdate::Memory(mem) => {

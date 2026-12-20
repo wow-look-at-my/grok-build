@@ -307,8 +307,7 @@ During a session, the active method handles all mid-session refreshes.
 
 ## Related settings
 
-Coding-data sharing — **Coding data, retention, and training** in Settings,
-which `/privacy` opens — does not change these config knobs:
+This build does not share coding data, and Settings has no row for it. These config knobs are separate from it:
 
 | Setting | How to set it |
 |---------|---------------|
@@ -316,7 +315,7 @@ which `/privacy` opens — does not change these config knobs:
 | `telemetry.trace_upload` | `config.json` or `GROK_TELEMETRY_TRACE_UPLOAD` |
 | External OpenTelemetry | `GROK_EXTERNAL_OTEL` / `telemetry.otel_*`. See [Monitoring Usage](24-monitoring-usage.md). |
 
-On team accounts, only a team admin can change coding-data sharing. Team admins can also enable or disable Zero Data Retention (ZDR) for their team. See [How to enable ZDR](https://docs.example.invalid/developers/faq/security#how-to-enable-zdr). When ZDR is on, coding-data sharing cannot be changed at all — the settings row shows `ZDR` in place of the value. ZDR does not turn off external OTEL or `user.email` — see [ZDR and this stream](24-monitoring-usage.md#zdr-and-this-stream).
+Team admins can enable or disable Zero Data Retention (ZDR) for their team. See [How to enable ZDR](https://docs.example.invalid/developers/faq/security#how-to-enable-zdr). ZDR does not turn off external OTEL or `user.email` — see [ZDR and this stream](24-monitoring-usage.md#zdr-and-this-stream).
 
 See [Monitoring Usage](24-monitoring-usage.md#related-settings) and [Configuration](05-configuration.md#telemetry).
 

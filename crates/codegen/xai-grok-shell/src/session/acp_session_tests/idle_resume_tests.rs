@@ -240,6 +240,7 @@ async fn test_e2e_idle_resume_refreshes_model_metadata() {
                 interjection_cancel_requested: std::sync::atomic::AtomicBool::new(false),
                 required_answer: Default::default(),
                 queued_at_turn_start: Default::default(),
+                user_bash_runs: Default::default(),
                 pending_skill_reminders: Mutex::new(Vec::new()),
                 idle_flush_timeout: None,
                 dream_check_timeout: None,
@@ -260,6 +261,7 @@ async fn test_e2e_idle_resume_refreshes_model_metadata() {
                 active_agent_type: parking_lot::Mutex::new(None),
                 allowed_subagent_types: Default::default(),
                 mode_agent: Default::default(),
+                settings_rebuild_pending: Default::default(),
                 queue_exit_reminder_on_approved_exit: Arc::new(std::sync::atomic::AtomicBool::new(
                     false,
                 )),
@@ -357,7 +359,9 @@ async fn test_e2e_idle_resume_refreshes_model_metadata() {
                 sampler_handle: xai_grok_sampler::SamplerHandle::noop(),
                 sampling_gate: None,
                 rebuild_spec: crate::session::agent_rebuild::test_rebuild_spec_default(),
-                image_description_model: crate::test_support::TEST_MODEL.to_owned(),
+                image_description_model: parking_lot::Mutex::new(
+                    crate::test_support::TEST_MODEL.to_owned(),
+                ),
                 image_describe_cache: Arc::new(
                     crate::session::image_describe::ImageDescribeCache::new(),
                 ),

@@ -152,7 +152,7 @@ pub(super) fn dispatch_enter_plan_mode(
 
 /// Set plan mode (on / off).
 /// PAGER-owned and ACP-mediated, per-session.
-/// Optimistic flow: captures effective state (`pending.or(active)`), sets `plan_mode_pending`, refreshes modals, and toasts.
+/// Optimistic flow: captures effective state (`pending.or(active)`), sets `plan_mode_pending`, and toasts.
 /// Reconnect and a missing session refuse before any commit or `session/set_mode`.
 pub(super) fn set_plan_mode(
     app: &mut AppView,
@@ -199,7 +199,6 @@ pub(super) fn set_plan_mode(
     // Commit abandon only after accept — earlier commit made Off look idempotent.
     // Leave-Plan before EndTurn drops the keep so EndTurn cannot reopen review.
     agent.stage_plan_mode(new);
-    refresh_open_settings_modals(app);
     app.show_toast(&plan_mode_toast(kind));
 
     tracing::info!(
@@ -211,7 +210,6 @@ pub(super) fn set_plan_mode(
 
     // OFF targets `SessionMode::Default`, not the user's prior mode.
     // If the user was in `Ask` (shell-injection only), that preference is silently dropped
-    // See `PLAN_MODE_CHOICES` in `settings/defs.rs`
     let mode_id = acp::SessionModeId::new(if new {
         xai_grok_tools::types::SessionMode::Plan.as_id()
     } else {

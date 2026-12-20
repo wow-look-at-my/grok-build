@@ -79,6 +79,14 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 [docs/a-blocking-wait-is-a-gap-in-queue-mode-too.md](docs/a-blocking-wait-is-a-gap-in-queue-mode-too.md) holds this section.
 
+## A `!` command starts when it arrives
+
+- A `!` prompt that reaches a busy session starts at once (`starts_user_bash_early`, `launch_user_bash` in `acp_session_impl/tool_dispatch.rs`). Its queue row stays, and only holds the place of its result among the queued messages.
+- The harvest delivers that row at a gap, in queue order with the text rows: the result when the command ended, else one notice. That notice is one that it still runs. A row no gap takes runs as its own turn, which awaits the same run and starts no second one.
+- The record of a run lives in `SessionActor::user_bash_runs`. Dropping a record stops a command that still runs. A cancel of the row's own turn drops it, and so does a remove of the row. An edit of the row drops it and starts the new text.
+- The pager sends a `!` command to a busy shell past a parked local row (`bash_immediate_send_eligible`). An empty Enter on a queued `!` row asks for that delivery (`wire_row_reaches_running_turn`). It no longer cancels the turn to run the row.
+- The command runs on the session's `AsyncTerminalRunner`, not on the tool terminal backend. So it is no background task: the model cannot read, wait for or stop it.
+
 ## Background waits and the goal check
 
 [docs/background-waits-and-the-goal-check.md](docs/background-waits-and-the-goal-check.md) holds this section: no tool waits on a background task. The goal checker holds while background work runs.
@@ -321,9 +329,13 @@ Pointing `build-test` at `vars.CI_RUNNER` turns tests red, because they assert o
 
 Every one of those is the test doing its job. Making them pass there means weakening what they check, so the fix belongs to the runner image (an init/reaper, a real filesystem for `/tmp`). That image is the fleet's, not this repo's. Revisit the runner once it has one. Until then this job is `runs-on: ubuntu-22.04`, like every other Linux job in the workflow, which is what `master` builds green on.
 
+## Settings apply at runtime
+
+[docs/settings-apply-at-runtime.md](docs/settings-apply-at-runtime.md) holds this section. No Settings row needs a restart. The pager applies its own rows, the config watcher reloads the agent's, and a tool parameter rebuilds the agent of a running session.
+
 ## Split-and-tee notes (experimental)
 
-- `[ui].split_and_tee_commands`, default off, read at session start and only for a local terminal. A `;`/`&&` bash chain runs as one ordered tool call per command. A `cd` or `export` stays in front of each later command, because no call keeps shell state. Every pipe stage is teed to `<call log>.stageN.log`, and a trailing `| tail` becomes a view over the kept output.
+- `[ui].split_and_tee_commands`, default off, only for a local terminal. A running session takes a change after its turn. A `;`/`&&` bash chain runs as one ordered tool call per command. A `cd` or `export` stays in front of each later command, because no call keeps shell state. Every pipe stage is teed to `<call log>.stageN.log`, and a trailing `| tail` becomes a view over the kept output.
 - `get_task_output` reads any saved log with `stage`/`head`/`tail`/`grep`, including a finished foreground call by its call id. Depth, and what refuses a split: `docs/split-and-tee.md`.
 
 ## Required-answer mode

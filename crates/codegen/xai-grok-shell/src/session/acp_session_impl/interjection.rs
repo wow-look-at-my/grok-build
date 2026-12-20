@@ -121,9 +121,25 @@ impl SessionActor {
                     slash_commands::leading_token_is_skill(text, skills, *availability)
                 })
         };
+        // Before the sweep, so that no await stands between the sweep and the buffer.
+        if !self.user_bash_runs.borrow().is_empty() {
+            let waiting: Vec<String> = {
+                let state = self.state.lock().await;
+                let running = state.running_prompt_id();
+                state
+                    .pending_inputs
+                    .iter()
+                    .filter(|item| Some(item.prompt_id.as_str()) != running)
+                    .filter(|item| Self::is_user_bash_row(item) && !item.send_now)
+                    .map(|item| item.prompt_id.clone())
+                    .collect()
+            };
+            self.await_user_bash_grace(&waiting).await;
+        }
         let harvested = {
             let mut state = self.state.lock().await;
             let queued_at_turn_start = self.queued_at_turn_start.borrow();
+            let settled_bash = self.settled_user_bash_ids();
             // `sweep_pending_inputs` exempts the running slot only when
             // `running_task` is armed.
             let Some(running) = state.running_prompt_id().map(str::to_string) else {
@@ -145,22 +161,57 @@ impl SessionActor {
             };
             let holds: std::collections::HashSet<String> =
                 state.edit_holds.keys().cloned().collect();
-            let dropped = state.sweep_pending_inputs(|item| {
+            let deliverable = |item: &InputItem| {
+                if !include_queued_at_turn_start && queued_at_turn_start.contains(&item.prompt_id) {
+                    return false;
+                }
+                // The command of a `!` row already ran, so the mode of the turn does not gate it.
+                if Self::is_user_bash_row(item) {
+                    return !item.send_now
+                        && !holds.contains(&item.prompt_id)
+                        && settled_bash.contains(&item.prompt_id);
+                }
                 item.prompt_mode == running_mode
-                    && (include_queued_at_turn_start
-                        || !queued_at_turn_start.contains(&item.prompt_id))
                     && Self::deliverable_mid_turn(item, &holds, &row_is_skill)
-            });
-            if dropped.is_empty() {
+            };
+            // In queue order: each row that leaves the queue, and the notice of each `!` row that still runs and stays.
+            let order: Vec<(String, Option<String>)> = state
+                .pending_inputs
+                .iter()
+                .filter(|item| item.prompt_id != running)
+                .filter_map(|item| {
+                    if deliverable(item) {
+                        return Some((item.prompt_id.clone(), None));
+                    }
+                    if !Self::is_user_bash_row(item) || item.send_now {
+                        return None;
+                    }
+                    let notice = self.take_user_bash_running_notice(&item.prompt_id)?;
+                    Some((item.prompt_id.clone(), Some(notice)))
+                })
+                .collect();
+            if order.is_empty() {
                 return false;
             }
-            let harvested: Vec<PendingInterjection> = dropped
+            let mut dropped: HashMap<String, InputItem> = state
+                .sweep_pending_inputs(&deliverable)
                 .into_iter()
-                .map(|item| {
-                    let text = item
-                        .queue_meta
-                        .as_ref()
-                        .map(|meta| meta.text.clone())
+                .map(|item| (item.prompt_id.clone(), item))
+                .collect();
+            let queue_changed = !dropped.is_empty();
+            let harvested: Vec<PendingInterjection> = order
+                .into_iter()
+                .filter_map(|(prompt_id, notice)| {
+                    if let Some(text) = notice {
+                        return Some(PendingInterjection {
+                            text,
+                            attachments: Vec::new(),
+                        });
+                    }
+                    let item = dropped.remove(&prompt_id)?;
+                    let text = self
+                        .take_settled_user_bash_message(&item.prompt_id)
+                        .or_else(|| item.queue_meta.as_ref().map(|meta| meta.text.clone()))
                         .unwrap_or_default();
                     let attachments = item
                         .prompt_blocks
@@ -171,10 +222,12 @@ impl SessionActor {
                         })
                         .collect();
                     Self::respond_removed_prompt(item.respond_to);
-                    PendingInterjection { text, attachments }
+                    Some(PendingInterjection { text, attachments })
                 })
                 .collect();
-            self.broadcast_queue_changed(&state);
+            if queue_changed {
+                self.broadcast_queue_changed(&state);
+            }
             harvested
         };
 
@@ -215,6 +268,15 @@ impl SessionActor {
         self.sampler_handle.cancel(req_id);
         tracing::info!("Cancelled in-flight model stream for asap interjection");
         true
+    }
+
+    /// Whether a queued row is a `!` command that the user typed.
+    fn is_user_bash_row(item: &InputItem) -> bool {
+        !item.input_origin.is_synthetic()
+            && item
+                .queue_meta
+                .as_ref()
+                .is_some_and(|meta| meta.kind == "bash")
     }
 
     /// Whether a queued row can be folded into another turn as user text.
