@@ -17,9 +17,9 @@ use crate::types::tool::{ToolKind, ToolNamespace};
 
 // ─── Description ─────────────────────────────────────────────────────
 
-const DESCRIPTION: &str = r#"Create or overwrite a file.
+const DESCRIPTION: &str = r#"Create a new file.
 
-- Writing to an existing path replaces the file${%- if tools.by_kind.read %} — read it first with the ${{ tools.by_kind.read }} tool${%- endif %}.
+- The path must not hold a file that has content. This tool never replaces one${%- if tools.by_kind.edit %}: change an existing file with the ${{ tools.by_kind.edit }} tool${%- endif %}.
 - Parent directories are created for you.
 - Do not use this tool to duplicate or relocate an existing file. Relocating code is `cp`/`git mv` (or the copy_file/move_file tools) plus a minimal edit — never a full rewrite of the destination. search_replace is not a relocate mechanism either."#;
 
@@ -54,6 +54,13 @@ impl crate::types::tool_metadata::ToolMetadata for WriteTool {
 
     fn lock_path_param(&self) -> Option<&'static str> {
         Some("file_path")
+    }
+
+    fn create_path(
+        &self,
+        complete_args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<String> {
+        Some(complete_args.get("file_path")?.as_str()?.to_owned())
     }
 
     fn description_template(&self) -> &str {
@@ -116,6 +123,16 @@ impl xai_tool_runtime::Tool for WriteTool {
 
         // Resolve the model-provided path.
         let path = resolve_model_path(&cwd, display_cwd.as_deref(), &input.file_path);
+
+        if crate::implementations::editor_infra::existing_file::has_content(&fs, &path).await {
+            return Ok(SearchReplaceOutput::FileAlreadyExists(
+                crate::implementations::editor_infra::existing_file::refusal(
+                    &resources,
+                    &input.file_path,
+                )
+                .await,
+            ));
+        }
 
         if let Some(msg) = crate::implementations::editor_infra::reject_duplicate_write(
             &cwd,
@@ -278,10 +295,10 @@ mod tests {
         assert_eq!(content, "hello\nworld\n");
     }
 
-    // ── Overwrite existing file ─────────────────────────────────
+    // ── Existing file ───────────────────────────────────────────
 
     #[tokio::test]
-    async fn overwrite_existing_file() {
+    async fn a_write_over_an_existing_file_is_refused_and_changes_nothing() {
         let tmp = TempDir::new().unwrap();
         let file_path = tmp.path().join("existing.txt");
         std::fs::write(&file_path, "old content\n").unwrap();
@@ -298,13 +315,49 @@ mod tests {
             .unwrap();
 
         match &result {
-            SearchReplaceOutput::EditsApplied(applied) => {
-                assert!(applied.tool_output_for_prompt.contains("successfully"));
+            SearchReplaceOutput::FileAlreadyExists(msg) => {
+                assert!(msg.contains("already exists"), "{msg}");
+                assert!(msg.contains("existing.txt"), "{msg}");
             }
-            other => panic!("Expected EditsApplied, got {:?}", other),
+            other => panic!("Expected FileAlreadyExists, got {:?}", other),
         }
         let content = std::fs::read_to_string(&file_path).unwrap();
-        assert_eq!(content, "new content\n");
+        assert_eq!(content, "old content\n");
+    }
+
+    #[tokio::test]
+    async fn a_write_fills_an_existing_empty_file() {
+        let tmp = TempDir::new().unwrap();
+        let file_path = tmp.path().join("empty.txt");
+        std::fs::write(&file_path, "").unwrap();
+
+        let input = WriteInput {
+            file_path: file_path.to_string_lossy().into_owned(),
+            content: "first content\n".to_string(),
+        };
+        let resources = test_resources(tmp.path());
+        let result =
+            xai_tool_runtime::Tool::run(&WriteTool, test_ctx(resources.into_shared()), input)
+                .await
+                .unwrap();
+
+        assert!(matches!(result, SearchReplaceOutput::EditsApplied(_)));
+        assert_eq!(
+            std::fs::read_to_string(&file_path).unwrap(),
+            "first content\n"
+        );
+    }
+
+    #[test]
+    fn the_create_path_is_the_file_path_argument() {
+        use crate::types::tool_metadata::ToolMetadata;
+        let args = serde_json::json!({ "file_path": "src/a.rs" });
+        assert_eq!(
+            WriteTool.create_path(args.as_object().unwrap()),
+            Some("src/a.rs".to_owned())
+        );
+        let none = serde_json::json!({});
+        assert_eq!(WriteTool.create_path(none.as_object().unwrap()), None);
     }
 
     // ── Creates parent directories ──────────────────────────────
@@ -422,13 +475,12 @@ mod tests {
         assert!(content.is_empty());
     }
 
-    // ── Overwrite preserves path in output ─────────────────────
+    // ── Path in output ─────────────────────────────────────────
 
     #[tokio::test]
-    async fn overwrite_preserves_path_in_output() {
+    async fn the_output_names_the_written_path() {
         let tmp = TempDir::new().unwrap();
         let file_path = tmp.path().join("output_check.txt");
-        std::fs::write(&file_path, "old\n").unwrap();
 
         let tool = WriteTool;
         let resources = test_resources(tmp.path());

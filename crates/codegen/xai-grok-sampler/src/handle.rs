@@ -94,6 +94,14 @@ impl SamplerHandle {
         let _ = self.cmd_tx.send(SamplerCommand::Cancel { request_id });
     }
 
+    /// End a streaming response at `call`, a tool call the caller refused
+    /// from the head of its arguments. The provider stream stops.
+    pub fn cut_at_tool_call(&self, request_id: RequestId, call: crate::stream_cut::CutToolCall) {
+        let _ = self
+            .cmd_tx
+            .send(SamplerCommand::CutAtToolCall { request_id, call });
+    }
+
     /// Update the default sampling config (e.g., after model switch or auth refresh).
     /// The next request submitted without an override will use it.
     pub fn update_config(&self, config: SamplerConfig) {

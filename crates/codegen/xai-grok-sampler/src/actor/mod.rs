@@ -197,8 +197,10 @@ impl SamplerActor {
                 queue_clock,
             } => {
                 let cancel_token = CancellationToken::new();
+                let stream_cut = crate::stream_cut::StreamCut::default();
                 let active = ActiveRequest {
                     cancel_token: cancel_token.clone(),
+                    stream_cut: stream_cut.clone(),
                 };
                 if let Some(prev) = self.state.register(request_id.clone(), active) {
                     // Caller submitted a duplicate id; cancel the previous one so we don't leak its task
@@ -231,6 +233,7 @@ impl SamplerActor {
                             retry_policy,
                             event_tx,
                             cancel_token,
+                            stream_cut,
                             completion_tx,
                             rejections,
                             Arc::clone(request_slots::global()),
@@ -240,6 +243,11 @@ impl SamplerActor {
             }
             SamplerCommand::Cancel { request_id } => {
                 self.state.cancel(&request_id);
+            }
+            SamplerCommand::CutAtToolCall { request_id, call } => {
+                if let Some(active) = self.state.active_requests.get(&request_id) {
+                    active.stream_cut.request(call);
+                }
             }
             SamplerCommand::UpdateConfig { config } => {
                 self.state.update_config(*config);

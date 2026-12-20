@@ -40,6 +40,7 @@ mod shared_http;
 mod span_timing;
 pub mod stream;
 mod stream_classify;
+mod stream_cut;
 mod token_estimate;
 mod tool_schema_fallback;
 pub mod types;
@@ -77,6 +78,7 @@ pub use retry::{
     stream_interrupt_budget,
 };
 pub use sampling_log::AuthInfo;
+pub use stream_cut::CutToolCall;
 pub use stream::{
     collect_response, stream_chat_completions, stream_messages, stream_ollama, stream_responses,
 };

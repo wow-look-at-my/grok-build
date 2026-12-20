@@ -302,6 +302,7 @@ async fn create_test_actor(
         settings_rebuild_pending: Default::default(),
         harness_models: Default::default(),
         streaming_tool_titles: parking_lot::Mutex::new(std::collections::HashMap::new()),
+        refused_creates: Default::default(),
     }
 }
 /// Suppression gates both AUTO paths; the reset scope depends on the reason.

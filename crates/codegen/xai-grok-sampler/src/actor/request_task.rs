@@ -38,6 +38,7 @@ use crate::retry::{
     self as retry_mod, RetryDecision, classify_error, clone_error, resolve_max_retries,
 };
 use crate::stream::responses::stream_responses_tracked;
+use crate::stream_cut::StreamCut;
 use crate::stream::{stream_chat_completions, stream_messages, stream_ollama};
 use crate::types::RequestId;
 
@@ -94,6 +95,7 @@ pub(crate) async fn run_request_task(
     retry_policy: RetryPolicy,
     event_tx: mpsc::UnboundedSender<SamplingEvent>,
     cancel_token: CancellationToken,
+    stream_cut: StreamCut,
     completion: Option<oneshot::Sender<CollectedSamplingResult>>,
     rejections: ModelRejections,
     slots: Arc<RequestSlots>,
@@ -182,6 +184,7 @@ pub(crate) async fn run_request_task(
                 spent: &rate_retry_count,
                 budget: rate_max_retries,
                 slots: &slots,
+                stream_cut: &stream_cut,
             });
         let outcome = run_one_attempt(
             &slots,
@@ -191,6 +194,7 @@ pub(crate) async fn run_request_task(
             idle_timeout,
             &event_tx,
             &cancel_token,
+            &stream_cut,
             doom_check,
             rate_check,
             Arc::clone(&output_observed),
@@ -803,6 +807,7 @@ async fn run_one_attempt(
     idle_timeout: Duration,
     event_tx: &mpsc::UnboundedSender<SamplingEvent>,
     cancel_token: &CancellationToken,
+    stream_cut: &StreamCut,
     doom_check: Option<xai_grok_sampling_types::DoomLoopRecoveryPolicy>,
     rate_check: Option<OutputRateFloorPolicy>,
     output_observed: Arc<AtomicBool>,
@@ -840,13 +845,14 @@ async fn run_one_attempt(
                 Ok(pair) => pair,
                 Err(outcome) => return outcome,
             };
-            let (teed, captured) = tee_errors(raw);
+            let (teed, captured) = tee_errors(stream_cut.wrap(raw));
             let l2 = stream_chat_completions(teed, metadata, request_id.clone(), idle_timeout);
             drive_l2(
                 l2,
                 request_id,
                 event_tx,
                 cancel_token,
+                stream_cut,
                 captured,
                 None,
                 rate_check,
@@ -873,7 +879,7 @@ async fn run_one_attempt(
             {
                 collector.disarm_abort();
             }
-            let (teed, captured) = tee_errors(raw);
+            let (teed, captured) = tee_errors(stream_cut.wrap(raw));
             // Only an armed attempt can replay its failed turn, so only an armed attempt pays for buffering it
             let failed_response = if doom_check.is_some() {
                 FailedResponseCapture::armed()
@@ -888,12 +894,14 @@ async fn run_one_attempt(
                 doom_loop,
                 Arc::clone(&output_observed),
                 failed_response.clone(),
+                stream_cut.clone(),
             );
             drive_l2(
                 l2,
                 request_id,
                 event_tx,
                 cancel_token,
+                stream_cut,
                 captured,
                 doom_check,
                 rate_check,
@@ -913,13 +921,14 @@ async fn run_one_attempt(
                 Ok(pair) => pair,
                 Err(outcome) => return outcome,
             };
-            let (teed, captured) = tee_errors(raw);
+            let (teed, captured) = tee_errors(stream_cut.wrap(raw));
             let l2 = stream_messages(teed, metadata, request_id.clone(), idle_timeout);
             drive_l2(
                 l2,
                 request_id,
                 event_tx,
                 cancel_token,
+                stream_cut,
                 captured,
                 None,
                 rate_check,
@@ -939,13 +948,14 @@ async fn run_one_attempt(
                 Ok(pair) => pair,
                 Err(outcome) => return outcome,
             };
-            let (teed, captured) = tee_errors(raw);
+            let (teed, captured) = tee_errors(stream_cut.wrap(raw));
             let l2 = stream_ollama(teed, metadata, request_id.clone(), idle_timeout);
             drive_l2(
                 l2,
                 request_id,
                 event_tx,
                 cancel_token,
+                stream_cut,
                 captured,
                 None,
                 rate_check,
@@ -1063,6 +1073,7 @@ async fn drive_l2(
     request_id: RequestId,
     event_tx: &mpsc::UnboundedSender<SamplingEvent>,
     cancel_token: &CancellationToken,
+    stream_cut: &StreamCut,
     captured: ErrorCell,
     doom_check: Option<xai_grok_sampling_types::DoomLoopRecoveryPolicy>,
     rate_check: Option<OutputRateFloorPolicy>,
@@ -1210,7 +1221,8 @@ async fn drive_l2(
                 }
             },
             next = l2.next() => match next {
-                Some(SamplingEvent::Completed { response, metrics, .. }) => {
+                Some(SamplingEvent::Completed { mut response, metrics, .. }) => {
+                    stream_cut.apply(&mut response);
                     output_observed.store(true, Ordering::Relaxed);
                     await_first_output_span.take();
                     let mut all_triggers = Vec::new();
@@ -1419,6 +1431,7 @@ pub(crate) struct BackupLauncher<'a> {
     spent: &'a AtomicU32,
     budget: u32,
     slots: &'a Arc<RequestSlots>,
+    stream_cut: &'a StreamCut,
 }
 
 impl<'a> BackupLauncher<'a> {
@@ -1447,6 +1460,7 @@ impl<'a> BackupLauncher<'a> {
         let idle_timeout = self.idle_timeout;
         let doom_check = self.doom_check;
         let slots = self.slots;
+        let stream_cut = self.stream_cut;
         let run: BoxFuture<'a, AttemptOutcome> = Box::pin(async move {
             run_one_attempt(
                 slots,
@@ -1456,6 +1470,7 @@ impl<'a> BackupLauncher<'a> {
                 idle_timeout,
                 &tx,
                 &token,
+                stream_cut,
                 doom_check,
                 rate_check,
                 Arc::new(AtomicBool::new(false)),
@@ -1999,6 +2014,7 @@ mod tests {
             RequestId::random(),
             &event_tx,
             &CancellationToken::new(),
+            &StreamCut::default(),
             Arc::new(Mutex::new(None)),
             None,
             None,
@@ -2022,6 +2038,7 @@ mod tests {
             RequestId::from("terminal-signals"),
             &event_tx,
             &CancellationToken::new(),
+            &StreamCut::default(),
             Arc::new(Mutex::new(None)),
             None,
             None,
@@ -2088,6 +2105,7 @@ mod tests {
             RequestId::from("bounded-terminal-signals"),
             &event_tx,
             &CancellationToken::new(),
+            &StreamCut::default(),
             Arc::new(Mutex::new(None)),
             None,
             None,

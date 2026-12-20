@@ -138,6 +138,16 @@ impl crate::types::tool_metadata::ToolMetadata for EditTool {
         Some("filePath")
     }
 
+    fn create_path(
+        &self,
+        complete_args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<String> {
+        if !complete_args.get("oldString")?.as_str()?.is_empty() {
+            return None;
+        }
+        Some(complete_args.get("filePath")?.as_str()?.to_owned())
+    }
+
     fn description_template(&self) -> &str {
         DESCRIPTION
     }

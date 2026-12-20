@@ -32,6 +32,15 @@ impl crate::types::tool_metadata::ToolMetadata for SearchReplaceConciseTool {
         Some("file_path")
     }
 
+    fn create_path(
+        &self,
+        complete_args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<String> {
+        crate::implementations::grok_build::search_replace::empty_old_string_create_path(
+            complete_args,
+        )
+    }
+
     fn description_template(&self) -> &str {
         DESCRIPTION_CONCISE
     }
