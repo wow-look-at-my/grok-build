@@ -182,6 +182,31 @@ async fn request_bodies_leave_out_the_calls_memory_makes() {
 }
 
 #[tokio::test]
+async fn request_bodies_leave_out_the_model_input_summary_call() {
+    let server = MockInferenceServer::start().await.unwrap();
+    let endpoint = InferenceEndpoint::ChatCompletions;
+    read_foreground_body(&server, endpoint, "turn-1", chat_body("parent")).await;
+    request::Client::new()
+        .post(endpoint_url(&server, endpoint))
+        .header("x-grok-req-id", "side-1")
+        .header("x-grok-conv-id", "model-input-summary-1")
+        .json(&chat_body("summary"))
+        .send()
+        .await
+        .expect("POST summary call");
+
+    assert_eq!(server.request_bodies(), [chat_body("parent")]);
+    assert_eq!(server.request_count_for("/v1/chat/completions"), 1);
+    assert!(
+        server
+            .requests()
+            .iter()
+            .any(|entry| entry.is_model_input_summary_call()),
+        "the log still holds the summary call"
+    );
+}
+
+#[tokio::test]
 async fn foreground_requests_are_logged_under_their_conversation_and_side_work_under_none() {
     let server = MockInferenceServer::start().await.unwrap();
     let endpoint = InferenceEndpoint::ChatCompletions;

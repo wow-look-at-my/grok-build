@@ -52,6 +52,8 @@ pub struct LogEntry {
 
 /// How the conversation id of a memory capture or consolidation call starts.
 const MEMORY_CONVERSATION_PREFIXES: [&str; 2] = ["memory-capture-", "dream-v2-"];
+/// How the conversation id of the summary call for a "Sent to the model" row starts.
+const MODEL_INPUT_SUMMARY_PREFIX: &str = "model-input-summary-";
 
 impl LogEntry {
     /// True for a call that memory makes beside the conversation: a capture or a consolidation.
@@ -61,6 +63,17 @@ impl LogEntry {
                 .iter()
                 .any(|prefix| id.starts_with(prefix))
         })
+    }
+
+    /// True for the call that summarizes a "Sent to the model" row. It runs beside the conversation.
+    pub fn is_model_input_summary_call(&self) -> bool {
+        self.header("x-grok-conv-id")
+            .is_some_and(|id| id.starts_with(MODEL_INPUT_SUMMARY_PREFIX))
+    }
+
+    /// True for a call that runs beside the conversation and that no turn waits on.
+    fn is_beside_conversation(&self) -> bool {
+        self.is_memory_call() || self.is_model_input_summary_call()
     }
 
     pub fn header(&self, name: &str) -> Option<&str> {
@@ -298,7 +311,7 @@ impl RequestLog {
             .lock()
             .unwrap()
             .iter()
-            .filter(|entry| entry.path == path && !entry.is_memory_call())
+            .filter(|entry| entry.path == path && !entry.is_beside_conversation())
             .count()
     }
 
@@ -317,7 +330,7 @@ impl RequestLog {
             .lock()
             .unwrap()
             .iter()
-            .filter(|entry| !entry.is_memory_call())
+            .filter(|entry| !entry.is_beside_conversation())
             .filter_map(|entry| entry.body.clone())
             .collect()
     }
