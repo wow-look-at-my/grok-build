@@ -77,12 +77,22 @@ impl StreamCut {
                     call.arguments = arguments;
                 }
             }
-            None => assistant.tool_calls.push(ToolCall {
-                id: Arc::<str>::from(cut.id),
-                name: cut.name,
-                arguments,
-                vendor: Default::default(),
-            }),
+            None => {
+                // The stream gave the call no id, so a transform kept it
+                // under another. Its cut arguments are not JSON, and no later
+                // request may replay them.
+                while assistant.tool_calls.last().is_some_and(|call| {
+                    serde_json::from_str::<serde_json::Value>(&call.arguments).is_err()
+                }) {
+                    assistant.tool_calls.pop();
+                }
+                assistant.tool_calls.push(ToolCall {
+                    id: Arc::<str>::from(cut.id),
+                    name: cut.name,
+                    arguments,
+                    vendor: Default::default(),
+                });
+            }
         }
         response.stop_reason = Some(StopReason::ToolCalls);
     }
@@ -190,6 +200,24 @@ mod tests {
     }
 
     #[test]
+    fn an_unfinished_call_kept_under_another_id_is_replaced() {
+        let cut = StreamCut::default();
+        cut.request(cut_call());
+        let mut response = response_with(vec![
+            call("call-0", "{}"),
+            call("", r#"{"file_path":"a.rs","content":"fn ma"#),
+        ]);
+        cut.apply(&mut response);
+        assert_eq!(
+            calls(&response),
+            vec![
+                ("call-0".to_owned(), "{}".to_owned()),
+                ("call-1".to_owned(), r#"{"file_path":"a.rs"}"#.to_owned()),
+            ]
+        );
+    }
+
+    #[test]
     fn a_response_with_no_assistant_item_gets_one() {
         let cut = StreamCut::default();
         cut.request(cut_call());
@@ -217,6 +245,9 @@ mod tests {
         });
         let mut response = response_with(Vec::new());
         cut.apply(&mut response);
-        assert_eq!(calls(&response).first().map(|c| c.0.as_str()), Some("call-1"));
+        assert_eq!(
+            calls(&response).first().map(|c| c.0.as_str()),
+            Some("call-1")
+        );
     }
 }
