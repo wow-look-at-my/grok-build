@@ -729,6 +729,13 @@
 					],
 					"description": "Short summary of a long thinking block."
 				},
+				"model_input_summary": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "One-line summary on a collapsed \"Sent to the model\" row."
+				},
 				"side_note": {
 					"type": [
 						"string",

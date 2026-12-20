@@ -543,7 +543,7 @@ pub fn set_render_mermaid(value: RenderMermaid) {
 
 thread_local! {
     static MODEL_INPUT_DISPLAY_CURRENT: Cell<ModelInputDisplay> =
-        const { Cell::new(ModelInputDisplay::Expanded) };
+        const { Cell::new(ModelInputDisplay::Collapsed) };
     static MODEL_INPUT_DISPLAY_LOADED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -561,7 +561,7 @@ pub fn load_model_input_display() -> ModelInputDisplay {
     MODEL_INPUT_DISPLAY_CURRENT.with(|c| c.get())
 }
 
-/// An absent or unrecognized config value falls back to `Expanded`.
+/// An absent or unrecognized config value falls back to `Collapsed`.
 fn model_input_display_from_config_str(value: Option<&str>) -> ModelInputDisplay {
     value
         .and_then(ModelInputDisplay::from_canonical)

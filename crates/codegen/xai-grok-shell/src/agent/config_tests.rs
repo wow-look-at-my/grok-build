@@ -6362,6 +6362,7 @@ fn a_model_group_sets_every_member() {
         "prompt_suggestion",
         "turn_summary",
         "thinking_summary",
+        "model_input_summary",
         "goal_summarizer",
     ] {
         let r = cfg
