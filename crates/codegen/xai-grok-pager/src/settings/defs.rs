@@ -1684,7 +1684,7 @@ pub(crate) fn default_settings_with_subagent_rows(
             category: SettingCategory::Agent,
             owner: SettingOwner::Shell,
             label: "Compact on model switch",
-            description: "Compacts the conversation at the first turn after a model change that leaves signed thinking the new model cannot read, so the new model starts from a summary. A switch between models that sign no thinking keeps the full history. Off keeps the full history across every switch.",
+            description: "Compacts before the first request to a new model in two cases. One: the history holds signed (encrypted) thinking from another model. Two: the new model signs its thinking and the history holds any thinking from another model. A switch between models that sign no thinking keeps the full history. Off keeps the full history across every switch.",
             keywords: &[
                 "compaction",
                 "compact",
