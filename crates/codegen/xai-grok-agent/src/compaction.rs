@@ -17,7 +17,7 @@ pub struct CompactionPolicy {
     /// Resolved from the `two_pass_compaction` config flag at session build and at each config reload;`false` keeps the legacy single-pass path.
     pub two_pass_enabled: bool,
 
-    /// Compact at the first turn after every model change, whatever the context use.
+    /// Compact at the first turn after a model change that strands thinking, whatever the context use.
     pub compact_on_model_switch: bool,
 }
 

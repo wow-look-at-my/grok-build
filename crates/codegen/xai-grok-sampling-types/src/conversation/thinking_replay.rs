@@ -199,6 +199,21 @@ impl ThinkingReplayPlan {
     }
 }
 
+/// Whether a switch to `target` leaves thinking that cannot go out as a typed
+/// block. Unsigned thinking moves between models that do not sign, so such a
+/// switch leaves nothing.
+pub fn switch_strands_thinking(items: &[ConversationItem], target: &str) -> bool {
+    let plan = ThinkingReplayPlan {
+        target: Some(target.to_owned()),
+        target_signs: super::messages::claude_version(target).is_some()
+            || target_signs_thinking(items, target),
+        level: ThinkingReplay::Native,
+    };
+    items.iter().enumerate().any(|(idx, item)| {
+        matches!(item, ConversationItem::Reasoning(r) if plan.is_foreign(items, idx, r))
+    })
+}
+
 /// The plain-text form of a reasoning item's words.
 pub fn thinking_as_text(r: &rs::ReasoningItem) -> String {
     format!("<thinking>\n{}\n</thinking>", reasoning_item_text(r))
@@ -523,6 +538,73 @@ mod tests {
             plan.disposition(&req.items, 4, foreign),
             ThinkingDisposition::Text
         );
+    }
+
+    /// Only a blob of another model, or a target that signs, strands thinking.
+    #[test]
+    fn a_switch_strands_thinking_only_across_a_signing_boundary() {
+        for (name, origin, item, target, want) in [
+            (
+                "raw -> raw",
+                Some("qwen3-coder"),
+                words_only(),
+                "glm-4.6",
+                false,
+            ),
+            (
+                "raw -> same",
+                Some("glm-4.6"),
+                words_only(),
+                "glm-4.6",
+                false,
+            ),
+            (
+                "raw -> signing",
+                Some("glm-4.6"),
+                words_only(),
+                "claude-opus-5",
+                true,
+            ),
+            (
+                "signed -> raw",
+                Some("claude-opus-5"),
+                signed_with_words(),
+                "glm-4.6",
+                true,
+            ),
+            (
+                "signed -> other signing",
+                Some("claude-opus-5"),
+                signed_only(),
+                "claude-sonnet-5",
+                true,
+            ),
+            (
+                "signed -> same",
+                Some("claude-opus-5"),
+                signed_with_words(),
+                "claude-opus-5",
+                false,
+            ),
+            (
+                "unknown origin",
+                None,
+                signed_with_words(),
+                "glm-4.6",
+                false,
+            ),
+        ] {
+            assert_eq!(
+                switch_strands_thinking(&turn(origin, item), target),
+                want,
+                "{name}"
+            );
+        }
+        let no_thinking = vec![
+            ConversationItem::user("q"),
+            ConversationItem::assistant_with_model("a", "claude-opus-5"),
+        ];
+        assert!(!switch_strands_thinking(&no_thinking, "glm-4.6"));
     }
 
     #[test]

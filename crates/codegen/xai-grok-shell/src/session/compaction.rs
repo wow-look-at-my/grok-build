@@ -2530,18 +2530,22 @@ impl SessionActor {
         self.compaction
             .auto_compact_suppressed
             .store(SUPPRESS_NONE, std::sync::atomic::Ordering::Relaxed);
-        // The `compact_on_model_switch` setting compacts on every model change that left model output behind.
-        let every_switch = self
+        // The `compact_on_model_switch` setting compacts on a model change that strands thinking.
+        let strands_thinking = self
             .agent
             .borrow()
             .compaction_policy()
             .compact_on_model_switch;
-        let every_switch = every_switch && self.history_has_model_minted_items().await;
-        if !every_switch && prev.context_window <= cfg.context_window.get() {
+        let strands_thinking = strands_thinking
+            && xai_grok_sampling_types::switch_strands_thinking(
+                &self.chat_state_handle.get_conversation().await,
+                &cfg.model,
+            );
+        if !strands_thinking && prev.context_window <= cfg.context_window.get() {
             return Ok(());
         }
         let total_tokens = self.chat_state_handle.get_estimated_total_tokens().await;
-        let trigger_info = if every_switch {
+        let trigger_info = if strands_thinking {
             let context_window = cfg.context_window.get();
             AutoCompactTriggerInfo {
                 tokens_used: total_tokens,
