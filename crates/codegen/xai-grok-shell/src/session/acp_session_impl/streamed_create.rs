@@ -512,6 +512,7 @@ mod tests {
             .run_until(async {
                 let mut fixture = make_replay_send_update_fixture().await;
                 arm_tools(&mut fixture.actor, read_and_edit_toolset()).await;
+                let sent = fixture.sent.clone();
                 let actor = fixture.actor;
                 actor
                     .refused_creates
@@ -522,12 +523,11 @@ mod tests {
                 let run = actor.fail_refused_creates(vec![call]).await.unwrap();
                 assert!(run.is_empty(), "a refused call must not run");
                 assert!(actor.refused_creates.lock().is_empty());
-                let conversation = actor.chat_state_handle.get_conversation().await;
+                super::super::support::drain_gateway_turns().await;
+                let shown = format!("{:?}", sent.lock().await);
                 assert!(
-                    conversation
-                        .iter()
-                        .any(|item| item.text_content().contains("Error: refused")),
-                    "the model must read the refusal as the call's result"
+                    shown.contains("Failed") && shown.contains("Error: refused"),
+                    "the client must show the call failed with the refusal: {shown}"
                 );
             })
             .await;
