@@ -131,7 +131,8 @@ fn schema_default_offset() -> Option<i64> {
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct ReadFileInput {
-    #[serde(rename = "target_file")]
+    // Models trained on other harnesses send `file_path`. The alias accepts it; the schema does not list it.
+    #[serde(rename = "target_file", alias = "file_path")]
     #[schemars(
         description = "The path of the file to read. You can use either a relative path in the workspace or an absolute path. If an absolute path is provided, it will be preserved as is."
     )]
@@ -3244,6 +3245,21 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
         let str_neg: ReadFileInput =
             serde_json::from_str(r#"{"target_file":"x","offset":"-3"}"#).unwrap();
         assert_eq!(str_neg.offset, Some(-3));
+    }
+    #[test]
+    fn read_file_input_accepts_file_path_alias_without_advertising_it() {
+        let input: ReadFileInput =
+            serde_json::from_str(r#"{"file_path":"/a/b.rs","offset":590,"limit":90}"#).unwrap();
+        assert_eq!(input.path, "/a/b.rs");
+        assert_eq!(input.offset, Some(590));
+        assert_eq!(input.limit, Some(90));
+        let schema = serde_json::to_value(schemars::schema_for!(ReadFileInput)).unwrap();
+        let props = schema["properties"].as_object().unwrap();
+        assert!(props.contains_key("target_file"), "schema: {schema}");
+        assert!(
+            !props.contains_key("file_path"),
+            "file_path must not be advertised: {schema}"
+        );
     }
     #[test]
     fn stored_read_offset_drops_negatives() {
