@@ -129,19 +129,15 @@ Usage:
 fn schema_default_offset() -> Option<i64> {
     Some(1)
 }
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, schemars::JsonSchema)]
 pub struct ReadFileInput {
-    // Models trained on other harnesses send `file_path`. The alias accepts it; the schema does not list it.
-    #[serde(rename = "target_file", alias = "file_path")]
+    /// Also read from `file_path`, the key models trained on other harnesses send. The schema lists only `target_file`.
+    #[serde(rename = "target_file")]
     #[schemars(
         description = "The path of the file to read. You can use either a relative path in the workspace or an absolute path. If an absolute path is provided, it will be preserved as is."
     )]
     pub path: String,
-    #[serde(
-        default,
-        deserialize_with = "crate::types::schema::deserialize_lenient_i64",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
         with = "GrokIntegerSchema",
         default = "schema_default_offset",
@@ -164,6 +160,51 @@ pub struct ReadFileInput {
         description = "Output format for PDF files. 'image' (default) renders pages as images. 'text' extracts text content. Ignored for non-PDF files."
     )]
     pub format: Option<String>,
+}
+impl ReadFileInput {
+    /// The keys [`path`](Self::path) is read under.
+    pub const PATH_KEYS: xai_tool_types::Aliases =
+        xai_tool_types::Aliases::new("target_file", &["file_path"]);
+}
+/// `ReadFileInput` as a model writes it, with each path key in its own field,
+/// so a call that names both folds them under [`ReadFileInput::PATH_KEYS`].
+#[derive(serde::Deserialize)]
+struct ReadFileInputWire {
+    #[serde(default)]
+    target_file: Option<String>,
+    #[serde(default)]
+    file_path: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::types::schema::deserialize_lenient_i64"
+    )]
+    offset: Option<i64>,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    pages: Option<String>,
+    #[serde(default)]
+    format: Option<String>,
+}
+impl<'de> serde::Deserialize<'de> for ReadFileInput {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error;
+        let wire = ReadFileInputWire::deserialize(deserializer)?;
+        let path = Self::PATH_KEYS
+            .fold(vec![wire.target_file, wire.file_path])
+            .map_err(D::Error::custom)?
+            .ok_or_else(|| D::Error::missing_field("target_file"))?;
+        Ok(Self {
+            path,
+            offset: wire.offset,
+            limit: wire.limit,
+            pages: wire.pages,
+            format: wire.format,
+        })
+    }
 }
 async fn cursor_rules_on_read_enabled(resources: &SharedResources) -> bool {
     let res = resources.lock().await;
@@ -3260,6 +3301,17 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             !props.contains_key("file_path"),
             "file_path must not be advertised: {schema}"
         );
+        let same: ReadFileInput =
+            serde_json::from_str(r#"{"target_file":"a","file_path":"a"}"#).unwrap();
+        assert_eq!(same.path, "a");
+        let err = serde_json::from_str::<ReadFileInput>(r#"{"target_file":"a","file_path":"b"}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("different values"), "{err}");
+        let err = serde_json::from_str::<ReadFileInput>(r#"{"offset":1}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("missing field `target_file`"), "{err}");
     }
     #[test]
     fn stored_read_offset_drops_negatives() {
