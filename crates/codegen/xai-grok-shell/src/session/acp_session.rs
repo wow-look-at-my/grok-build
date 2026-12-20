@@ -133,10 +133,10 @@ mod image_strip;
 mod interjection;
 #[path = "acp_session_impl/required_answer.rs"]
 pub(crate) mod required_answer;
-#[path = "acp_session_impl/streamed_create.rs"]
-pub(crate) mod streamed_create;
 #[path = "acp_session_impl/sampling_events.rs"]
 mod sampling_events;
+#[path = "acp_session_impl/streamed_create.rs"]
+pub(crate) mod streamed_create;
 #[path = "acp_session_impl/workflow_write_smoke_check.rs"]
 mod workflow_write_smoke_check;
 pub(crate) use interjection::*;

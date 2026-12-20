@@ -38,8 +38,8 @@ use crate::retry::{
     self as retry_mod, RetryDecision, classify_error, clone_error, resolve_max_retries,
 };
 use crate::stream::responses::stream_responses_tracked;
-use crate::stream_cut::StreamCut;
 use crate::stream::{stream_chat_completions, stream_messages, stream_ollama};
+use crate::stream_cut::StreamCut;
 use crate::types::RequestId;
 
 /// Default per-chunk idle timeout when neither config nor caller supplies one.

@@ -78,10 +78,10 @@ pub use retry::{
     stream_interrupt_budget,
 };
 pub use sampling_log::AuthInfo;
-pub use stream_cut::CutToolCall;
 pub use stream::{
     collect_response, stream_chat_completions, stream_messages, stream_ollama, stream_responses,
 };
+pub use stream_cut::CutToolCall;
 pub use types::RequestId;
 pub use usage_sink::{BilledCall, SharedUsageSink, UsageSink, no_session_sink};
 pub use xai_grok_sampling_types::ConversationGroupId;
