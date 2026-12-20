@@ -512,7 +512,7 @@ mod tests {
             .run_until(async {
                 let mut fixture = make_replay_send_update_fixture().await;
                 arm_tools(&mut fixture.actor, read_and_edit_toolset()).await;
-                let sent = fixture.sent.clone();
+                let mut event_rx = fixture.event_rx;
                 let actor = fixture.actor;
                 actor
                     .refused_creates
@@ -523,8 +523,10 @@ mod tests {
                 let run = actor.fail_refused_creates(vec![call]).await.unwrap();
                 assert!(run.is_empty(), "a refused call must not run");
                 assert!(actor.refused_creates.lock().is_empty());
-                super::super::support::drain_gateway_turns().await;
-                let shown = format!("{:?}", sent.lock().await);
+                let mut shown = String::new();
+                while let Ok(event) = event_rx.try_recv() {
+                    shown.push_str(&format!("{event:?}\n"));
+                }
                 assert!(
                     shown.contains("Failed") && shown.contains("Error: refused"),
                     "the client must show the call failed with the refusal: {shown}"
