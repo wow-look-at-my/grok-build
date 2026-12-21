@@ -9,16 +9,17 @@ fn agent_ref(app: &AppView, id: AgentId) -> &AgentView {
     agent
 }
 
-/// `ConfirmResetSetting { Reset }` on `permission_mode` dispatches `Action::SetPermissionMode(PermissionModeKind::Ask)` via recursive dispatch.
-/// The setting is the security-critical SHELL Enum; a modal commit must go through the typed setter.
-/// Emitting `Effect::PersistPermissionMode` shows the dispatch went through `set_permission_mode`, not the legacy `set_yolo_mode`.
+/// `ConfirmResetSetting { Reset }` on `permission_mode` dispatches `Action::SetDefaultPermissionMode(PermissionModeKind::Ask)` via recursive dispatch.
+/// The row is the new-session default, so the reset stores `ask` and leaves the session in focus in its own mode.
 #[test]
-fn dispatch_confirm_reset_setting_reset_dispatches_set_permission_mode_for_permission_mode() {
+fn dispatch_confirm_reset_setting_reset_resets_the_default_permission_mode_only() {
+    use crate::app::actions::PermissionModePersist;
     use crate::views::modal::ResetSettingsResult;
     let mut app = test_app_with_agent();
-    // Flip yolo on first (the default is OFF, "ask")
+    // Ctrl+O turns always-approve on for the session and stores it as the default
     let _ = dispatch(Action::SetYoloMode(true), &mut app);
     assert!(agent_ref(&app, AgentId(0)).session.is_yolo());
+    assert!(app.default_yolo);
 
     setup_reset_confirm_open(&mut app, "permission_mode");
 
@@ -29,17 +30,25 @@ fn dispatch_confirm_reset_setting_reset_dispatches_set_permission_mode_for_permi
         &mut app,
     );
 
-    // Recursive dispatch into Action::SetYoloMode(false) emits a PersistPermissionMode effect
-    let has_persist = effects
-        .iter()
-        .any(|e| matches!(e, Effect::PersistPermissionMode { .. }));
     assert!(
-        has_persist,
-        "Reset of permission_mode must emit PersistPermissionMode, got {effects:?}",
+        effects.iter().any(|e| matches!(
+            e,
+            Effect::PersistPermissionMode {
+                canonical: "ask",
+                session_id: None,
+                persist: PermissionModePersist::NewSessionDefault("always-approve"),
+            }
+        )),
+        "Reset of permission_mode must store the default `ask` and name no session, got {effects:?}",
+    );
+    assert_eq!(
+        app.new_session_permission_mode(),
+        crate::app::actions::PermissionModeKind::Ask,
+        "the new-session default must be reset to the registry default",
     );
     assert!(
-        !agent_ref(&app, AgentId(0)).session.is_yolo(),
-        "agent.session.yolo_mode must be reset to default (off)",
+        agent_ref(&app, AgentId(0)).session.is_yolo(),
+        "the session in focus must keep its always-approve mode",
     );
 }
 
@@ -733,5 +742,358 @@ fn retyped_same_text_is_still_glob() {
     assert!(
         terms.is_glob,
         "dirty editor is a glob even when text matches pre-fill"
+    );
+}
+
+/// Reads the Settings row "Default permission mode" the way the modal reads it.
+fn default_permission_mode_row(app: &AppView) -> crate::settings::SettingValue {
+    let snapshot = crate::app::dispatch::settings::ui::build_pager_snapshot(app);
+    crate::settings::current_value_for("permission_mode", &app.current_ui, &snapshot)
+        .expect("permission_mode must have a value")
+}
+
+/// A commit of the Settings row stores the default and emits its write.
+/// The session in focus, its queued permission prompt and the other open session stay as they are.
+#[test]
+fn set_default_permission_mode_stores_the_default_and_leaves_sessions_alone() {
+    use crate::app::actions::{PermissionModeKind, PermissionModePersist};
+    let mut app = test_app_with_agent();
+    let other = AgentId(1);
+    let mut other_session = make_test_agent_session(&app, other, "other-session");
+    other_session.auto_mode = true;
+    app.agents
+        .insert(other, AgentView::new(other_session, ScrollbackState::new()));
+    app.next_agent_id = 2;
+    let mut response_rx = enqueue_permission_with_enable_always_approve(&mut app);
+    let session_mirror = app.current_ui.permission_mode.clone();
+
+    let effects = dispatch(
+        Action::SetDefaultPermissionMode(PermissionModeKind::AlwaysApprove),
+        &mut app,
+    );
+
+    assert_eq!(effects.len(), 1, "one write, got {effects:?}");
+    assert!(
+        matches!(
+            effects.first(),
+            Some(Effect::PersistPermissionMode {
+                canonical: "always-approve",
+                session_id: None,
+                persist: PermissionModePersist::NewSessionDefault("ask"),
+            })
+        ),
+        "the write must store the default and name no session, got {effects:?}",
+    );
+    assert_eq!(
+        app.new_session_permission_mode(),
+        PermissionModeKind::AlwaysApprove
+    );
+    assert!(app.default_yolo);
+    assert!(!app.permission_mode_from_soft_default);
+
+    let active = agent_ref(&app, AgentId(0));
+    assert!(
+        !active.session.is_yolo(),
+        "the session in focus must not enter always-approve"
+    );
+    assert!(!active.session.is_auto());
+    assert_eq!(
+        active.permission_queue.len(),
+        1,
+        "the queued permission prompt must stay queued"
+    );
+    assert!(
+        active.deferred_permission_mode.is_none(),
+        "an agent that has a session gets no staged mode"
+    );
+    assert!(
+        matches!(
+            response_rx.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ),
+        "the queued permission prompt must get no answer"
+    );
+    let background = agent_ref(&app, other);
+    assert!(background.session.is_auto(), "the other session keeps Auto");
+    assert!(!background.session.is_yolo());
+    assert_eq!(
+        app.current_ui.permission_mode, session_mirror,
+        "the mirror of the session mode must not move"
+    );
+    assert_eq!(
+        agent_toast(&app).as_deref(),
+        Some("\u{26A0} Default permission mode: Always approve"),
+    );
+}
+
+/// The row shows the default while the session in focus is in another mode.
+#[test]
+fn default_permission_mode_row_shows_the_default_not_the_session_mode() {
+    use crate::app::actions::PermissionModeKind;
+    use crate::settings::SettingValue;
+    use crate::views::modal::ActiveModal;
+    let mut app = test_app_with_agent();
+    let _ = dispatch(Action::OpenSettings, &mut app);
+    assert_eq!(default_permission_mode_row(&app), SettingValue::Enum("ask"));
+
+    // Ctrl+O changes the session and stores always-approve, so the stored default is always-approve.
+    let effects = dispatch(Action::ToggleYolo, &mut app);
+    assert!(effects.iter().any(|e| matches!(
+        e,
+        Effect::PersistPermissionMode {
+            canonical: "always-approve",
+            ..
+        }
+    )));
+    assert!(agent_ref(&app, AgentId(0)).session.is_yolo());
+    assert_eq!(
+        default_permission_mode_row(&app),
+        SettingValue::Enum("always-approve"),
+        "Ctrl+O stores always-approve, so the row shows the stored value"
+    );
+
+    // The row sets the default to Ask. The session stays in always-approve.
+    let _ = dispatch(
+        Action::SetDefaultPermissionMode(PermissionModeKind::Ask),
+        &mut app,
+    );
+    assert!(
+        agent_ref(&app, AgentId(0)).session.is_yolo(),
+        "the session in focus keeps always-approve"
+    );
+    assert_eq!(default_permission_mode_row(&app), SettingValue::Enum("ask"));
+    let Some(ActiveModal::Settings { state }) = &agent_ref(&app, AgentId(0)).active_modal else {
+        panic!("the Settings modal must stay open");
+    };
+    assert!(
+        state.pager_snapshot.yolo_mode,
+        "the open modal knows the session is in always-approve"
+    );
+    assert_eq!(
+        state.pager_snapshot.default_permission_mode, "ask",
+        "the open modal must show the default"
+    );
+    assert_eq!(
+        agent_toast(&app).as_deref(),
+        Some("\u{2713} Default permission mode: Ask"),
+    );
+
+    // The mirror follows the agent in focus with no write. Such a session mode must not move the row.
+    let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+    agent.session.yolo_mode = false;
+    agent.session.auto_mode = true;
+    app.current_ui.permission_mode = Some("auto".into());
+    assert_eq!(default_permission_mode_row(&app), SettingValue::Enum("ask"));
+}
+
+/// A session made after the commit starts in the new default, with no restart.
+/// The session that was in focus at the commit keeps its mode.
+#[test]
+fn new_session_after_default_commit_starts_in_the_new_default() {
+    use crate::app::actions::PermissionModeKind;
+    for (kind, yolo, auto) in [
+        (PermissionModeKind::AlwaysApprove, true, false),
+        (PermissionModeKind::Auto, false, true),
+        (PermissionModeKind::Ask, false, false),
+    ] {
+        let mut app = test_app_with_agent();
+        // The first session is in the opposite always-approve state, so it differs from the default.
+        let first_yolo = !yolo;
+        app.agents.get_mut(&AgentId(0)).unwrap().session.yolo_mode = first_yolo;
+
+        let _ = dispatch(Action::SetDefaultPermissionMode(kind), &mut app);
+        let effects = dispatch(Action::NewSession, &mut app);
+
+        let ActiveView::Agent(new_id) = app.active_view else {
+            panic!("the new session must be in focus");
+        };
+        assert_ne!(new_id, AgentId(0), "a second agent must exist");
+        let created = agent_ref(&app, new_id);
+        assert_eq!(
+            created.session.is_yolo(),
+            yolo,
+            "{kind:?}: yolo flag of the new agent"
+        );
+        assert_eq!(
+            created.session.is_auto(),
+            auto,
+            "{kind:?}: auto flag of the new agent"
+        );
+        let flags = crate::app::event_loop::session_flags_for_effects(&mut app, &effects);
+        let meta = flags
+            .to_meta()
+            .expect("session/new carries permission seeds");
+        assert_eq!(
+            meta.get("yoloMode"),
+            Some(&serde_json::json!(yolo)),
+            "{kind:?}: yoloMode sent to the agent process"
+        );
+        assert_eq!(
+            meta.get("autoMode"),
+            Some(&serde_json::json!(auto)),
+            "{kind:?}: autoMode sent to the agent process"
+        );
+        assert_eq!(
+            agent_ref(&app, AgentId(0)).session.is_yolo(),
+            first_yolo,
+            "{kind:?}: the first session keeps its mode"
+        );
+    }
+}
+
+/// An agent whose session does not exist yet is a new session, so it takes the new default.
+/// The staged word reaches the agent process when the session binds.
+#[test]
+fn default_commit_reaches_an_agent_that_has_no_session_yet() {
+    use crate::app::actions::{PermissionModeKind, PermissionModePersist};
+    let mut app = test_app();
+    let _ = dispatch(Action::NewSession, &mut app);
+    let id = AgentId(0);
+    assert!(agent_ref(&app, id).session.session_id.is_none());
+
+    let _ = dispatch(
+        Action::SetDefaultPermissionMode(PermissionModeKind::Auto),
+        &mut app,
+    );
+
+    let agent = agent_ref(&app, id);
+    assert!(agent.session.is_auto(), "the unbound agent shows Auto");
+    assert!(!agent.session.is_yolo());
+    assert_eq!(agent.deferred_permission_mode, Some("auto"));
+
+    let effects = dispatch(
+        Action::TaskComplete(TaskResult::SessionCreated {
+            agent_id: id,
+            session_id: acp::SessionId::new("sess-default-1"),
+            models: None,
+            modes: None,
+        }),
+        &mut app,
+    );
+    assert!(
+        effects.iter().any(|e| matches!(
+            e,
+            Effect::PersistPermissionMode {
+                canonical: "auto",
+                session_id: Some(_),
+                persist: PermissionModePersist::BestEffort,
+            }
+        )),
+        "the bound session must be told its mode, got {effects:?}"
+    );
+}
+
+/// A failed write puts the default and the row back. The session in focus is not touched.
+#[test]
+fn default_permission_mode_persist_failure_rolls_the_default_and_the_row_back() {
+    use crate::app::actions::{PermissionModeKind, PermissionModePersist};
+    use crate::settings::SettingValue;
+    use crate::views::modal::ActiveModal;
+    let mut app = test_app_with_agent();
+    let _ = dispatch(Action::OpenSettings, &mut app);
+    let mut response_rx = enqueue_permission_with_enable_always_approve(&mut app);
+
+    let effects = dispatch(
+        Action::SetDefaultPermissionMode(PermissionModeKind::AlwaysApprove),
+        &mut app,
+    );
+    let Some(Effect::PersistPermissionMode {
+        persist: PermissionModePersist::NewSessionDefault(rollback),
+        ..
+    }) = effects.first()
+    else {
+        panic!("expected the default write, got {effects:?}");
+    };
+    assert_eq!(
+        default_permission_mode_row(&app),
+        SettingValue::Enum("always-approve")
+    );
+
+    let effects = dispatch(
+        Action::TaskComplete(TaskResult::DefaultPermissionModePersistFailed {
+            rollback,
+            error: "disk full".into(),
+        }),
+        &mut app,
+    );
+
+    assert!(
+        effects.is_empty(),
+        "the rollback must not write again, got {effects:?}"
+    );
+    assert_eq!(app.new_session_permission_mode(), PermissionModeKind::Ask);
+    assert!(!app.default_yolo);
+    assert_eq!(default_permission_mode_row(&app), SettingValue::Enum("ask"));
+    let agent = agent_ref(&app, AgentId(0));
+    let Some(ActiveModal::Settings { state }) = &agent.active_modal else {
+        panic!("the Settings modal must stay open");
+    };
+    assert_eq!(
+        state.pager_snapshot.default_permission_mode, "ask",
+        "the open modal must show the rolled-back default"
+    );
+    assert!(!agent.session.is_yolo());
+    assert_eq!(agent.permission_queue.len(), 1);
+    assert!(matches!(
+        response_rx.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+    assert_eq!(
+        agent_toast(&app).as_deref(),
+        Some("\u{2717} Could not save permission_mode: disk full"),
+    );
+}
+
+/// The policy pin refuses always-approve as a default, and Auto becomes Ask while the auto gate is off.
+#[test]
+fn default_permission_mode_respects_the_policy_pin_and_the_auto_gate() {
+    use crate::app::actions::PermissionModeKind;
+    use crate::settings::SettingValue;
+    let mut app = test_app_with_agent();
+    app.yolo_policy_block = Some(POLICY_WARNING);
+    let _ = dispatch(Action::OpenSettings, &mut app);
+
+    let effects = dispatch(
+        Action::SetDefaultPermissionMode(PermissionModeKind::AlwaysApprove),
+        &mut app,
+    );
+    assert!(
+        effects.is_empty(),
+        "the pin must stop the write, got {effects:?}"
+    );
+    assert!(!app.default_yolo);
+    assert_eq!(app.new_session_permission_mode(), PermissionModeKind::Ask);
+    assert_eq!(default_permission_mode_row(&app), SettingValue::Enum("ask"));
+    assert_eq!(agent_toast(&app).as_deref(), Some(POLICY_WARNING));
+
+    app.auto_mode_gate = false;
+    let effects = dispatch(
+        Action::SetDefaultPermissionMode(PermissionModeKind::Auto),
+        &mut app,
+    );
+    assert!(
+        matches!(
+            effects.first(),
+            Some(Effect::PersistPermissionMode {
+                canonical: "ask",
+                session_id: None,
+                ..
+            })
+        ),
+        "gate off: the default must be stored as ask, got {effects:?}"
+    );
+    assert_eq!(app.new_session_permission_mode(), PermissionModeKind::Ask);
+    assert_eq!(default_permission_mode_row(&app), SettingValue::Enum("ask"));
+    assert!(!agent_ref(&app, AgentId(0)).session.is_auto());
+
+    // A kind other than always-approve still commits under the pin.
+    let effects = dispatch(
+        Action::SetDefaultPermissionMode(PermissionModeKind::Default),
+        &mut app,
+    );
+    assert_eq!(effects.len(), 1, "Default must persist under the pin");
+    assert_eq!(
+        default_permission_mode_row(&app),
+        SettingValue::Enum("default")
     );
 }

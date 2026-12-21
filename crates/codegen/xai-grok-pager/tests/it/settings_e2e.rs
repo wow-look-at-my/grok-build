@@ -3334,7 +3334,7 @@ fn pr6_permission_mode_renders_under_agent_category() {
     );
 }
 
-/// `permission_mode` must be `supports_preview: false`; toggling drains the permission queue (irreversible side effect).
+/// `permission_mode` must be `supports_preview: false`; the row sets the mode of a later session, so a preview shows nothing.
 #[test]
 fn pr6_permission_mode_does_not_support_preview() {
     let reg = SettingsRegistry::defaults();
@@ -3347,55 +3347,80 @@ fn pr6_permission_mode_does_not_support_preview() {
         } => {
             assert!(
                 !supports_preview,
-                "permission_mode MUST be supports_preview: false — toggling YOLO has \
-                 irreversible side effects (drains permission_queue) so per-keystroke \
-                 preview is unsafe",
+                "permission_mode MUST be supports_preview: false — the row is the \
+                 new-session default, so there is nothing to preview",
             );
         }
         other => panic!("expected Enum kind for permission_mode, got {other:?}"),
     }
 }
 
-/// `permission_mode` reads from pager snapshot, not `ui` (live state).
+/// `permission_mode` reads the new-session default of the pager snapshot, not the mode of the active session.
 #[test]
-fn pr6_current_value_for_reads_pager_snapshot() {
+fn pr6_current_value_for_reads_the_new_session_default() {
     use xai_grok_pager::settings::current_value_for;
 
     let ui = UiConfig::default();
 
-    let off_snap = PagerLocalSnapshot {
-        multiline_mode: false,
-        yolo_mode: false,
-        ..PagerLocalSnapshot::default()
-    };
-    let on_snap = PagerLocalSnapshot {
-        multiline_mode: false,
+    // The active session is in always-approve and the default is Ask.
+    let session_yolo = PagerLocalSnapshot {
         yolo_mode: true,
+        default_permission_mode: "ask",
         ..PagerLocalSnapshot::default()
     };
-
     assert_eq!(
-        current_value_for("permission_mode", &ui, &off_snap),
+        current_value_for("permission_mode", &ui, &session_yolo),
         Some(SettingValue::Enum("ask")),
-        "yolo=false → 'ask'",
-    );
-    assert_eq!(
-        current_value_for("permission_mode", &ui, &on_snap),
-        Some(SettingValue::Enum("always-approve")),
-        "yolo=true → 'always-approve'",
+        "the row must show the default, not the always-approve of the active session",
     );
 
-    // Defensive: even when `ui.permission_mode` says one thing, the snapshot wins. Pins the LIVE-state-over-disk contract.
-    let conflicting_ui = UiConfig {
-        permission_mode: Some("ask".into()),
+    // The active session is in Auto and the default is always-approve.
+    let session_auto = PagerLocalSnapshot {
+        auto_mode: true,
+        default_permission_mode: "always-approve",
+        ..PagerLocalSnapshot::default()
+    };
+    assert_eq!(
+        current_value_for("permission_mode", &ui, &session_auto),
+        Some(SettingValue::Enum("always-approve")),
+        "the row must show the default, not the Auto of the active session",
+    );
+
+    // `ui.permission_mode` follows the active session, so it must not decide the row either.
+    let session_mirror = UiConfig {
+        permission_mode: Some("always-approve".into()),
         ..UiConfig::default()
     };
     assert_eq!(
-        current_value_for("permission_mode", &conflicting_ui, &on_snap),
-        Some(SettingValue::Enum("always-approve")),
-        "snapshot must win over `ui.permission_mode` when they disagree — \
-         the snapshot is the LIVE state, `ui` is the at-startup persisted state",
+        current_value_for("permission_mode", &session_mirror, &session_yolo),
+        Some(SettingValue::Enum("ask")),
+        "the session mirror in `ui` must not override the default",
     );
+}
+
+/// The Settings row is named for what it sets: the default, not the mode of the current session.
+#[test]
+fn permission_mode_row_is_labelled_default_permission_mode() {
+    let reg = SettingsRegistry::defaults();
+    let meta = reg
+        .find("permission_mode")
+        .expect("permission_mode must be registered");
+    assert_eq!(meta.label, "Default permission mode");
+    assert!(
+        meta.keywords.contains(&"default"),
+        "a search for 'default' must find the row"
+    );
+    assert!(
+        meta.description.contains("new session"),
+        "the description must say that a new session starts in this mode, got {:?}",
+        meta.description
+    );
+    for key in ["Shift+Tab", "Ctrl+O"] {
+        assert!(
+            meta.description.contains(key),
+            "the description must name {key} as the control of the current session"
+        );
+    }
 }
 
 /// Enter on `permission_mode` opens the picker seeded to current state.
@@ -3459,7 +3484,7 @@ fn pr6_permission_mode_picker_nav_does_not_dispatch_preview() {
     }
 }
 
-/// Enter on "always-approve" commits `SetPermissionMode(AlwaysApprove)`.
+/// Enter on "always-approve" commits `SetDefaultPermissionMode(AlwaysApprove)`.
 #[test]
 fn pr6_permission_mode_picker_enter_dispatches_set_permission_mode_commit() {
     use xai_grok_pager::app::actions::PermissionModeKind;
@@ -3504,11 +3529,11 @@ fn pr6_permission_mode_picker_enter_dispatches_set_permission_mode_commit() {
     // Enter commits
     let outcome = handle_settings_key(&mut s, &press(KeyCode::Enter));
     match outcome {
-        SettingsKeyOutcome::Action(Action::SetPermissionMode(
+        SettingsKeyOutcome::Action(Action::SetDefaultPermissionMode(
             PermissionModeKind::AlwaysApprove,
         )) => {}
         other => panic!(
-            "Enter on 'always-approve' must commit Action::SetPermissionMode(AlwaysApprove), \
+            "Enter on 'always-approve' must commit Action::SetDefaultPermissionMode(AlwaysApprove), \
              got {other:?}"
         ),
     }
@@ -3697,7 +3722,7 @@ fn pr6_mouse_click_on_permission_mode_indicator_opens_picker_in_one_click() {
     }
 }
 
-/// Picking "Default" dispatches `SetPermissionMode(Default)`.
+/// Picking "Default" dispatches `SetDefaultPermissionMode(Default)`.
 #[test]
 fn pr11_picker_commit_for_default_dispatches_set_permission_mode_default() {
     use xai_grok_pager::app::actions::PermissionModeKind;
@@ -3739,9 +3764,11 @@ fn pr11_picker_commit_for_default_dispatches_set_permission_mode_default() {
     }
     let outcome = handle_settings_key(&mut s, &press(KeyCode::Enter));
     match outcome {
-        SettingsKeyOutcome::Action(Action::SetPermissionMode(PermissionModeKind::Default)) => {}
+        SettingsKeyOutcome::Action(Action::SetDefaultPermissionMode(
+            PermissionModeKind::Default,
+        )) => {}
         other => panic!(
-            "Enter on 'default' must commit Action::SetPermissionMode(Default), got {other:?}"
+            "Enter on 'default' must commit Action::SetDefaultPermissionMode(Default), got {other:?}"
         ),
     }
     assert!(
@@ -3750,13 +3777,13 @@ fn pr11_picker_commit_for_default_dispatches_set_permission_mode_default() {
     );
 }
 
-/// Picking "Ask" dispatches `SetPermissionMode(Ask)`.
+/// Picking "Ask" dispatches `SetDefaultPermissionMode(Ask)`.
 #[test]
 fn pr11_picker_commit_for_ask_dispatches_set_permission_mode_ask() {
     use xai_grok_pager::app::actions::PermissionModeKind;
     // Set snapshot so the picker opens seeded at "always-approve", then navigate to "ask" to commit a non-default selection
     let snapshot = PagerLocalSnapshot {
-        yolo_mode: true,
+        default_permission_mode: "always-approve",
         auto_mode_gate: true,
         ..PagerLocalSnapshot::default()
     };
@@ -3795,109 +3822,78 @@ fn pr11_picker_commit_for_ask_dispatches_set_permission_mode_ask() {
     }
     let outcome = handle_settings_key(&mut s, &press(KeyCode::Enter));
     match outcome {
-        SettingsKeyOutcome::Action(Action::SetPermissionMode(PermissionModeKind::Ask)) => {}
+        SettingsKeyOutcome::Action(Action::SetDefaultPermissionMode(PermissionModeKind::Ask)) => {}
         other => {
-            panic!("Enter on 'ask' must commit Action::SetPermissionMode(Ask), got {other:?}")
+            panic!(
+                "Enter on 'ask' must commit Action::SetDefaultPermissionMode(Ask), got {other:?}"
+            )
         }
     }
 }
 
-/// Returns "default" when `ui.permission_mode == "default"` and yolo=false.
+/// Each canonical of the new-session default shows as its own choice, "default" included.
 #[test]
-fn pr11_current_value_for_returns_default_when_ui_says_default() {
+fn pr11_current_value_for_returns_each_default_canonical() {
+    use xai_grok_pager::settings::current_value_for;
+    let ui = UiConfig::default();
+    for canonical in ["default", "ask", "auto", "always-approve"] {
+        let pager = PagerLocalSnapshot {
+            default_permission_mode: canonical,
+            ..PagerLocalSnapshot::default()
+        };
+        assert_eq!(
+            current_value_for("permission_mode", &ui, &pager),
+            Some(SettingValue::Enum(canonical)),
+            "default '{canonical}' must show as '{canonical}'"
+        );
+    }
+}
+
+/// The yolo flag of the active session does not turn a "default" row into "always-approve".
+#[test]
+fn pr11_current_value_for_session_yolo_does_not_override_default_canonical() {
     use xai_grok_pager::settings::current_value_for;
     let ui = UiConfig {
-        permission_mode: Some("default".into()),
+        permission_mode: Some("always-approve".into()),
         ..UiConfig::default()
     };
     let pager = PagerLocalSnapshot {
-        yolo_mode: false,
+        yolo_mode: true,
+        default_permission_mode: "default",
         ..PagerLocalSnapshot::default()
     };
     assert_eq!(
         current_value_for("permission_mode", &ui, &pager),
         Some(SettingValue::Enum("default")),
-        "ui.permission_mode = 'default' + yolo=false → 'default'"
+        "pager.yolo_mode is the active session; the row shows the default",
     );
 }
 
-/// Live yolo_mode=true overrides ui.permission_mode to "always-approve".
+/// A snapshot that names no default shows the registry default.
 #[test]
-fn pr11_current_value_for_pager_yolo_overrides_default_canonical() {
+fn pr11_current_value_for_unset_default_is_the_registry_default() {
     use xai_grok_pager::settings::current_value_for;
-    let ui = UiConfig {
-        permission_mode: Some("default".into()),
-        ..UiConfig::default()
+    let reg = SettingsRegistry::defaults();
+    let meta = reg.find("permission_mode").unwrap();
+    let SettingKind::Enum {
+        default: registry_default,
+        ..
+    } = &meta.kind
+    else {
+        panic!("permission_mode must be Enum");
     };
-    let pager = PagerLocalSnapshot {
-        yolo_mode: true,
-        ..PagerLocalSnapshot::default()
-    };
-    assert_eq!(
-        current_value_for("permission_mode", &ui, &pager),
-        Some(SettingValue::Enum("always-approve")),
-        "pager.yolo_mode=true wins over ui.permission_mode='default' — LIVE state precedence",
-    );
-}
-
-/// yolo=true with ui=None resolves to "always-approve" (--yolo startup baseline).
-#[test]
-fn pr11_current_value_for_yolo_true_with_ui_none_returns_always_approve() {
-    use xai_grok_pager::settings::current_value_for;
-    let ui = UiConfig {
-        permission_mode: None,
-        ..UiConfig::default()
-    };
-    let pager = PagerLocalSnapshot {
-        yolo_mode: true,
-        ..PagerLocalSnapshot::default()
-    };
-    assert_eq!(
-        current_value_for("permission_mode", &ui, &pager),
-        Some(SettingValue::Enum("always-approve")),
-        "pager.yolo_mode=true + ui.permission_mode=None → 'always-approve' \
-         (LIVE-state baseline for `--yolo` startup with no config setting)"
-    );
-}
-
-/// Non-"default" values with yolo=false fall through to "ask".
-#[test]
-fn pr11_current_value_for_falls_through_to_ask() {
-    use xai_grok_pager::settings::current_value_for;
-    let pager = PagerLocalSnapshot {
-        yolo_mode: false,
-        ..PagerLocalSnapshot::default()
-    };
-    // Explicit "ask" stays "ask"
-    let ui_ask = UiConfig {
-        permission_mode: Some("ask".into()),
-        ..UiConfig::default()
-    };
-    assert_eq!(
-        current_value_for("permission_mode", &ui_ask, &pager),
-        Some(SettingValue::Enum("ask")),
-        "explicit 'ask' → 'ask'"
-    );
-    // None resolves to "ask" (the registry default)
-    let ui_none = UiConfig {
-        permission_mode: None,
-        ..UiConfig::default()
-    };
-    assert_eq!(
-        current_value_for("permission_mode", &ui_none, &pager),
-        Some(SettingValue::Enum("ask")),
-        "None → 'ask' (registry default)"
-    );
-    // Garbage resolves to "ask" (defensive fallthrough)
-    let ui_garbage = UiConfig {
-        permission_mode: Some("nonexistent".into()),
-        ..UiConfig::default()
-    };
-    assert_eq!(
-        current_value_for("permission_mode", &ui_garbage, &pager),
-        Some(SettingValue::Enum("ask")),
-        "garbage canonical → 'ask' (defensive fallthrough)"
-    );
+    // `ui.permission_mode` is the session mirror; no value of it decides the row.
+    for ui_value in [None, Some("always-approve"), Some("nonexistent")] {
+        let ui = UiConfig {
+            permission_mode: ui_value.map(str::to_string),
+            ..UiConfig::default()
+        };
+        assert_eq!(
+            current_value_for("permission_mode", &ui, &PagerLocalSnapshot::default()),
+            Some(SettingValue::Enum(registry_default)),
+            "ui.permission_mode = {ui_value:?} must leave the row on the registry default"
+        );
+    }
 }
 
 /// `PermissionModeKind` canonical strings round-trip.

@@ -2860,37 +2860,45 @@ fn rollback_permission_mode_reverts_state_no_effect() {
              — drift here would diverge from other rollback toasts",
     );
 }
-/// The reset path dispatches `Action::SetPermissionMode(Ask)` (the registered default) rather than `Action::SetYoloMode(false)`.
-/// Both emit `Effect::PersistPermissionMode`, so the `has_persist` assertion in the parent test holds either way.
-/// This test pins the typed Action shape directly, catching a refactor that drops the `SetPermissionMode` mapping in `action_for_reset`.
+/// The reset path dispatches `Action::SetDefaultPermissionMode(Ask)` (the registered default): the row is the new-session default.
+/// A session-level action (`SetPermissionMode`, `SetYoloMode`) here would change the mode of the session in focus.
 #[test]
-fn action_for_reset_permission_mode_dispatches_set_permission_mode_for_each_canonical() {
+fn action_for_reset_permission_mode_dispatches_set_default_permission_mode_for_each_canonical() {
     use crate::app::actions::PermissionModeKind;
     use crate::settings::SettingValue;
     match action_for_reset("permission_mode", &SettingValue::Enum("ask")) {
-        Some(Action::SetPermissionMode(PermissionModeKind::Ask)) => {}
+        Some(Action::SetDefaultPermissionMode(PermissionModeKind::Ask)) => {}
         other => {
             panic!(
                 "action_for_reset(permission_mode, 'ask') must produce \
-                 Action::SetPermissionMode(Ask), got {other:?}"
+                 Action::SetDefaultPermissionMode(Ask), got {other:?}"
             )
         }
     }
     match action_for_reset("permission_mode", &SettingValue::Enum("always-approve")) {
-        Some(Action::SetPermissionMode(PermissionModeKind::AlwaysApprove)) => {}
+        Some(Action::SetDefaultPermissionMode(PermissionModeKind::AlwaysApprove)) => {}
         other => {
             panic!(
                 "action_for_reset(permission_mode, 'always-approve') must produce \
-                 Action::SetPermissionMode(AlwaysApprove), got {other:?}"
+                 Action::SetDefaultPermissionMode(AlwaysApprove), got {other:?}"
+            )
+        }
+    }
+    match action_for_reset("permission_mode", &SettingValue::Enum("auto")) {
+        Some(Action::SetDefaultPermissionMode(PermissionModeKind::Auto)) => {}
+        other => {
+            panic!(
+                "action_for_reset(permission_mode, 'auto') must produce \
+                 Action::SetDefaultPermissionMode(Auto), got {other:?}"
             )
         }
     }
     match action_for_reset("permission_mode", &SettingValue::Enum("default")) {
-        Some(Action::SetPermissionMode(PermissionModeKind::Default)) => {}
+        Some(Action::SetDefaultPermissionMode(PermissionModeKind::Default)) => {}
         other => {
             panic!(
                 "action_for_reset(permission_mode, 'default') must produce \
-                 Action::SetPermissionMode(Default), got {other:?}"
+                 Action::SetDefaultPermissionMode(Default), got {other:?}"
             )
         }
     }
