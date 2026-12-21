@@ -985,7 +985,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             },
         },
         // Security-relevant: "always-approve" bypasses all permission prompts.
-        // The modal shows `PagerLocalSnapshot.default_permission_mode`: the mode a new session starts in, not the mode of the active session
         SettingMeta {
             key: "permission_mode",
             category: SettingCategory::Agent,
