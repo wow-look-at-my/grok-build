@@ -61,6 +61,8 @@ async fn goal_round_shows_check_and_directive() {
         }),
     );
     content.set_response("GOAL_FALLBACK");
+    // The directive's text only shows expanded; collapsed rows show a summary.
+    seed_ui_config(&content, "model_input_display = \"expanded\"");
 
     let binary = pager_binary().expect("resolve pager binary");
     let mut harness = PtyHarness::spawn_with_content_env_in_dir(

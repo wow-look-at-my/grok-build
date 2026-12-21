@@ -1332,7 +1332,7 @@ pub(crate) fn default_settings_with_subagent_rows(
             owner: SettingOwner::Shell,
             label: "Sent to the model",
             description: "How messages that grok sends to the model on its own show: \
-                          hidden, collapsed to their header, or expanded.",
+                          hidden, collapsed to a header and a summary, or expanded.",
             keywords: &[
                 "sent",
                 "model",
@@ -1346,7 +1346,7 @@ pub(crate) fn default_settings_with_subagent_rows(
                 "expanded",
             ],
             kind: SettingKind::Enum {
-                default: "expanded",
+                default: "collapsed",
                 choices: MODEL_INPUT_DISPLAY_CHOICES,
                 supports_preview: false,
             },

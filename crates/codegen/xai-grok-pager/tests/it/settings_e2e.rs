@@ -2455,7 +2455,7 @@ fn defaults_round_trip_through_registry() {
             "auto_dark_theme" => SettingValue::Enum("groknight"),
             "auto_light_theme" => SettingValue::Enum("grokday"),
             "render_mermaid" => SettingValue::Enum("auto"),
-            "model_input_display" => SettingValue::Enum("expanded"),
+            "model_input_display" => SettingValue::Enum("collapsed"),
             "multiline_mode" => SettingValue::Bool(false),
             "permission_mode" => SettingValue::Enum("ask"),
             "default_model" => SettingValue::String(String::new()),

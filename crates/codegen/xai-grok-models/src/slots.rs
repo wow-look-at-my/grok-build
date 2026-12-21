@@ -165,6 +165,14 @@ pub const HARNESS_MODEL_SLOTS: &[ModelSlot] = &[
         fallback: SlotFallback::SessionModel,
     },
     ModelSlot {
+        id: "model_input_summary",
+        label: "Sent-to-the-model summary model",
+        description: "Model that writes the one-line summary on a collapsed \"Sent to the model\" row.",
+        env: "GROK_MODEL_MODEL_INPUT_SUMMARY",
+        keywords: &["sent", "model", "input", "reminder", "summary"],
+        fallback: SlotFallback::SessionModel,
+    },
+    ModelSlot {
         id: "side_note",
         label: "Side note model (/btw)",
         description: "Model that handles a `/btw` side note without interrupting the turn.",
@@ -255,6 +263,7 @@ pub fn slot_setting_keys() -> &'static [(&'static str, &'static str)] {
         ("recap", "models.recap"),
         ("turn_summary", "models.turn_summary"),
         ("thinking_summary", "models.thinking_summary"),
+        ("model_input_summary", "models.model_input_summary"),
         ("side_note", "models.side_note"),
         ("todo_capture", "models.todo_capture"),
         ("memory_flush", "models.memory_flush"),

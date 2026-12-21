@@ -719,6 +719,22 @@ pub enum SessionUpdate {
         source: String,
         /// The full text the model received.
         text: String,
+        /// Keys the [`SessionUpdate::ModelInputSummary`] that follows. `None` when no summary follows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+    },
+    /// The one-line summary of a [`SessionUpdate::ModelInput`] row, or why it has none. Persisted, so a reload keeps it.
+    ModelInputSummary {
+        /// The `id` of the row this summarizes.
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+        /// Why there is no summary.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed: Option<String>,
+        /// Session-cumulative reported cost in USD ticks after this summary's own call is billed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_cost_usd_ticks: Option<i64>,
     },
     /// The shell started a model call of its own that streams nothing to the scrollback, for example the goal evaluator.
     SideModelCall {

@@ -220,6 +220,11 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 - `[ui].thinking_summaries` and `[ui].thinking_summary_history_*` apply to a session that already runs. The config watcher sends `ReloadThinkingSummaries` to every resident session, the same path as the output-rate floor.
 - Headless `streaming-json` emits a `thinking_summary` line. The Messages format has no field for it and drops it.
 
+## "Sent to the model" summaries
+
+- `[ui].model_input_display` defaults to `collapsed`. A collapsed row reads `Sent to the model · <source> · <summary>`: the label is `gray_dim`, the summary `thinking_summary` with DIM.
+- A message of more than one line, or longer than `MODEL_INPUT_SHOWN_WHOLE_MAX_CHARS`, gets a side call on the `model_input_summary` slot (summarization group). The `ModelInput` update then carries an `id`, and a persisted `ModelInputSummary` with the same id follows (`acp_session_impl/model_input.rs`). No call runs for a subagent or while the setting is `hidden`. Until the summary lands, the first line of the message stands in. A failure shows `no summary: <reason>`.
+
 ## A model that takes an effort always carries one
 
 - Without an effort, the Messages builder sends no `thinking` block, so the model returns no thinking and no `display: "summarized"` summary. No effort is never a stand-in for "off". Reasoning goes off only through an explicit `none` (`/effort none`, also spelled `off` or `disabled`), and only on a model whose menu offers it.
