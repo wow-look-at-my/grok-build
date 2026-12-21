@@ -6765,6 +6765,8 @@ fn display_refresh_auto_cadence_space_dispatches_typed_setter() {
 
 #[test]
 fn display_refresh_auto_cadence_enter_dispatches_typed_setter() {
+    // The row is listed only on a host that has the display probe.
+    set_host_probes(true);
     // Seed off so Enter toggles on.
     let mut ui = UiConfig::default();
     ui.display_refresh.auto_cadence_enabled = Some(false);
