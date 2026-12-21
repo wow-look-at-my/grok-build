@@ -1009,7 +1009,6 @@ pub(crate) async fn spawn_session_actor(
         .as_ref()
         .filter(|config| config.mode.is_v2() && config.v2.can_recall())
         .map(|config| config.embedding.clone())
-        .filter(|embedding| embedding.model.as_ref().is_some_and(|m| !m.is_empty()))
         .map(
             |embedding| xai_grok_memory::backend::EmbeddingProviderParams {
                 config: embedding,
@@ -1124,6 +1123,7 @@ pub(crate) async fn spawn_session_actor(
             ),
             embedding_credentials: embed_credentials,
             usage_sink: crate::session::billed_client::session_usage_sink(&chat_state_handle),
+            reloaded_embed_model: models_manager.reloaded_embedding_model(),
         };
         let backend = crate::session::memory::MemoryBackendImpl::from_session_params(
             storage.clone(),

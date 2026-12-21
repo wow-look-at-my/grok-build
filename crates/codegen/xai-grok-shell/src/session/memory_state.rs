@@ -182,7 +182,7 @@ pub(crate) struct SessionRecall {
     /// Built on first use.
     pub engine: RefCell<Option<xai_grok_memory::V2Recall>>,
     pub state: RefCell<RecallState>,
-    /// The endpoint the memory config names for its model: its own `base_url`, else the chat endpoint.
+    /// The endpoint the memory config names: its own `base_url`, else the chat endpoint. Set when recall can run.
     pub embedding: Option<xai_grok_memory::backend::EmbeddingProviderParams>,
     /// Set when recall can run. It sends the model through a configured provider.
     pub provider_embedding: Option<ProviderEmbedding>,
@@ -228,19 +228,19 @@ impl SessionRecall {
         listed: &[ListedEmbeddingModel],
         reloaded: Option<&ConfiguredEmbedding>,
     ) -> Option<EmbeddingRoute> {
-        let endpoint = || {
-            self.embedding
-                .clone()
-                .map(Box::new)
-                .map(EmbeddingRoute::Endpoint)
-        };
-        let Some(provider) = self.provider_embedding.as_ref() else {
-            return endpoint();
-        };
+        let provider = self.provider_embedding.as_ref()?;
         let choice = reloaded.unwrap_or(&provider.configured);
         pick_embedding_route(choice.model.as_deref(), choice.own_endpoint, cfg, listed)
             .map(EmbeddingRoute::Provider)
-            .or_else(endpoint)
+            .or_else(|| self.endpoint_route(choice.model.as_deref()))
+    }
+
+    /// The endpoint of the memory config with `model`. No model is no route.
+    fn endpoint_route(&self, model: Option<&str>) -> Option<EmbeddingRoute> {
+        let model = model.map(str::trim).filter(|model| !model.is_empty())?;
+        let mut params = self.embedding.clone()?;
+        params.config.model = Some(model.to_owned());
+        Some(EmbeddingRoute::Endpoint(Box::new(params)))
     }
 }
 

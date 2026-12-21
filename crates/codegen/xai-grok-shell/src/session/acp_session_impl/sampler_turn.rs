@@ -832,40 +832,9 @@ impl SessionActor {
         if self.permissions.has_llm_side_query() {
             return;
         }
-        // Resolve the `[auto_mode]` config (local config, then remote, then the built-in default)
-        // When auto mode is enabled and unconfigured, the classifier uses the current model at low reasoning effort (if the model supports it)
-        // It uses the `just_command` prompt; local config and remote settings override these
+        // The prompt type is part of the classifier, so the wiring reads it one time.
         let auto_cfg = crate::util::config::resolve_auto_mode_config_from_disk();
-        let session_model = self
-            .chat_state_handle
-            .get_sampling_config()
-            .await
-            .map(|c| c.model)
-            .unwrap_or_default();
-        // `[auto_mode] classifier_model` is the older, narrower spelling and
-        // stays ahead of the `[models] permission_classifier` slot.
-        let classifier_slug = auto_cfg
-            .classifier_model
-            .clone()
-            .or_else(|| self.harness_model("permission_classifier"));
-        let aux_classifier_sampler = match classifier_slug.as_deref() {
-            Some(slug) => self.resolve_auto_classifier_sampler(slug).await,
-            None => None,
-        };
-        // Built-in defaults: the just_command prompt, and low effort if the model ACTUALLY used supports it
-        // That model is the resolved aux model, else the session model we fall back to when the slug is unset/unresolvable
-        // Explicit config overrides
-        let models = self.models_manager.models();
-        let effective_supports_re = crate::agent::config::effective_classifier_supports_re(
-            aux_classifier_sampler
-                .as_ref()
-                .map(|(_, model, _)| model.as_str()),
-            &session_model,
-            &models,
-        );
-        let (prompt_type, classifier_reasoning_effort) =
-            crate::util::config::auto_mode_classifier_defaults(&auto_cfg, effective_supports_re);
-        let classify_timeout = crate::util::config::auto_mode_classify_timeout(&auto_cfg);
+        let (prompt_type, _) = crate::util::config::auto_mode_classifier_defaults(&auto_cfg, false);
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(
             Vec<xai_grok_workspace::permission::ClassifierMessage>,
             tokio::sync::oneshot::Sender<
@@ -878,10 +847,9 @@ impl SessionActor {
             while let Some((messages, respond_to)) = rx.recv().await {
                 let request_span = region!("permission.classifier_request", Parent::Root);
                 let result = async {
-                    let (sampling_client, model, context_window) = match &aux_classifier_sampler {
-                        Some((client, model, context_window)) => {
-                            (client.clone(), model.clone(), *context_window)
-                        }
+                    let route = session.permission_classifier_route().await;
+                    let (sampling_client, model, context_window) = match route.sampler {
+                        Some(sampler) => sampler,
                         None => {
                             session.refresh_token_if_expired().await;
                             let config = session.reconstruct_full_config().await;
@@ -932,7 +900,7 @@ impl SessionActor {
                         ),
                         // Resolved `[auto_mode]` effort: explicit config/remote, else the built-in `Low` default when the model supports it
                         // None means the provider default
-                        reasoning_effort: classifier_reasoning_effort,
+                        reasoning_effort: route.reasoning_effort,
                         x_grok_conv_id: Some(format!("perm-classifier-{}", uuid::Uuid::new_v4())),
                         x_grok_req_id: Some(format!("xai-perm-auto-{}", uuid::Uuid::new_v4())),
                         x_grok_session_id: Some(session_id),
@@ -940,7 +908,7 @@ impl SessionActor {
                         ..ConversationRequest::default()
                     };
                     let fut = sampling_client.conversation_collect(request);
-                    let response = xai_grok_sampler::timeout_excluding_queue(classify_timeout, fut)
+                    let response = xai_grok_sampler::timeout_excluding_queue(route.timeout, fut)
                         .await
                         .map_err(|_| xai_grok_workspace::permission::ClassifierFailure::Timeout)?
                         .map_err(|e| {
@@ -969,6 +937,43 @@ impl SessionActor {
             session_id = %self.session_info.id,
             "Wired live LLM permission auto-mode classifier (session sampling channel)"
         );
+    }
+
+    /// What one auto-mode classification sends with. The worker calls this at each
+    /// classification, so a model reload reaches a session that already runs in auto mode.
+    pub(crate) async fn permission_classifier_route(&self) -> PermissionClassifierRoute {
+        // The `[auto_mode]` config: local config, then remote, then the built-in default.
+        let auto_cfg = crate::util::config::resolve_auto_mode_config_from_disk();
+        let session_model = self
+            .chat_state_handle
+            .get_sampling_config()
+            .await
+            .map(|c| c.model)
+            .unwrap_or_default();
+        // `[auto_mode] classifier_model` is the older, narrower spelling and
+        // stays ahead of the `[models] permission_classifier` slot.
+        let classifier_slug = auto_cfg
+            .classifier_model
+            .clone()
+            .or_else(|| self.harness_model("permission_classifier"));
+        let sampler = match classifier_slug.as_deref() {
+            Some(slug) => self.resolve_auto_classifier_sampler(slug).await,
+            None => None,
+        };
+        // The default effort is low when the model that takes the call supports an effort.
+        let models = self.models_manager.models();
+        let effective_supports_re = crate::agent::config::effective_classifier_supports_re(
+            sampler.as_ref().map(|(_, model, _)| model.as_str()),
+            &session_model,
+            &models,
+        );
+        let (_, reasoning_effort) =
+            crate::util::config::auto_mode_classifier_defaults(&auto_cfg, effective_supports_re);
+        PermissionClassifierRoute {
+            sampler,
+            reasoning_effort,
+            timeout: crate::util::config::auto_mode_classify_timeout(&auto_cfg),
+        }
     }
 
     /// Resolve a standalone aux-model `SamplerConfig` for `slug` via the shared catalog routing, gathering the session-local auth context once.

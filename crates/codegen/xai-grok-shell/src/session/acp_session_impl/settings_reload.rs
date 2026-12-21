@@ -62,6 +62,29 @@ impl SessionActor {
         }
     }
 
+    /// The reloaded web search sampler when it serves this session's endpoint. A sampler for
+    /// the first-party endpoint only serves a session that sends its own model there.
+    pub(crate) async fn web_search_for_this_endpoint(
+        &self,
+        web_search: Option<xai_grok_sampler::SamplerConfig>,
+        first_party_only: bool,
+    ) -> Option<xai_grok_sampler::SamplerConfig> {
+        let web_search = web_search?;
+        if !first_party_only {
+            return Some(web_search);
+        }
+        let session_base_url = self.chat_state_handle.get_sampling_config().await?.base_url;
+        if web_search.base_url == session_base_url {
+            return Some(web_search);
+        }
+        tracing::warn!(
+            session_id = %self.session_info.id.0,
+            session_base_url,
+            "web search reload skipped: the default web search model is not on this session's endpoint; set `models.web_search` to enable it"
+        );
+        None
+    }
+
     /// Handle [`SessionCommand::ReloadAuxModels`]. The title sampler goes to the persistence actor. The image description model is read at each
     /// use. The web search model is part of the built agent, so a change rebuilds the agent.
     pub(crate) async fn handle_reload_aux_models(

@@ -894,39 +894,26 @@ async fn handle_reload_models(agent: &MvpAgent) -> ExtResult {
     let _ = send_reload_to_residents(agent, "context window", || {
         SessionCommand::ReloadContextWindow
     });
-    send_aux_models_to_residents(agent).await;
+    let _ = send_aux_models_to_residents(agent);
     ExtMethodResult::success(serde_json::json!({ "models": count }))
         .to_ext_response()
         .map_err(|e| acp::Error::internal_error().data(e.to_string()))
 }
 
-/// Give every resident session the `image_description` model and the `web_search` sampler for its own endpoint.
-async fn send_aux_models_to_residents(agent: &MvpAgent) {
+/// Give every resident session and every running subagent session the `image_description`
+/// model and the `web_search` sampler. Each session checks the sampler against its own endpoint.
+fn send_aux_models_to_residents(agent: &MvpAgent) -> ExtResult {
     let image_description = agent.resolve_image_description_model();
-    for session_id in agent.resident_ids() {
-        let Some(handle) = agent.resident_handle(&session_id) else {
-            continue;
-        };
-        let Some(sampling) = handle.chat_state_handle.get_sampling_config().await else {
-            continue;
-        };
-        let web_search = agent
-            .prepare_web_search_sampling_config(&sampling.base_url)
-            .map(Box::new);
-        if handle
-            .cmd_tx
-            .send(SessionCommand::ReloadAuxModels {
-                image_description: image_description.clone(),
-                web_search,
-            })
-            .is_err()
-        {
-            tracing::error!(
-                session_id = %session_id,
-                "model slot reload not delivered: the session's command channel is closed"
-            );
-        }
-    }
+    let (web_search, web_search_first_party_only) = match agent.resolve_web_search_sampling_config()
+    {
+        Some((config, first_party_only)) => (Some(Box::new(config)), first_party_only),
+        None => (None, false),
+    };
+    send_reload_to_residents(agent, "model slot", || SessionCommand::ReloadAuxModels {
+        image_description: image_description.clone(),
+        web_search: web_search.clone(),
+        web_search_first_party_only,
+    })
 }
 
 // internal/reload_models_cache

@@ -141,13 +141,40 @@ pub struct MemoryBackendParams {
     pub embedding_credentials: EndpointScopedCredentials,
     /// Bills each embedding call: the session's sink, or `no_session_sink` where no session owns the backend.
     pub usage_sink: xai_grok_sampler::SharedUsageSink,
+    /// The model of a config reload. It replaces the model of `embed_config` at each provider build.
+    pub reloaded_embed_model: ReloadedEmbeddingModel,
+}
+
+/// The embedding model of the last config reload. Every clone shares one value.
+#[derive(Clone, Default)]
+pub struct ReloadedEmbeddingModel(Arc<parking_lot::RwLock<Option<Option<String>>>>);
+
+impl ReloadedEmbeddingModel {
+    /// Record the model of a reloaded config. `None` is a config that names no model.
+    pub fn set(&self, model: Option<String>) {
+        *self.0.write() = Some(model);
+    }
+
+    /// `config` with the reloaded model. Before a reload, `config` keeps its own model.
+    pub fn apply(
+        &self,
+        config: Option<&xai_grok_config_types::MemoryEmbeddingConfig>,
+    ) -> Option<xai_grok_config_types::MemoryEmbeddingConfig> {
+        let mut config = config?.clone();
+        if let Some(model) = self.0.read().clone() {
+            config.model = model;
+        }
+        Some(config)
+    }
 }
 
 impl MemoryBackendParams {
     /// Async so `current_api_key_async` can drive the AuthManager refresh chain; reindex loops outlive the OIDC TTL.
     pub async fn make_embedding_provider(&self) -> Option<super::embedding::ApiEmbeddingProvider> {
         build_embedding_provider(
-            self.embed_config.as_ref(),
+            self.reloaded_embed_model
+                .apply(self.embed_config.as_ref())
+                .as_ref(),
             &self.embedding_credentials,
             self.embed_api_key.as_deref(),
             &self.embed_base_url,
@@ -265,6 +292,7 @@ pub struct MemoryBackendImpl {
     /// Only the ToolBridge backend's counter is shared back to the session actor; injection and compaction-recovery backends keep local counters.
     pub search_counter: std::sync::Arc<std::sync::atomic::AtomicU64>,
     embedding_credentials: EndpointScopedCredentials,
+    reloaded_embed_model: ReloadedEmbeddingModel,
 }
 
 impl MemoryBackendImpl {
@@ -284,6 +312,7 @@ impl MemoryBackendImpl {
             search_source: MemorySearchSource::Tool,
             observation_sink: noop_memory_observation_sink(),
             embedding_credentials: EndpointScopedCredentials::none(),
+            reloaded_embed_model: ReloadedEmbeddingModel::default(),
             search_counter: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
@@ -330,7 +359,9 @@ impl MemoryBackendImpl {
 
     async fn make_embedding_provider(&self) -> Option<super::embedding::ApiEmbeddingProvider> {
         build_embedding_provider(
-            self.embed_config.as_ref(),
+            self.reloaded_embed_model
+                .apply(self.embed_config.as_ref())
+                .as_ref(),
             &self.embedding_credentials,
             self.embed_api_key.as_deref(),
             &self.embed_base_url,
@@ -359,6 +390,7 @@ impl MemoryBackendImpl {
             backend = backend.with_watcher(w.clone(), params.stale_claim_secs);
         }
         backend.embedding_credentials = params.embedding_credentials.clone();
+        backend.reloaded_embed_model = params.reloaded_embed_model.clone();
         backend
     }
 }
@@ -657,6 +689,7 @@ mod factory_tests {
             observation_sink: noop_memory_observation_sink(),
             embedding_credentials: EndpointScopedCredentials::none(),
             usage_sink: xai_grok_sampler::no_session_sink("memory backend test"),
+            reloaded_embed_model: ReloadedEmbeddingModel::default(),
         }
     }
 
@@ -963,6 +996,43 @@ mod factory_tests {
         );
     }
 
+    /// A config reload changes the model of the next provider, for the params and for a backend built from them.
+    #[tokio::test]
+    async fn a_reloaded_embedding_model_reaches_the_next_provider() {
+        let tmp = TempDir::new().unwrap();
+        let reloaded = ReloadedEmbeddingModel::default();
+        let params = MemoryBackendParams {
+            embed_config: Some(MemoryEmbeddingConfig {
+                model: Some("model-at-start".into()),
+                ..Default::default()
+            }),
+            embed_base_url: "http://example/v1".into(),
+            embed_api_key: Some("static-key".into()),
+            reloaded_embed_model: reloaded.clone(),
+            ..make_params_fts_only("reloaded-model")
+        };
+        let backend = MemoryBackendImpl::from_session_params(make_storage(&tmp), &params);
+        let params_model = async || {
+            let provider = params.make_embedding_provider().await;
+            provider.map(|provider| provider.model_name().to_owned())
+        };
+        let backend_model = async || {
+            let provider = backend.make_embedding_provider().await;
+            provider.map(|provider| provider.model_name().to_owned())
+        };
+        assert_eq!(params_model().await.as_deref(), Some("model-at-start"));
+        assert_eq!(backend_model().await.as_deref(), Some("model-at-start"));
+
+        reloaded.set(Some("model-picked-later".into()));
+        assert_eq!(params_model().await.as_deref(), Some("model-picked-later"));
+        assert_eq!(backend_model().await.as_deref(), Some("model-picked-later"));
+
+        // A config that names no model has no provider.
+        reloaded.set(None);
+        assert_eq!(params_model().await, None);
+        assert_eq!(backend_model().await, None);
+    }
+
     #[test]
     fn test_params_is_clone() {
         let params = make_params_fts_only("clone-test");
@@ -1206,6 +1276,7 @@ mod factory_tests {
                 Some(probe),
             ),
             usage_sink: xai_grok_sampler::no_session_sink("memory backend test"),
+            reloaded_embed_model: ReloadedEmbeddingModel::default(),
         };
 
         let provider = params.make_embedding_provider().await;

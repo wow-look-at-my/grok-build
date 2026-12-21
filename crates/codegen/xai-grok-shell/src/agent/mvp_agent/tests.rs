@@ -3137,6 +3137,52 @@ async fn a_session_settings_reload_resolves_the_config_on_disk_for_running_and_n
     assert!(settings.split_and_tee_commands);
     assert!(!settings.remember_tool_approvals);
 }
+/// A model reload sends the models of the aux slots to a running subagent session. The
+/// `dense_summarization` group model is the image description model there.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_model_reload_sends_the_aux_models_to_a_running_subagent_session() {
+    use crate::session::SessionCommand;
+    let _env = xai_grok_test_support::EnvGuard::unset("GROK_IMAGE_DESCRIPTION_MODEL");
+    let repo = tempfile::tempdir().unwrap();
+    let h = ReloadHarness::launched_in(repo.path(), &crate::agent::config::Config::default());
+    assert_ne!(h.agent.resolve_image_description_model(), "dense-pick");
+    std::fs::write(
+        h._home.path().join("config.json"),
+        serde_json::json!({
+            "model_groups": { "dense_summarization": { "model": "dense-pick" } },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (child_tx, mut child_rx) = tokio::sync::mpsc::unbounded_channel();
+    crate::session::live_children::register(&child_tx);
+
+    let request = acp::ExtRequest::new(
+        crate::leader::protocol::InternalMethod::ReloadModels.name(),
+        serde_json::value::to_raw_value(&serde_json::json!({}))
+            .unwrap()
+            .into(),
+    );
+    crate::extensions::session_admin::handle(&h.agent, &request)
+        .await
+        .expect("the reload must succeed");
+
+    let mut reloaded = None;
+    while let Ok(command) = child_rx.try_recv() {
+        if let SessionCommand::ReloadAuxModels {
+            image_description, ..
+        } = command
+        {
+            reloaded = Some(image_description);
+        }
+    }
+    assert_eq!(
+        reloaded.as_deref(),
+        Some("dense-pick"),
+        "a running subagent session must get the aux model reload"
+    );
+}
 fn write_plugin_manifest(dir: &std::path::Path, name: &str) {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join("plugin.json"), format!(r#"{{"name": "{name}"}}"#)).unwrap();
