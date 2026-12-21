@@ -51,6 +51,26 @@ pub fn probe_display_refresh() -> DisplayRefreshProbeResult {
     *CACHE.get_or_init(probe_uncached)
 }
 
+/// Whether this host has a display probe. Without one the auto-cadence setting changes nothing.
+pub fn display_refresh_probe_supported() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(supported) = test_support::hooked_supported() {
+        return supported;
+    }
+    host_has_probe(
+        HostOs::current(),
+        xai_grok_shared::clipboard::is_remote_session(),
+    )
+}
+
+/// Pure form of the support check. WSL is a Linux host, so the OS arm covers it.
+fn host_has_probe(os: HostOs, is_ssh: bool) -> bool {
+    match os {
+        HostOs::Macos | HostOs::Windows => !is_ssh,
+        HostOs::Linux | HostOs::Other => false,
+    }
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
     use super::{DisplayRefreshProbeResult, DisplayRefreshSource};
@@ -58,6 +78,19 @@ pub mod test_support {
 
     thread_local! {
         static HOOK: Cell<Option<DisplayRefreshProbeResult>> = const { Cell::new(None) };
+        static SUPPORTED: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    /// Make `display_refresh_probe_supported` on this thread answer `supported`. `None` reads the host again.
+    pub fn set_display_refresh_probe_supported_hook(supported: Option<bool>) {
+        SUPPORTED.with(|s| s.set(supported));
+    }
+
+    /// The canned support answer. A canned probe result counts as a host with a probe.
+    pub(super) fn hooked_supported() -> Option<bool> {
+        SUPPORTED
+            .with(Cell::get)
+            .or_else(|| hooked_probe().map(|_| true))
     }
 
     /// Make the probe on this thread report a display that runs at `hz`.
@@ -72,9 +105,10 @@ pub mod test_support {
         });
     }
 
-    /// Remove the canned probe result. The probe reads the host again.
+    /// Remove the canned probe result and the canned support answer. Both read the host again.
     pub fn clear_display_refresh_probe_hook() {
         HOOK.with(|h| h.set(None));
+        SUPPORTED.with(|s| s.set(None));
     }
 
     pub(super) fn hooked_probe() -> Option<DisplayRefreshProbeResult> {
@@ -311,6 +345,40 @@ mod tests {
         let r2 = probe_display_refresh();
         assert_eq!(r.hz, r2.hz);
         assert_eq!(r.outcome(), r2.outcome());
+    }
+
+    #[test]
+    fn only_a_local_macos_or_windows_host_has_a_probe() {
+        assert!(host_has_probe(HostOs::Macos, false));
+        assert!(host_has_probe(HostOs::Windows, false));
+        assert!(!host_has_probe(HostOs::Macos, true));
+        assert!(!host_has_probe(HostOs::Windows, true));
+        assert!(!host_has_probe(HostOs::Linux, false));
+        assert!(!host_has_probe(HostOs::Other, false));
+    }
+
+    /// The hook sets the support answer. A canned probe result also reads as supported.
+    #[test]
+    fn the_support_hook_sets_both_states() {
+        use super::test_support::{
+            clear_display_refresh_probe_hook, set_display_refresh_probe_hook,
+            set_display_refresh_probe_supported_hook,
+        };
+        set_display_refresh_probe_supported_hook(Some(false));
+        assert!(!display_refresh_probe_supported());
+        set_display_refresh_probe_supported_hook(Some(true));
+        assert!(display_refresh_probe_supported());
+        set_display_refresh_probe_supported_hook(None);
+        set_display_refresh_probe_hook(120);
+        assert!(display_refresh_probe_supported());
+        clear_display_refresh_probe_hook();
+        assert_eq!(
+            display_refresh_probe_supported(),
+            host_has_probe(
+                HostOs::current(),
+                xai_grok_shared::clipboard::is_remote_session()
+            )
+        );
     }
 
     #[test]

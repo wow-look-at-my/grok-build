@@ -314,9 +314,9 @@ fn setting_row_visible_gates_voice_capture_on_key_releases() {
     let voice = meta_for(&reg, "voice_capture_mode");
     let timestamps = meta_for(&reg, "show_timestamps");
     // voice_mode = true; kitty_releases varies.
-    assert!(!setting_row_visible(voice, false, true));
-    assert!(setting_row_visible(voice, true, true));
-    assert!(setting_row_visible(timestamps, false, true));
+    assert!(!setting_row_visible(voice, voice_gates(false, true)));
+    assert!(setting_row_visible(voice, voice_gates(true, true)));
+    assert!(setting_row_visible(timestamps, voice_gates(false, true)));
 }
 
 #[test]
@@ -327,17 +327,17 @@ fn setting_row_visible_hides_voice_rows_when_voice_mode_off() {
     let language = meta_for(&reg, "voice_stt_language");
     let timestamps = meta_for(&reg, "show_timestamps");
     // Gate off: all voice rows gone even with kitty releases
-    assert!(!setting_row_visible(keybind, true, false));
-    assert!(!setting_row_visible(capture, true, false));
-    assert!(!setting_row_visible(language, true, false));
+    assert!(!setting_row_visible(keybind, voice_gates(true, false)));
+    assert!(!setting_row_visible(capture, voice_gates(true, false)));
+    assert!(!setting_row_visible(language, voice_gates(true, false)));
     // Non-voice rows unaffected.
-    assert!(setting_row_visible(timestamps, true, false));
+    assert!(setting_row_visible(timestamps, voice_gates(true, false)));
     // Gate on: all visible (kitty releases for capture).
-    assert!(setting_row_visible(keybind, true, true));
-    assert!(setting_row_visible(capture, true, true));
-    assert!(setting_row_visible(language, true, true));
+    assert!(setting_row_visible(keybind, voice_gates(true, true)));
+    assert!(setting_row_visible(capture, voice_gates(true, true)));
+    assert!(setting_row_visible(language, voice_gates(true, true)));
     // The keybind row (unlike capture) doesn't need key-release reporting.
-    assert!(setting_row_visible(keybind, false, true));
+    assert!(setting_row_visible(keybind, voice_gates(false, true)));
 }
 
 #[test]
