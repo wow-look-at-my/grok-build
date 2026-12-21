@@ -32,6 +32,8 @@ fn seed_block_once_stop_hook(content: &ContentController) {
 async fn stop_gate_feedback_is_shown_above_the_reply() {
     let content = ContentController::start().await.expect("start content");
     seed_block_once_stop_hook(&content);
+    // The row's body only shows expanded; collapsed rows show a summary.
+    seed_ui_config(&content, "model_input_display = \"expanded\"");
     let _first = content.expect_agent_turn("first reply", FIRST);
     let _second = content.expect_agent_turn("reply to the gate", SECOND);
     content.set_response("STOP_GATE_FALLBACK");

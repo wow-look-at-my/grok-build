@@ -1085,6 +1085,36 @@ impl ScrollbackState {
         self.invalidate_heights();
     }
 
+    /// Put `summary` on the "Sent to the model" row the shell keyed `id`. Returns whether a row changed.
+    pub fn set_model_input_summary(
+        &mut self,
+        id: &str,
+        summary: crate::scrollback::blocks::ModelInputSummary,
+    ) -> bool {
+        use crate::scrollback::blocks::SessionEvent;
+        let Some(entry) = self.entries.values_mut().rev().find(|entry| {
+            matches!(
+                &entry.block,
+                RenderBlock::SessionEvent(b)
+                    if matches!(&b.event, SessionEvent::ModelInput { id: Some(row), .. } if row == id)
+            )
+        }) else {
+            tracing::warn!(%id, "model input summary: no row has this id");
+            return false;
+        };
+        let RenderBlock::SessionEvent(block) = &mut entry.block else {
+            return false;
+        };
+        let SessionEvent::ModelInput { summary: slot, .. } = &mut block.event else {
+            return false;
+        };
+        *slot = Some(summary);
+        entry.invalidate_cache();
+        let entry_id = entry.id;
+        self.mark_structurally_dirty(entry_id);
+        true
+    }
+
     /// Get the index of an entry by its ID.
     /// O(1) average via IndexMap.
 

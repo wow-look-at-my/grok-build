@@ -1481,7 +1481,7 @@ mod tests {
                         "render_mermaid default drifts from UiConfig::default()",
                     );
                 }
-                // model_input_display: Option<String>; None reads as "expanded"
+                // model_input_display: Option<String>; None reads as "collapsed"
                 ("model_input_display", SettingKind::Enum { default, .. }) => {
                     let expected = ui
                         .model_input_display

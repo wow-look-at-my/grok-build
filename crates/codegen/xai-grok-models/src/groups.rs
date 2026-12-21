@@ -40,12 +40,14 @@ pub const DEFAULT_MODEL_GROUPS: &[DefaultModelGroup] = &[
         id: "summarization",
         label: "Summarization model",
         description: "Model for the short summaries: session titles, prompt suggestions, \
-		              turn summaries, thinking summaries and goal summaries.",
+		              turn summaries, thinking summaries, \"Sent to the model\" summaries \
+		              and goal summaries.",
         members: &[
             "session_summary",
             "prompt_suggestion",
             "turn_summary",
             "thinking_summary",
+            "model_input_summary",
             "goal_summarizer",
         ],
     },
@@ -275,6 +277,7 @@ mod tests {
             "prompt_suggestion",
             "turn_summary",
             "thinking_summary",
+            "model_input_summary",
             "goal_summarizer",
         ] {
             assert!(

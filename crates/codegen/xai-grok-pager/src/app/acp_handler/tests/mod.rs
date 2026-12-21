@@ -2459,5 +2459,6 @@ mod models;
 mod mcp;
 mod git_head;
 mod thinking_summary;
+mod model_input_summary;
 mod version_mismatch;
 mod session_crashed;

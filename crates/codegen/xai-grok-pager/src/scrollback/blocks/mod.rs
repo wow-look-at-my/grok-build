@@ -23,7 +23,9 @@ pub use cancel_cause::CancelledBy;
 pub(crate) use context_info::BarGeometry;
 pub use context_info::ContextInfoBlock;
 pub(crate) use context_ledger_view::{LedgerAction, LedgerRow};
-pub use session_event::{CompactionDetail, MemoryCaptureBlock, SessionEvent, SessionEventBlock};
+pub use session_event::{
+    CompactionDetail, MemoryCaptureBlock, ModelInputSummary, SessionEvent, SessionEventBlock,
+};
 pub(crate) use session_event::{compacting_label, model_input_display_mode};
 pub use subagent::{SubagentBlock, SubagentBlockKind};
 pub use system::SystemMessageBlock;

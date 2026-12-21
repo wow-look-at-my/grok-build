@@ -5,10 +5,10 @@
 pub enum ModelInputDisplay {
     /// The row takes no lines.
     Hidden,
-    /// The row shows its header only. The user can open it.
-    Collapsed,
-    /// The row shows its header and every line of the message. The default.
+    /// The row shows its header and a one-line summary. The user can open it. The default.
     #[default]
+    Collapsed,
+    /// The row shows its header and every line of the message.
     Expanded,
 }
 
@@ -49,6 +49,11 @@ mod tests {
                 Some(kind)
             );
         }
+    }
+
+    #[test]
+    fn rows_start_collapsed() {
+        assert_eq!(ModelInputDisplay::default(), ModelInputDisplay::Collapsed);
     }
 
     #[test]

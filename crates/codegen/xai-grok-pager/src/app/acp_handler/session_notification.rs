@@ -990,7 +990,7 @@ pub(super) fn handle_session_notification_with_origin(
                 }));
             true
         }
-        XaiSessionUpdate::ModelInput { source, text } => {
+        XaiSessionUpdate::ModelInput { source, text, id } => {
             agent
                 .session
                 .tracker
@@ -1000,8 +1000,30 @@ pub(super) fn handle_session_notification_with_origin(
                 .push_block(RenderBlock::session_event(SessionEvent::ModelInput {
                     source,
                     text,
+                    id,
+                    summary: None,
                 }));
             true
+        }
+        XaiSessionUpdate::ModelInputSummary {
+            id,
+            summary,
+            failed,
+            session_cost_usd_ticks,
+        } => {
+            // A REPLAYED total belongs to the run that wrote it.
+            let total_changed = !meta.is_replay
+                && agent
+                    .session
+                    .tracker
+                    .set_reported_session_cost(session_cost_usd_ticks);
+            use crate::scrollback::blocks::ModelInputSummary;
+            let summary = match (summary, failed) {
+                (Some(summary), _) => ModelInputSummary::Ready(summary),
+                (None, Some(reason)) => ModelInputSummary::Failed(reason),
+                (None, None) => ModelInputSummary::Failed("the shell sent no summary".into()),
+            };
+            agent.scrollback.set_model_input_summary(&id, summary) || total_changed
         }
         XaiSessionUpdate::HookRunStarted {
             event_name,
