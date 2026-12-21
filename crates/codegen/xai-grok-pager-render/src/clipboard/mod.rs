@@ -1085,8 +1085,9 @@ struct AttachmentsProbeResult {
 /// Re-exported so pager code does not import the shell directly.
 pub use xai_grok_shared::clipboard::{ImageData, OSASCRIPT_WAIT};
 
-/// One pasteboard snapshot `(change_count, has_pasteable_image)` read in a single native pass (macOS native, sub-millisecond, no data read).
-/// `(None, false)` off-macOS or when AppKit cannot be loaded.
+/// One pasteboard snapshot `(change_count, has_pasteable_image)` with no data read.
+/// macOS reads it in a single native pass. Linux reads the clipboard watch, which can trail a copy for a moment.
+/// `(None, false)` when no probe answers.
 pub fn clipboard_image_snapshot() -> (Option<u64>, bool) {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(snapshot) = test_support::hook_image_snapshot() {
@@ -1095,9 +1096,18 @@ pub fn clipboard_image_snapshot() -> (Option<u64>, bool) {
     xai_grok_shared::clipboard::clipboard_image_snapshot()
 }
 
-/// Cheap pasteboard `changeCount` read (one native message, no type scan, no data read).
+/// The snapshot the paste gate may trust: one read from the pasteboard at the call. `(None, false)` off macOS, so a paste there always reads.
+fn paste_gate_snapshot() -> (Option<u64>, bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(snapshot) = test_support::hook_image_snapshot() {
+        return snapshot;
+    }
+    xai_grok_shared::clipboard::clipboard_paste_snapshot()
+}
+
+/// Cheap pasteboard `changeCount` read (no type scan, no data read).
 /// The focus-driven clipboard-image tip checks this first: a delta here is what gates the heavier [`clipboard_image_snapshot`] classification.
-/// `None` off-macOS.
+/// `None` when no probe answers.
 pub fn clipboard_change_count() -> Option<u64> {
     // Hook consistency: a hooked snapshot's change_count is the changeCount
     #[cfg(any(test, feature = "test-support"))]
@@ -1107,8 +1117,8 @@ pub fn clipboard_change_count() -> Option<u64> {
     xai_grok_shared::clipboard::clipboard_change_count()
 }
 
-/// Whether the fast image probe exists on this platform.
-/// Gates the focus-driven clipboard-image tip so non-macOS never probes.
+/// Whether the fast image probe exists on this host.
+/// Gates the focus-driven clipboard-image tip so a host with no probe never polls.
 pub fn clipboard_image_probe_supported() -> bool {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(supported) = test_support::hook_image_probe_supported() {
