@@ -184,11 +184,82 @@ fn decide(
             }
         }
         HostOs::Linux => {
-            let reason = linux_skip_reason(display);
-            (None, DisplayRefreshSource::Linux, reason)
+            let source = match display {
+                DisplayServer::Wayland => DisplayRefreshSource::LinuxWayland,
+                DisplayServer::X11 => DisplayRefreshSource::LinuxX11,
+                _ => return (None, DisplayRefreshSource::Linux, "no_display"),
+            };
+            match platform_hz.unwrap_or(Err("error")) {
+                Ok(hz) => accept_hz(hz, source),
+                Err(reason) => (None, source, reason),
+            }
         }
         HostOs::Other => (None, DisplayRefreshSource::None, "unsupported"),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn probe_linux(display: DisplayServer) -> Option<Result<u32, &'static str>> {
+    super::display_refresh_linux::probe(display)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn probe_linux(_display: DisplayServer) -> Option<Result<u32, &'static str>> {
+    None
+}
+
+/// The timing of one RandR mode.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Clone, Copy)]
+pub(super) struct X11Mode {
+    pub dot_clock: u32,
+    pub htotal: u16,
+    pub vtotal: u16,
+    pub double_scan: bool,
+    pub interlace: bool,
+}
+
+/// Refresh rate of a RandR mode: the dot clock over the pixels of one frame.
+/// A double-scan mode draws each line twice, and an interlaced mode draws half the lines for each field.
+/// A mode with no timing (a virtual server) is `indeterminate`.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn x11_mode_refresh_hz(mode: X11Mode) -> Result<u32, &'static str> {
+    let mut lines = f64::from(mode.vtotal);
+    if mode.double_scan {
+        lines *= 2.0;
+    }
+    if mode.interlace {
+        lines /= 2.0;
+    }
+    let frame = f64::from(mode.htotal) * lines;
+    if mode.dot_clock == 0 || frame <= 0.0 {
+        return Err("indeterminate");
+    }
+    Ok((f64::from(mode.dot_clock) / frame).round() as u32)
+}
+
+/// The answer for X11: the first active mode. The probe lists the mode of the primary output first.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn select_x11_refresh_hz(
+    active_modes: &[Result<u32, &'static str>],
+) -> Result<u32, &'static str> {
+    active_modes
+        .first()
+        .copied()
+        .unwrap_or(Err("x11_no_output"))
+}
+
+/// The answer for Wayland from `(global name, refresh in mHz)` of each output's current mode.
+/// The output with the lowest global name is the one the compositor advertises first. A refresh of zero is unknown.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn select_wayland_refresh_hz(current_mhz: &[(u32, i32)]) -> Result<u32, &'static str> {
+    let Some((_, mhz)) = current_mhz.iter().min_by_key(|(name, _)| *name) else {
+        return Err("wayland_no_output");
+    };
+    if *mhz <= 0 {
+        return Err("indeterminate");
+    }
+    Ok((mhz.unsigned_abs() + 500) / 1000)
 }
 
 fn precheck_skip(is_ssh: bool, is_wsl: bool) -> Option<&'static str> {
@@ -199,14 +270,6 @@ fn precheck_skip(is_ssh: bool, is_wsl: bool) -> Option<&'static str> {
         return Some("wsl");
     }
     None
-}
-
-fn linux_skip_reason(display: DisplayServer) -> &'static str {
-    match display {
-        DisplayServer::Wayland => "wayland_unsupported",
-        DisplayServer::X11 => "x11_unsupported",
-        _ => "no_display",
-    }
 }
 
 fn accept_hz(
@@ -358,13 +421,107 @@ mod tests {
     }
 
     #[test]
-    fn only_a_local_macos_or_windows_host_has_a_probe() {
-        assert!(host_has_probe(HostOs::Macos, false));
-        assert!(host_has_probe(HostOs::Windows, false));
-        assert!(!host_has_probe(HostOs::Macos, true));
-        assert!(!host_has_probe(HostOs::Windows, true));
-        assert!(!host_has_probe(HostOs::Linux, false));
-        assert!(!host_has_probe(HostOs::Other, false));
+    fn only_a_local_host_with_a_display_has_a_probe() {
+        let any = DisplayServer::Unknown;
+        assert!(host_has_probe(HostOs::Macos, false, false, any));
+        assert!(host_has_probe(HostOs::Windows, false, false, any));
+        assert!(!host_has_probe(HostOs::Macos, true, false, any));
+        assert!(!host_has_probe(HostOs::Windows, true, false, any));
+        assert!(!host_has_probe(HostOs::Other, false, false, any));
+        for display in [DisplayServer::Wayland, DisplayServer::X11] {
+            assert!(host_has_probe(HostOs::Linux, false, false, display));
+            assert!(!host_has_probe(HostOs::Linux, true, false, display), "ssh");
+            assert!(!host_has_probe(HostOs::Linux, false, true, display), "wsl");
+        }
+        assert!(!host_has_probe(HostOs::Linux, false, false, any));
+    }
+
+    #[test]
+    fn x11_mode_rate_is_the_dot_clock_over_the_frame() {
+        let mode = |dot_clock, htotal, vtotal| X11Mode {
+            dot_clock,
+            htotal,
+            vtotal,
+            double_scan: false,
+            interlace: false,
+        };
+        assert_eq!(x11_mode_refresh_hz(mode(148_500_000, 2200, 1125)), Ok(60));
+        assert_eq!(x11_mode_refresh_hz(mode(148_352_000, 2200, 1125)), Ok(60));
+        assert_eq!(x11_mode_refresh_hz(mode(325_080_000, 2080, 1111)), Ok(141));
+        assert_eq!(
+            x11_mode_refresh_hz(X11Mode {
+                interlace: true,
+                ..mode(74_250_000, 2200, 1125)
+            }),
+            Ok(60)
+        );
+        assert_eq!(
+            x11_mode_refresh_hz(X11Mode {
+                double_scan: true,
+                ..mode(25_175_000, 800, 262)
+            }),
+            Ok(60)
+        );
+        assert_eq!(x11_mode_refresh_hz(mode(0, 0, 0)), Err("indeterminate"));
+        assert_eq!(
+            x11_mode_refresh_hz(mode(0, 2200, 1125)),
+            Err("indeterminate")
+        );
+        assert_eq!(
+            x11_mode_refresh_hz(mode(148_500_000, 0, 1125)),
+            Err("indeterminate")
+        );
+    }
+
+    #[test]
+    fn x11_takes_the_first_active_mode() {
+        assert_eq!(select_x11_refresh_hz(&[]), Err("x11_no_output"));
+        assert_eq!(select_x11_refresh_hz(&[Ok(144), Ok(60)]), Ok(144));
+        assert_eq!(
+            select_x11_refresh_hz(&[Err("indeterminate"), Ok(60)]),
+            Err("indeterminate")
+        );
+    }
+
+    #[test]
+    fn wayland_takes_the_first_advertised_output() {
+        assert_eq!(select_wayland_refresh_hz(&[]), Err("wayland_no_output"));
+        assert_eq!(select_wayland_refresh_hz(&[(7, 59_940)]), Ok(60));
+        assert_eq!(select_wayland_refresh_hz(&[(7, 143_981)]), Ok(144));
+        assert_eq!(
+            select_wayland_refresh_hz(&[(9, 60_000), (4, 120_000)]),
+            Ok(120)
+        );
+        assert_eq!(
+            select_wayland_refresh_hz(&[(4, 0), (9, 60_000)]),
+            Err("indeterminate")
+        );
+        assert_eq!(select_wayland_refresh_hz(&[(4, -1)]), Err("indeterminate"));
+    }
+
+    #[test]
+    fn linux_reports_the_probed_rate_per_display_server() {
+        for (display, source) in [
+            (DisplayServer::Wayland, DisplayRefreshSource::LinuxWayland),
+            (DisplayServer::X11, DisplayRefreshSource::LinuxX11),
+        ] {
+            assert_eq!(
+                decide(false, false, HostOs::Linux, display, Some(Ok(144))),
+                (Some(144), source, "")
+            );
+            assert_eq!(
+                decide(false, false, HostOs::Linux, display, Some(Err("timeout"))),
+                (None, source, "timeout")
+            );
+            assert_eq!(
+                decide(false, false, HostOs::Linux, display, Some(Ok(1000))),
+                (None, source, "out_of_range")
+            );
+            assert_eq!(
+                decide(false, false, HostOs::Linux, display, None),
+                (None, source, "error")
+            );
+        }
     }
 
     /// The hook sets the support answer. A canned probe result also reads as supported.
@@ -386,7 +543,9 @@ mod tests {
             display_refresh_probe_supported(),
             host_has_probe(
                 HostOs::current(),
-                xai_grok_shared::clipboard::is_remote_session()
+                xai_grok_shared::clipboard::is_remote_session(),
+                is_wsl(),
+                DisplayServer::current(),
             )
         );
     }
@@ -415,26 +574,14 @@ mod tests {
     }
 
     #[test]
-    fn linux_wayland_unsupported() {
-        let (hz, source, reason) =
-            decide(false, false, HostOs::Linux, DisplayServer::Wayland, None);
-        assert_eq!(hz, None);
-        assert_eq!(source, DisplayRefreshSource::Linux);
-        assert_eq!(reason, "wayland_unsupported");
-    }
-
-    #[test]
-    fn linux_x11_unsupported() {
-        let (hz, source, reason) = decide(false, false, HostOs::Linux, DisplayServer::X11, None);
-        assert_eq!(hz, None);
-        assert_eq!(source, DisplayRefreshSource::Linux);
-        assert_eq!(reason, "x11_unsupported");
-    }
-
-    #[test]
     fn linux_no_display() {
-        let (hz, source, reason) =
-            decide(false, false, HostOs::Linux, DisplayServer::Unknown, None);
+        let (hz, source, reason) = decide(
+            false,
+            false,
+            HostOs::Linux,
+            DisplayServer::Unknown,
+            Some(Ok(60)),
+        );
         assert_eq!(hz, None);
         assert_eq!(source, DisplayRefreshSource::Linux);
         assert_eq!(reason, "no_display");
@@ -585,6 +732,8 @@ mod tests {
         );
         assert_eq!(DisplayRefreshSource::Linux.as_ref(), "linux");
         assert_eq!(DisplayRefreshSource::Linux.to_string(), "linux");
+        assert_eq!(DisplayRefreshSource::LinuxWayland.as_ref(), "linux_wayland");
+        assert_eq!(DisplayRefreshSource::LinuxX11.as_ref(), "linux_x11");
     }
 
     #[test]
