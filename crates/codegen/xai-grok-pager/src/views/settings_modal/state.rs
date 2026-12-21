@@ -981,7 +981,7 @@ pub(super) fn setting_row_visible(meta: &SettingMeta, gates: RowGates) -> bool {
 /// Row visibility: voice rows need the voice gate; capture needs key releases.
 /// A row that acts through a host probe needs that probe.
 /// Pure for unit tests.
-fn key_visible(key: SettingKey, gates: RowGates) -> bool {
+fn key_visible(key: &str, gates: RowGates) -> bool {
     if !gates.voice_mode
         && matches!(
             key,
@@ -1317,7 +1317,7 @@ pub(super) fn visible_children(children: &[SettingKey], gates: RowGates) -> Vec<
     children
         .iter()
         .copied()
-        .filter(|child| key_visible(*child, gates))
+        .filter(|child| key_visible(child, gates))
         .collect()
 }
 
