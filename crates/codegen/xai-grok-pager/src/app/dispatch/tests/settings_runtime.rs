@@ -83,14 +83,14 @@ fn running_app() -> AppView {
 fn settings_state(app: &AppView) -> &SettingsModalState {
     match &test_agent(app, AgentId(0)).active_modal {
         Some(ActiveModal::Settings { state }) => state,
-        other => panic!("the Settings sheet must be open, found {other:?}"),
+        _ => panic!("the Settings sheet must be open"),
     }
 }
 
 fn settings_state_mut(app: &mut AppView) -> &mut SettingsModalState {
     match &mut test_agent_mut(app, AgentId(0)).active_modal {
         Some(ActiveModal::Settings { state }) => state,
-        other => panic!("the Settings sheet must be open, found {other:?}"),
+        _ => panic!("the Settings sheet must be open"),
     }
 }
 
@@ -316,9 +316,7 @@ fn commit_row(
             Some(SettingValue::String(typed))
         }
         SettingKind::Group { .. } => unreachable!("a group row holds no value"),
-        other => panic!(
-            "`{key}`: the walk has no way to commit a row of kind {other:?}. A new kind needs a commit path here, so that the row is proven to apply at runtime."
-        ),
+        // No catch-all arm: a new kind does not compile until it has a commit path here.
     }
 }
 

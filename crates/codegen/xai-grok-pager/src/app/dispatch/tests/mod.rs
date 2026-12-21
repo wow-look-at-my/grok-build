@@ -19,6 +19,7 @@ mod rewind;
 mod router;
 mod session;
 mod settings;
+mod settings_runtime;
 mod status;
 mod status_line;
 mod task_result;

@@ -1,7 +1,7 @@
 //! One model row per spawnable subagent type, read once from the agent definitions the session can spawn.
 
 /// The setting-key prefix of a subagent model row.
-pub const KEY_PREFIX: &str = "subagents.models.";
+pub const KEY_PREFIX: &str = xai_grok_shell::config::settings_runtime::SUBAGENT_MODEL_ROW_PREFIX;
 
 /// One spawnable subagent type.
 #[derive(Debug, Clone, PartialEq, Eq)]
