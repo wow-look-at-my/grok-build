@@ -2383,6 +2383,19 @@ impl MvpAgent {
         &self,
         session_base_url: &str,
     ) -> Option<SamplingConfig> {
+        let (cfg, first_party_only) = self.resolve_web_search_sampling_config()?;
+        if first_party_only && cfg.base_url != session_base_url {
+            tracing::warn!(
+                session_base_url,
+                "web search is off: the default web search model is not on this session's endpoint; set `models.web_search` to enable it"
+            );
+            return None;
+        }
+        Some(cfg)
+    }
+    /// The sampler of the web search model, for a session on any endpoint. The flag is true for
+    /// the compiled default model. That model serves only a session on the sampler's own endpoint.
+    pub(crate) fn resolve_web_search_sampling_config(&self) -> Option<(SamplingConfig, bool)> {
         let model_id = self.cfg.borrow().web_search_model.clone();
         let models = self.models_manager.models();
         let session = self.current_or_buffered_auth();
@@ -2397,23 +2410,15 @@ impl MvpAgent {
             client_version,
             &self.cfg.borrow().endpoints,
         )?;
-        // The compiled default lives on the first-party endpoint. A session on
-        // another endpoint never sends its searches there.
-        if model_id == crate::models::default_web_search_model() && cfg.base_url != session_base_url
-        {
-            tracing::warn!(
-                session_base_url,
-                "web search is off: the default web search model is not on this session's endpoint; set `models.web_search` to enable it"
-            );
-            return None;
-        }
         crate::agent::proxy_headers::inject_proxy_headers(
             &mut cfg.extra_headers,
             cfg.client_version.as_deref(),
             alpha_test_key.as_deref(),
             &cfg.base_url,
         );
-        Some(cfg)
+        // The compiled default lives on the first-party endpoint.
+        let first_party_only = model_id == crate::models::default_web_search_model();
+        Some((cfg, first_party_only))
     }
     /// The caller at the process boundary renders the [`crate::agent::init::BootstrapError`] and exits.
     pub fn new(

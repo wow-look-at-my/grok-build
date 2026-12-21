@@ -1082,18 +1082,18 @@ pub(super) fn action_for_enum_commit(key: SettingKey, choice: &'static str) -> O
         "auto_light_theme" => Some(Action::SetAutoLightTheme(choice.to_string())),
         // Canonical strings from settings/defs.rs are the source of truth.
         "permission_mode" => match choice {
-            "always-approve" => Some(Action::SetPermissionMode(
+            "always-approve" => Some(Action::SetDefaultPermissionMode(
                 crate::app::actions::PermissionModeKind::AlwaysApprove,
             )),
-            // Auto's feature gate is enforced in `set_permission_mode` (via `app.auto_mode_gate`, the same source the Shift+Tab cycle uses)
+            // Auto's feature gate is enforced in `set_default_permission_mode` (via `app.auto_mode_gate`, the same source the Shift+Tab cycle uses)
             // The modal and the cycle thus never disagree; committing Auto when the gate is off degrades to Ask there
-            "auto" => Some(Action::SetPermissionMode(
+            "auto" => Some(Action::SetDefaultPermissionMode(
                 crate::app::actions::PermissionModeKind::Auto,
             )),
-            "ask" => Some(Action::SetPermissionMode(
+            "ask" => Some(Action::SetDefaultPermissionMode(
                 crate::app::actions::PermissionModeKind::Ask,
             )),
-            "default" => Some(Action::SetPermissionMode(
+            "default" => Some(Action::SetDefaultPermissionMode(
                 crate::app::actions::PermissionModeKind::Default,
             )),
             _ => None,

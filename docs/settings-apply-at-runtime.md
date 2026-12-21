@@ -11,6 +11,13 @@ No row of the Settings sheet needs a restart or a new session. `SettingMeta` has
 | A tool parameter of the built agent | The same reload stores the value in the rebuild spec and rebuilds the agent when no turn runs. |
 | The hunk tracker of a session | The pager sends `example.invalid/hunk-tracker/set-mode`. |
 
+## The tests that hold every row to this
+
+- `config/settings_runtime.rs` in the shell names, for each value row, how a running agent takes a change. The pager applies the row. The config watcher sends an update, a reader loads the key at each use, or the pager sends a request.
+- `a_change_on_disk_of_each_agent_row_reaches_the_running_agent` writes each agent row's key to `config.json`. A watched key must make `global_config_updates` send its update. A key read at use must change what its reader answers on the next call.
+- `every_settings_row_commits_through_the_sheet_and_applies_in_the_running_app` (`app/dispatch/tests/settings_runtime.rs` in the pager) commits every row with the keys of the open sheet in one running app. The app must read the new value. The commit must write or send it.
+- A new row with no entry in the table fails `every_value_row_has_an_agent_runtime_entry_and_no_entry_is_stale`. A new `SettingKind` does not compile until the walk can commit it.
+
 ## The session reload
 
 - `session_setting_inputs` (`config/reloader.rs`) lists the keys. A change to one sends `ConfigUpdate::SessionSettingsChanged`.
@@ -27,13 +34,26 @@ No row of the Settings sheet needs a restart or a new session. `SettingMeta` has
 ## Model slots
 
 - `ReloadModels` marks every harness slot stale, so a session resolves a slot again at its next use.
-- The `web_search` model is part of the built agent. The `image_description` model is a field of the session. The session title sampler belongs to the persistence actor (`PersistenceMsg::TitleSampler`). `ReloadAuxModels` sends all of them to each resident session after a model reload.
+- The `web_search` model is part of the built agent. The `image_description` model is a field of the session. The session title sampler belongs to the persistence actor (`PersistenceMsg::TitleSampler`). `ReloadAuxModels` sends all of them to each resident session and each running subagent session after a model reload. The command carries one web search sampler, and each session checks it against its own endpoint (`web_search_for_this_endpoint`).
+- The auto-mode classifier worker resolves its model, effort and timeout at each classification (`permission_classifier_route`). The prompt type is read when the worker is wired.
 - `handle_reload_models` runs `resolve_subagents` again. The next spawn reads the new `[subagents]` models.
+
+## The embedding model
+
+- `ConfigUpdate::Memory` calls `ModelsManager::set_configured_embedding`. Recall reads the choice at each call (`SessionRecall::embedding_route`), for a provider's model and for a model at the endpoint of the memory config.
+- The memory backend of the older memory mode reads the model from `ReloadedEmbeddingModel` at each provider build. The stored vectors are not embedded again. The `base_url`, the key and the dimensions of `[memory.embedding]` are read when a session starts.
 
 ## The hunk tracker
 
 - A client that names a mode gets an actor in every session, in any mode. With `off` the actor starts paused: `HunkTrackerHandle::set_tracking(None)` makes the handle send nothing, the same as `noop()`.
 - `set-mode` calls `set_tracking` on every resident session and records the mode for later sessions (`set_hunk_mode_override`). A mode that pauses the tracker drops the tracked state.
+
+## The default permission mode
+
+- The `permission_mode` row is the mode that a new session starts in. `AppView::new_session_permission_mode` reads it from `default_yolo` and `default_permission_mode`. The row does not show the mode of the session in focus.
+- A commit calls `set_default_permission_mode` (`app/dispatch/modes.rs`). It stores `ui.permission_mode` and changes no open session. An agent that has no session yet takes the new mode, because its session starts later.
+- `note_persisted_default` copies each `Effect::PersistPermissionMode` onto the default.
+- `session_flags_for_effects` sends the default with each `session/new`, as `_meta.yoloMode` and `_meta.autoMode`. The next session takes a changed default with no restart.
 
 ## Pager rows that resolve again
 

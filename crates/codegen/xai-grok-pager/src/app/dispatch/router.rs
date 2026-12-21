@@ -32,7 +32,8 @@ use super::interject::dispatch_interject;
 use super::jump::{dispatch_jump_dismiss, dispatch_jump_picker_select, dispatch_jump_show_picker};
 use super::modes::{
     dispatch_cycle_mode, dispatch_enter_plan_mode, dispatch_show_plan, dispatch_toggle_yolo,
-    set_permission_mode, set_plan_mode, set_yolo_mode,
+    note_persisted_default, set_default_permission_mode, set_permission_mode, set_plan_mode,
+    set_yolo_mode,
 };
 use super::notes::{
     dispatch_enter_remember_mode, dispatch_open_feedback_modal,
@@ -163,6 +164,7 @@ pub(in crate::app::dispatch) fn confirmed_quit(app: &mut AppView) -> Vec<Effect>
 pub(crate) fn dispatch(action: Action, app: &mut AppView) -> Vec<Effect> {
     app.dispatch_depth = app.dispatch_depth.saturating_add(1);
     let effects = dispatch_inner(action, app);
+    note_persisted_default(app, &effects);
     app.dispatch_depth = app.dispatch_depth.saturating_sub(1);
     if app.dispatch_depth == 0 {
         flush_image_notices(app);
@@ -1191,6 +1193,7 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
         Action::ToggleTimestamps => dispatch_toggle_timestamps(app),
         Action::SetYoloMode(v) => set_yolo_mode(app, v),
         Action::SetPermissionMode(kind) => set_permission_mode(app, kind),
+        Action::SetDefaultPermissionMode(kind) => set_default_permission_mode(app, kind),
         Action::SetMultilineMode(v) => set_multiline_mode(app, v),
         Action::SetRenderMermaid(kind) => set_render_mermaid(app, kind),
         Action::SetModelInputDisplay(kind) => set_model_input_display(app, kind),

@@ -151,6 +151,90 @@ fn a_reloaded_embedding_choice_wins_over_the_one_the_session_started_with() {
     );
 }
 
+/// A model that no provider serves goes to the endpoint of the memory config. That endpoint
+/// takes the model of a reload, also in a session that started with no model.
+#[test]
+fn a_reloaded_embedding_model_reaches_the_memory_config_endpoint() {
+    use crate::agent::model_provider_discovery::ConfiguredEmbedding;
+    let cfg = providers_config();
+    let choice = |model: Option<&str>| ConfiguredEmbedding {
+        model: model.map(str::to_owned),
+        own_endpoint: false,
+    };
+    let recall_started_with = |model: Option<&str>| super::SessionRecall {
+        embedding: Some(xai_grok_memory::backend::EmbeddingProviderParams {
+            config: crate::config::MemoryEmbeddingConfig {
+                model: model.map(str::to_owned),
+                ..Default::default()
+            },
+            base_url: "http://chat.test/v1".to_owned(),
+            api_key: None,
+            credentials: xai_grok_memory::EndpointScopedCredentials::none(),
+            usage_sink: xai_grok_sampler::no_session_sink("a test session"),
+            provider_route: None,
+        }),
+        provider_embedding: Some(super::ProviderEmbedding {
+            configured: choice(model),
+            usage_sink: xai_grok_sampler::no_session_sink("a test session"),
+        }),
+        ..Default::default()
+    };
+    let route = |recall: &super::SessionRecall, reloaded: Option<&ConfiguredEmbedding>| {
+        recall
+            .embedding_route(&cfg, &[], reloaded)
+            .map(|route| (route.model().to_owned(), route.base_url().to_owned()))
+    };
+    let at_endpoint = |model: &str| Some((model.to_owned(), "http://chat.test/v1".to_owned()));
+
+    let recall = recall_started_with(Some("embed-at-start"));
+    assert_eq!(route(&recall, None), at_endpoint("embed-at-start"));
+    assert_eq!(
+        route(&recall, Some(&choice(Some("embed-picked-later")))),
+        at_endpoint("embed-picked-later")
+    );
+    assert_eq!(
+        route(&recall, Some(&choice(None))),
+        None,
+        "a reload that removes the model must stop the calls for the old one"
+    );
+
+    let recall = recall_started_with(None);
+    assert_eq!(route(&recall, None), None);
+    assert_eq!(
+        route(&recall, Some(&choice(Some("embed-picked-later")))),
+        at_endpoint("embed-picked-later")
+    );
+}
+
+/// A reloaded memory config reaches the cell that every session's memory backend reads.
+#[test]
+fn a_memory_config_reload_sets_the_model_the_legacy_backend_reads() {
+    let home = tempfile::TempDir::new().unwrap();
+    let manager = crate::agent::remote_config::ModelsManager::new(
+        None,
+        indexmap::IndexMap::new(),
+        agent_client_protocol::ModelId::new("default"),
+        std::sync::Arc::new(xai_grok_login::AuthManager::new(
+            home.path(),
+            Default::default(),
+        )),
+        crate::agent::config::Config::default(),
+    );
+    let backend_cell = manager.reloaded_embedding_model();
+    let at_start = crate::config::MemoryEmbeddingConfig {
+        model: Some("embed-at-start".to_owned()),
+        ..Default::default()
+    };
+    let model_now = || backend_cell.apply(Some(&at_start)).and_then(|c| c.model);
+    assert_eq!(model_now().as_deref(), Some("embed-at-start"));
+
+    manager.set_configured_embedding(&crate::config::MemoryEmbeddingConfig {
+        model: Some("embed-picked-later".to_owned()),
+        ..Default::default()
+    });
+    assert_eq!(model_now().as_deref(), Some("embed-picked-later"));
+}
+
 /// A compaction calls this. Every note can then be shown again, and the conversation gets a new start time.
 #[test]
 fn a_reset_forgets_what_the_conversation_was_shown() {

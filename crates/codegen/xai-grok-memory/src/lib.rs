@@ -61,7 +61,9 @@ mod v2_recall_backend;
 mod v2_topic_reads;
 pub mod watcher;
 
-pub use backend::{EndpointScopedCredentials, MemoryBackendImpl, MemoryBackendParams};
+pub use backend::{
+    EndpointScopedCredentials, MemoryBackendImpl, MemoryBackendParams, ReloadedEmbeddingModel,
+};
 pub use index::{MemoryIndex, init_sqlite_vec};
 pub use observation::*;
 pub use storage::{MemoryScope, MemoryStorage, SHARED_WORKSPACE_DIR, SaveRememberNoteError};

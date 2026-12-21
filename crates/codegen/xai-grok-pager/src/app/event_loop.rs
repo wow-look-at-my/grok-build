@@ -1500,6 +1500,9 @@ pub(crate) async fn run(
         )
     };
     app.current_ui.permission_mode = Some(display_mode.to_string());
+    app.default_permission_mode =
+        crate::app::actions::PermissionModeKind::from_canonical(display_mode)
+            .unwrap_or(crate::app::actions::PermissionModeKind::Ask);
     super::dispatch::downgrade_displayed_auto_if_gated(&mut app);
     app.sync_permission_mode_slash_gate();
     if let Some(ref pref) = app.current_ui.voice_stt_language {
@@ -3716,7 +3719,7 @@ fn session_create_or_load(effs: &[super::actions::Effect]) -> bool {
     })
 }
 /// Shared [`SessionFlags`] builder (interactive loop and leader-cluster).
-/// Permission seeds come from the global mirrors (`default_yolo`, `current_ui.permission_mode`).
+/// Permission seeds come from the new-session default (`default_yolo`, `default_permission_mode`).
 /// Create meta therefore sees the post-mode values without effect-shape sniffing.
 pub(crate) fn session_flags_for_effects(
     app: &mut AppView,
@@ -3731,10 +3734,7 @@ pub(crate) fn session_flags_for_effects(
         defer_builtin_agent_profile: session_create_or_load(effs)
             && crate::views::agents_modal::config_agent_is_explicit(),
         yolo_mode: app.default_yolo,
-        auto_mode: super::dispatch::effective_auto(
-            app.default_yolo,
-            matches!(app.current_ui.permission_mode.as_deref(), Some("auto")),
-        ),
+        auto_mode: app.new_session_permission_mode().is_auto(),
         chat_mode: {
             #[cfg(feature = "local-workspace")]
             {
@@ -4330,6 +4330,9 @@ mod tests {
             let mut app = crate::app::app_view::tests::test_app();
             app.default_yolo = initial_yolo;
             app.current_ui.permission_mode = Some(initial_mode.into());
+            app.default_permission_mode =
+                crate::app::actions::PermissionModeKind::from_canonical(initial_mode)
+                    .expect("a known canonical");
             let event = Event::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
             let effects = dispatch_then_forward(
                 Action::LeaveHome,

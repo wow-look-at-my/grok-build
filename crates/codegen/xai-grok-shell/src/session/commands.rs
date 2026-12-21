@@ -519,8 +519,10 @@ pub enum SessionCommand {
     /// Take the models of the `web_search` and `image_description` slots after a model reload.
     ReloadAuxModels {
         image_description: String,
-        /// The sampler of the web search model for this session's endpoint. `None`: no model resolves there.
+        /// The sampler of the web search model. `None`: no model resolves.
         web_search: Option<Box<xai_grok_sampler::SamplerConfig>>,
+        /// The sampler serves only a session on the sampler's own endpoint.
+        web_search_first_party_only: bool,
     },
     /// Signals then report the override model rather than the agent-level default.
     /// `SetSessionModel` does NOT update `primaryModelId` in signals; the resolved model is already tracked via inference responses.

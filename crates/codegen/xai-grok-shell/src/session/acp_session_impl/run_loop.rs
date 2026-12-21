@@ -958,8 +958,9 @@ pub(super) async fn run_session(
                         SessionCommand::ReloadContextWindow => {
                             session.handle_reload_context_window().await;
                         }
-                        SessionCommand::ReloadAuxModels { image_description, web_search } => {
-                            session.handle_reload_aux_models(image_description, web_search.map(|config| *config)).await;
+                        SessionCommand::ReloadAuxModels { image_description, web_search, web_search_first_party_only } => {
+                            let web_search = session.web_search_for_this_endpoint(web_search.map(|config| *config), web_search_first_party_only).await;
+                            session.handle_reload_aux_models(image_description, web_search).await;
                         }
                         SessionCommand::ReloadSessionSettings(settings) => {
                             session.handle_reload_session_settings(*settings).await;

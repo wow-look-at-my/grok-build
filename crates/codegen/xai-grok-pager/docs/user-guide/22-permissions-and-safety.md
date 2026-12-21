@@ -45,7 +45,12 @@ ACP clients can set `"_meta": { "yoloMode": true }` on `session/new`. See [Agent
 
 ### How to set the mode
 
-**Interactive TUI:** `Shift+Tab` / `Ctrl+O`, `/always-approve` or `/auto`, or `/settings` ([shortcuts](03-keyboard-shortcuts.md), [commands](04-slash-commands.md)).
+**Interactive TUI:**
+
+| Scope | Control |
+| ----- | ------- |
+| Current session | Press `Shift+Tab` or `Ctrl+O`, or run `/always-approve` or `/auto`. See [shortcuts](03-keyboard-shortcuts.md) and [commands](04-slash-commands.md). |
+| New sessions | `/settings`, the `Default permission mode` row. It stores `ui.permission_mode`. An open session keeps its mode. |
 
 **CLI:**
 

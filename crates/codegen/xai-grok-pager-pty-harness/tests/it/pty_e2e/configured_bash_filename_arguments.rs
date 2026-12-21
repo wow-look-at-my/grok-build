@@ -185,7 +185,7 @@ impl FilenamePager {
         self.harness
             .wait_until("live Ask mode", Duration::from_secs(10), |h| {
                 h.screen_contents().lines().any(|line| {
-                    line.split_once("Permission mode")
+                    line.split_once("Default permission mode")
                         .is_some_and(|(_, value)| {
                             value.split_whitespace().any(|word| word == "Ask")
                         })
@@ -196,7 +196,7 @@ impl FilenamePager {
             .inject_keys(F2)
             .expect("close without changing settings");
         self.harness
-            .wait_for_text_absent("Permission mode", Duration::from_secs(10))
+            .wait_for_text_absent("Default permission mode", Duration::from_secs(10))
             .expect("settings dismissed");
         self.assert_unchanged();
     }

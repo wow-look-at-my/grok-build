@@ -511,7 +511,7 @@ fn set_yolo_mode_on_under_plan_uses_plan_aware_toast() {
     );
 }
 
-/// The settings-modal path (`SetPermissionMode(AlwaysApprove)`) gets the same plan-aware toast as the Ctrl+O path.
+/// The typed session path (`SetPermissionMode(AlwaysApprove)`) gets the same plan-aware toast as the Ctrl+O path.
 #[test]
 fn set_permission_mode_always_approve_under_plan_uses_plan_aware_toast() {
     use crate::app::actions::PermissionModeKind;

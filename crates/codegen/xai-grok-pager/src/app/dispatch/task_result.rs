@@ -2270,6 +2270,12 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             toast_persist_failure(app, key, &error);
             rollback_effects
         }
+        TaskResult::DefaultPermissionModePersistFailed { rollback, error } => {
+            super::modes::roll_back_default_permission_mode(app, rollback);
+            tracing::warn!(target: "settings", key = "permission_mode", rollback, %error, "default permission mode persist failed; rolled back");
+            toast_persist_failure(app, "permission_mode", &error);
+            vec![]
+        }
         TaskResult::SettingPersistFailedBestEffort { key, error } => {
             tracing::warn!(
                 target: "settings",

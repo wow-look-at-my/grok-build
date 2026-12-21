@@ -1321,6 +1321,54 @@ async fn persist_permission_mode_best_effort_failure_returns_dedicated_variant()
         }
     }
 }
+/// A default write names no session, so it never notifies an agent.
+#[test]
+fn should_send_yolo_acp_never_fires_for_a_new_session_default() {
+    let ok: Result<(), String> = Ok(());
+    let err: Result<(), String> = Err("simulated".to_string());
+    assert!(!should_send_yolo_acp_notification(
+        &ok,
+        PermissionModePersist::NewSessionDefault("ask")
+    ));
+    assert!(!should_send_yolo_acp_notification(
+        &err,
+        PermissionModePersist::NewSessionDefault("ask")
+    ));
+}
+/// A failed default write routes to the result that rolls back the default only.
+#[test]
+fn route_permission_mode_result_err_new_session_default_routes_to_default_rollback() {
+    let result = route_permission_mode_result(
+        Err("simulated".to_string()),
+        PermissionModePersist::NewSessionDefault("auto"),
+        "always-approve",
+    );
+    match result {
+        TaskResult::DefaultPermissionModePersistFailed { rollback, error } => {
+            assert_eq!(rollback, "auto");
+            assert_eq!(error, "simulated");
+        }
+        other => panic!(
+            "NewSessionDefault + Err must return DefaultPermissionModePersistFailed, got {other:?}"
+        ),
+    }
+}
+/// A default write that reaches the disk reports the stored canonical.
+#[test]
+fn route_permission_mode_result_ok_new_session_default_returns_persisted() {
+    let result = route_permission_mode_result(
+        Ok(()),
+        PermissionModePersist::NewSessionDefault("ask"),
+        "auto",
+    );
+    match result {
+        TaskResult::SettingPersisted { key, value } => {
+            assert_eq!(key, "permission_mode");
+            assert_eq!(value, crate::settings::SettingValue::Enum("auto"));
+        }
+        other => panic!("Ok must return SettingPersisted, got {other:?}"),
+    }
+}
 /// (Err, WithRollback) suppresses for all canonicals.
 #[test]
 fn should_send_yolo_acp_with_rollback_suppresses_on_err() {

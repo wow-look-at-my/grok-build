@@ -492,6 +492,8 @@ pub struct PagerLocalSnapshot {
     /// Whether Auto (LLM classifier) mode is active on the active agent.
     /// Mutually exclusive with `yolo_mode` in practice (yolo wins); `/auto` reads it so it can toggle off when already on.
     pub auto_mode: bool,
+    /// The mode a new session starts in, as a canonical of the `permission_mode` choices.
+    pub default_permission_mode: &'static str,
     /// Currently-selected model's display name, or `None` if no catalog has loaded yet.
     pub current_model_name: Option<String>,
     /// `(display_name, ModelId)` pairs from the active session's catalog.
@@ -545,6 +547,7 @@ impl Default for PagerLocalSnapshot {
             multiline_mode: false,
             yolo_mode: false,
             auto_mode: false,
+            default_permission_mode: "ask",
             current_model_name: None,
             available_models: Vec::new(),
             show_tips: None,
@@ -882,17 +885,8 @@ pub fn current_value_for(
         "model_input_display" => Some(SettingValue::Enum(
             crate::appearance::cache::load_model_input_display().as_canonical(),
         )),
-        // permission_mode: the live snapshot wins over the on-disk value
-        // When yolo is on the value is "always-approve"; otherwise honor ui ("auto", "default", or "ask")
-        "permission_mode" => Some(SettingValue::Enum(if pager.yolo_mode {
-            "always-approve"
-        } else if matches!(ui.permission_mode.as_deref(), Some("auto")) {
-            "auto"
-        } else if matches!(ui.permission_mode.as_deref(), Some("default")) {
-            "default"
-        } else {
-            "ask"
-        })),
+        // permission_mode: the mode a new session starts in, not the mode of the active session
+        "permission_mode" => Some(SettingValue::Enum(pager.default_permission_mode)),
         // remember_tool_approvals: reflects the user-config layer the modal toggles
         // None falls back to the resolver-shared default
         "remember_tool_approvals" => Some(SettingValue::Bool(

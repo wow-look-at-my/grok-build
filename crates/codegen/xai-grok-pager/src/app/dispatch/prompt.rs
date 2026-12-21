@@ -717,6 +717,7 @@ pub(super) fn dispatch_send_prompt_submission(
     let keep_awake_from_app = app.notification_service.sleep_inhibitor.mode();
     let context_limits_from_app = app.model_context_limits.clone();
     let memory_settings_from_app = app.memory_settings.clone();
+    let default_permission_mode_from_app = app.new_session_permission_mode().as_canonical();
     let login_method_id_from_app = app.login_method_id.as_ref().map(|id| id.0.to_string());
     let Some(agent) = app.agents.get_mut(&id) else {
         return prelude;
@@ -830,6 +831,7 @@ pub(super) fn dispatch_send_prompt_submission(
                     multiline_mode: agent.multiline_mode,
                     yolo_mode: agent.session.is_yolo(),
                     auto_mode: agent.session.is_auto(),
+                    default_permission_mode: default_permission_mode_from_app,
                     current_model_name: agent.session.models.current_model_name(),
                     available_models: agent
                         .session

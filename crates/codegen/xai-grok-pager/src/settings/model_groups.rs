@@ -18,7 +18,7 @@ pub struct ModelGroupRow {
 }
 
 /// The setting-key prefix of a group row.
-pub const GROUP_KEY_PREFIX: &str = "models.group.";
+pub const GROUP_KEY_PREFIX: &str = xai_grok_shell::config::settings_runtime::MODEL_GROUP_ROW_PREFIX;
 
 /// Every group with at least one member, in settings-modal order.
 pub fn model_groups() -> &'static [ModelGroupRow] {

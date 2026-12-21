@@ -29,6 +29,7 @@ fn initial_injection_backend_params_use_override_min_score() {
         observation_sink: crate::session::memory::noop_memory_observation_sink(),
         embedding_credentials: crate::session::memory::EndpointScopedCredentials::none(),
         usage_sink: xai_grok_sampler::no_session_sink("memory test"),
+        reloaded_embed_model: Default::default(),
     };
     let initial_injection = crate::config::MemoryInitialInjectionConfig {
         enabled: true,
@@ -59,6 +60,7 @@ fn initial_injection_backend_params_preserve_default_zero_min_score() {
         observation_sink: crate::session::memory::noop_memory_observation_sink(),
         embedding_credentials: crate::session::memory::EndpointScopedCredentials::none(),
         usage_sink: xai_grok_sampler::no_session_sink("memory test"),
+        reloaded_embed_model: Default::default(),
     };
     let initial_injection = crate::config::MemoryInitialInjectionConfig {
         enabled: true,
@@ -844,6 +846,7 @@ async fn create_injection_ready_actor(
         observation_sink: crate::session::memory::noop_memory_observation_sink(),
         embedding_credentials: crate::session::memory::EndpointScopedCredentials::none(),
         usage_sink: xai_grok_sampler::no_session_sink("memory test"),
+        reloaded_embed_model: Default::default(),
     });
     actor
         .chat_state_handle

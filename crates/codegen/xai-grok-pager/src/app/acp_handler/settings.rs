@@ -398,6 +398,12 @@ pub(super) fn apply_soft_default_permission_mode(
         xai_grok_shell::util::config::resolved_display_permission_mode(effective_ui, remote)
             .to_string()
     });
+    app.default_permission_mode = app
+        .current_ui
+        .permission_mode
+        .as_deref()
+        .and_then(crate::app::actions::PermissionModeKind::from_canonical)
+        .unwrap_or(crate::app::actions::PermissionModeKind::Ask);
 }
 
 /// Tell live sessions to leave Auto on the mid-session kill-switch.

@@ -275,15 +275,113 @@ pub(crate) fn downgrade_displayed_auto_if_gated(app: &mut AppView) {
     }
 }
 
-/// Whether a newly created session should start with the Auto display flag set: the gate is on, the current UI mode is Auto, and yolo is not winning.
-/// Mirrors the canonical `auto && !yolo` precedence used on the wire (`ClientCapabilities` / `SessionFlags`).
-/// The `auto_mode_gate` check is defense-in-depth so a stale `current_ui == "auto"` can never seed a new session into Auto when gated off.
+/// Whether a newly created session starts with the Auto display flag set: the
+/// new-session default is Auto.
 pub(super) fn inherit_auto_mode(app: &AppView) -> bool {
-    app.auto_mode_gate
-        && effective_auto(
-            app.default_yolo,
-            app.current_ui.permission_mode.as_deref() == Some("auto"),
-        )
+    app.new_session_permission_mode().is_auto()
+}
+
+/// Stores `kind` as the mode a new session starts in. The policy pin keeps always-approve off.
+fn store_new_session_default(app: &mut AppView, kind: crate::app::actions::PermissionModeKind) {
+    app.default_yolo = kind.is_always_approve() && app.yolo_policy_block.is_none();
+    app.default_permission_mode = kind;
+}
+
+/// Copies the canonical of each permission-mode write onto the new-session default.
+/// Each such write stores `ui.permission_mode`, so the default follows the stored value.
+pub(super) fn note_persisted_default(app: &mut AppView, effects: &[Effect]) {
+    let mut stored = false;
+    for effect in effects {
+        if let Effect::PersistPermissionMode { canonical, .. } = effect
+            && let Some(kind) = crate::app::actions::PermissionModeKind::from_canonical(canonical)
+        {
+            store_new_session_default(app, kind);
+            stored = true;
+        }
+    }
+    // An open Settings modal holds a copy of the default
+    if stored {
+        refresh_open_settings_modals(app);
+    }
+}
+
+/// Makes `kind` the mode a new session starts in. A session that exists keeps its mode and its queued prompts.
+/// The active agent takes the mode only while it has no session, because its session starts later.
+fn apply_new_session_default(app: &mut AppView, kind: crate::app::actions::PermissionModeKind) {
+    store_new_session_default(app, kind);
+    app.permission_mode_from_soft_default = false;
+    let mode = app.new_session_permission_mode();
+    let Some(id) = permission_mode_agent_id(app) else {
+        return;
+    };
+    let Some(agent) = app.agents.get_mut(&id) else {
+        return;
+    };
+    if agent.session.session_id.is_some() {
+        return;
+    }
+    agent.session.yolo_mode = mode.is_always_approve();
+    agent.session.auto_mode = mode.is_auto();
+    // SessionCreated replays the staged word against the bound id
+    agent.deferred_permission_mode = Some(mode.as_canonical());
+    app.current_ui.permission_mode = Some(mode.as_canonical().to_string());
+}
+
+/// Set the mode a new session starts in. Entry point of the Settings row "Default permission mode".
+/// The policy pin refuses always-approve, and Auto becomes Ask while the auto gate is off.
+pub(super) fn set_default_permission_mode(
+    app: &mut AppView,
+    kind: crate::app::actions::PermissionModeKind,
+) -> Vec<Effect> {
+    use crate::app::actions::PermissionModeKind;
+    let kind = if kind.is_auto() && !app.auto_mode_gate {
+        PermissionModeKind::Ask
+    } else {
+        kind
+    };
+    if let Some(blocked) = refuse_if_yolo_locked(app, kind.is_always_approve()) {
+        refresh_open_settings_modals(app);
+        return blocked;
+    }
+    let prev = if app.default_yolo {
+        PermissionModeKind::AlwaysApprove
+    } else {
+        app.default_permission_mode
+    };
+
+    apply_new_session_default(app, kind);
+    refresh_open_settings_modals(app);
+    app.show_toast(&default_permission_mode_toast(kind));
+    tracing::info!(target: "settings", key = "permission_mode", value = kind.as_canonical(), "default changed");
+
+    vec![Effect::PersistPermissionMode {
+        canonical: kind.as_canonical(),
+        session_id: None,
+        persist: crate::app::actions::PermissionModePersist::NewSessionDefault(prev.as_canonical()),
+    }]
+}
+
+/// Puts the new-session default back after its write failed.
+pub(super) fn roll_back_default_permission_mode(app: &mut AppView, canonical: &str) {
+    use crate::app::actions::PermissionModeKind;
+    let kind = PermissionModeKind::from_canonical(canonical).unwrap_or(PermissionModeKind::Ask);
+    apply_new_session_default(app, kind);
+    refresh_open_settings_modals(app);
+}
+
+/// Build the toast for a commit of the Settings row "Default permission mode".
+pub(super) fn default_permission_mode_toast(
+    kind: crate::app::actions::PermissionModeKind,
+) -> String {
+    use crate::app::actions::PermissionModeKind;
+    match kind {
+        PermissionModeKind::AlwaysApprove => {
+            "\u{26A0} Default permission mode: Always approve".to_string()
+        }
+        PermissionModeKind::Auto => "\u{2713} Default permission mode: Auto-review".to_string(),
+        PermissionModeKind::Ask => "\u{2713} Default permission mode: Ask".to_string(),
+        PermissionModeKind::Default => "\u{2713} Default permission mode: Default".to_string(),
+    }
 }
 
 /// Keep the active session's `auto_mode` display flag in lockstep with the applied canonical permission mode.
@@ -460,16 +558,16 @@ pub(super) fn set_yolo_mode(app: &mut AppView, new: bool) -> Vec<Effect> {
     }]
 }
 
-/// Set permission mode by typed kind.
-/// Entry point from the settings modal.
+/// Set the active session's permission mode by typed kind. `/auto` dispatches it.
 /// Mirrors `set_yolo_mode` but preserves the canonical string.
 pub(super) fn set_permission_mode(
     app: &mut AppView,
     kind: crate::app::actions::PermissionModeKind,
 ) -> Vec<Effect> {
     // Feature gate: a commit to Auto is inert when the auto permission-mode feature is disabled
-    // Reading `app.auto_mode_gate` here (the same source the Shift+Tab cycle uses) keeps the settings modal and the cycle in lockstep
+    // Reading `app.auto_mode_gate` here (the same source the Shift+Tab cycle uses) keeps this setter and the cycle in lockstep
     // Both degrade Auto to Ask when the gate is off
+
     let kind =
         if matches!(kind, crate::app::actions::PermissionModeKind::Auto) && !app.auto_mode_gate {
             crate::app::actions::PermissionModeKind::Ask

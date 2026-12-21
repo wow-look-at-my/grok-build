@@ -62,6 +62,8 @@ struct Inner {
     embedding_models: RwLock<Vec<crate::agent::model_provider_discovery::ListedEmbeddingModel>>,
     /// `[memory.embedding]` as a config reload last read it. `None` until the first reload.
     configured_embedding: RwLock<Option<ConfiguredEmbedding>>,
+    /// The model of that reload, shared with the memory backend of every session.
+    reloaded_embedding_model: xai_grok_memory::ReloadedEmbeddingModel,
     current_model_id: RwLock<acp::ModelId>,
     current_reasoning_effort: RwLock<Option<ReasoningEffort>>,
     auth_manager: Arc<AuthManager>,
@@ -228,6 +230,7 @@ impl ModelsManagerBuilder {
                 provider_models: RwLock::new(IndexMap::new()),
                 embedding_models: RwLock::new(Vec::new()),
                 configured_embedding: RwLock::new(None),
+                reloaded_embedding_model: Default::default(),
                 current_model_id: RwLock::new(self.current_model_id),
                 current_reasoning_effort: RwLock::new(current_reasoning_effort),
                 auth_manager: self.auth_manager,
@@ -586,10 +589,18 @@ impl ModelsManager {
         &self,
         embedding: &crate::config::MemoryEmbeddingConfig,
     ) {
+        let model = embedding.model.clone().filter(|model| !model.is_empty());
+        self.inner.reloaded_embedding_model.set(model.clone());
         *self.inner.configured_embedding.write() = Some(ConfiguredEmbedding {
-            model: embedding.model.clone().filter(|model| !model.is_empty()),
+            model,
             own_endpoint: embedding.base_url.is_some(),
         });
+    }
+
+    /// The model of the last memory config reload, for a memory backend to read at each
+    /// embedding call.
+    pub(crate) fn reloaded_embedding_model(&self) -> xai_grok_memory::ReloadedEmbeddingModel {
+        self.inner.reloaded_embedding_model.clone()
     }
 
     /// The embedding choice of the last config reload.

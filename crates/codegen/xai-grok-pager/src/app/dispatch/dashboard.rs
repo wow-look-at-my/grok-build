@@ -117,9 +117,7 @@ fn configure_dashboard_state(app: &mut AppView) {
     let models = app.models.clone();
     let disable_plugins = app.appearance.disable_plugins;
     let default_yolo = app.default_yolo;
-    let default_auto = app.auto_mode_gate
-        && !default_yolo
-        && app.current_ui.permission_mode.as_deref() == Some("auto");
+    let default_auto = app.new_session_permission_mode().is_auto();
     let cwd = app.cwd.clone();
     let cwd_has_git_ancestor = app.cwd_has_git_ancestor;
     let has_agents = !app.agents.is_empty();
@@ -1211,8 +1209,8 @@ pub(super) fn dispatch_dashboard_dispatch_slash(app: &mut AppView, text: String)
             pager_state: crate::settings::PagerLocalSnapshot {
                 multiline_mode: dashboard_multiline,
                 yolo_mode: app.default_yolo,
-                auto_mode: app.current_ui.permission_mode.as_deref() == Some("auto")
-                    && !app.default_yolo,
+                auto_mode: app.new_session_permission_mode().is_auto(),
+                default_permission_mode: app.new_session_permission_mode().as_canonical(),
                 current_model_name: app.models.current_model_name(),
                 available_models: app
                     .models
