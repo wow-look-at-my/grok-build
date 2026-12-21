@@ -222,8 +222,7 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(app: &mut AppView) -> Vec
             false,
             "OpenSettings dispatched while settings modal is already open — input routing bug"
         );
-        // Defensive close in release builds: a silent no-op is worse than one extra branch here
-        // Mirrors the same guard in `views/shortcuts_help.rs`
+        // Defensive close in release builds.
         agent.active_modal = None;
         return effects;
     }

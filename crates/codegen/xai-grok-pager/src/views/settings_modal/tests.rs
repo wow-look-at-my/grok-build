@@ -4924,8 +4924,8 @@ fn pathologically_narrow_truncates_label_with_ellipsis() {
 }
 
 /// Two-line rows expand `state.row_rects` to span BOTH lines so mouse clicks on either line trigger
-/// the same default action. The label of `render_mermaid` plus the value "Auto", the chevron,
-/// and the row chrome are wider than the width=28 we render at. So the row drops to two lines.
+/// the same default action. The label of `render_mermaid` plus the value "Auto", the chevron, and
+/// the row chrome are wider than the width=28 we render at. So the row drops to a couple of lines.
 #[test]
 fn two_line_row_hit_rect_spans_both_lines() {
     let mut s = make_state();
@@ -4955,7 +4955,7 @@ fn two_line_row_hit_rect_spans_both_lines() {
         rect.height
     );
 
-    // Synthesize a click on line 2 of the row. The mouse handler should fire the default action (open the enum picker for the row).
+    // Synthesize a click on a later line of the row. The mouse handler should fire the default action (open the enum picker for the row).
     s.list_area = area;
     let click_y = rect.y + 1;
     // Click somewhere in the middle of line 2.
@@ -5027,7 +5027,7 @@ fn two_line_row_with_expansion_renders_three_segments() {
         label_line.contains(&head),
         "line 1 must contain the row label (head {head:?}): {label_line:?}"
     );
-    // The value display ("Auto") is on line 2.
+    // The value display ("Auto") is on a later line.
     let value_line = buf_row_text(&buf, rect.y + 1, area.x, area.width);
     assert!(
         value_line.contains("Auto"),
@@ -5100,9 +5100,8 @@ fn group_row_renders_expanded_description() {
 /// `row_layout`'s width threshold: a label + value that exactly fits picks `OneLine`; one cell narrower picks `TwoLine`.
 #[test]
 fn row_layout_threshold_is_exact() {
-    let label = "Render Mermaid diagrams"; // 23 cells
-    let value = "Auto"; // 4 cells
-    // chrome (triangle + gap + chevron + right pad) = 2 + 1 + 2 + 1 = 6 total = 23 + 4 + 6 = 33 cells (chevron-enabled)
+    let label = "Render Mermaid diagrams"; // Cells
+    let value = "Auto"; // Cells
     assert_eq!(row_layout(33, label, value), RowLayout::OneLine);
     assert_eq!(row_layout(32, label, value), RowLayout::TwoLine);
 }
