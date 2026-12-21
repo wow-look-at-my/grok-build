@@ -275,17 +275,8 @@ impl ConfigReloader {
             }
         };
 
-        // MCP servers: compare the `mcp.servers` object in the **global** config (`~/.grok/config.json`) via toml::Value. Project- scoped changes (`<cwd>/.grok/config.json`, `<cwd>/.mcp.json`) go out separately as `ConfigUpdate::ProjectMcpServersChanged { cwd }`
-        // That per-cwd dispatch (see `collect_project_cwds`) keeps them from sweeping unrelated sessions
-        let old_mcp_table = self.last_global_config.get("mcp_servers");
-        let new_mcp_table = new_global.get("mcp_servers");
-        let mcp_changed = old_mcp_table != new_mcp_table;
-        if mcp_changed {
-            info!("Global MCP server config change detected");
-            let _ = self.config_update_tx.send(ConfigUpdate::McpServersChanged);
-        }
-
         let mut accepted_effective = None;
+        let mut new_memory = None;
         match crate::config::load_effective_config() {
             Ok(new_effective) => match changed_memory_config(
                 &self.last_effective_config,
@@ -293,12 +284,7 @@ impl ConfigReloader {
                 self.remote_settings.as_ref(),
             ) {
                 Ok(new_mem) => {
-                    if let Some(new_mem) = new_mem {
-                        info!("memory config change detected");
-                        let _ = self
-                            .config_update_tx
-                            .send(ConfigUpdate::Memory(Box::new(new_mem)));
-                    }
+                    new_memory = new_mem;
                     accepted_effective = Some(new_effective);
                 }
                 Err(e) => {
@@ -316,77 +302,14 @@ impl ConfigReloader {
             }
         }
 
-        // Skills config
-        let old_skills = parse_skills_config(&self.last_global_config);
-        let new_skills = parse_skills_config(&new_global);
-        if old_skills != new_skills {
-            info!("skills config change detected");
-            let _ = self.config_update_tx.send(ConfigUpdate::Skills(new_skills));
-        }
-
-        // Compat config ([compat] vendor toggles)
-        let old_compat = parse_compat_config(&self.last_global_config);
-        let new_compat = parse_compat_config(&new_global);
-        if old_compat != new_compat {
-            info!("compat config change detected");
-            let _ = self
-                .config_update_tx
-                .send(ConfigUpdate::Compat(Box::new(new_compat)));
-        }
-
-        if model_tables_changed(&self.last_global_config, &new_global) {
-            info!("model config change detected");
-            let _ = self.config_update_tx.send(ConfigUpdate::ModelsChanged);
-        }
-
         // The route table is process-wide, so no session has to be told.
         if self.last_global_config.get("model_providers") != new_global.get("model_providers") {
             info!("model provider change detected; publishing provider routes");
             crate::agent::model_route::publish_from_raw(&new_global);
         }
 
-        if output_rate_floor_inputs(&self.last_global_config)
-            != output_rate_floor_inputs(&new_global)
-        {
-            info!("output-rate floor config change detected");
-            let _ = self
-                .config_update_tx
-                .send(ConfigUpdate::OutputRateFloorChanged);
-        }
-
-        if thinking_summary_inputs(&self.last_global_config) != thinking_summary_inputs(&new_global)
-        {
-            info!("thinking-summary config change detected");
-            let _ = self
-                .config_update_tx
-                .send(ConfigUpdate::ThinkingSummariesChanged);
-        }
-
-        if compaction_feature_inputs(&self.last_global_config)
-            != compaction_feature_inputs(&new_global)
-        {
-            info!("compaction feature config change detected");
-            let _ = self
-                .config_update_tx
-                .send(ConfigUpdate::CompactionFeaturesChanged);
-        }
-
-        if session_setting_inputs(&self.last_global_config) != session_setting_inputs(&new_global) {
-            info!("session settings config change detected");
-            let _ = self
-                .config_update_tx
-                .send(ConfigUpdate::SessionSettingsChanged);
-        }
-
-        // UI fields (theme, yolo)
-        let old_ui = extract_ui_fields(&self.last_global_config);
-        let new_ui = extract_ui_fields(&new_global);
-        if old_ui != new_ui {
-            info!("UI config change detected");
-            let _ = self.config_update_tx.send(ConfigUpdate::Ui {
-                theme: new_ui.0,
-                yolo: new_ui.1,
-            });
+        for update in global_config_updates(&self.last_global_config, &new_global, new_memory) {
+            let _ = self.config_update_tx.send(update);
         }
 
         self.last_global_config = new_global;
@@ -395,6 +318,75 @@ impl ConfigReloader {
         }
         Ok(())
     }
+}
+
+/// Every update that a change of the global config from `old` to `new` sends, in send order.
+/// `memory` is the memory config of the effective config when it changed.
+pub(crate) fn global_config_updates(
+    old: &toml::Value,
+    new: &toml::Value,
+    memory: Option<crate::config::MemoryConfig>,
+) -> Vec<ConfigUpdate> {
+    let mut updates = Vec::new();
+
+    // The global `mcp_servers` table. A project file goes out as `ProjectMcpServersChanged`, see `collect_project_cwds`.
+    if old.get("mcp_servers") != new.get("mcp_servers") {
+        info!("Global MCP server config change detected");
+        updates.push(ConfigUpdate::McpServersChanged);
+    }
+
+    if let Some(memory) = memory {
+        info!("memory config change detected");
+        updates.push(ConfigUpdate::Memory(Box::new(memory)));
+    }
+
+    let new_skills = parse_skills_config(new);
+    if parse_skills_config(old) != new_skills {
+        info!("skills config change detected");
+        updates.push(ConfigUpdate::Skills(new_skills));
+    }
+
+    let new_compat = parse_compat_config(new);
+    if parse_compat_config(old) != new_compat {
+        info!("compat config change detected");
+        updates.push(ConfigUpdate::Compat(Box::new(new_compat)));
+    }
+
+    if model_tables_changed(old, new) {
+        info!("model config change detected");
+        updates.push(ConfigUpdate::ModelsChanged);
+    }
+
+    if output_rate_floor_inputs(old) != output_rate_floor_inputs(new) {
+        info!("output-rate floor config change detected");
+        updates.push(ConfigUpdate::OutputRateFloorChanged);
+    }
+
+    if thinking_summary_inputs(old) != thinking_summary_inputs(new) {
+        info!("thinking-summary config change detected");
+        updates.push(ConfigUpdate::ThinkingSummariesChanged);
+    }
+
+    if compaction_feature_inputs(old) != compaction_feature_inputs(new) {
+        info!("compaction feature config change detected");
+        updates.push(ConfigUpdate::CompactionFeaturesChanged);
+    }
+
+    if session_setting_inputs(old) != session_setting_inputs(new) {
+        info!("session settings config change detected");
+        updates.push(ConfigUpdate::SessionSettingsChanged);
+    }
+
+    let new_ui = extract_ui_fields(new);
+    if extract_ui_fields(old) != new_ui {
+        info!("UI config change detected");
+        updates.push(ConfigUpdate::Ui {
+            theme: new_ui.0,
+            yolo: new_ui.1,
+        });
+    }
+
+    updates
 }
 
 /// True when a table that model resolution reads changed.
@@ -443,7 +435,7 @@ fn compaction_feature_inputs(config: &toml::Value) -> [Option<&toml::Value>; 2] 
 }
 
 /// Every config value that `ReloadSessionSettings` resolves again.
-fn session_setting_inputs(config: &toml::Value) -> [Option<&toml::Value>; 8] {
+pub(crate) fn session_setting_inputs(config: &toml::Value) -> [Option<&toml::Value>; 8] {
     let key = |table: &str, key: &str| config.get(table).and_then(|table| table.get(key));
     [
         key("ui", "stop_gate_unfinished_todos"),
@@ -457,7 +449,7 @@ fn session_setting_inputs(config: &toml::Value) -> [Option<&toml::Value>; 8] {
     ]
 }
 
-fn changed_memory_config(
+pub(crate) fn changed_memory_config(
     old_effective: &toml::Value,
     new_effective: &toml::Value,
     remote_settings: Option<&crate::util::config::RemoteSettings>,
