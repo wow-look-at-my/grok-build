@@ -122,6 +122,44 @@ pub fn required_answer_enabled() -> bool {
     enabled
 }
 
+// The same mtime-keyed cache, for whether `[ui].model_input_display` shows the rows at all.
+const MODEL_INPUT_SUMMARIES_UNKNOWN: u8 = 0;
+const MODEL_INPUT_SUMMARIES_OFF: u8 = 1;
+const MODEL_INPUT_SUMMARIES_ON: u8 = 2;
+static MODEL_INPUT_SUMMARIES_CACHE: AtomicU8 = AtomicU8::new(MODEL_INPUT_SUMMARIES_UNKNOWN);
+static MODEL_INPUT_SUMMARIES_MTIME_NS: AtomicU64 = AtomicU64::new(0);
+
+/// Whether a "Sent to the model" row gets a summary: true unless `[ui].model_input_display` is `hidden`.
+/// The cache key is the `config.json` mtime, so a settings write reaches a running session.
+/// A failed config load keeps the cached value, or true when there is none.
+pub fn model_input_summaries_wanted() -> bool {
+    let mtime = follow_up_config_mtime_ns();
+    let cached = MODEL_INPUT_SUMMARIES_CACHE.load(Ordering::Relaxed);
+    if cached != MODEL_INPUT_SUMMARIES_UNKNOWN
+        && mtime == MODEL_INPUT_SUMMARIES_MTIME_NS.load(Ordering::Relaxed)
+    {
+        return cached == MODEL_INPUT_SUMMARIES_ON;
+    }
+    let Ok(root) = crate::config::load_effective_config() else {
+        return cached != MODEL_INPUT_SUMMARIES_OFF;
+    };
+    let wanted = super::load::load_config_from_toml(&root)
+        .ui
+        .model_input_display
+        .as_deref()
+        != Some("hidden");
+    MODEL_INPUT_SUMMARIES_CACHE.store(
+        if wanted {
+            MODEL_INPUT_SUMMARIES_ON
+        } else {
+            MODEL_INPUT_SUMMARIES_OFF
+        },
+        Ordering::Relaxed,
+    );
+    MODEL_INPUT_SUMMARIES_MTIME_NS.store(mtime, Ordering::Relaxed);
+    wanted
+}
+
 /// Persist `[ui].required_answer` via `update_config`.
 pub async fn set_required_answer(value: bool) -> Result<()> {
     update_config(|cfg| cfg.ui.required_answer = Some(value)).await
@@ -551,6 +589,7 @@ pub(crate) fn apply_harness_model(
         "recap" => m.recap = value,
         "turn_summary" => m.turn_summary = value,
         "thinking_summary" => m.thinking_summary = value,
+        "model_input_summary" => m.model_input_summary = value,
         "side_note" => m.side_note = value,
         "todo_capture" => m.todo_capture = value,
         "memory_flush" => m.memory_flush = value,

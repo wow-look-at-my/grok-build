@@ -33,6 +33,14 @@ pub struct CompactionDetail {
     pub report_path: Option<String>,
 }
 
+/// The summary on a collapsed "Sent to the model" row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelInputSummary {
+    Ready(String),
+    /// Why the summary call gave up. The row says so in place of the summary.
+    Failed(String),
+}
+
 /// A session-level event with structured data.
 /// Each variant carries the information needed to render a concise, informational message in the scrollback.
 /// These are non-interactive: unselectable, unfoldable, no accent.
@@ -142,8 +150,15 @@ pub enum SessionEvent {
     HookAnnotation { message: String },
     /// A hook's verdict on the tool call above it (deny, failure, timeout); this block draws the tool-row bullet.
     HookOutcome { message: String },
-    /// A user-role message the shell sent to the model on its own. The model answers it, so the row shows all of it.
-    ModelInput { source: String, text: String },
+    /// A user-role message the shell sent to the model on its own. The model answers it, so the row can show all of it.
+    ModelInput {
+        source: String,
+        text: String,
+        /// The shell's key for the summary that follows. `None` when the collapsed row shows the whole message.
+        id: Option<String>,
+        /// The one-line summary on the collapsed row, once the shell sends it.
+        summary: Option<ModelInputSummary>,
+    },
     /// The shell started a model call of its own that streams nothing here, for example the goal evaluator.
     SideModelCall { purpose: String },
     /// The session's persisted model is no longer available after re-auth.
@@ -510,7 +525,7 @@ impl SessionEvent {
             SessionEvent::CompactCompleted { elapsed } => {
                 format!("Compaction completed in {}.", format_duration(*elapsed))
             }
-            SessionEvent::ModelInput { source, text } => {
+            SessionEvent::ModelInput { source, text, .. } => {
                 format!("{}\n{text}", model_input_header(source))
             }
             SessionEvent::SideModelCall { purpose } => format!("{purpose}…"),
@@ -580,7 +595,7 @@ impl SessionEvent {
     fn folded(&self) -> Option<(String, &str)> {
         match self {
             SessionEvent::Recap { summary, .. } => Some(("Recap".to_string(), summary.as_str())),
-            SessionEvent::ModelInput { source, text } => {
+            SessionEvent::ModelInput { source, text, .. } => {
                 Some((model_input_header(source), text.as_str()))
             }
             _ => None,
@@ -627,6 +642,68 @@ pub(crate) fn compacting_label(model: Option<&str>) -> String {
 /// The header of a [`SessionEvent::ModelInput`] row.
 fn model_input_header(source: &str) -> String {
     format!("Sent to the model · {source}")
+}
+
+/// The collapsed [`SessionEvent::ModelInput`] row: `Sent to the model · <source> · <summary>`. The label is dim grey
+/// and the summary dim cyan. Before a summary lands, or when the message needs none, the first line of the message
+/// stands in for it. A selected row draws its label in the primary color.
+fn model_input_collapsed_output(
+    ctx: &BlockContext,
+    header: &str,
+    text: &str,
+    summary: Option<&ModelInputSummary>,
+) -> BlockOutput {
+    let theme = Theme::current();
+    let label_style = if ctx.is_selected {
+        theme.primary()
+    } else {
+        ratatui::style::Style::default().fg(theme.gray_dim)
+    };
+    let (detail, detail_style) = match summary {
+        Some(ModelInputSummary::Ready(summary)) => (
+            summary.trim().to_string(),
+            ratatui::style::Style::default()
+                .fg(theme.thinking_summary)
+                .add_modifier(Modifier::DIM),
+        ),
+        Some(ModelInputSummary::Failed(reason)) => (
+            format!("no summary: {reason}"),
+            ratatui::style::Style::default().fg(theme.warning),
+        ),
+        None => (
+            text.lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or_default()
+                .to_string(),
+            theme.muted(),
+        ),
+    };
+    let mut spans = vec![Span::styled(header.to_string(), label_style)];
+    if !detail.is_empty() {
+        spans.push(Span::styled(" · ", label_style));
+        spans.push(Span::styled(detail.clone(), detail_style));
+    }
+    let line = crate::render::line_utils::truncate_line(Line::from(spans), ctx.content_width());
+    // Only the summary span is copyable, never the label.
+    let (selectable, selection_range, selection_text) = if detail.is_empty() {
+        (Selectable::None, None, None)
+    } else {
+        (
+            Selectable::Spans(2..3),
+            Some(RECAP_BODY_RANGE),
+            Some(detail),
+        )
+    };
+    BlockOutput {
+        lines: vec![BlockLine {
+            content: line,
+            selectable,
+            selection_range,
+            selection_text,
+            ..Default::default()
+        }],
+    }
 }
 
 /// The fold a [`SessionEvent::ModelInput`] row opens in. A hidden row takes no rows, so its fold only matters once
@@ -720,6 +797,18 @@ impl SessionEventBlock {
 
         match ctx.mode {
             DisplayMode::Collapsed => {
+                if let SessionEvent::ModelInput {
+                    summary: row_summary,
+                    ..
+                } = &self.event
+                {
+                    return model_input_collapsed_output(
+                        ctx,
+                        header,
+                        summary,
+                        row_summary.as_ref(),
+                    );
+                }
                 let mut spans = vec![Span::styled(header.to_string(), header_style)];
                 let preview = summary.lines().next().unwrap_or(summary).trim();
                 if !preview.is_empty() {
@@ -1610,7 +1699,12 @@ mod tests {
         let block = SessionEventBlock::new(SessionEvent::ModelInput {
             source: "stop gate".into(),
             text: "CI is failing.\nFix it before you stop.".into(),
+            id: None,
+            summary: None,
         });
+        crate::appearance::cache::set_model_input_display(
+            crate::appearance::ModelInputDisplay::Expanded,
+        );
         assert_eq!(block.default_display_mode(), DisplayMode::Expanded);
         assert!(block.is_foldable());
         let out = block.output(&recap_ctx(DisplayMode::Expanded, false));
@@ -1632,11 +1726,13 @@ mod tests {
         let block = SessionEventBlock::new(SessionEvent::ModelInput {
             source: "goal".into(),
             text: "Keep going.\nThe goal is not met.".into(),
+            id: None,
+            summary: None,
         });
         crate::appearance::cache::set_model_input_display(ModelInputDisplay::Collapsed);
         assert_eq!(block.default_display_mode(), DisplayMode::Collapsed);
         let out = block.output(&recap_ctx(DisplayMode::Collapsed, false));
-        assert_eq!(out.lines.len(), 1, "collapsed shows the header only");
+        assert_eq!(out.lines.len(), 1, "collapsed shows one row");
         assert!(block.is_selectable() && block.is_foldable());
 
         crate::appearance::cache::set_model_input_display(ModelInputDisplay::Hidden);
@@ -1651,6 +1747,48 @@ mod tests {
         assert!(
             !crate::scrollback::block::RenderBlock::SessionEvent(block).is_hidden_model_input()
         );
+    }
+
+    #[test]
+    fn collapsed_model_input_shows_the_summary_in_dim_cyan() {
+        let theme = Theme::current();
+        let line_text = crate::scrollback::types::line_plain_text;
+        let row = |summary: Option<ModelInputSummary>| {
+            let block = SessionEventBlock::new(SessionEvent::ModelInput {
+                source: "background task".into(),
+                text: "Task build finished.\nexit 0, 2 warnings".into(),
+                id: Some("row-1".into()),
+                summary,
+            });
+            let out = block.output(&recap_ctx(DisplayMode::Collapsed, false));
+            assert_eq!(out.lines.len(), 1, "collapsed is one row");
+            out.lines[0].content.clone()
+        };
+
+        let pending = row(None);
+        assert_eq!(
+            line_text(&pending),
+            "Sent to the model · background task · Task build finished.",
+            "before the summary lands, the first line stands in for it"
+        );
+
+        let ready = row(Some(ModelInputSummary::Ready(
+            "build passed, 2 warnings".into(),
+        )));
+        assert_eq!(
+            line_text(&ready),
+            "Sent to the model · background task · build passed, 2 warnings"
+        );
+        assert_eq!(ready.spans[0].style.fg, Some(theme.gray_dim));
+        assert_eq!(ready.spans[2].style.fg, Some(theme.thinking_summary));
+        assert!(ready.spans[2].style.add_modifier.contains(Modifier::DIM));
+
+        let failed = row(Some(ModelInputSummary::Failed("model call failed".into())));
+        assert_eq!(
+            line_text(&failed),
+            "Sent to the model · background task · no summary: model call failed"
+        );
+        assert_eq!(failed.spans[2].style.fg, Some(theme.warning));
     }
 
     #[test]

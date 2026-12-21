@@ -2575,6 +2575,8 @@ fn set_model_input_display_persists_and_refolds_rows() {
     scrollback.push_block(RenderBlock::session_event(SessionEvent::ModelInput {
         source: "stop gate".into(),
         text: "CI is failing.\nFix it before you stop.".into(),
+        id: None,
+        summary: None,
     }));
     let idx = scrollback.len() - 1;
     let row = |app: &AppView| {
