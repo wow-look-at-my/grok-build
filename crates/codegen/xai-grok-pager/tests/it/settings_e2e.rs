@@ -3402,9 +3402,9 @@ fn pr6_current_value_for_reads_the_new_session_default() {
 #[test]
 fn permission_mode_row_is_labelled_default_permission_mode() {
     let reg = SettingsRegistry::defaults();
-    let meta = reg
-        .find("permission_mode")
-        .expect("permission_mode must be registered");
+    let Some(meta) = reg.find("permission_mode") else {
+        panic!("permission_mode must be registered");
+    };
     assert_eq!(meta.label, "Default permission mode");
     assert!(
         meta.keywords.contains(&"default"),
@@ -3875,7 +3875,9 @@ fn pr11_current_value_for_session_yolo_does_not_override_default_canonical() {
 fn pr11_current_value_for_unset_default_is_the_registry_default() {
     use xai_grok_pager::settings::current_value_for;
     let reg = SettingsRegistry::defaults();
-    let meta = reg.find("permission_mode").unwrap();
+    let Some(meta) = reg.find("permission_mode") else {
+        panic!("permission_mode must be registered");
+    };
     let SettingKind::Enum {
         default: registry_default,
         ..
