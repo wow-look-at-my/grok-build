@@ -176,6 +176,12 @@ pub const WIRED: &[WireAlias] = &[
         aliases: &["task_id"],
     },
     WireAlias {
+        file: "crates/codegen/xai-grok-tools/src/implementations/grok_build/read_file/mod.rs",
+        ty: "ReadFileInput",
+        canonical: "target_file",
+        aliases: &["file_path"],
+    },
+    WireAlias {
         file: "crates/codegen/xai-grok-tools/src/implementations/grok_build/ask_user_question/mod.rs",
         ty: "Question",
         canonical: "multiSelect",
