@@ -477,7 +477,7 @@ fn contextual_hint_image_input_row_gates_the_clipboard_tip_at_runtime() {
 }
 /// It opens only with contextual hints on, the probe supported, the fire cooldown clear, the terminal focused, and the active agent eligible.
 /// Flipping any one closes it so the poll reads the clipboard zero times.
-/// (Probe support is macOS-only, so the in-window result tracks the platform.)
+/// (Probe support depends on the host, so the in-window result tracks it.)
 #[test]
 fn clipboard_poll_window_gate() {
     let mut app = test_app_with_agent();
