@@ -4330,6 +4330,9 @@ mod tests {
             let mut app = crate::app::app_view::tests::test_app();
             app.default_yolo = initial_yolo;
             app.current_ui.permission_mode = Some(initial_mode.into());
+            app.default_permission_mode =
+                crate::app::actions::PermissionModeKind::from_canonical(initial_mode)
+                    .expect("a known canonical");
             let event = Event::Key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
             let effects = dispatch_then_forward(
                 Action::LeaveHome,

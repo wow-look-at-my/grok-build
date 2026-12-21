@@ -3717,10 +3717,12 @@ fn dashboard_open_reseeds_pending_model_and_mode() {
 }
 #[serial_test::serial(GROK_AGENT_DASHBOARD)]
 #[test]
-fn dashboard_open_seeds_auto_from_app_permission_mode() {
+fn dashboard_open_seeds_auto_from_the_default_permission_mode() {
     use crate::views::dashboard::DashboardDispatchMode;
     let mut app = test_app();
-    app.current_ui.permission_mode = Some("auto".into());
+    // The mirror of the session in focus says Ask. The dashboard seeds from the default.
+    app.current_ui.permission_mode = Some("ask".into());
+    app.default_permission_mode = crate::app::actions::PermissionModeKind::Auto;
     open_dashboard(&mut app);
     assert_eq!(
         app.dashboard.as_ref().unwrap().pending_mode,
@@ -3853,7 +3855,8 @@ fn dashboard_dispatch_auto_sets_classifier_without_changing_globals() {
 }
 #[serial_test::serial(GROK_AGENT_DASHBOARD)]
 #[test]
-fn dashboard_dispatch_auto_attach_syncs_mirror_and_new_inherits_auto() {
+fn dashboard_dispatch_auto_attach_syncs_mirror_and_new_starts_in_the_default() {
+    use crate::app::actions::PermissionModeKind;
     use crate::views::dashboard::DashboardDispatchMode;
     let mut app = test_app();
     app.current_ui.permission_mode = Some("ask".into());
@@ -3861,10 +3864,22 @@ fn dashboard_dispatch_auto_attach_syncs_mirror_and_new_inherits_auto() {
     app.dashboard.as_mut().unwrap().pending_mode = DashboardDispatchMode::Auto;
     let _ = dispatch_dashboard_dispatch(&mut app, "do the thing".into(), true);
     assert_eq!(app.current_ui.permission_mode.as_deref(), Some("auto"));
+    assert!(
+        test_agent(&app, AgentId(0)).session.is_auto(),
+        "the dispatched agent runs in the mode staged for it"
+    );
+    // The staged mode belongs to that one dispatch. No write stores it, so the default stays Ask.
+    assert_eq!(app.new_session_permission_mode(), PermissionModeKind::Ask);
     let _ = dispatch_new_session_inner(&mut app, None);
     assert!(
-        test_agent(&app, AgentId(1)).session.is_auto(),
-        "/new must inherit the active attached agent's Auto mirror"
+        !test_agent(&app, AgentId(1)).session.is_auto(),
+        "/new must start in the default, not in the mode of the agent in focus"
+    );
+    app.default_permission_mode = PermissionModeKind::Auto;
+    let _ = dispatch_new_session_inner(&mut app, None);
+    assert!(
+        test_agent(&app, AgentId(2)).session.is_auto(),
+        "/new must start in an Auto default"
     );
 }
 #[serial_test::serial(GROK_AGENT_DASHBOARD)]
