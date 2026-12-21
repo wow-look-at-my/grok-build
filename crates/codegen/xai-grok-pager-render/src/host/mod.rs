@@ -5,6 +5,8 @@ use std::ffi::OsString;
 use std::sync::OnceLock;
 
 mod display_refresh;
+#[cfg(target_os = "linux")]
+mod display_refresh_linux;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use display_refresh::test_support::{

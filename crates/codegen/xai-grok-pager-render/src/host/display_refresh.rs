@@ -16,7 +16,10 @@ pub enum DisplayRefreshSource {
     None,
     MacosCoreGraphics,
     WindowsEnumDisplaySettings,
+    /// A Linux session with no display server.
     Linux,
+    LinuxWayland,
+    LinuxX11,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,14 +63,20 @@ pub fn display_refresh_probe_supported() -> bool {
     host_has_probe(
         HostOs::current(),
         xai_grok_shared::clipboard::is_remote_session(),
+        is_wsl(),
+        DisplayServer::current(),
     )
 }
 
-/// Pure form of the support check. WSL is a Linux host, so the OS arm covers it.
-fn host_has_probe(os: HostOs, is_ssh: bool) -> bool {
+/// Pure form of the support check. A Linux host needs a display server, and the probe skips WSL.
+fn host_has_probe(os: HostOs, is_ssh: bool, is_wsl: bool, display: DisplayServer) -> bool {
+    if precheck_skip(is_ssh, is_wsl).is_some() {
+        return false;
+    }
     match os {
-        HostOs::Macos | HostOs::Windows => !is_ssh,
-        HostOs::Linux | HostOs::Other => false,
+        HostOs::Macos | HostOs::Windows => true,
+        HostOs::Linux => matches!(display, DisplayServer::Wayland | DisplayServer::X11),
+        HostOs::Other => false,
     }
 }
 
@@ -140,7 +149,8 @@ fn probe_inner() -> (Option<u32>, DisplayRefreshSource, &'static str) {
         match os {
             HostOs::Macos => Some(probe_macos()),
             HostOs::Windows => Some(probe_windows()),
-            HostOs::Linux | HostOs::Other => None,
+            HostOs::Linux => probe_linux(display),
+            HostOs::Other => None,
         }
     };
 
