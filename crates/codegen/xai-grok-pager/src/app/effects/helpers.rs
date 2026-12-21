@@ -1579,6 +1579,7 @@ pub(super) fn should_send_yolo_acp_notification(
         (_, PermissionModePersist::BestEffort) => true,
         (Ok(()), PermissionModePersist::WithRollback(_)) => true,
         (Err(_), PermissionModePersist::WithRollback(_)) => false,
+        (_, PermissionModePersist::NewSessionDefault(_)) => false,
     }
 }
 pub(super) fn marketplace_outcome_succeeded(
@@ -1654,6 +1655,13 @@ pub(super) fn route_permission_mode_result(
             TaskResult::SettingPersistFailed {
                 key: "permission_mode",
                 rollback_value: crate::settings::SettingValue::Enum(prev_canonical),
+                error: e,
+            }
+        }
+        (Err(e), PermissionModePersist::NewSessionDefault(prev_canonical)) => {
+            tracing::warn!("failed to save default permission mode: {e} — rolling back");
+            TaskResult::DefaultPermissionModePersistFailed {
+                rollback: prev_canonical,
                 error: e,
             }
         }

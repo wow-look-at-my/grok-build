@@ -451,6 +451,8 @@ pub enum Action {
     /// Set the permission mode by canonical kind (`always-approve` / `ask` / `default`).
     /// Typed wrapper over [`Action::SetYoloMode`] that preserves the `default` canonical (the `bool` variant collapses `default` to `ask`).
     SetPermissionMode(PermissionModeKind),
+    /// Set the mode a new session starts in. The Settings row "Default permission mode" dispatches it.
+    SetDefaultPermissionMode(PermissionModeKind),
     /// Toggle multiline input mode (swap Enter and Shift+Enter behavior).
     ToggleMultiline,
     /// Set multiline input mode (swap Enter and Shift+Enter behavior).
@@ -1040,6 +1042,8 @@ pub enum PermissionModePersist {
     /// On disk failure, logs a warning and leaves in-memory state at the optimistic value.
     /// ACP notification fires unconditionally.
     BestEffort,
+    /// Default-setter path: the write names no session, so no ACP notification goes out.
+    NewSessionDefault(&'static str),
 }
 /// Canonical permission-mode state for the `permission_mode` setting.
 /// `Default` and `Ask` both project onto `yolo_mode = false` at runtime but are distinct on disk.
@@ -3342,6 +3346,12 @@ pub enum TaskResult {
     /// Logs and toasts but does NOT roll back in-memory state.
     SettingPersistFailedBestEffort {
         key: crate::settings::SettingKey,
+        error: String,
+    },
+    /// The write of the default permission mode failed.
+    /// The new-session default goes back to `rollback`. Open sessions are not touched.
+    DefaultPermissionModePersistFailed {
+        rollback: &'static str,
         error: String,
     },
     /// One [`Effect::PersistFeatureOverride`] write finished; `Ok` carries what it left on disk.

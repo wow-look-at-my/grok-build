@@ -107,8 +107,8 @@ const THEME_CHOICES: &[EnumChoice] = &[
 ];
 
 // Permission-mode catalog. Persisted values map onto runtime flags: "always-approve" ↔ yolo_mode = true
-// (auto-approve all). `supports_preview: false` because toggling YOLO drains the permission queue (unsafe for
-// per-keystroke preview).
+// (auto-approve all). `supports_preview: false` because the row sets the mode of a later session, so there is
+// nothing to preview.
 
 // Choice order runs safe to unsafe: Default, Ask, Auto, Always approve
 // "Always approve" at the end creates a speed bump against accidental selection
@@ -985,17 +985,20 @@ pub(crate) fn default_settings_with_subagent_rows(
             },
         },
         // Security-relevant: "always-approve" bypasses all permission prompts.
-        // The modal reads live state from `PagerLocalSnapshot.yolo_mode` (not `ui.permission_mode`) to reflect Ctrl+O toggles immediately
+        // The modal shows `PagerLocalSnapshot.default_permission_mode`: the mode a new session starts in, not the mode of the active session
         SettingMeta {
             key: "permission_mode",
             category: SettingCategory::Agent,
             owner: SettingOwner::Shell,
-            label: "Permission mode",
-            description: "Default uses the agent's built-in behavior; \
+            label: "Default permission mode",
+            description: "The mode a new session starts in. \
+                          Shift+Tab or Ctrl+O changes the mode of the current session. \
+                          Default uses the agent's built-in behavior; \
                           Ask prompts for each tool action; \
                           Auto-review uses an LLM classifier for risky tools; \
                           Always approve grants all permissions automatically.",
             keywords: &[
+                "default",
                 "permission",
                 "approve",
                 "yolo",

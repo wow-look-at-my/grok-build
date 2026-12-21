@@ -65,6 +65,7 @@ pub(crate) fn refresh_open_settings_modals(app: &mut AppView) {
     let keep_awake_from_app = app.notification_service.sleep_inhibitor.mode();
     let context_limits_from_app = app.model_context_limits.clone();
     let memory_settings_from_app = app.memory_settings.clone();
+    let default_permission_mode_from_app = app.new_session_permission_mode().as_canonical();
     for agent in app.agents.values_mut() {
         // Walk both `Settings` and `ResetSettingsConfirm`
         // The confirm dialog embeds settings state that must stay fresh through async persist failures
@@ -82,6 +83,7 @@ pub(crate) fn refresh_open_settings_modals(app: &mut AppView) {
                 multiline_mode: agent.multiline_mode,
                 yolo_mode: agent.session.is_yolo(),
                 auto_mode: agent.session.is_auto(),
+                default_permission_mode: default_permission_mode_from_app,
                 current_model_name: agent.session.models.current_model_name(),
                 available_models: agent
                     .session
@@ -212,6 +214,7 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(app: &mut AppView) -> Vec
     let session_recap_from_app = app.session_recap;
     let keep_awake_from_app = app.notification_service.sleep_inhibitor.mode();
     let memory_settings_from_app = app.memory_settings.clone();
+    let default_permission_mode_from_app = app.new_session_permission_mode().as_canonical();
 
     let Some(agent) = app.agents.get_mut(&id) else {
         return effects;
@@ -234,6 +237,7 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(app: &mut AppView) -> Vec
         multiline_mode: agent.multiline_mode,
         yolo_mode: agent.session.is_yolo(),
         auto_mode: agent.session.is_auto(),
+        default_permission_mode: default_permission_mode_from_app,
         current_model_name: agent.session.models.current_model_name(),
         available_models: agent
             .session
@@ -585,6 +589,7 @@ pub(crate) fn build_pager_snapshot(app: &AppView) -> crate::settings::PagerLocal
         multiline_mode: agent_multiline_mode(app),
         yolo_mode: agent_yolo_mode(app),
         auto_mode: agent_auto_mode(app),
+        default_permission_mode: app.new_session_permission_mode().as_canonical(),
         current_model_name: agent_current_model_name(app),
         available_models: agent_available_models(app),
         show_tips: app.show_tips,
@@ -759,21 +764,23 @@ pub(in crate::app::dispatch) fn action_for_reset(
         ("auto_light_theme", SettingValue::Enum(s)) => {
             Some(Action::SetAutoLightTheme((*s).to_owned()))
         }
-        // One arm per canonical, all dispatched through the typed `Action::SetPermissionMode(kind)`, not the legacy `Action::SetYoloMode(bool)`
-        // Only that arm is reachable through the normal reset flow
-        // The other arms are there so a changed registered default fires its matching arm rather than silently collapsing onto SetYoloMode
-        ("permission_mode", SettingValue::Enum("always-approve")) => Some(
-            Action::SetPermissionMode(crate::app::actions::PermissionModeKind::AlwaysApprove),
-        ),
-        ("permission_mode", SettingValue::Enum("ask")) => Some(Action::SetPermissionMode(
+        // One arm per canonical, all dispatched through
+        // `Action::SetDefaultPermissionMode(kind)`: the row is the
+        // new-session default.
+        ("permission_mode", SettingValue::Enum("always-approve")) => {
+            Some(Action::SetDefaultPermissionMode(
+                crate::app::actions::PermissionModeKind::AlwaysApprove,
+            ))
+        }
+        ("permission_mode", SettingValue::Enum("ask")) => Some(Action::SetDefaultPermissionMode(
             crate::app::actions::PermissionModeKind::Ask,
         )),
-        ("permission_mode", SettingValue::Enum("auto")) => Some(Action::SetPermissionMode(
+        ("permission_mode", SettingValue::Enum("auto")) => Some(Action::SetDefaultPermissionMode(
             crate::app::actions::PermissionModeKind::Auto,
         )),
-        ("permission_mode", SettingValue::Enum("default")) => Some(Action::SetPermissionMode(
-            crate::app::actions::PermissionModeKind::Default,
-        )),
+        ("permission_mode", SettingValue::Enum("default")) => Some(
+            Action::SetDefaultPermissionMode(crate::app::actions::PermissionModeKind::Default),
+        ),
         // default_model: an empty string becomes ClearDefaultModel; non-empty is a registry/dispatch skew guard
         ("default_model", SettingValue::String(s)) => {
             if s.is_empty() {
@@ -1024,6 +1031,8 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
             set_yolo_mode_inner(app, kind.is_always_approve());
             // Restore the canonical (meaningful for `Default`)
             app.current_ui.permission_mode = Some(kind.as_canonical().to_string());
+            // The failed write also moved the new-session default
+            app.default_permission_mode = kind;
             // The staged word has to roll back too, or SessionCreated replays the value that failed to save
             if let ActiveView::Agent(id) = app.active_view
                 && let Some(agent) = app.agents.get_mut(&id)

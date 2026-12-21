@@ -810,6 +810,8 @@ pub struct AppView {
     pub cli_effort_token: Option<String>,
     /// Default YOLO for new sessions, seeded at startup from `effective_yolo_for_launch`.
     pub default_yolo: bool,
+    /// The mode a new session starts in while `default_yolo` is off. It mirrors the stored `ui.permission_mode`.
+    pub default_permission_mode: crate::app::actions::PermissionModeKind,
     /// Soft-default still owns the mode: settings/update may rewrite the UI and `default_yolo`.
     /// Cleared on user Shift+Tab / settings / CLI claim.
     /// Not inferred from the rendered permission string.
@@ -1452,6 +1454,7 @@ impl AppView {
             cli_model_override: None,
             cli_effort_token: None,
             default_yolo: false,
+            default_permission_mode: crate::app::actions::PermissionModeKind::Ask,
             permission_mode_from_soft_default: true,
             auto_mode_gate: xai_grok_shell::util::config::auto_permission_mode_enabled_from_disk(),
             yolo_policy_block: None,
@@ -1646,6 +1649,19 @@ impl AppView {
         self.welcome_prompt.set_voice_visible(enabled);
         if let Some(dashboard) = self.dashboard.as_mut() {
             dashboard.set_voice_visible(enabled);
+        }
+    }
+    /// The mode a new session starts in. The Settings row "Default permission mode" shows it.
+    /// Auto reads as Ask while the auto gate is off.
+    pub fn new_session_permission_mode(&self) -> crate::app::actions::PermissionModeKind {
+        use crate::app::actions::PermissionModeKind;
+        if self.default_yolo {
+            return PermissionModeKind::AlwaysApprove;
+        }
+        match self.default_permission_mode {
+            PermissionModeKind::AlwaysApprove => PermissionModeKind::Ask,
+            PermissionModeKind::Auto if !self.auto_mode_gate => PermissionModeKind::Ask,
+            kind => kind,
         }
     }
     /// Sync the auto permission-mode feature gate into every slash surface.
