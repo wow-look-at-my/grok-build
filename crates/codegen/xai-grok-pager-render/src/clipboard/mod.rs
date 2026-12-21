@@ -1127,7 +1127,8 @@ pub fn clipboard_image_probe_supported() -> bool {
     xai_grok_shared::clipboard::clipboard_image_probe_supported()
 }
 
-/// One-time AppKit `dlopen` off the event loop so the first focus-gain probe does not stall a frame. Probe stays synchronous.
+/// One-time probe setup off the event loop: the AppKit `dlopen` on macOS, the clipboard watch on Linux.
+/// The first focus-gain probe then does not stall a frame.
 pub fn prewarm_image_probe() {
     use std::sync::Once;
     static WARMED: Once = Once::new();

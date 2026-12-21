@@ -2608,6 +2608,25 @@ mod platform {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_local_linux_session_with_a_display_server_has_the_image_probe() {
+        assert!(linux_host_has_image_probe(false, true, false), "wayland");
+        assert!(linux_host_has_image_probe(false, false, true), "x11");
+        assert!(linux_host_has_image_probe(false, true, true));
+        assert!(
+            !linux_host_has_image_probe(false, false, false),
+            "no display"
+        );
+        assert!(!linux_host_has_image_probe(true, true, true), "ssh");
+    }
+
+    /// A paste trusts only a snapshot read at the call. The Linux watch can trail a copy.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_paste_snapshot_is_unavailable_off_macos() {
+        assert_eq!(clipboard_paste_snapshot(), (None, false));
+    }
+
     #[cfg(target_os = "macos")]
     mod mac_command_status {
         use std::os::unix::process::ExitStatusExt;
