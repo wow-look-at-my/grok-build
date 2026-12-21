@@ -204,7 +204,7 @@ fn set_permission_mode_always_approve_blocked_by_policy_pin() {
 
     assert!(
         effects.is_empty(),
-        "blocked modal commit must not persist, got {effects:?}",
+        "blocked session commit must not persist, got {effects:?}",
     );
     assert!(!agent_ref(&app, AgentId(0)).session.is_yolo());
     assert_eq!(
@@ -255,7 +255,7 @@ fn set_permission_mode_auto_persists_without_yolo() {
     );
 }
 
-/// Feature gate OFF: a SetPermissionMode(Auto) commit (e.g. from the settings modal) degrades to Ask.
+/// Feature gate OFF: a SetPermissionMode(Auto) commit (e.g. from `/auto`) degrades to Ask.
 /// It reads the same `app.auto_mode_gate` the Shift+Tab cycle uses, so the two never disagree.
 #[test]
 fn set_permission_mode_auto_degrades_to_ask_when_gated_off() {
@@ -884,6 +884,31 @@ fn default_permission_mode_row_shows_the_default_not_the_session_mode() {
     agent.session.auto_mode = true;
     app.current_ui.permission_mode = Some("auto".into());
     assert_eq!(default_permission_mode_row(&app), SettingValue::Enum("ask"));
+}
+
+/// A session-level change stores its mode, and an open Settings modal shows the stored default.
+#[test]
+fn open_settings_modal_follows_a_default_stored_by_a_session_change() {
+    use crate::app::actions::PermissionModeKind;
+    use crate::views::modal::ActiveModal;
+    let mut app = test_app_with_agent();
+    let _ = dispatch(Action::OpenSettings, &mut app);
+
+    // `/auto` changes the session in focus and stores `auto`
+    let _ = dispatch(
+        Action::SetPermissionMode(PermissionModeKind::Auto),
+        &mut app,
+    );
+
+    assert!(agent_ref(&app, AgentId(0)).session.is_auto());
+    assert_eq!(app.new_session_permission_mode(), PermissionModeKind::Auto);
+    let Some(ActiveModal::Settings { state }) = &agent_ref(&app, AgentId(0)).active_modal else {
+        panic!("the Settings modal must stay open");
+    };
+    assert_eq!(
+        state.pager_snapshot.default_permission_mode, "auto",
+        "the open modal must show the default that the session change stored"
+    );
 }
 
 /// A session made after the commit starts in the new default, with no restart.

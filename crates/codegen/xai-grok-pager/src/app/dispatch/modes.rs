@@ -290,12 +290,18 @@ fn store_new_session_default(app: &mut AppView, kind: crate::app::actions::Permi
 /// Copies the canonical of each permission-mode write onto the new-session default.
 /// Each such write stores `ui.permission_mode`, so the default follows the stored value.
 pub(super) fn note_persisted_default(app: &mut AppView, effects: &[Effect]) {
+    let mut stored = false;
     for effect in effects {
         if let Effect::PersistPermissionMode { canonical, .. } = effect
             && let Some(kind) = crate::app::actions::PermissionModeKind::from_canonical(canonical)
         {
             store_new_session_default(app, kind);
+            stored = true;
         }
+    }
+    // An open Settings modal holds a copy of the default
+    if stored {
+        refresh_open_settings_modals(app);
     }
 }
 
