@@ -129,6 +129,7 @@ fn test_app() -> AppView {
         cli_model_override: None,
         cli_effort_token: None,
         default_yolo: false,
+        default_permission_mode: crate::app::actions::PermissionModeKind::Ask,
         permission_mode_from_soft_default: true,
         auto_mode_gate: true,
         yolo_policy_block: None,
