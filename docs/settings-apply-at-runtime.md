@@ -11,6 +11,13 @@ No row of the Settings sheet needs a restart or a new session. `SettingMeta` has
 | A tool parameter of the built agent | The same reload stores the value in the rebuild spec and rebuilds the agent when no turn runs. |
 | The hunk tracker of a session | The pager sends `example.invalid/hunk-tracker/set-mode`. |
 
+## The tests that hold every row to this
+
+- `config/settings_runtime.rs` in the shell names, for each value row, how a running agent takes a change. The pager applies the row. The config watcher sends an update, a reader loads the key at each use, or the pager sends a request.
+- `a_change_on_disk_of_each_agent_row_reaches_the_running_agent` writes each agent row's key to `config.json`. A watched key must make `global_config_updates` send its update. A key read at use must change what its reader answers on the next call.
+- `every_settings_row_commits_through_the_sheet_and_applies_in_the_running_app` (`app/dispatch/tests/settings_runtime.rs` in the pager) commits every row with the keys of the open sheet in one running app. The app must read the new value. The commit must write or send it.
+- A new row with no entry in the table fails `every_value_row_has_an_agent_runtime_entry_and_no_entry_is_stale`. A new `SettingKind` does not compile until the walk can commit it.
+
 ## The session reload
 
 - `session_setting_inputs` (`config/reloader.rs`) lists the keys. A change to one sends `ConfigUpdate::SessionSettingsChanged`.
