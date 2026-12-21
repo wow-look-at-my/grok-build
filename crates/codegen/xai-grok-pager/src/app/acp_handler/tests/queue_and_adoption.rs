@@ -258,8 +258,6 @@
             agent.optimistic_queue_ids.insert(echo_id.clone());
         }
 
-        // Enter #2 immediately (empty composer): the send-now must PARK
-        // Firing the interject now would overtake the in-flight prompt RPC shell-side and no-op, silently dropping the send-now
         let outcome = app
             .agents
             .get_mut(&AgentId(0))

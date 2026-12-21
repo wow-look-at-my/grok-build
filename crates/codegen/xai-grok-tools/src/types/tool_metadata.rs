@@ -67,6 +67,14 @@ pub trait ToolMetadata: Send + Sync {
         None
     }
 
+    /// The path this call creates a file at.
+    fn create_path(
+        &self,
+        _complete_args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<String> {
+        None
+    }
+
     /// Notification variant tags this tool may emit during execution.
     /// Default: none. Tags match `ToolNotification`'s serde `type` discriminator
     /// (the keys of [`notification_schema_catalog`](crate::notification::notification_schema_catalog)).

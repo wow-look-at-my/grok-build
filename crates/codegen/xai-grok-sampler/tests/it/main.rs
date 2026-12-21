@@ -19,6 +19,7 @@ mod request_query_and_headers;
 mod request_slots;
 mod shared_http_kill_switch;
 mod shared_http_wire;
+mod stream_cut;
 mod support;
 mod test_actor;
 mod usage_sink;

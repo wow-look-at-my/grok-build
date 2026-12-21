@@ -1,5 +1,6 @@
 //! Shared editor infrastructure used by the default grok_build tools.
 pub mod duplicate_write;
+pub mod existing_file;
 pub mod file_operation_lock;
 pub use duplicate_write::reject_duplicate_write;
 pub use file_operation_lock::{FileOperationLockGuard, FileOperationLockManager};

@@ -61,11 +61,6 @@ ${% endif -%}
 - `${{ params.edit.old_string }}` must match exactly one place in the file. If it appears more than once, add surrounding lines to make it unique, or set `${{ params.edit.replace_all }}` to change every occurrence (handy for renaming an identifier).
 - To create a new file, set `${{ params.edit.old_string }}` to an empty string. An empty `${{ params.edit.old_string }}` cannot overwrite an existing non-empty file.
 - Do not use this tool to duplicate or relocate an existing file. Relocating code is `cp`/`git mv` (or the copy_file/move_file tools) plus a minimal edit — never rewriting the destination from the source."#;
-/// The overwrite-guard sentence in [`DESCRIPTION_FULL`]. Only accurate while
-/// `empty_old_string_does_not_override` is enabled (opt-in; the default is the legacy overwrite
-/// behavior); `versioned_definition` strips it unless a config enables the guard.
-pub(crate) const EMPTY_OLD_STRING_GUARD_SENTENCE: &str =
-    " An empty `${{ params.edit.old_string }}` cannot overwrite an existing non-empty file.";
 /// Input for the search_replace tool.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct SearchReplaceInput {
@@ -101,9 +96,7 @@ pub struct SearchReplaceParams {
     /// `deny_unknown_fields`. Still gates the config-time Read-tool requirement (`requires_expr`).
     #[serde(default)]
     pub skip_read_before_edit: bool,
-    /// When true (opt-in), an empty `old_string` may only create a new file or fill an empty one — it never silently overwrites an existing
-    /// non-empty file. Defaults to false (the legacy behavior): an empty `old_string` replaces the file's entire contents. The served description
-    /// includes the guard sentence only when this is enabled (see `versioned_definition`).
+    /// Runtime no-op, kept so a config that still sends it deserializes. An empty `old_string` never replaces a file that has content.
     #[serde(default)]
     pub empty_old_string_does_not_override: bool,
     /// When true, enable normalized-fallback matching for Unicode confusable characters (smart quotes, em-dashes, etc.).
@@ -201,17 +194,12 @@ pub(crate) async fn run_search_replace(
             "Old string and new string are the same".to_owned(),
         ));
     }
-    let (empty_old_string_does_not_override, include_user_edit_hint);
-    {
-        let res = resources.lock().await;
-        let sr_params = res.get::<Params<SearchReplaceParams>>();
-        empty_old_string_does_not_override = sr_params
-            .map(|p| p.0.empty_old_string_does_not_override)
-            .unwrap_or(false);
-        include_user_edit_hint = sr_params
-            .map(|p| p.0.include_user_edit_hint)
-            .unwrap_or(true);
-    }
+    let include_user_edit_hint = resources
+        .lock()
+        .await
+        .get::<Params<SearchReplaceParams>>()
+        .map(|p| p.0.include_user_edit_hint)
+        .unwrap_or(true);
     let result = if input.old_string.is_empty() {
         handle_new_file_creation(
             &input,
@@ -224,7 +212,6 @@ pub(crate) async fn run_search_replace(
             &cwd,
             display_cwd.as_deref(),
             hints_enabled,
-            empty_old_string_does_not_override,
         )
         .await?
     } else {
@@ -282,6 +269,15 @@ fn validate_path_length(file_path: &str) -> Option<SearchReplaceOutput> {
     }
     None
 }
+/// The file path of a call whose `old_string` arrived whole and empty. Such a call creates the file.
+pub(crate) fn empty_old_string_create_path(
+    complete_args: &serde_json::Map<String, serde_json::Value>,
+) -> Option<String> {
+    if !complete_args.get("old_string")?.as_str()?.is_empty() {
+        return None;
+    }
+    Some(complete_args.get("file_path")?.as_str()?.to_owned())
+}
 /// Handle new file creation when `old_string` is empty.
 async fn handle_new_file_creation(
     input: &SearchReplaceInput,
@@ -294,24 +290,8 @@ async fn handle_new_file_creation(
     cwd: &std::path::Path,
     display_cwd: Option<&std::path::Path>,
     hints_enabled: bool,
-    empty_old_string_does_not_override: bool,
 ) -> Result<SearchReplaceOutput, xai_tool_runtime::ToolError> {
-    let file_exists = match fs.read_file(path).await {
-        Ok(bytes) => !bytes.is_empty(),
-        Err(_) => false,
-    };
-    let old_text = match fs.read_file(path).await {
-        Ok(bytes) => Some(String::from_utf8_lossy(&bytes).to_string()),
-        Err(_) => None,
-    };
-    if let Some(msg) = crate::implementations::editor_infra::reject_duplicate_write(
-        cwd,
-        path,
-        input.new_string.as_bytes(),
-    ) {
-        return Ok(SearchReplaceOutput::InvalidInput(msg));
-    }
-    if file_exists && empty_old_string_does_not_override {
+    if crate::implementations::editor_infra::existing_file::has_content(fs, path).await {
         let old_string_name;
         {
             let res = resources.lock().await;
@@ -324,6 +304,13 @@ async fn handle_new_file_creation(
             "{} is empty, which is only allowed when creating a new file or when the file is empty.",
             old_string_name
         )));
+    }
+    if let Some(msg) = crate::implementations::editor_infra::reject_duplicate_write(
+        cwd,
+        path,
+        input.new_string.as_bytes(),
+    ) {
+        return Ok(SearchReplaceOutput::InvalidInput(msg));
     }
     let is_memory_write = match crate::types::memory_v2::write_memory_v2_file(
         &resources,
@@ -367,26 +354,13 @@ async fn handle_new_file_creation(
             )),
         });
     }
-    if let Some(old_text) = old_text
-        && file_exists
-        && !empty_old_string_does_not_override
-    {
-        notification_handle.send_file_written(FileWritten {
-            tool_call_id: tool_call_id.to_string(),
-            absolute_path: path.to_path_buf(),
-            content: input.new_string.clone(),
-            previous_content: Some(old_text.clone()),
-            is_new_file: false,
-        });
-    } else {
-        notification_handle.send_file_written(FileWritten {
-            tool_call_id: tool_call_id.to_string(),
-            absolute_path: path.to_path_buf(),
-            content: input.new_string.clone(),
-            previous_content: None,
-            is_new_file: true,
-        });
-    }
+    notification_handle.send_file_written(FileWritten {
+        tool_call_id: tool_call_id.to_string(),
+        absolute_path: path.to_path_buf(),
+        content: input.new_string.clone(),
+        previous_content: None,
+        is_new_file: true,
+    });
     let tool_output_for_prompt = format!(
         "The file {} has been created successfully.",
         &input.file_path
@@ -796,46 +770,14 @@ impl crate::types::tool_metadata::ToolMetadata for SearchReplaceTool {
     fn lock_path_param(&self) -> Option<&'static str> {
         Some("file_path")
     }
+    fn create_path(
+        &self,
+        complete_args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<String> {
+        empty_old_string_create_path(complete_args)
+    }
     fn description_template(&self) -> &str {
         DESCRIPTION_FULL
-    }
-    /// Params-aware description: the "cannot overwrite" sentence in [`DESCRIPTION_FULL`] only holds
-    /// while `empty_old_string_does_not_override` is enabled, so it is served only for configs that
-    /// opt into the guard and stripped by default (legacy overwrite behavior).
-    fn versioned_definition(
-        &self,
-        _contract_version: Option<&str>,
-        client_name: &str,
-        description_override: Option<&str>,
-        renderer: &TemplateRenderer,
-        param_map: &std::collections::HashMap<String, String>,
-        input_schema: &serde_json::Value,
-        effective_params: &serde_json::Value,
-    ) -> crate::types::definition::ToolDefinition {
-        let params: SearchReplaceParams =
-            serde_json::from_value(effective_params.clone()).unwrap_or_default();
-        let raw_desc = match description_override {
-            Some(d) => d.to_string(),
-            None if params.empty_old_string_does_not_override => {
-                self.description_template().to_string()
-            }
-            None => self
-                .description_template()
-                .replace(EMPTY_OLD_STRING_GUARD_SENTENCE, ""),
-        };
-        let description = renderer.render(&raw_desc).unwrap_or_else(|e| {
-            crate::types::template_renderer::strip_markers_on_render_failure(&raw_desc, &e)
-        });
-        let remapped_schema = if param_map.is_empty() {
-            input_schema.clone()
-        } else {
-            crate::util::remap::remap_schema_properties(input_schema, param_map)
-        };
-        crate::types::definition::ToolDefinition::function(
-            client_name,
-            Some(&description),
-            remapped_schema,
-        )
     }
     fn emitted_notifications(&self) -> &'static [&'static str] {
         &["FileWritten"]
@@ -951,59 +893,6 @@ mod tests {
             std::collections::HashMap::from([(ToolKind::Read, "read_file".to_string())]),
             std::collections::HashMap::from([(ToolKind::Edit, edit_params)]),
         )
-    }
-    /// The strip in `versioned_definition` matches the template verbatim, so
-    /// the sentence must stay in sync with `DESCRIPTION_FULL`.
-    #[test]
-    fn overwrite_guard_sentence_stays_in_sync_with_template() {
-        assert!(DESCRIPTION_FULL.contains(EMPTY_OLD_STRING_GUARD_SENTENCE));
-        assert!(DESCRIPTION_FULL.contains("Do not use this tool to duplicate or relocate"));
-    }
-    #[test]
-    fn overwrite_guard_sentence_is_conditional_on_param() {
-        use crate::types::tool_metadata::ToolMetadata;
-        let renderer = description_renderer();
-        let schema = serde_json::json!({"type": "object", "properties": {}});
-        let param_map = std::collections::HashMap::new();
-        let default_def = ToolMetadata::versioned_definition(
-            &SearchReplaceTool,
-            None,
-            "search_replace",
-            None,
-            &renderer,
-            &param_map,
-            &schema,
-            &serde_json::json!({}),
-        );
-        let default_desc = default_def.function.description.unwrap();
-        assert!(
-            !default_desc.contains("cannot overwrite"),
-            "guard sentence must be absent by default (legacy overwrite behavior):\n{default_desc}"
-        );
-        assert!(
-            default_desc.contains("To create a new file"),
-            "create-file guidance must remain:\n{default_desc}"
-        );
-        assert!(
-            default_desc.contains("Do not use this tool to duplicate or relocate"),
-            "relocate ban must be in the served description:\n{default_desc}"
-        );
-        let opt_in_def = ToolMetadata::versioned_definition(
-            &SearchReplaceTool,
-            None,
-            "search_replace",
-            None,
-            &renderer,
-            &param_map,
-            &schema,
-            &serde_json::json!({"empty_old_string_does_not_override": true}),
-        );
-        let opt_in_desc = opt_in_def.function.description.unwrap();
-        assert_ne!(default_desc, opt_in_desc);
-        assert!(
-            !default_desc.contains("${") && !opt_in_desc.contains("${"),
-            "must not leak template markers:\n{default_desc}\n{opt_in_desc}"
-        );
     }
     #[test]
     fn description_read_bullet_guarded_on_read_tool() {
@@ -1432,59 +1321,27 @@ mod tests {
             other => panic!("Expected FileAlreadyExists, got {:?}", other),
         }
     }
+    #[test]
+    fn a_create_path_needs_an_empty_old_string_that_arrived_whole() {
+        let path =
+            |args: serde_json::Value| empty_old_string_create_path(args.as_object().unwrap());
+        assert_eq!(
+            path(serde_json::json!({"file_path": "a.rs", "old_string": ""})),
+            Some("a.rs".to_owned())
+        );
+        assert_eq!(path(serde_json::json!({"file_path": "a.rs"})), None);
+        assert_eq!(
+            path(serde_json::json!({"file_path": "a.rs", "old_string": "x"})),
+            None
+        );
+        assert_eq!(path(serde_json::json!({"old_string": ""})), None);
+    }
     #[tokio::test]
-    async fn empty_old_string_overwrites_existing_file_by_default() {
+    async fn an_empty_old_string_never_replaces_a_file_that_has_content() {
         let tmp = TempDir::new().unwrap();
         std::fs::write(tmp.path().join("existing.txt"), "existing content\n").unwrap();
         let tool = SearchReplaceTool;
         let resources = test_resources(tmp.path());
-        let input = make_input("existing.txt", "", "completely new content\n");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(applied) => {
-                assert!(applied.tool_output_for_prompt.contains("has been created"));
-                let content = std::fs::read_to_string(tmp.path().join("existing.txt")).unwrap();
-                assert_eq!(content, "completely new content\n");
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-    #[tokio::test]
-    async fn empty_old_string_overrides_with_explicit_false() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("existing.txt"), "existing content\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            empty_old_string_does_not_override: false,
-            ..Default::default()
-        }));
-        let input = make_input("existing.txt", "", "completely new content\n");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(applied) => {
-                assert!(applied.tool_output_for_prompt.contains("has been created"));
-                let content = std::fs::read_to_string(tmp.path().join("existing.txt")).unwrap();
-                assert_eq!(content, "completely new content\n");
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-    #[tokio::test]
-    async fn empty_old_string_blocked_when_param_set() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("existing.txt"), "existing content\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            skip_read_before_edit: false,
-            empty_old_string_does_not_override: true,
-            ..Default::default()
-        }));
         let input = make_input("existing.txt", "", "replacement content\n");
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -1548,6 +1405,28 @@ mod tests {
             }
             other => panic!("Expected EditsApplied, got {:?}", other),
         }
+    }
+    #[tokio::test]
+    async fn an_empty_old_string_fills_a_file_that_holds_one_line_break() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("blank.txt"), "\n").unwrap();
+        let resources = test_resources(tmp.path());
+        let input = make_input("blank.txt", "", "new content\n");
+        let result = xai_tool_runtime::Tool::run(
+            &SearchReplaceTool,
+            test_ctx(resources.into_shared()),
+            input,
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(result, SearchReplaceOutput::EditsApplied(_)),
+            "{result:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("blank.txt")).unwrap(),
+            "new content\n"
+        );
     }
     #[tokio::test]
     async fn param_name_mapping_in_errors() {

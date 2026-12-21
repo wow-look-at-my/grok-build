@@ -40,6 +40,7 @@ mod shared_http;
 mod span_timing;
 pub mod stream;
 mod stream_classify;
+mod stream_cut;
 mod token_estimate;
 mod tool_schema_fallback;
 pub mod types;
@@ -80,6 +81,7 @@ pub use sampling_log::AuthInfo;
 pub use stream::{
     collect_response, stream_chat_completions, stream_messages, stream_ollama, stream_responses,
 };
+pub use stream_cut::CutToolCall;
 pub use types::RequestId;
 pub use usage_sink::{BilledCall, SharedUsageSink, UsageSink, no_session_sink};
 pub use xai_grok_sampling_types::ConversationGroupId;

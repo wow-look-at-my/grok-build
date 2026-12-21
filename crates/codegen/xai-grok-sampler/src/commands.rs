@@ -31,6 +31,12 @@ pub(crate) enum SamplerCommand {
         request_id: RequestId,
     },
 
+    /// End the response at a tool call the caller refused while it streamed.
+    CutAtToolCall {
+        request_id: RequestId,
+        call: crate::stream_cut::CutToolCall,
+    },
+
     /// Update the default sampling config (model switch, auth refresh).
     UpdateConfig {
         config: Box<SamplerConfig>,

@@ -13,6 +13,8 @@ pub(crate) struct StreamingToolArgs {
     pub(crate) args: String,
     /// Set once a fragment has been cut.
     pub(crate) capped: bool,
+    /// What the create check has read of this call.
+    pub(crate) create_check: super::streamed_create::StreamedCall,
     /// The last title this call resolved to. Only a change is worth sending.
     pub(crate) title: Option<String>,
 }
@@ -22,6 +24,7 @@ impl StreamingToolArgs {
             name,
             args: String::new(),
             capped: false,
+            create_check: Default::default(),
             title: None,
         }
     }

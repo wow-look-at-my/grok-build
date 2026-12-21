@@ -135,8 +135,8 @@ pub(in crate::app::dispatch) fn set_model_input_display(
     }]
 }
 
-/// Mirror the canonical mode into `app.current_ui` so `current_value_for` stays in sync.
-/// Called by the commit path AND by [`apply_setting_rollback`](super::ui::apply_setting_rollback).
+/// Mirror the canonical mode into `app.current_ui` so `current_value_for`
+/// stays in sync.
 pub(super) fn set_hunk_tracker_mode_inner(app: &mut AppView, canonical: &str) {
     app.current_ui.hunk_tracker_mode = Some(canonical.to_string());
 }

@@ -566,7 +566,7 @@ pub struct PagerArgs {
     /// Disable plan mode.
     #[arg(long = "no-plan")]
     pub no_plan: bool,
-    /// Start in chat mode: sessions run from your home directory, not from the current directory. `--cwd` still picks another one.
+    /// Start in chat mode: sessions run from your home directory, not from the current directory.
     #[arg(long = "chat")]
     pub chat: bool,
     /// Own a local `workspace_server` (replaces remote sandbox). Requires `--chat`.

@@ -204,6 +204,7 @@ pub fn stream_responses<'a>(
         doom_loop,
         Arc::new(AtomicBool::new(false)),
         FailedResponseCapture::default(),
+        crate::stream_cut::StreamCut::default(),
     )
 }
 
@@ -215,6 +216,7 @@ pub(crate) fn stream_responses_tracked<'a>(
     doom_loop: Option<crate::doom_loop::DoomLoopSignalCollector>,
     output_observed: Arc<AtomicBool>,
     failed_response: FailedResponseCapture,
+    cut: crate::stream_cut::StreamCut,
 ) -> impl Stream<Item = SamplingEvent> + Send + 'a {
     async_stream::stream! {
         use rs::{ResponseStreamEvent, Status};
@@ -242,6 +244,9 @@ pub(crate) fn stream_responses_tracked<'a>(
         }
 
         let mut final_response: Option<rs::Response> = None;
+        // A cut ends the stream before its terminal frame. The response is then built from these.
+        let mut opened_response: Option<rs::Response> = None;
+        let mut done_items: Vec<rs::OutputItem> = Vec::new();
         let mut chunk_index: u64 = 0;
         let mut message_chunk_count: u64 = 0;
         let mut first_token_emitted = false;
@@ -327,6 +332,16 @@ pub(crate) fn stream_responses_tracked<'a>(
             }
 
             let event_has_content = responses_event_has_meaningful_content(&event);
+
+            match &event {
+                ResponseStreamEvent::ResponseCreated(created) => {
+                    opened_response = Some(created.response.clone());
+                }
+                ResponseStreamEvent::ResponseOutputItemDone(done) => {
+                    done_items.push(done.item.clone());
+                }
+                _ => {}
+            }
 
             // Track whether ResponseIncomplete should break the loop after the content-aware idle check below
             let mut should_break = false;
@@ -590,6 +605,14 @@ pub(crate) fn stream_responses_tracked<'a>(
         }
 
         // ── Build the final response ─────────────────────────────────
+        if final_response.is_none()
+            && cut.requested()
+            && let Some(mut opened) = opened_response
+        {
+            opened.output = done_items;
+            opened.status = Status::Completed;
+            final_response = Some(opened);
+        }
         let mut response = match final_response {
             Some(r) => r,
             None => {
@@ -886,6 +909,7 @@ mod tests {
                 Some(collector),
                 Arc::new(AtomicBool::new(false)),
                 capture.clone(),
+                crate::stream_cut::StreamCut::default(),
             ))
             .await;
 
@@ -1324,6 +1348,7 @@ mod tests {
             None,
             Arc::clone(&output_observed),
             FailedResponseCapture::default(),
+            crate::stream_cut::StreamCut::default(),
         ))
         .await;
 

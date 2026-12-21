@@ -1105,13 +1105,13 @@ async fn a_file_tool_never_writes_a_mode_layer_under_enforce() {
     let layer = crate::sandbox_mode::workspace_config_path(&observed.root);
     let raised = run_tool(
         &handle,
-        "write",
-        json!({ "file_path": layer, "content": enforce }),
+        "search_replace",
+        json!({ "file_path": layer, "old_string": "observe", "new_string": "enforce" }),
     )
     .await;
     raised
         .outcome
-        .unwrap_or_else(|error| panic!("write under observe: {error}"));
+        .unwrap_or_else(|error| panic!("edit under observe: {error}"));
     assert_eq!(enforce, std::fs::read_to_string(&layer).unwrap());
 }
 

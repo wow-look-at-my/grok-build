@@ -506,6 +506,7 @@ impl SessionActor {
         let Some(tool_calls) = self.fail_tool_calls_while_answer_owed(tool_calls).await? else {
             return Ok(ToolLoop::Continue);
         };
+        let tool_calls = self.fail_refused_creates(tool_calls).await?;
         let mut final_result: Option<ToolLoop> = None;
         let mut deferred_followups: Vec<ConversationItem> = Vec::new();
         let mut outcomes = std::collections::HashMap::new();

@@ -243,6 +243,41 @@ impl ToolBridge {
             .await
     }
 
+    /// The refusal for a call that creates a file where one with content already is.
+    /// `complete_args` holds only the argument fields that arrived whole, under their
+    /// client-facing names. So this answers as soon as the path is known, before the content.
+    pub async fn refuse_create_over_existing(
+        &self,
+        client_function_name: &str,
+        complete_args: serde_json::Value,
+    ) -> Option<String> {
+        use crate::types::resources::{Cwd, DisplayCwd, FileSystem, resolve_model_path};
+        let metadata = self.registry.get_tool_metadata(client_function_name)?;
+        let canonical = self
+            .registry
+            .remap_params(client_function_name, complete_args);
+        let file_path = metadata.create_path(canonical.as_object()?)?;
+        let (cwd, display_cwd, fs) = {
+            let res = self.registry.resources.lock().await;
+            (
+                res.get::<Cwd>()?.0.clone(),
+                res.get::<DisplayCwd>().map(|d| d.0.clone()),
+                res.get::<FileSystem>()?.0.clone(),
+            )
+        };
+        let path = resolve_model_path(&cwd, display_cwd.as_deref(), &file_path);
+        if !crate::implementations::editor_infra::existing_file::has_content(&fs, &path).await {
+            return None;
+        }
+        Some(
+            crate::implementations::editor_infra::existing_file::refusal(
+                &self.registry.resources,
+                &file_path,
+            )
+            .await,
+        )
+    }
+
     /// Seed the AGENTS.md tracker. `compat` gates which rules dirs and agent filenames runtime
     /// discovery scans. Defaults to all-on at the caller for historical behavior.
     pub async fn seed_agents_md(
