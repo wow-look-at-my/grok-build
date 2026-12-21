@@ -302,6 +302,9 @@ mod tests {
     use super::*;
     use crate::config::reloader::global_config_updates;
 
+    /// Set, to the scratch home, in the process that runs the walk over the config on disk.
+    const WALK_HOME: &str = "GROK_TEST_SETTINGS_RUNTIME_WALK_HOME";
+
     /// Every row key the agent side knows: the static rows, each model slot, each compiled model group, each built-in subagent type.
     fn known_row_keys() -> Vec<String> {
         let mut keys: Vec<String> = static_row_keys().map(str::to_owned).collect();
@@ -383,10 +386,37 @@ mod tests {
     /// Each row that the agent reads reaches a running agent when its key changes on disk.
     /// A watched key makes the watcher's diff send its update. A key read at use changes what its reader answers on the next call.
     #[tokio::test]
-    #[serial_test::serial(GROK_HOME)]
     async fn a_change_on_disk_of_each_agent_row_reaches_the_running_agent() {
-        let home = tempfile::TempDir::new().unwrap();
-        let _env = xai_grok_test_support::env::EnvGuard::set("GROK_HOME", home.path());
+        // The loaders and the readers take the config from the process-wide `GROK_HOME`.
+        // The walk runs in a process of its own, so no other test sees its home.
+        let Some(home) = std::env::var_os(WALK_HOME) else {
+            let home = tempfile::TempDir::new().unwrap();
+            let test = format!(
+                "{}::a_change_on_disk_of_each_agent_row_reaches_the_running_agent",
+                module_path!()
+                    .split_once("::")
+                    .map_or("", |(_, module)| module)
+            );
+            #[allow(clippy::disallowed_methods)]
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .env("GROK_HOME", home.path())
+                .env(WALK_HOME, home.path())
+                .args(["--exact", "--nocapture", test.as_str()])
+                .output()
+                .expect("the test binary starts again");
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                output.status.success() && text.contains("1 passed"),
+                "the walk failed in its own process:\n{text}"
+            );
+            return;
+        };
+        let home = std::path::PathBuf::from(home);
+        let home = home.as_path();
         let mut tick = 0;
         let mut watched = 0;
         let mut read_at_use_rows = 0;
@@ -397,11 +427,11 @@ mod tests {
                 RowRuntime::Pager | RowRuntime::Sent { .. } => {}
                 RowRuntime::Watched { updates, config } => {
                     tick += 1;
-                    write_user_config(home.path(), "", tick);
+                    write_user_config(home, "", tick);
                     let old = crate::config::load_from_disk().unwrap();
                     let old_effective = crate::config::load_effective_config().unwrap();
                     tick += 1;
-                    write_user_config(home.path(), &config, tick);
+                    write_user_config(home, &config, tick);
                     let new = crate::config::load_from_disk().unwrap();
                     let new_effective = crate::config::load_effective_config().unwrap();
                     assert_ne!(
@@ -425,17 +455,17 @@ mod tests {
                 }
                 RowRuntime::ReadAtUse { reader, config } => {
                     tick += 1;
-                    write_user_config(home.path(), "", tick);
+                    write_user_config(home, "", tick);
                     let before = read_at_use(reader).await;
                     tick += 1;
-                    write_user_config(home.path(), &config, tick);
+                    write_user_config(home, &config, tick);
                     let after = read_at_use(reader).await;
                     assert_ne!(
                         before, after,
                         "`{key}`: `{reader}` must answer the new value of `{config}` on its next call"
                     );
                     tick += 1;
-                    write_user_config(home.path(), "", tick);
+                    write_user_config(home, "", tick);
                     assert_eq!(
                         before,
                         read_at_use(reader).await,
