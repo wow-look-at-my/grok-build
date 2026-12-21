@@ -329,6 +329,54 @@ async fn a_reloaded_web_search_sampler_is_checked_against_the_session_endpoint()
         .await;
 }
 
+/// The Settings sheet stores a provider's model as `<provider>/<slug>`. A prompt
+/// suggestion pinned to that key must send the slug to the endpoint of the provider.
+#[tokio::test(flavor = "current_thread")]
+async fn a_prompt_suggestion_pin_sends_the_wire_id_to_the_endpoint_of_its_model() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _grx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, _prx) = tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let mut actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            let tmp = tempfile::TempDir::new().unwrap();
+            let mut entry = catalog_entry("slug-b");
+            entry.info.base_url = "http://127.0.0.1:9/provider/v1".to_string();
+            let mut catalog = indexmap::IndexMap::new();
+            catalog.insert("prov/slug-b".to_string(), entry);
+            actor.models_manager = crate::agent::remote_config::ModelsManager::new(
+                None,
+                catalog,
+                agent_client_protocol::ModelId::new("default"),
+                std::sync::Arc::new(xai_grok_login::AuthManager::new(
+                    tmp.path(),
+                    Default::default(),
+                )),
+                crate::agent::config::Config::default(),
+            );
+            let session = actor.reconstruct_full_config().await;
+            assert_ne!(session.base_url, "http://127.0.0.1:9/provider/v1");
+
+            let pinned = actor.prompt_suggest_sampler_config("prov/slug-b").await;
+            assert_eq!(
+                pinned.model, "slug-b",
+                "the request names the model as its provider knows it, not as the catalog keys it"
+            );
+            assert_eq!(pinned.base_url, "http://127.0.0.1:9/provider/v1");
+            assert_eq!(pinned.api_key.as_deref(), Some("test-key"));
+            assert_eq!(pinned.reasoning_effort, None);
+
+            let own = actor.prompt_suggest_sampler_config(&session.model).await;
+            assert_eq!(own.model, session.model);
+            assert_eq!(
+                own.base_url, session.base_url,
+                "the session model keeps the session endpoint"
+            );
+        })
+        .await;
+}
+
 /// With no dense model set, compaction keeps the session's model and window.
 #[tokio::test(flavor = "current_thread")]
 async fn compaction_without_a_dense_model_keeps_the_session_model() {
