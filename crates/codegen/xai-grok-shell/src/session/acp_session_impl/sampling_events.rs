@@ -148,6 +148,7 @@ impl SessionActor {
             } => {
                 // A retry reuses the tool indexes of the attempt it replaces.
                 self.streaming_tool_titles.lock().clear();
+                self.refused_creates.lock().clear();
                 // Begin a fresh per-generation segment A new turn (the prompt id changed) resets the whole accumulator, so a capture from an earlier turn cannot leak into this trace A same-turn restart, a doomloop's next.
                 // That way every generation survives instead of only the last `current_prompt_id` / `current_turn_number` are set by the prompt handler before any sampler events arrive.
                 // Panic on lock poison to match the file convention.
@@ -284,6 +285,13 @@ impl SessionActor {
                 let title = self
                     .streaming_tool_title(tool_index, name.as_deref(), arguments_delta.as_deref())
                     .await;
+                self.refuse_streamed_create(
+                    &request_id,
+                    tool_index,
+                    id.as_deref(),
+                    arguments_delta.as_deref(),
+                )
+                .await;
                 self.send_buffered_xai_update(XaiSessionUpdate::ToolCallDeltaChunk {
                     tool_call_id: id,
                     tool_index,

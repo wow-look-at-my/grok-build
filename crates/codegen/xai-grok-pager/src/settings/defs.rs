@@ -1018,7 +1018,6 @@ pub(crate) fn default_settings_with_subagent_rows(
             },
         },
         // SHELL-owned `[ui].remember_tool_approvals`. It gates the per-tool "Always allow …" prompt options.
-        // The shell's config watcher sets the gate of every running permission manager (env/requirements/managed/remote settings feed it too)
         SettingMeta {
             key: "remember_tool_approvals",
             category: SettingCategory::Agent,

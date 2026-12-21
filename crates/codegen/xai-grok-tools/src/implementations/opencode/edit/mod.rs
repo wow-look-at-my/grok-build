@@ -138,6 +138,16 @@ impl crate::types::tool_metadata::ToolMetadata for EditTool {
         Some("filePath")
     }
 
+    fn create_path(
+        &self,
+        complete_args: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<String> {
+        if !complete_args.get("oldString")?.as_str()?.is_empty() {
+            return None;
+        }
+        Some(complete_args.get("filePath")?.as_str()?.to_owned())
+    }
+
     fn description_template(&self) -> &str {
         DESCRIPTION
     }
@@ -275,13 +285,7 @@ async fn handle_new_file_creation(
     tool_call_id: &str,
     path: &std::path::Path,
 ) -> Result<SearchReplaceOutput, xai_tool_runtime::ToolError> {
-    // Check if file already exists and is non-empty.
-    let file_exists = match fs.read_file(path).await {
-        Ok(bytes) => !bytes.is_empty(),
-        Err(_) => false,
-    };
-
-    if file_exists {
+    if crate::implementations::editor_infra::existing_file::has_content(fs, path).await {
         return Ok(SearchReplaceOutput::FileAlreadyExists(
             "oldString is empty, which is only allowed when creating a new file or when the file is empty.".to_string(),
         ));

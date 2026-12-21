@@ -310,6 +310,7 @@ async fn persist_ack_waits_for_disk_flush_before_success() {
                 session_turn_active: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 streaming_turn_capture: parking_lot::Mutex::new(StreamingTurnCapture::default()),
                 streaming_tool_titles: parking_lot::Mutex::new(std::collections::HashMap::new()),
+                refused_creates: Default::default(),
                 stream_apply_span: parking_lot::Mutex::new(None),
                 current_turn_span_id: parking_lot::Mutex::new(None),
                 turn_stream_drained: parking_lot::Mutex::new(std::collections::HashMap::new()),
@@ -856,6 +857,7 @@ async fn first_turn_memory_injection_disabled_does_not_persist_to_chat_history()
                 session_turn_active: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 streaming_turn_capture: parking_lot::Mutex::new(StreamingTurnCapture::default()),
                 streaming_tool_titles: parking_lot::Mutex::new(std::collections::HashMap::new()),
+                refused_creates: Default::default(),
                 stream_apply_span: parking_lot::Mutex::new(None),
                 current_turn_span_id: parking_lot::Mutex::new(None),
                 turn_stream_drained: parking_lot::Mutex::new(std::collections::HashMap::new()),
@@ -1213,6 +1215,7 @@ async fn cancel_running_task_teardown_clears_running_and_pending_work() {
                     StreamingTurnCapture::default(),
                 ),
                 streaming_tool_titles: parking_lot::Mutex::new(std::collections::HashMap::new()),
+                refused_creates: Default::default(),
                 stream_apply_span: parking_lot::Mutex::new(None),
                 current_turn_span_id: parking_lot::Mutex::new(None),
                 turn_stream_drained: parking_lot::Mutex::new(
@@ -2832,6 +2835,7 @@ async fn cancel_propagates_to_sampler_handle_so_no_further_emission() {
                     StreamingTurnCapture::default(),
                 ),
                 streaming_tool_titles: parking_lot::Mutex::new(std::collections::HashMap::new()),
+                refused_creates: Default::default(),
                 stream_apply_span: parking_lot::Mutex::new(None),
                 current_turn_span_id: parking_lot::Mutex::new(None),
                 turn_stream_drained: parking_lot::Mutex::new(

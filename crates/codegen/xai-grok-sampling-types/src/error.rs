@@ -443,7 +443,8 @@ impl SamplingError {
         }
     }
 
-    /// Rebuild a `Serialization` error from a rendered message for non-`Clone` contexts. It stays `Serialization`, so the user still reads it as a parse failure.
+    /// Rebuild a `Serialization` error from a rendered message for
+    /// non-`Clone` contexts.
     pub fn serialization_message(msg: impl fmt::Display) -> Self {
         Self::Serialization(serde::de::Error::custom(msg))
     }

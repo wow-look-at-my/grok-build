@@ -135,6 +135,8 @@ mod interjection;
 pub(crate) mod required_answer;
 #[path = "acp_session_impl/sampling_events.rs"]
 mod sampling_events;
+#[path = "acp_session_impl/streamed_create.rs"]
+pub(crate) mod streamed_create;
 #[path = "acp_session_impl/workflow_write_smoke_check.rs"]
 mod workflow_write_smoke_check;
 pub(crate) use interjection::*;
@@ -1176,6 +1178,8 @@ pub(crate) struct SessionActor {
     /// wire's `tool_index`.
     pub(crate) streaming_tool_titles:
         parking_lot::Mutex<std::collections::HashMap<u32, tool_title::StreamingToolArgs>>,
+    /// The refusal for each call that was refused while it streamed, by call id.
+    pub(crate) refused_creates: parking_lot::Mutex<std::collections::HashMap<String, String>>,
     pub(crate) stream_apply_span: parking_lot::Mutex<Option<StreamApplySpan>>,
     pub(crate) current_turn_span_id: parking_lot::Mutex<Option<tracing::Id>>,
     /// Orders streamed text against tool-call `send_update`s, which allocate the client-visible `eventId` at call time on separate `LocalSet` tasks.

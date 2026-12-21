@@ -1079,7 +1079,6 @@ struct HunkTrackingPlan {
 }
 impl HunkTrackingPlan {
     /// Gate for the fs-notify forward sites (via `ToolContext.hunk_tracking_enabled`) and LOC-sink eligibility.
-    /// 
     fn enabled(&self) -> bool {
         self.actor
     }

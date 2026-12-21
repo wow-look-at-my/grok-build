@@ -63,6 +63,7 @@ pub(crate) struct ModelRejections {
 /// The completion oneshot is moved into the per-request task at spawn time and is therefore not stored here.
 pub(crate) struct ActiveRequest {
     pub(crate) cancel_token: CancellationToken,
+    pub(crate) stream_cut: crate::stream_cut::StreamCut,
 }
 
 pub(crate) struct ActorState {
@@ -173,6 +174,7 @@ mod tests {
             id.clone(),
             ActiveRequest {
                 cancel_token: CancellationToken::new(),
+                stream_cut: Default::default(),
             },
         );
         assert_eq!(state.active_requests.len(), 1);
@@ -186,9 +188,11 @@ mod tests {
         let id = RequestId::from("req-1");
         let first = ActiveRequest {
             cancel_token: CancellationToken::new(),
+            stream_cut: Default::default(),
         };
         let second = ActiveRequest {
             cancel_token: CancellationToken::new(),
+            stream_cut: Default::default(),
         };
         assert!(state.register(id.clone(), first).is_none());
         assert!(state.register(id.clone(), second).is_some());
