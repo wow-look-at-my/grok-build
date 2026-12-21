@@ -875,7 +875,7 @@ fn should_run_attachment_probe(
 /// Cheap enough for the event loop; the heavy probe is deferred.
 pub fn attachment_probe_gate(clipboard_text: Option<&str>) -> Option<Option<u64>> {
     // One snapshot read; a None change_count means the snapshot was unavailable, so the gate must not rule out a raster
-    let (snapshot_change_count, snapshot_has_image) = clipboard_image_snapshot();
+    let (snapshot_change_count, snapshot_has_image) = paste_gate_snapshot();
     should_run_attachment_probe(
         attachment_probe_route(clipboard_text),
         clipboard_image_probe_supported(),

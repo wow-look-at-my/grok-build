@@ -104,28 +104,59 @@ pub fn get_attachments() -> anyhow::Result<ClipboardAttachments> {
 }
 
 /// A copy landing mid-probe can't mix a changeCount from one state with a classification from another. `change_count` is
-/// the monotonic `NSPasteboard.changeCount` (`None` off-macOS or when AppKit can't load). Native and sub-millisecond on
-/// macOS: it inspects metadata only, with no data read and no subprocess.
+/// the monotonic `NSPasteboard.changeCount` on macOS: metadata only, with no data read and no subprocess. On Linux both
+/// values come from the clipboard watch, which follows the display server's selection events on its own thread. The pair
+/// can trail a copy for a moment. `(None, false)` on Windows or when no probe answers.
 pub fn clipboard_image_snapshot() -> (Option<u64>, bool) {
     platform::clipboard_image_snapshot()
 }
 
 /// Cheap pasteboard `changeCount` read: a SINGLE native message, no type scan and no data read. Each throttled poll of
 /// the focus-driven clipboard-image tip calls only this. It pays for the heavier [`clipboard_image_snapshot`]
-/// classification ONLY when the count changed since the last look. `None` off-macOS or when AppKit can't load.
+/// classification ONLY when the count changed since the last look. On Linux it is the watch's change token.
+/// `None` on Windows or when no probe answers.
 pub fn clipboard_change_count() -> Option<u64> {
     platform::clipboard_change_count()
 }
 
-/// Whether the fast image probe exists on this platform.
-/// It gates the focus-driven clipboard-image tip so non-macOS never probes.
-pub fn clipboard_image_probe_supported() -> bool {
-    cfg!(target_os = "macos")
+/// The snapshot a paste may trust to skip its image read: one that is read from the pasteboard at the call.
+/// Only macOS has it. The Linux watch can trail a copy, so a Linux paste always reads.
+pub fn clipboard_paste_snapshot() -> (Option<u64>, bool) {
+    #[cfg(target_os = "macos")]
+    {
+        platform::clipboard_image_snapshot()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        (None, false)
+    }
 }
 
-/// Trigger the one-time lazy AppKit `dlopen` (the framework load and its GPU init) WITHOUT reading the pasteboard. A
-/// later synchronous [`clipboard_image_snapshot`] is then just the cheap metadata read. The load is memoised, and since
-/// this touches no pasteboard it is sound to call from a background thread. No-op off-macOS.
+/// Whether the fast image probe exists on this host.
+/// It gates the focus-driven clipboard-image tip so a host with no probe never polls.
+pub fn clipboard_image_probe_supported() -> bool {
+    if cfg!(target_os = "macos") {
+        return true;
+    }
+    cfg!(target_os = "linux")
+        && linux_host_has_image_probe(
+            is_remote_session(),
+            env_var_non_empty("WAYLAND_DISPLAY"),
+            env_var_non_empty("DISPLAY"),
+        )
+}
+
+fn env_var_non_empty(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
+/// Pure form of the Linux support check: a local session with a display server.
+/// Over SSH the display belongs to another machine, or there is none.
+fn linux_host_has_image_probe(is_ssh: bool, wayland_display: bool, x11_display: bool) -> bool {
+    !is_ssh && (wayland_display || x11_display)
+}
+
+/// Start the probe's one-time setup WITHOUT reading the pasteboard.
 pub fn clipboard_prewarm() {
     platform::clipboard_prewarm();
 }
@@ -1023,18 +1054,31 @@ mod platform {
     use super::{ClipboardImageRead, ClipboardReadPath, ImageData};
     use std::process::{Command, Stdio};
 
-    /// No subprocess-free pasteboard probe exists off-macOS.
+    /// Linux reads the clipboard watch. Windows has no probe.
     pub(super) fn clipboard_image_snapshot() -> (Option<u64>, bool) {
+        #[cfg(target_os = "linux")]
+        {
+            if super::clipboard_image_probe_supported() {
+                return crate::clipboard_watch::snapshot();
+            }
+        }
         (None, false)
     }
 
-    /// No native pasteboard changeCount off-macOS.
+    /// The change token of the same snapshot.
     pub(super) fn clipboard_change_count() -> Option<u64> {
-        None
+        clipboard_image_snapshot().0
     }
 
-    /// No AppKit to pre-warm off-macOS.
-    pub(super) fn clipboard_prewarm() {}
+    /// Linux starts the clipboard watch. Windows has nothing to warm.
+    pub(super) fn clipboard_prewarm() {
+        #[cfg(target_os = "linux")]
+        {
+            if super::clipboard_image_probe_supported() {
+                crate::clipboard_watch::start();
+            }
+        }
+    }
 
     // -- arboard helpers (the in-process leg on all non-macOS platforms) ------
 
