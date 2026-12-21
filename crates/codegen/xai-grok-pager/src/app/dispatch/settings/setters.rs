@@ -2813,8 +2813,9 @@ pub(in crate::app::dispatch) fn set_display_refresh_auto_cadence(
     app: &mut AppView,
     new: bool,
 ) -> Vec<Effect> {
+    use xai_grok_shell::util::config::DISPLAY_REFRESH_DEFAULT_AUTO_CADENCE_ENABLED;
     let prev_state = app.current_ui.display_refresh.auto_cadence_enabled;
-    let prev_effective = prev_state.unwrap_or(false);
+    let prev_effective = prev_state.unwrap_or(DISPLAY_REFRESH_DEFAULT_AUTO_CADENCE_ENABLED);
     if prev_effective == new && prev_state.is_some() {
         return vec![];
     }

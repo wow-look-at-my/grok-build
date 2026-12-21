@@ -1133,10 +1133,10 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         ("feedback_trace_card", SettingValue::Bool(_)) => {}
         // invert_scroll / scroll_lines: direct inner calls (clamp in inner).
         ("invert_scroll", SettingValue::Bool(b)) => set_invert_scroll_inner(app, *b),
-        // The effective default is false, so a false rollback restores None (the mirror stays disk-synced)
+        // A rollback to the effective default restores None (the mirror stays disk-synced)
         ("display_refresh_auto_cadence", SettingValue::Bool(b)) => {
             set_display_refresh_auto_cadence_inner(app, *b);
-            if !*b {
+            if *b == xai_grok_shell::util::config::DISPLAY_REFRESH_DEFAULT_AUTO_CADENCE_ENABLED {
                 app.current_ui.display_refresh.auto_cadence_enabled = None;
             }
         }

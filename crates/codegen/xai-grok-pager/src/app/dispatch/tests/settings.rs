@@ -1154,6 +1154,77 @@ fn display_refresh_auto_cadence_on_takes_the_probed_display_at_once() {
         assert_eq!(app.motion_clocks, MotionClocks::default());
     }
 }
+/// With no stored key the row is on. A failed write of off puts the row and the clocks back on.
+#[test]
+fn display_refresh_auto_cadence_failed_write_rolls_back_to_the_on_default() {
+    use crate::app::display_refresh_startup::MotionClocks;
+    use crate::settings::SettingValue;
+    struct ProbeHook;
+    impl Drop for ProbeHook {
+        fn drop(&mut self) {
+            crate::host::clear_display_refresh_probe_hook();
+        }
+    }
+    let env_pins_a_clock = std::env::var_os("GROK_MIN_DRAW_MS").is_some()
+        || std::env::var_os("GROK_SCROLL_CADENCE_MS").is_some();
+    let row_value = |app: &AppView| {
+        crate::settings::current_value_for(
+            "display_refresh_auto_cadence",
+            &app.current_ui,
+            &crate::app::dispatch::settings::ui::build_pager_snapshot(app),
+        )
+    };
+    let mut app = test_app_with_agent();
+    assert_eq!(app.current_ui.display_refresh.auto_cadence_enabled, None);
+    assert_eq!(row_value(&app), Some(SettingValue::Bool(true)));
+    crate::host::set_display_refresh_probe_hook(120);
+    let _hook = ProbeHook;
+
+    let effects = dispatch(Action::SetDisplayRefreshAutoCadence(false), &mut app);
+    assert_eq!(row_value(&app), Some(SettingValue::Bool(false)));
+    let rollback_value = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::PersistSetting {
+                key: "display_refresh_auto_cadence",
+                rollback_value,
+                ..
+            } => Some(rollback_value.clone()),
+            _ => None,
+        })
+        .expect("the commit must ask for a write");
+    assert_eq!(
+        rollback_value,
+        SettingValue::Bool(true),
+        "the rollback value is the value the row had: the on default"
+    );
+
+    let effects = dispatch(
+        Action::TaskComplete(TaskResult::SettingPersistFailed {
+            key: "display_refresh_auto_cadence",
+            rollback_value,
+            error: "disk full".into(),
+        }),
+        &mut app,
+    );
+    assert!(effects.is_empty(), "a rollback writes nothing");
+    assert_eq!(row_value(&app), Some(SettingValue::Bool(true)));
+    assert_eq!(
+        app.current_ui.display_refresh.auto_cadence_enabled, None,
+        "the mirror matches the config, which holds no key"
+    );
+    if !env_pins_a_clock {
+        let fast = std::time::Duration::from_millis(8);
+        assert_eq!(
+            app.motion_clocks,
+            MotionClocks {
+                min_draw_interval: fast,
+                scroll_cadence: fast,
+            },
+            "the clocks must follow the row back to on"
+        );
+    }
+}
 /// A hunk tracker change goes to the agent, so running sessions take the mode.
 #[test]
 fn hunk_tracker_mode_change_notifies_the_agent() {

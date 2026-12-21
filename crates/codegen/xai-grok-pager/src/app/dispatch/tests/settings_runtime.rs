@@ -25,6 +25,12 @@ impl RowGates {
             crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                 | crossterm::event::KeyboardEnhancementFlags::REPORT_EVENT_TYPES,
         );
+        // The probe rows are listed only on a host that has the probe.
+        crate::host::set_display_refresh_probe_supported_hook(Some(true));
+        crate::clipboard::set_clipboard_probe_hook(crate::clipboard::ClipboardProbeHook {
+            snapshot_supported: Some(true),
+            ..Default::default()
+        });
         gates
     }
 }
@@ -33,6 +39,8 @@ impl Drop for RowGates {
     fn drop(&mut self) {
         crate::app::set_voice_mode_enabled_for_test(self.voice);
         crate::terminal::set_pushed_kitty_flags(self.kitty);
+        crate::host::clear_display_refresh_probe_hook();
+        crate::clipboard::clear_clipboard_probe_hook();
     }
 }
 

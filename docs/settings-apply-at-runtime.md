@@ -2,6 +2,8 @@
 
 No row of the Settings sheet needs a restart or a new session. `SettingMeta` has no restart flag, and `no_setting_description_asks_for_a_restart` (`settings/registry.rs`) fails on a row that tells the user to restart.
 
+The sheet lists `display_refresh_auto_cadence` and `contextual_hints.image_input` only on a host that has the probe the row acts through (`RowGates` in `views/settings_modal/state.rs`). A stored value still loads on a host with no probe.
+
 ## Where a change is applied
 
 | The value lives in | What applies a change |

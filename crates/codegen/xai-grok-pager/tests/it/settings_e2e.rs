@@ -126,9 +126,73 @@ fn matrix_is_subset_of_registry() {
     }
 }
 
+/// Make this thread read as a host with, or without, the display and clipboard image probes.
+fn set_host_probes(supported: bool) {
+    xai_grok_pager::host::set_display_refresh_probe_supported_hook(Some(supported));
+    xai_grok_pager::clipboard::set_clipboard_probe_hook(
+        xai_grok_pager::clipboard::ClipboardProbeHook {
+            snapshot_supported: Some(supported),
+            ..Default::default()
+        },
+    );
+}
+
+/// On a host with no probe, the keys of the sheet reach neither probe row.
+#[test]
+fn the_probe_rows_take_no_key_on_a_host_without_the_probes() {
+    let mut s = make_state();
+    set_host_probes(false);
+    s.rebuild_rows();
+    assert!(
+        !s.rows.iter().any(|r| matches!(
+            r,
+            RowEntry::Setting {
+                key: "display_refresh_auto_cadence",
+                ..
+            }
+        )),
+        "the cadence row must not be listed"
+    );
+    navigate_to(&mut s, "contextual_hints");
+    let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
+    let mut reached = Vec::new();
+    loop {
+        let out = handle_settings_key(&mut s, &press(KeyCode::Char(' ')));
+        assert!(
+            !matches!(
+                out,
+                SettingsKeyOutcome::Action(Action::SetContextualHintImageInput(_))
+            ),
+            "the image hint row must not be in the sheet"
+        );
+        reached.push(out);
+        if matches!(
+            handle_settings_key(&mut s, &press(KeyCode::Char('j'))),
+            SettingsKeyOutcome::Unchanged
+        ) {
+            break;
+        }
+    }
+    let SettingKind::Group { children } = &SettingsRegistry::defaults()
+        .find("contextual_hints")
+        .expect("the group is registered")
+        .kind
+    else {
+        panic!("`contextual_hints` is a group");
+    };
+    assert_eq!(
+        reached.len(),
+        children.len() - 1,
+        "every other child stays in the sheet"
+    );
+    set_host_probes(true);
+}
+
 fn make_state() -> SettingsModalState {
     // Voice rows are hidden when the process gate is off (default until startup).
     xai_grok_pager::app::set_voice_mode_enabled_for_test(true);
+    // The probe rows are listed only on a host that has the probe.
+    set_host_probes(true);
     SettingsModalState::new(
         Arc::new(SettingsRegistry::defaults()),
         UiConfig::default(),
