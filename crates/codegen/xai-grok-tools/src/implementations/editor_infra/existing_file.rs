@@ -6,9 +6,15 @@ use crate::computer::types::AsyncFileSystem;
 use crate::types::resources::SharedResources;
 use crate::types::template_renderer::TemplateRenderer;
 
-/// Whether `path` holds a file with content. An empty file counts as absent: no edit can match text in it.
+/// Whether `path` holds a file with content. A blank file counts as absent: a create may fill it.
 pub async fn has_content(fs: &Arc<dyn AsyncFileSystem>, path: &Path) -> bool {
-    matches!(fs.read_file(path).await, Ok(bytes) if !bytes.is_empty())
+    matches!(fs.read_file(path).await, Ok(bytes) if !is_blank(&bytes))
+}
+
+/// A blank file holds nothing, or only the line break an editor or `echo`
+/// leaves.
+fn is_blank(bytes: &[u8]) -> bool {
+    matches!(bytes, b"" | b"\n" | b"\r\n")
 }
 
 /// The refusal the model reads when a create names `file_path`, a file that has content.
@@ -36,6 +42,16 @@ fn refusal_text(file_path: &str, edit_tool: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_nothing_or_one_line_break_is_blank() {
+        for blank in [&b""[..], b"\n", b"\r\n"] {
+            assert!(is_blank(blank), "{blank:?}");
+        }
+        for content in [&b" "[..], b"\n\n", b"a", b"a\n", b"\r"] {
+            assert!(!is_blank(content), "{content:?}");
+        }
+    }
 
     #[test]
     fn the_refusal_names_the_path_and_the_edit_tool() {

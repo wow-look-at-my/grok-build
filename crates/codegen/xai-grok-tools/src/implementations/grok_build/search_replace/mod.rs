@@ -1407,6 +1407,28 @@ mod tests {
         }
     }
     #[tokio::test]
+    async fn an_empty_old_string_fills_a_file_that_holds_one_line_break() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("blank.txt"), "\n").unwrap();
+        let resources = test_resources(tmp.path());
+        let input = make_input("blank.txt", "", "new content\n");
+        let result = xai_tool_runtime::Tool::run(
+            &SearchReplaceTool,
+            test_ctx(resources.into_shared()),
+            input,
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(result, SearchReplaceOutput::EditsApplied(_)),
+            "{result:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("blank.txt")).unwrap(),
+            "new content\n"
+        );
+    }
+    #[tokio::test]
     async fn param_name_mapping_in_errors() {
         let tmp = TempDir::new().unwrap();
         std::fs::write(tmp.path().join("test.txt"), "aaa bbb aaa\n").unwrap();

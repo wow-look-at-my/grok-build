@@ -348,6 +348,29 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_write_fills_a_file_that_holds_one_line_break() {
+        let tmp = TempDir::new().unwrap();
+        let file_path = tmp.path().join("blank.txt");
+        std::fs::write(&file_path, "\n").unwrap();
+
+        let input = WriteInput {
+            file_path: file_path.to_string_lossy().into_owned(),
+            content: "first content\n".to_string(),
+        };
+        let resources = test_resources(tmp.path());
+        let result =
+            xai_tool_runtime::Tool::run(&WriteTool, test_ctx(resources.into_shared()), input)
+                .await
+                .unwrap();
+
+        assert!(matches!(result, SearchReplaceOutput::EditsApplied(_)));
+        assert_eq!(
+            std::fs::read_to_string(&file_path).unwrap(),
+            "first content\n"
+        );
+    }
+
     #[test]
     fn the_create_path_is_the_file_path_argument() {
         use crate::types::tool_metadata::ToolMetadata;
