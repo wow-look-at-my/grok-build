@@ -660,6 +660,39 @@ impl SessionActor {
         }
     }
 
+    /// The sampler config of a prompt suggestion on `model`, with no effort set.
+    /// A model of another catalog entry sends its own model id to its own endpoint, like a harness slot.
+    /// The session model, and a model the catalog cannot route, use the session endpoint.
+    pub(crate) async fn prompt_suggest_sampler_config(
+        &self,
+        model: &str,
+    ) -> xai_grok_sampler::SamplerConfig {
+        let session_config = self.reconstruct_full_config().await;
+        let routed = if model == session_config.model {
+            None
+        } else {
+            self.resolve_aux_sampler_config(model).await
+        };
+        let mut config = match routed {
+            Some(mut config) => {
+                crate::agent::config::stamp_session_local_sampler_fields(
+                    &mut config,
+                    &session_config,
+                    self.client_identifier.clone(),
+                    Some(self.max_retries),
+                );
+                config
+            }
+            None => {
+                let mut config = session_config;
+                config.model = model.to_owned();
+                config
+            }
+        };
+        config.reasoning_effort = None;
+        config
+    }
+
     /// Predicts the user's likely next prompt for ghost text.
     pub(super) async fn handle_suggest_prompt(
         &self,
@@ -721,9 +754,7 @@ impl SessionActor {
         };
 
         self.refresh_token_if_expired().await;
-        let mut sampling_config = self.reconstruct_full_config().await;
-        sampling_config.model = model.clone();
-        sampling_config.reasoning_effort = None;
+        let mut sampling_config = self.prompt_suggest_sampler_config(&model).await;
         let supports_reasoning = self.models_manager.model_supports_reasoning_effort(&model);
         let suggest_reasoning = prompt_suggest::resolve_suggest_reasoning(
             prompt_suggest::suggest_request_effort(
