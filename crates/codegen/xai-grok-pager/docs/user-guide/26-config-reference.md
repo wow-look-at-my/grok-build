@@ -444,7 +444,7 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `ui.dashboard.grouping` | `state / directory` | `yes` | `user` | How dashboard rows group. |
 | `ui.dashboard_preview` | `boolean` | `yes` | `user` | The dashboard preview and reply panel appear by default (Appearance in `/settings`). |
 | `ui.default_selected_permission` | `string` | `yes` | `user` | Preselected approval row on the first prompt of a session. Also GROK_DEFAULT_SELECTED_PERMISSION. |
-| `ui.display_refresh.auto_cadence_enabled` | `boolean` | `yes` | `user` | Match stream/scroll cadence to display refresh rate. Also GROK_DISPLAY_REFRESH_AUTO_CADENCE. It acts on a local macOS, Windows or Linux (Wayland or X11) session whose display reports a refresh rate. Settings lists its row only there. |
+| `ui.display_refresh.auto_cadence_enabled` | `boolean` | `yes` | `user` | Match stream/scroll cadence to display refresh rate. Also GROK_DISPLAY_REFRESH_AUTO_CADENCE. It acts on a local macOS, Windows or Linux (Wayland or X11) session whose display reports a refresh rate. Settings lists its row only there. GROK_MIN_DRAW_MS and GROK_SCROLL_CADENCE_MS each pin one clock. With both set, the setting has no effect and Settings hides its row. |
 | `ui.follow_up_behavior` | `queue / steer` | `yes` | `user` | Mid-turn follow-up routing. |
 | `ui.group_tool_verbs` | `boolean` | `yes` | `user` | Fold consecutive read/search/list tool rows. Also GROK_GROUP_TOOL_VERBS. |
 | `ui.hints.fork_worktree_mode` | `ask / always / never` | `yes` | `user` | Whether `/fork` offers a worktree. |

@@ -959,6 +959,8 @@ pub(super) struct RowGates {
     pub voice_mode: bool,
     /// The display refresh probe read a rate.
     pub display_refresh_probe: bool,
+    /// The env cadence knobs leave at least one paint clock to auto-cadence.
+    pub auto_cadence_clock_free: bool,
     /// The clipboard image probe works: on Linux, the clipboard watch found its protocol or extension.
     pub clipboard_image_probe: bool,
 }
@@ -969,6 +971,8 @@ impl RowGates {
             kitty_releases: crate::app::kitty_releases_reported(),
             voice_mode: crate::app::voice_mode_enabled(),
             display_refresh_probe: crate::host::display_refresh_probe_supported(),
+            auto_cadence_clock_free: crate::app::display_refresh_startup::auto_cadence_has_a_clock(
+            ),
             clipboard_image_probe: crate::clipboard::clipboard_image_probe_supported(),
         }
     }
@@ -980,6 +984,7 @@ pub(super) fn setting_row_visible(meta: &SettingMeta, gates: RowGates) -> bool {
 
 /// Row visibility: voice rows need the voice gate; capture needs key releases.
 /// A row that acts through a host probe needs that probe.
+/// The cadence row also needs a paint clock that env does not pin.
 /// Pure for unit tests.
 fn key_visible(key: &str, gates: RowGates) -> bool {
     if !gates.voice_mode
@@ -993,7 +998,9 @@ fn key_visible(key: &str, gates: RowGates) -> bool {
     if key == "voice_capture_mode" && !gates.kitty_releases {
         return false;
     }
-    if key == "display_refresh_auto_cadence" && !gates.display_refresh_probe {
+    if key == "display_refresh_auto_cadence"
+        && !(gates.display_refresh_probe && gates.auto_cadence_clock_free)
+    {
         return false;
     }
     if key == "contextual_hints.image_input" && !gates.clipboard_image_probe {

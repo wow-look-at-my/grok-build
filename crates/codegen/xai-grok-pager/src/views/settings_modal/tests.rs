@@ -33,6 +33,7 @@ fn voice_gates(kitty_releases: bool, voice_mode: bool) -> RowGates {
         kitty_releases,
         voice_mode,
         display_refresh_probe: true,
+        auto_cadence_clock_free: true,
         clipboard_image_probe: true,
     }
 }
@@ -418,6 +419,57 @@ fn the_cadence_row_is_listed_only_with_a_display_probe() {
     state.rebuild_rows();
     assert!(lists_row(&state, "display_refresh_auto_cadence"));
     assert!(found(&state), "a search lists the row on a supported host");
+    crate::host::clear_display_refresh_probe_hook();
+    crate::clipboard::clear_clipboard_probe_hook();
+}
+
+/// With both env cadence knobs set, the row changes no clock, so the gate hides it.
+#[test]
+fn key_visible_hides_the_cadence_row_when_env_pins_both_clocks() {
+    let reg = SettingsRegistry::defaults();
+    let cadence = meta_for(&reg, "display_refresh_auto_cadence");
+    let gates = |display_refresh_probe, auto_cadence_clock_free| RowGates {
+        display_refresh_probe,
+        auto_cadence_clock_free,
+        ..voice_gates(true, true)
+    };
+    assert!(setting_row_visible(cadence, gates(true, true)));
+    assert!(!setting_row_visible(cadence, gates(true, false)));
+    assert!(!setting_row_visible(cadence, gates(false, true)));
+    for meta in reg.all() {
+        if meta.key != cadence.key {
+            assert!(
+                setting_row_visible(meta, gates(true, false)),
+                "`{}` must not depend on the env cadence knobs",
+                meta.key
+            );
+        }
+    }
+}
+
+/// The sheet reads the env cadence knobs: both set hides the row, one set or none lists it.
+#[test]
+fn the_cadence_row_is_hidden_when_env_pins_both_clocks() {
+    use crate::app::display_refresh_startup::test_support::set_cadence_env_hook;
+    set_cadence_env_hook(Some((Some("10"), Some("12"))));
+    let mut state = make_state();
+    assert!(!lists_row(&state, "display_refresh_auto_cadence"));
+    set_cadence_env_hook(Some((Some("nope"), Some(""))));
+    state.rebuild_rows();
+    assert!(
+        !lists_row(&state, "display_refresh_auto_cadence"),
+        "an unparseable value still pins its clock"
+    );
+    set_cadence_env_hook(Some((Some("10"), None)));
+    state.rebuild_rows();
+    assert!(lists_row(&state, "display_refresh_auto_cadence"));
+    set_cadence_env_hook(Some((None, Some("12"))));
+    state.rebuild_rows();
+    assert!(lists_row(&state, "display_refresh_auto_cadence"));
+    set_cadence_env_hook(Some((None, None)));
+    state.rebuild_rows();
+    assert!(lists_row(&state, "display_refresh_auto_cadence"));
+    set_cadence_env_hook(None);
     crate::host::clear_display_refresh_probe_hook();
     crate::clipboard::clear_clipboard_probe_hook();
 }
