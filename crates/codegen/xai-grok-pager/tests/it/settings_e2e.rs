@@ -173,7 +173,8 @@ fn the_probe_rows_take_no_key_on_a_host_without_the_probes() {
             break;
         }
     }
-    let SettingKind::Group { children } = &SettingsRegistry::defaults()
+    let reg = SettingsRegistry::defaults();
+    let SettingKind::Group { children } = &reg
         .find("contextual_hints")
         .expect("the group is registered")
         .kind
