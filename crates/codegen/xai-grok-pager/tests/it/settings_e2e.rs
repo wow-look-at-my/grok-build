@@ -3564,12 +3564,13 @@ fn pr6_permission_mode_picker_esc_does_not_dispatch_action() {
     );
 }
 
-/// Picker seeds at "always-approve" when `yolo_mode: true`.
+/// Picker seeds at "always-approve" when that is the new-session default, with the active session not in yolo.
 #[test]
-fn pr6_picker_seeds_choices_idx_from_pager_snapshot_yolo_true() {
+fn pr6_picker_seeds_choices_idx_from_the_new_session_default() {
     let snapshot = PagerLocalSnapshot {
         multiline_mode: false,
-        yolo_mode: true,
+        yolo_mode: false,
+        default_permission_mode: "always-approve",
         auto_mode_gate: true,
         ..PagerLocalSnapshot::default()
     };
@@ -3596,12 +3597,12 @@ fn pr6_picker_seeds_choices_idx_from_pager_snapshot_yolo_true() {
         } => {
             assert_eq!(
                 choices_idx, always_idx,
-                "picker must seed at the 'always-approve' index when snapshot says yolo=true"
+                "picker must seed at the 'always-approve' index when the default is always-approve"
             );
             assert_eq!(
                 original_value,
                 &SettingValue::Enum("always-approve"),
-                "original_value must match the live snapshot"
+                "original_value must match the default of the snapshot"
             );
         }
         ref other => panic!("expected PickingEnum mode, got {other:?}"),
