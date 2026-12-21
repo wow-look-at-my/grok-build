@@ -1872,17 +1872,17 @@ pub(crate) async fn run(
             if app.voice_cmd_tx.is_none() && app.voice_can_start_pipeline() {
                 let stt_routes = crate::voice::build_stt_routes(voice_auth_factory.clone());
                 app.voice_auth = Some(stt_routes.auth.clone());
-                let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel(32);
-                let (event_tx, event_rx) = tokio::sync::mpsc::channel(128);
-                let voice_config = app.voice_config.clone();
-                xai_spawn::spawn(xai_grok_voice::run_voice_pipeline(
-                    voice_config,
-                    stt_routes,
-                    cmd_rx,
-                    event_tx,
+                voice_rx = Some(start_voice_pipeline(
+                    &mut app,
+                    |voice_config, cmd_rx, event_tx| {
+                        xai_spawn::spawn(xai_grok_voice::run_voice_pipeline(
+                            voice_config,
+                            stt_routes,
+                            cmd_rx,
+                            event_tx,
+                        ));
+                    },
                 ));
-                app.voice_cmd_tx = Some(cmd_tx);
-                voice_rx = Some(event_rx);
                 tracing::info!("voice pipeline started (/voice or Ctrl+Space)");
                 if matches!(
                     app.active_view,
@@ -3451,6 +3451,22 @@ fn is_voice_chord(ke: &KeyEvent) -> bool {
                 || (ke.code == KeyCode::F(8) && ke.modifiers.is_empty())
         }
     }
+}
+/// Start a voice pipeline from the app's current voice config and keep its command sender on the app.
+/// `start` runs the pipeline. Returns the receiver of the pipeline's events.
+pub(in crate::app) fn start_voice_pipeline(
+    app: &mut AppView,
+    start: impl FnOnce(
+        xai_grok_voice::VoiceConfig,
+        tokio::sync::mpsc::Receiver<xai_grok_voice::VoiceCommand>,
+        tokio::sync::mpsc::Sender<xai_grok_voice::TaggedVoiceEvent>,
+    ),
+) -> tokio::sync::mpsc::Receiver<xai_grok_voice::TaggedVoiceEvent> {
+    let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel(32);
+    let (event_tx, event_rx) = tokio::sync::mpsc::channel(128);
+    start(app.voice_config.clone(), cmd_rx, event_tx);
+    app.voice_cmd_tx = Some(cmd_tx);
+    event_rx
 }
 /// On terminals without bracketed paste, pasted text arrives as individual key events.
 /// Enter keys mid-run would otherwise trigger "submit prompt" and split multi-line pastes.

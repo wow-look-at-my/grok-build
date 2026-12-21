@@ -43,8 +43,43 @@ impl DisplayRefreshProbeResult {
 
 /// Probes once per process; never panics.
 pub fn probe_display_refresh() -> DisplayRefreshProbeResult {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(canned) = test_support::hooked_probe() {
+        return canned;
+    }
     static CACHE: OnceLock<DisplayRefreshProbeResult> = OnceLock::new();
     *CACHE.get_or_init(probe_uncached)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use super::{DisplayRefreshProbeResult, DisplayRefreshSource};
+    use std::cell::Cell;
+
+    thread_local! {
+        static HOOK: Cell<Option<DisplayRefreshProbeResult>> = const { Cell::new(None) };
+    }
+
+    /// Make the probe on this thread report a display that runs at `hz`.
+    pub fn set_display_refresh_probe_hook(hz: u32) {
+        HOOK.with(|h| {
+            h.set(Some(DisplayRefreshProbeResult {
+                hz: Some(hz),
+                source: DisplayRefreshSource::None,
+                skip_reason: "",
+                duration_ms: 0,
+            }))
+        });
+    }
+
+    /// Remove the canned probe result. The probe reads the host again.
+    pub fn clear_display_refresh_probe_hook() {
+        HOOK.with(|h| h.set(None));
+    }
+
+    pub(super) fn hooked_probe() -> Option<DisplayRefreshProbeResult> {
+        HOOK.with(Cell::get)
+    }
 }
 
 fn probe_uncached() -> DisplayRefreshProbeResult {

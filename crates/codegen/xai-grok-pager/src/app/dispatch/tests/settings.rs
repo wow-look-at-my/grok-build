@@ -1116,6 +1116,44 @@ fn display_refresh_auto_cadence_off_sets_the_default_clocks_at_once() {
     }
     assert!(!read_toast(&app).contains("restart"));
 }
+/// On, the row takes the cadence of the probed display at once. Off, it returns the default clocks.
+#[test]
+fn display_refresh_auto_cadence_on_takes_the_probed_display_at_once() {
+    use crate::app::display_refresh_startup::MotionClocks;
+    /// Removes the canned probe when the test ends, also on a failed assertion.
+    struct ProbeHook;
+    impl Drop for ProbeHook {
+        fn drop(&mut self) {
+            crate::host::clear_display_refresh_probe_hook();
+        }
+    }
+    let env_pins_a_clock = std::env::var_os("GROK_MIN_DRAW_MS").is_some()
+        || std::env::var_os("GROK_SCROLL_CADENCE_MS").is_some();
+    let mut app = test_app_with_agent();
+    app.current_ui.display_refresh.auto_cadence_enabled = Some(false);
+    assert_eq!(app.motion_clocks, MotionClocks::default());
+    crate::host::set_display_refresh_probe_hook(120);
+    let _hook = ProbeHook;
+
+    let _ = dispatch(Action::SetDisplayRefreshAutoCadence(true), &mut app);
+    if !env_pins_a_clock {
+        let fast = std::time::Duration::from_millis(8);
+        assert_eq!(
+            app.motion_clocks,
+            MotionClocks {
+                min_draw_interval: fast,
+                scroll_cadence: fast,
+            },
+            "on must take the cadence of the probed display"
+        );
+    }
+    assert!(!read_toast(&app).contains("restart"));
+
+    let _ = dispatch(Action::SetDisplayRefreshAutoCadence(false), &mut app);
+    if !env_pins_a_clock {
+        assert_eq!(app.motion_clocks, MotionClocks::default());
+    }
+}
 /// A hunk tracker change goes to the agent, so running sessions take the mode.
 #[test]
 fn hunk_tracker_mode_change_notifies_the_agent() {

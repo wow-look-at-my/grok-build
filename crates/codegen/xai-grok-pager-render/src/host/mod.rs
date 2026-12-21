@@ -6,6 +6,10 @@ use std::sync::OnceLock;
 
 mod display_refresh;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use display_refresh::test_support::{
+    clear_display_refresh_probe_hook, set_display_refresh_probe_hook,
+};
 pub use display_refresh::{DisplayRefreshProbeResult, DisplayRefreshSource, probe_display_refresh};
 
 /// Process env as UTF-8. Skips non-Unicode entries (`vars()` panics on those).
