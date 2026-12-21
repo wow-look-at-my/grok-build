@@ -2,7 +2,9 @@
 
 No row of the Settings sheet needs a restart or a new session. `SettingMeta` has no restart flag, and `no_setting_description_asks_for_a_restart` (`settings/registry.rs`) fails on a row that tells the user to restart.
 
-The sheet lists `display_refresh_auto_cadence` and `contextual_hints.image_input` only on a host that has the probe the row acts through (`RowGates` in `views/settings_modal/state.rs`). A local macOS, Windows or Linux session has the display refresh probe, and a local macOS or Linux session has the clipboard image probe. On Linux each needs a display server (`WAYLAND_DISPLAY` or `DISPLAY`). A session over SSH has neither. A stored value still loads on a host with no probe.
+The sheet lists `display_refresh_auto_cadence` and `contextual_hints.image_input` only where the probe the row acts through works (`RowGates` in `views/settings_modal/state.rs`). The cadence row needs the cached startup probe to read a rate (`outcome=ok`), on every OS. The gate never probes and never waits on a probe. The image row is listed on macOS, and on Linux once the clipboard watch connected and found wlr-data-control or XFixes (`clipboard_watch::Capability`). The app starts the watch at startup. With the row off the watch runs only that check, and the row off stops a running watch.
+
+A session over SSH lists neither row. A stored value still loads while its row is hidden.
 
 ## Where a change is applied
 

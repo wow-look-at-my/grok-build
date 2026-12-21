@@ -452,13 +452,20 @@ fn contextual_hint_image_input_row_gates_the_clipboard_tip_at_runtime() {
     // Each step is a new copy, later than the throttle and the cooldown of the step before.
     let step = std::time::Duration::from_secs(60);
 
+    set_clipboard_probe_hook(copied_image(0));
     let _ = crate::app::dispatch::dispatch(Action::SetContextualHintImageInput(true), &mut app);
+    assert_eq!(crate::clipboard::image_watch_request(), Some(true));
     set_clipboard_probe_hook(copied_image(1));
     assert!(app.poll_clipboard_focus_tip_at(start), "on raises the tip");
     assert!(tip_shown(&app));
     app.agents.get_mut(&id).unwrap().ephemeral_tip.clear_all();
 
     let _ = crate::app::dispatch::dispatch(Action::SetContextualHintImageInput(false), &mut app);
+    assert_eq!(
+        crate::clipboard::image_watch_request(),
+        Some(false),
+        "off stops the clipboard watch"
+    );
     set_clipboard_probe_hook(copied_image(2));
     assert!(
         !app.poll_clipboard_focus_tip_at(start + step),
@@ -467,6 +474,11 @@ fn contextual_hint_image_input_row_gates_the_clipboard_tip_at_runtime() {
     assert!(!tip_shown(&app));
 
     let _ = crate::app::dispatch::dispatch(Action::SetContextualHintImageInput(true), &mut app);
+    assert_eq!(
+        crate::clipboard::image_watch_request(),
+        Some(true),
+        "on starts it again"
+    );
     set_clipboard_probe_hook(copied_image(3));
     assert!(
         app.poll_clipboard_focus_tip_at(start + step + step),

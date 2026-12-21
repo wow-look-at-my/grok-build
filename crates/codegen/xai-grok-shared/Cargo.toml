@@ -58,6 +58,8 @@ wl-clipboard-rs = { workspace = true }
 wayland-client = { workspace = true }
 wayland-protocols-wlr = { workspace = true }
 x11rb = { workspace = true, features = ["xfixes"] }
+# The watch thread waits on the display and on its stop signal in one poll.
+nix = { workspace = true }
 
 [lints]
 workspace = true

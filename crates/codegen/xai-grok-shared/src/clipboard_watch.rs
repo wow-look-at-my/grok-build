@@ -1,5 +1,8 @@
 //! Linux clipboard watch for the clipboard-image tip.
 
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::net::UnixStream;
+
 use parking_lot::Mutex;
 
 /// The type the Linux paste path reads for an image.
@@ -40,7 +43,7 @@ impl SelectionLog {
         self.latest = Some(has_image);
     }
 
-    /// The watch lost its connection. The token keeps its count so a later watch never reuses one.
+    /// The watch stopped or lost its connection. The token keeps its count so a later watch never reuses one.
     pub(crate) fn clear(&mut self) {
         self.latest = None;
     }
@@ -54,46 +57,260 @@ impl SelectionLog {
     }
 }
 
-static LOG: Mutex<SelectionLog> = Mutex::new(SelectionLog::new());
-
-/// The latest `(change token, has pasteable image)`. The first call starts the watch.
-pub(crate) fn snapshot() -> (Option<u64>, bool) {
-    start();
-    LOG.lock().snapshot()
+/// What the newest watch found on this host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Capability {
+    /// No watch has finished its connect yet.
+    Unknown,
+    /// A watch connected and found its protocol or extension.
+    Available,
+    /// No backend connected with its protocol, or the connection of the watch ended.
+    Unavailable,
 }
 
-/// Start the watch thread. Later calls do nothing.
-pub(crate) fn start() {
-    static STARTED: std::sync::Once = std::sync::Once::new();
-    STARTED.call_once(|| {
-        let spawned = std::thread::Builder::new()
-            .name("clipboard-watch".to_owned())
-            .spawn(run);
-        if let Err(e) = spawned {
-            tracing::debug!("clipboard watch did not start: {e}");
+/// How a watch thread ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RunEnd {
+    /// No backend connected with its protocol.
+    NoWatch,
+    /// The connection of a working watch ended.
+    Lost,
+    /// The owner stopped the watch, or a check-only run found its answer.
+    Stopped,
+}
+
+/// What the owner does after a change of the row.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Nothing,
+    /// Start a thread with this generation.
+    Spawn(u64),
+    /// Signal the running thread to end.
+    Stop,
+}
+
+/// The lifecycle of the watch thread, apart from the thread, so a test drives it with no display.
+#[derive(Debug)]
+pub(crate) struct Lifecycle {
+    /// The row asks for the watch.
+    wanted: bool,
+    /// The generation of the thread that the owner has not stopped.
+    running: Option<u64>,
+    /// The generation of the newest thread. Only it reports the capability.
+    latest: u64,
+    capability: Capability,
+}
+
+impl Lifecycle {
+    pub(crate) const fn new() -> Self {
+        Self {
+            wanted: false,
+            running: None,
+            latest: 0,
+            capability: Capability::Unknown,
         }
-    });
+    }
+
+    pub(crate) fn capability(&self) -> Capability {
+        self.capability
+    }
+
+    /// The row changed, or the app applied it at startup.
+    /// A thread starts when the row wants one on a capable host, or when the capability is still unknown.
+    /// A host found unavailable gets no new thread.
+    pub(crate) fn set_wanted(&mut self, wanted: bool) -> Step {
+        self.wanted = wanted;
+        match self.running {
+            Some(_) if wanted => Step::Nothing,
+            Some(_) => {
+                self.running = None;
+                Step::Stop
+            }
+            None => {
+                let spawn = match self.capability {
+                    Capability::Unknown => true,
+                    Capability::Available => wanted,
+                    Capability::Unavailable => false,
+                };
+                if !spawn {
+                    return Step::Nothing;
+                }
+                self.latest += 1;
+                self.running = Some(self.latest);
+                Step::Spawn(self.latest)
+            }
+        }
+    }
+
+    /// A thread connected and found its protocol. Returns whether it keeps on watching.
+    pub(crate) fn found(&mut self, generation: u64) -> bool {
+        if generation == self.latest {
+            self.capability = Capability::Available;
+        }
+        self.may_record(generation)
+    }
+
+    /// Only the thread the row wants writes the selection log.
+    pub(crate) fn may_record(&self, generation: u64) -> bool {
+        self.wanted && self.running == Some(generation)
+    }
+
+    /// A thread ended. Returns whether the selection log was its log, so the owner clears it.
+    pub(crate) fn ended(&mut self, generation: u64, end: RunEnd) -> bool {
+        if generation != self.latest {
+            return false;
+        }
+        if end != RunEnd::Stopped {
+            self.capability = Capability::Unavailable;
+        }
+        if self.running == Some(generation) {
+            self.running = None;
+        }
+        true
+    }
+}
+
+struct WatchState {
+    life: Lifecycle,
+    log: SelectionLog,
+    /// The owner end of the stop signal. Dropping it wakes the thread, which then ends.
+    stop: Option<UnixStream>,
+}
+
+static STATE: Mutex<WatchState> = Mutex::new(WatchState {
+    life: Lifecycle::new(),
+    log: SelectionLog::new(),
+    stop: None,
+});
+
+/// The latest `(change token, has pasteable image)`. `(None, false)` while no watch runs.
+pub(crate) fn snapshot() -> (Option<u64>, bool) {
+    STATE.lock().log.snapshot()
+}
+
+/// What the newest watch found. It never blocks on the display.
+pub(crate) fn capability() -> Capability {
+    STATE.lock().life.capability()
+}
+
+/// Start the watch when `wanted`, or stop it. The first call starts a check run even when not `wanted`.
+pub(crate) fn set_wanted(wanted: bool) {
+    let mut state = STATE.lock();
+    match state.life.set_wanted(wanted) {
+        Step::Nothing => {}
+        Step::Stop => {
+            state.stop = None;
+            state.log.clear();
+        }
+        Step::Spawn(generation) => {
+            let (keep, signal) = match UnixStream::pair() {
+                Ok(pair) => pair,
+                Err(e) => {
+                    tracing::debug!("clipboard watch did not start: {e}");
+                    state.life.ended(generation, RunEnd::NoWatch);
+                    return;
+                }
+            };
+            let spawned = std::thread::Builder::new()
+                .name("clipboard-watch".to_owned())
+                .spawn(move || run(generation, &signal));
+            match spawned {
+                Ok(_) => state.stop = Some(keep),
+                Err(e) => {
+                    tracing::debug!("clipboard watch did not start: {e}");
+                    state.life.ended(generation, RunEnd::NoWatch);
+                }
+            }
+        }
+    }
+}
+
+fn found(generation: u64) -> bool {
+    STATE.lock().life.found(generation)
+}
+
+fn record(generation: u64, has_image: bool) {
+    let mut state = STATE.lock();
+    if state.life.may_record(generation) {
+        state.log.record(has_image);
+    }
+}
+
+fn clear(generation: u64) {
+    let mut state = STATE.lock();
+    if state.life.may_record(generation) {
+        state.log.clear();
+    }
 }
 
 fn env_present(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|v| !v.is_empty())
 }
 
-/// Wayland data-control first. A compositor without it leaves the X11 selection, which XWayland mirrors.
-fn run() {
-    if env_present("WAYLAND_DISPLAY") && !env_present("GROK_CLIPBOARD_NO_DATA_CONTROL") {
-        let ended = wayland::watch();
-        tracing::debug!("clipboard watch (wayland) ended: {ended:#}");
-        LOG.lock().clear();
-    }
-    if env_present("DISPLAY") {
-        let ended = x11::watch();
-        tracing::debug!("clipboard watch (x11) ended: {ended:#}");
-        LOG.lock().clear();
+/// How one backend ended.
+enum BackendEnd {
+    Stopped,
+    Failed {
+        /// The backend reached its protocol before the failure.
+        ready: bool,
+        error: anyhow::Error,
+    },
+}
+
+fn run(generation: u64, stop: &UnixStream) {
+    let end = run_backends(generation, stop);
+    tracing::debug!("clipboard watch ended: {end:?}");
+    let mut state = STATE.lock();
+    if state.life.ended(generation, end) {
+        state.log.clear();
     }
 }
 
+/// Wayland data-control first. A compositor without it leaves the X11 selection, which XWayland mirrors.
+fn run_backends(generation: u64, stop: &UnixStream) -> RunEnd {
+    let mut ready = false;
+    if env_present("WAYLAND_DISPLAY") && !env_present("GROK_CLIPBOARD_NO_DATA_CONTROL") {
+        match wayland::watch(generation, stop) {
+            BackendEnd::Stopped => return RunEnd::Stopped,
+            BackendEnd::Failed { ready: r, error } => {
+                tracing::debug!("clipboard watch (wayland) ended: {error:#}");
+                ready |= r;
+                clear(generation);
+            }
+        }
+    }
+    if env_present("DISPLAY") {
+        match x11::watch(generation, stop) {
+            BackendEnd::Stopped => return RunEnd::Stopped,
+            BackendEnd::Failed { ready: r, error } => {
+                tracing::debug!("clipboard watch (x11) ended: {error:#}");
+                ready |= r;
+            }
+        }
+    }
+    if ready { RunEnd::Lost } else { RunEnd::NoWatch }
+}
+
+/// Block until `fd` has input or the owner drops its end of `stop`. Returns false for the stop.
+fn wait_readable(fd: BorrowedFd<'_>, stop: &UnixStream) -> std::io::Result<bool> {
+    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    let mut fds = [
+        PollFd::new(fd, PollFlags::POLLIN),
+        PollFd::new(stop.as_fd(), PollFlags::POLLIN),
+    ];
+    loop {
+        match poll(&mut fds, PollTimeout::NONE) {
+            Ok(_) => break,
+            Err(nix::errno::Errno::EINTR) => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(fds[1].revents().is_none_or(|flags| flags.is_empty()))
+}
+
 mod x11 {
+    use std::os::fd::AsFd as _;
+    use std::os::unix::net::UnixStream;
     use std::time::{Duration, Instant};
 
     use x11rb::connection::Connection as _;
@@ -104,7 +321,7 @@ mod x11 {
     };
     use x11rb::rust_connection::RustConnection;
 
-    use super::{FILE_LIST_TYPE, IMAGE_TYPE, LOG, offers_pasteable_image};
+    use super::{BackendEnd, FILE_LIST_TYPE, IMAGE_TYPE, offers_pasteable_image};
 
     /// How long the selection owner has to answer a `TARGETS` request.
     const TARGETS_WAIT: Duration = Duration::from_secs(1);
@@ -120,15 +337,16 @@ mod x11 {
         file_list: Atom,
     }
 
-    /// Runs until the connection fails, and returns that failure.
-    pub(super) fn watch() -> anyhow::Error {
-        match watch_inner() {
-            Ok(never) => match never {},
-            Err(e) => e,
+    /// Runs until the owner stops it or the connection fails.
+    pub(super) fn watch(generation: u64, stop: &UnixStream) -> BackendEnd {
+        let mut ready = false;
+        match watch_inner(generation, stop, &mut ready) {
+            Ok(()) => BackendEnd::Stopped,
+            Err(error) => BackendEnd::Failed { ready, error },
         }
     }
 
-    fn watch_inner() -> anyhow::Result<std::convert::Infallible> {
+    fn watch_inner(generation: u64, stop: &UnixStream, ready: &mut bool) -> anyhow::Result<()> {
         let (conn, screen_num) = x11rb::connect(None)?;
         let root = conn
             .setup()
@@ -173,18 +391,26 @@ mod x11 {
                     | SelectionEventMask::SELECTION_CLIENT_CLOSE,
             )?
             .check()?;
+        *ready = true;
+        if !super::found(generation) {
+            return Ok(());
+        }
 
         // The selection that exists at the start counts as the first change.
         let mut changed = true;
         loop {
             if changed {
                 let (has_image, changed_again) = watch.classify()?;
-                LOG.lock().record(has_image);
+                super::record(generation, has_image);
                 changed = changed_again;
                 continue;
             }
-            if watch.is_owner_change(&watch.conn.wait_for_event()?) {
-                changed = true;
+            if let Some(event) = watch.conn.poll_for_event()? {
+                changed = watch.is_owner_change(&event);
+                continue;
+            }
+            if !super::wait_readable(watch.conn.stream().as_fd(), stop)? {
+                return Ok(());
             }
         }
     }
@@ -258,8 +484,9 @@ mod x11 {
 
 mod wayland {
     use std::collections::HashMap;
+    use std::os::unix::net::UnixStream;
 
-    use wayland_client::backend::ObjectId;
+    use wayland_client::backend::{ObjectId, WaylandError};
     use wayland_client::globals::{GlobalListContents, registry_queue_init};
     use wayland_client::protocol::{wl_registry, wl_seat};
     use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
@@ -273,10 +500,10 @@ mod wayland {
         self, ZwlrDataControlOfferV1,
     };
 
-    use super::{LOG, offers_pasteable_image};
+    use super::{BackendEnd, offers_pasteable_image};
 
-    #[derive(Default)]
     struct Watch {
+        generation: u64,
         /// Each live offer with the types it has listed so far.
         offers: HashMap<ObjectId, (ZwlrDataControlOfferV1, Vec<String>)>,
         selection: Option<ObjectId>,
@@ -291,26 +518,48 @@ mod wayland {
         }
     }
 
-    /// Runs until the connection fails or the compositor ends the device, and returns the reason.
-    pub(super) fn watch() -> anyhow::Error {
-        match watch_inner() {
-            Ok(()) => anyhow::anyhow!("the compositor ended the data-control device"),
-            Err(e) => e,
+    /// Runs until the owner stops it, the connection fails, or the compositor ends the device.
+    pub(super) fn watch(generation: u64, stop: &UnixStream) -> BackendEnd {
+        let mut ready = false;
+        match watch_inner(generation, stop, &mut ready) {
+            Ok(()) => BackendEnd::Stopped,
+            Err(error) => BackendEnd::Failed { ready, error },
         }
     }
 
-    fn watch_inner() -> anyhow::Result<()> {
+    fn watch_inner(generation: u64, stop: &UnixStream, ready: &mut bool) -> anyhow::Result<()> {
         let conn = Connection::connect_to_env()?;
         let (globals, mut queue) = registry_queue_init::<Watch>(&conn)?;
         let qh = queue.handle();
         let manager: ZwlrDataControlManagerV1 = globals.bind(&qh, 1..=1, ())?;
         let seat: wl_seat::WlSeat = globals.bind(&qh, 1..=1, ())?;
         let _device = manager.get_data_device(&seat, &qh, ());
-        let mut watch = Watch::default();
-        while !watch.finished {
-            queue.blocking_dispatch(&mut watch)?;
+        *ready = true;
+        if !super::found(generation) {
+            return Ok(());
         }
-        Ok(())
+        let mut watch = Watch {
+            generation,
+            offers: HashMap::new(),
+            selection: None,
+            finished: false,
+        };
+        while !watch.finished {
+            queue.dispatch_pending(&mut watch)?;
+            queue.flush()?;
+            let Some(guard) = queue.prepare_read() else {
+                continue;
+            };
+            if !super::wait_readable(guard.connection_fd(), stop)? {
+                return Ok(());
+            }
+            match guard.read() {
+                Ok(_) => {}
+                Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        anyhow::bail!("the compositor ended the data-control device")
     }
 
     impl Dispatch<ZwlrDataControlDeviceV1, ()> for Watch {
@@ -335,7 +584,7 @@ mod wayland {
                         .is_some_and(|(_, types)| {
                             offers_pasteable_image(types.iter().map(String::as_str))
                         });
-                    LOG.lock().record(has_image);
+                    super::record(state.generation, has_image);
                     if let Some(old) = std::mem::replace(&mut state.selection, new) {
                         state.drop_offer(&old);
                     }
@@ -450,5 +699,103 @@ mod tests {
         assert_eq!(log.snapshot(), (None, false));
         log.record(true);
         assert_eq!(log.snapshot(), (Some(2), true));
+    }
+
+    #[test]
+    fn a_host_with_no_protocol_or_extension_is_unavailable() {
+        let mut life = Lifecycle::new();
+        assert_eq!(life.capability(), Capability::Unknown);
+        assert_eq!(life.set_wanted(true), Step::Spawn(1));
+        assert!(life.ended(1, RunEnd::NoWatch));
+        assert_eq!(life.capability(), Capability::Unavailable);
+        assert_eq!(
+            life.set_wanted(true),
+            Step::Nothing,
+            "an unavailable host starts no new watch"
+        );
+    }
+
+    #[test]
+    fn a_watch_that_found_its_protocol_is_available_and_records() {
+        let mut life = Lifecycle::new();
+        assert_eq!(life.set_wanted(true), Step::Spawn(1));
+        assert!(!life.may_record(2));
+        assert!(life.found(1), "the wanted watch keeps on watching");
+        assert_eq!(life.capability(), Capability::Available);
+        assert!(life.may_record(1));
+        assert!(life.ended(1, RunEnd::Lost));
+        assert_eq!(life.capability(), Capability::Unavailable);
+        assert!(!life.may_record(1));
+    }
+
+    #[test]
+    fn the_row_off_stops_the_watch_and_the_row_on_starts_a_new_one() {
+        let mut life = Lifecycle::new();
+        assert_eq!(life.set_wanted(true), Step::Spawn(1));
+        assert!(life.found(1));
+        assert_eq!(life.set_wanted(false), Step::Stop);
+        assert!(!life.may_record(1), "a stopped watch records nothing");
+        assert_eq!(life.set_wanted(false), Step::Nothing);
+        assert!(life.ended(1, RunEnd::Stopped));
+        assert_eq!(
+            life.capability(),
+            Capability::Available,
+            "a stop keeps the row listed"
+        );
+        assert_eq!(life.set_wanted(true), Step::Spawn(2));
+        assert!(life.found(2));
+        assert!(life.may_record(2));
+    }
+
+    #[test]
+    fn a_quick_toggle_leaves_the_old_thread_without_a_say() {
+        let mut life = Lifecycle::new();
+        assert_eq!(life.set_wanted(true), Step::Spawn(1));
+        assert_eq!(life.set_wanted(false), Step::Stop);
+        assert_eq!(life.set_wanted(true), Step::Spawn(2));
+        assert!(!life.found(1), "the stopped thread ends at its check");
+        assert_eq!(life.capability(), Capability::Unknown);
+        assert!(!life.ended(1, RunEnd::NoWatch), "the log is not its log");
+        assert_eq!(life.capability(), Capability::Unknown);
+        assert!(life.found(2));
+        assert_eq!(life.capability(), Capability::Available);
+    }
+
+    #[test]
+    fn the_row_off_at_startup_runs_one_check_that_ends_at_its_answer() {
+        let mut life = Lifecycle::new();
+        assert_eq!(life.set_wanted(false), Step::Spawn(1));
+        assert!(!life.found(1), "a check-only run does not watch");
+        assert!(!life.may_record(1));
+        assert!(life.ended(1, RunEnd::Stopped));
+        assert_eq!(life.capability(), Capability::Available);
+        assert_eq!(life.set_wanted(false), Step::Nothing, "the answer is known");
+        assert_eq!(life.set_wanted(true), Step::Spawn(2));
+    }
+
+    #[test]
+    fn the_row_on_during_the_check_keeps_the_check_thread_watching() {
+        let mut life = Lifecycle::new();
+        assert_eq!(life.set_wanted(false), Step::Spawn(1));
+        assert_eq!(life.set_wanted(true), Step::Nothing);
+        assert!(life.found(1));
+        assert!(life.may_record(1));
+    }
+
+    #[test]
+    fn the_stop_signal_wakes_the_wait() {
+        let (watched, mut peer) = UnixStream::pair().expect("socket pair");
+        let (keep, signal) = UnixStream::pair().expect("socket pair");
+        std::io::Write::write_all(&mut peer, b"x").expect("write");
+        assert!(
+            wait_readable(watched.as_fd(), &signal).expect("poll"),
+            "input on the watched descriptor"
+        );
+        drop(keep);
+        let (idle, _idle_peer) = UnixStream::pair().expect("socket pair");
+        assert!(
+            !wait_readable(idle.as_fd(), &signal).expect("poll"),
+            "the dropped owner end reads as a stop"
+        );
     }
 }

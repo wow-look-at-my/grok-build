@@ -5001,6 +5001,7 @@ impl AppView {
         resolved: xai_grok_shell::util::config::ResolvedContextualHints,
     ) {
         self.contextual_hints = resolved;
+        crate::clipboard::set_image_watch_enabled(resolved.image_input);
         for agent in self.agents.values_mut() {
             agent
                 .prompt

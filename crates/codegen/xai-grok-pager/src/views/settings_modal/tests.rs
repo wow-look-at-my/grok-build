@@ -422,6 +422,39 @@ fn the_cadence_row_is_listed_only_with_a_display_probe() {
     crate::clipboard::clear_clipboard_probe_hook();
 }
 
+/// The cadence row follows the outcome of the display probe: a probe that read no rate hides it.
+#[test]
+fn the_cadence_row_is_listed_only_when_the_probe_read_a_rate() {
+    crate::host::clear_display_refresh_probe_hook();
+    for skip_reason in ["indeterminate", "timeout", "x11_randr_unavailable", "error"] {
+        crate::host::set_display_refresh_probe_result_hook(
+            crate::host::DisplayRefreshProbeResult {
+                hz: None,
+                source: crate::host::DisplayRefreshSource::LinuxX11,
+                skip_reason,
+                duration_ms: 0,
+            },
+        );
+        let state = make_state_on_this_host();
+        assert!(
+            !lists_row(&state, "display_refresh_auto_cadence"),
+            "{skip_reason}"
+        );
+    }
+    crate::host::set_display_refresh_probe_hook(75);
+    let mut state = make_state_on_this_host();
+    assert!(lists_row(&state, "display_refresh_auto_cadence"));
+    crate::host::set_display_refresh_probe_result_hook(crate::host::DisplayRefreshProbeResult {
+        hz: None,
+        source: crate::host::DisplayRefreshSource::LinuxWayland,
+        skip_reason: "wayland_no_output",
+        duration_ms: 0,
+    });
+    state.rebuild_rows();
+    assert!(!lists_row(&state, "display_refresh_auto_cadence"));
+    crate::host::clear_display_refresh_probe_hook();
+}
+
 /// The image hint row is in the sheet of its group only on a host that has the clipboard image probe.
 /// Without it the next row takes its place, so no key reaches the hidden row.
 #[test]

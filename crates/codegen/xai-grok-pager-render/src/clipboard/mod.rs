@@ -1127,7 +1127,17 @@ pub fn clipboard_image_probe_supported() -> bool {
     xai_grok_shared::clipboard::clipboard_image_probe_supported()
 }
 
-/// One-time probe setup off the event loop: the AppKit `dlopen` on macOS, the clipboard watch on Linux.
+/// Start the Linux clipboard watch when the image-input row is on, or stop it when the row is off.
+/// The first call also finds out whether the host can watch the clipboard. It never blocks.
+pub fn set_image_watch_enabled(enabled: bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    if test_support::record_image_watch_request(enabled) {
+        return;
+    }
+    xai_grok_shared::clipboard::set_clipboard_watch_enabled(enabled);
+}
+
+/// One-time probe setup off the event loop: the AppKit `dlopen` on macOS.
 /// The first focus-gain probe then does not stall a frame.
 pub fn prewarm_image_probe() {
     use std::sync::Once;
@@ -1332,6 +1342,21 @@ pub mod test_support {
     pub(super) fn hook_image_probe_supported() -> Option<bool> {
         HOOK.with(|h| h.borrow().as_ref().and_then(|hook| hook.snapshot_supported))
     }
+
+    thread_local! {
+        static WATCH_REQUEST: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    /// Keep the watch request of this thread. Returns true while a hook is set, so a test starts no real watch.
+    pub(super) fn record_image_watch_request(enabled: bool) -> bool {
+        WATCH_REQUEST.with(|c| c.set(Some(enabled)));
+        HOOK.with(|h| h.borrow().is_some())
+    }
+
+    /// The last `set_image_watch_enabled` value on this thread.
+    pub fn image_watch_request() -> Option<bool> {
+        WATCH_REQUEST.with(Cell::get)
+    }
 }
 
 #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
@@ -1339,7 +1364,7 @@ pub use test_support::primary_selection_read_call_count;
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::{
     ClipboardProbeHook, clear_clipboard_probe_hook, clipboard_probe_call_count,
-    set_clipboard_probe_hook,
+    image_watch_request, set_clipboard_probe_hook,
 };
 
 // ===========================================================================

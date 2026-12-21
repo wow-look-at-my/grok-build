@@ -957,9 +957,9 @@ pub(super) fn compute_filtered(
 pub(super) struct RowGates {
     pub kitty_releases: bool,
     pub voice_mode: bool,
-    /// The host has a display refresh probe.
+    /// The display refresh probe read a rate.
     pub display_refresh_probe: bool,
-    /// The host has the fast clipboard image probe.
+    /// The clipboard image probe works: on Linux, the clipboard watch found its protocol or extension.
     pub clipboard_image_probe: bool,
 }
 

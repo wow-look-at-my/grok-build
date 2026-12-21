@@ -11,7 +11,7 @@ mod display_refresh_linux;
 #[cfg(any(test, feature = "test-support"))]
 pub use display_refresh::test_support::{
     clear_display_refresh_probe_hook, set_display_refresh_probe_hook,
-    set_display_refresh_probe_supported_hook,
+    set_display_refresh_probe_result_hook, set_display_refresh_probe_supported_hook,
 };
 pub use display_refresh::{
     DisplayRefreshProbeResult, DisplayRefreshSource, display_refresh_probe_supported,

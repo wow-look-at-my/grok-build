@@ -132,26 +132,60 @@ pub fn clipboard_paste_snapshot() -> (Option<u64>, bool) {
     }
 }
 
-/// Whether the fast image probe exists on this host.
-/// It gates the focus-driven clipboard-image tip so a host with no probe never polls.
+/// Whether the fast image probe works on this host. It gates the focus-driven
+/// clipboard-image tip so a host with no probe never polls. On Linux it is
+/// true once the clipboard watch has connected and found its protocol or
+/// extension.
 pub fn clipboard_image_probe_supported() -> bool {
     if cfg!(target_os = "macos") {
         return true;
     }
-    cfg!(target_os = "linux")
-        && linux_host_has_image_probe(
-            is_remote_session(),
-            env_var_non_empty("WAYLAND_DISPLAY"),
-            env_var_non_empty("DISPLAY"),
-        )
+    #[cfg(target_os = "linux")]
+    {
+        linux_watch_supported(linux_host_may_watch(), crate::clipboard_watch::capability())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
 }
 
+/// Start the Linux clipboard watch when `enabled`, or stop it. The image-input Settings row drives it.
+/// The first call also finds out whether the host can watch, so the row can be listed. Other hosts do nothing.
+pub fn set_clipboard_watch_enabled(enabled: bool) {
+    #[cfg(target_os = "linux")]
+    if linux_host_may_watch() {
+        crate::clipboard_watch::set_wanted(enabled);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = enabled;
+}
+
+#[cfg(target_os = "linux")]
+fn linux_host_may_watch() -> bool {
+    linux_host_has_image_probe(
+        is_remote_session(),
+        env_var_non_empty("WAYLAND_DISPLAY"),
+        env_var_non_empty("DISPLAY"),
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn linux_watch_supported(
+    host_may_watch: bool,
+    capability: crate::clipboard_watch::Capability,
+) -> bool {
+    host_may_watch && capability == crate::clipboard_watch::Capability::Available
+}
+
+#[cfg(target_os = "linux")]
 fn env_var_non_empty(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|value| !value.is_empty())
 }
 
-/// Pure form of the Linux support check: a local session with a display server.
+/// Pure form of the Linux precheck: a local session with a display server.
 /// Over SSH the display belongs to another machine, or there is none.
+#[cfg(any(target_os = "linux", test))]
 fn linux_host_has_image_probe(is_ssh: bool, wayland_display: bool, x11_display: bool) -> bool {
     !is_ssh && (wayland_display || x11_display)
 }
@@ -1054,15 +1088,16 @@ mod platform {
     use super::{ClipboardImageRead, ClipboardReadPath, ImageData};
     use std::process::{Command, Stdio};
 
-    /// Linux reads the clipboard watch. Windows has no probe.
+    /// Linux reads the clipboard watch, which is empty while it does not run. Windows has no probe.
     pub(super) fn clipboard_image_snapshot() -> (Option<u64>, bool) {
         #[cfg(target_os = "linux")]
         {
-            if super::clipboard_image_probe_supported() {
-                return crate::clipboard_watch::snapshot();
-            }
+            crate::clipboard_watch::snapshot()
         }
-        (None, false)
+        #[cfg(not(target_os = "linux"))]
+        {
+            (None, false)
+        }
     }
 
     /// The change token of the same snapshot.
@@ -1070,15 +1105,8 @@ mod platform {
         clipboard_image_snapshot().0
     }
 
-    /// Linux starts the clipboard watch. Windows has nothing to warm.
-    pub(super) fn clipboard_prewarm() {
-        #[cfg(target_os = "linux")]
-        {
-            if super::clipboard_image_probe_supported() {
-                crate::clipboard_watch::start();
-            }
-        }
-    }
+    /// Nothing to warm: the Settings row starts the Linux watch through `set_clipboard_watch_enabled`.
+    pub(super) fn clipboard_prewarm() {}
 
     // -- arboard helpers (the in-process leg on all non-macOS platforms) ------
 
@@ -2618,6 +2646,26 @@ mod tests {
             "no display"
         );
         assert!(!linux_host_has_image_probe(true, true, true), "ssh");
+    }
+
+    /// The image probe works only once the watch found its protocol or extension.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_linux_image_probe_needs_a_watch_that_found_its_protocol() {
+        use crate::clipboard_watch::Capability;
+        assert!(linux_watch_supported(true, Capability::Available));
+        assert!(
+            !linux_watch_supported(true, Capability::Unavailable),
+            "no data-control and no XFixes"
+        );
+        assert!(
+            !linux_watch_supported(true, Capability::Unknown),
+            "no answer yet"
+        );
+        assert!(
+            !linux_watch_supported(false, Capability::Available),
+            "ssh or no display"
+        );
     }
 
     /// A paste trusts only a snapshot read at the call. The Linux watch can trail a copy.

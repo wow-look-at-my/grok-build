@@ -44,31 +44,53 @@ impl DisplayRefreshProbeResult {
     }
 }
 
+static CACHE: OnceLock<DisplayRefreshProbeResult> = OnceLock::new();
+
 /// Probes once per process; never panics.
 pub fn probe_display_refresh() -> DisplayRefreshProbeResult {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(canned) = test_support::hooked_probe() {
         return canned;
     }
-    static CACHE: OnceLock<DisplayRefreshProbeResult> = OnceLock::new();
     *CACHE.get_or_init(probe_uncached)
 }
 
-/// Whether this host has a display probe. Without one the auto-cadence setting changes nothing.
+/// The probe result once some caller has probed. It never probes and never waits on a probe that runs.
+fn cached_probe() -> Option<DisplayRefreshProbeResult> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(canned) = test_support::hooked_probe() {
+        return Some(canned);
+    }
+    CACHE.get().copied()
+}
+
+/// Whether the auto-cadence setting has an effect here: the host has a display probe and the probe read a rate.
+/// Startup runs the probe off the UI thread. Until it ends, and when the kill switch skips it, this is false.
 pub fn display_refresh_probe_supported() -> bool {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(supported) = test_support::hooked_supported() {
         return supported;
     }
-    host_has_probe(
-        HostOs::current(),
-        xai_grok_shared::clipboard::is_remote_session(),
-        is_wsl(),
-        DisplayServer::current(),
+    probe_supports_auto_cadence(
+        host_has_probe(
+            HostOs::current(),
+            xai_grok_shared::clipboard::is_remote_session(),
+            is_wsl(),
+            DisplayServer::current(),
+        ),
+        cached_probe(),
     )
 }
 
-/// Pure form of the support check. A Linux host needs a display server, and the probe skips WSL.
+/// Pure form of the support check: only a probe with the `ok` outcome gives the cadence a rate.
+fn probe_supports_auto_cadence(
+    host_has_probe: bool,
+    probe: Option<DisplayRefreshProbeResult>,
+) -> bool {
+    host_has_probe && probe.is_some_and(|probe| probe.outcome() == "ok")
+}
+
+/// Pure form of the host check. A Linux host needs a display server, and the probe skips WSL.
 fn host_has_probe(os: HostOs, is_ssh: bool, is_wsl: bool, display: DisplayServer) -> bool {
     if precheck_skip(is_ssh, is_wsl).is_some() {
         return false;
@@ -95,23 +117,26 @@ pub mod test_support {
         SUPPORTED.with(|s| s.set(supported));
     }
 
-    /// The canned support answer. A canned probe result counts as a host with a probe.
+    /// The canned support answer. A canned probe result counts as a host with a probe, supported when it read a rate.
     pub(super) fn hooked_supported() -> Option<bool> {
-        SUPPORTED
-            .with(Cell::get)
-            .or_else(|| hooked_probe().map(|_| true))
+        SUPPORTED.with(Cell::get).or_else(|| {
+            hooked_probe().map(|probe| super::probe_supports_auto_cadence(true, Some(probe)))
+        })
     }
 
     /// Make the probe on this thread report a display that runs at `hz`.
     pub fn set_display_refresh_probe_hook(hz: u32) {
-        HOOK.with(|h| {
-            h.set(Some(DisplayRefreshProbeResult {
-                hz: Some(hz),
-                source: DisplayRefreshSource::None,
-                skip_reason: "",
-                duration_ms: 0,
-            }))
+        set_display_refresh_probe_result_hook(DisplayRefreshProbeResult {
+            hz: Some(hz),
+            source: DisplayRefreshSource::None,
+            skip_reason: "",
+            duration_ms: 0,
         });
+    }
+
+    /// Make the probe on this thread report `result`, such as a skip with no rate.
+    pub fn set_display_refresh_probe_result_hook(result: DisplayRefreshProbeResult) {
+        HOOK.with(|h| h.set(Some(result)));
     }
 
     /// Remove the canned probe result and the canned support answer. Both read the host again.
@@ -538,15 +563,103 @@ mod tests {
         set_display_refresh_probe_supported_hook(None);
         set_display_refresh_probe_hook(120);
         assert!(display_refresh_probe_supported());
+        super::test_support::set_display_refresh_probe_result_hook(DisplayRefreshProbeResult {
+            hz: None,
+            source: DisplayRefreshSource::LinuxX11,
+            skip_reason: "indeterminate",
+            duration_ms: 0,
+        });
+        assert!(
+            !display_refresh_probe_supported(),
+            "a canned probe with no rate"
+        );
         clear_display_refresh_probe_hook();
         assert_eq!(
             display_refresh_probe_supported(),
-            host_has_probe(
-                HostOs::current(),
-                xai_grok_shared::clipboard::is_remote_session(),
-                is_wsl(),
-                DisplayServer::current(),
+            probe_supports_auto_cadence(
+                host_has_probe(
+                    HostOs::current(),
+                    xai_grok_shared::clipboard::is_remote_session(),
+                    is_wsl(),
+                    DisplayServer::current(),
+                ),
+                CACHE.get().copied(),
             )
+        );
+    }
+
+    /// Only a probe that read a rate lists the auto-cadence row, on every OS. A probe that has not ended reads as none.
+    #[test]
+    fn the_auto_cadence_needs_a_probe_that_read_a_rate() {
+        let platforms = [
+            (HostOs::Macos, DisplayServer::Unknown),
+            (HostOs::Windows, DisplayServer::Unknown),
+            (HostOs::Linux, DisplayServer::X11),
+            (HostOs::Linux, DisplayServer::Wayland),
+        ];
+        let failures = [
+            "indeterminate",
+            "error",
+            "timeout",
+            "x11_connect_failed",
+            "x11_randr_unavailable",
+            "x11_no_output",
+            "wayland_connect_failed",
+            "wayland_no_output",
+        ];
+        let result = |(hz, source, skip_reason)| DisplayRefreshProbeResult {
+            hz,
+            source,
+            skip_reason,
+            duration_ms: 0,
+        };
+        for (os, display) in platforms {
+            let ok = result(decide(false, false, os, display, Some(Ok(144))));
+            assert_eq!(ok.outcome(), "ok");
+            assert!(probe_supports_auto_cadence(true, Some(ok)), "{os:?} ok");
+            assert!(
+                !probe_supports_auto_cadence(false, Some(ok)),
+                "{os:?} no host probe"
+            );
+            for reason in failures {
+                let failed = result(decide(false, false, os, display, Some(Err(reason))));
+                assert_ne!(failed.outcome(), "ok");
+                assert!(
+                    !probe_supports_auto_cadence(true, Some(failed)),
+                    "{os:?} {reason}"
+                );
+            }
+            for platform_hz in [None, Some(Ok(1000)), Some(Ok(15))] {
+                let skipped = result(decide(false, false, os, display, platform_hz));
+                assert!(
+                    !probe_supports_auto_cadence(true, Some(skipped)),
+                    "{os:?} {platform_hz:?}"
+                );
+            }
+            for (ssh, wsl) in [(true, false), (false, true)] {
+                let skipped = result(decide(ssh, wsl, os, display, Some(Ok(60))));
+                assert!(!probe_supports_auto_cadence(true, Some(skipped)));
+            }
+        }
+        let no_display = result(decide(
+            false,
+            false,
+            HostOs::Linux,
+            DisplayServer::Unknown,
+            None,
+        ));
+        assert!(!probe_supports_auto_cadence(true, Some(no_display)));
+        let other = result(decide(
+            false,
+            false,
+            HostOs::Other,
+            DisplayServer::Unknown,
+            None,
+        ));
+        assert!(!probe_supports_auto_cadence(true, Some(other)));
+        assert!(
+            !probe_supports_auto_cadence(true, None),
+            "no probe has ended yet"
         );
     }
 
