@@ -365,10 +365,15 @@ mod tests {
                     .ui
                     .combine_queued_prompts
             ),
-            "agent::config::Config::feature_from_disk" => crate::agent::config::Config::new_from_toml_cfg(&toml::Value::Table(Default::default())).expect("an empty config parses")
+            "agent::config::Config::feature_from_disk" => {
+                crate::agent::config::Config::new_from_toml_cfg(&toml::Value::Table(
+                    Default::default(),
+                ))
+                .expect("an empty config parses")
                 .feature_from_disk(crate::agent::config::Feature::SessionRecap)
                 .value
-                .to_string(),
+                .to_string()
+            }
             other => panic!(
                 "no probe for the reader `{other}`. Add an arm that calls it, so the row is run."
             ),

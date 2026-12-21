@@ -333,114 +333,198 @@ fn every_settings_row_commits_through_the_sheet_and_applies_in_the_running_app()
         let _gates = RowGates::open();
         let mut app = running_app();
         let rows: Vec<SettingMeta> = app.settings_registry.all().to_vec();
-        let mut committed = 0;
+        let mut value_rows = 0;
+        let mut groups = 0;
         for meta in &rows {
-            let key = meta.key;
-            if let SettingKind::Group { children } = &meta.kind {
-                assert_eq!(
-                    live_value(&app, key),
-                    None,
-                    "`{key}` is a group and holds no value"
-                );
-                assert!(!children.is_empty(), "`{key}` is a group with no row");
-                for child in *children {
-                    assert!(
-                        rows.iter().any(|row| row.key == *child
-                            && !matches!(row.kind, SettingKind::Group { .. })),
-                        "`{key}`: its row `{child}` is not a registered value row"
-                    );
-                }
-                focus_row(&mut app, key);
-                let mut effects = Vec::new();
-                press(&mut app, KeyCode::Enter, &mut effects);
-                assert!(
-                    matches!(
-                        settings_state(&app).mode(),
-                        SettingsModalMode::PickingGroup { key: open, .. } if open == key
-                    ),
-                    "`{key}`: Enter must open the sheet of the group"
-                );
-                assert!(
-                    effects.is_empty(),
-                    "`{key}`: opening a group changes nothing"
-                );
-                continue;
+            match walk_row(&mut app, meta) {
+                Walked::Value => value_rows += 1,
+                Walked::Group => groups += 1,
             }
-
-            let before = live_value(&app, key)
-                .unwrap_or_else(|| panic!("`{key}`: the running app holds no value for the row"));
-            let mut effects = Vec::new();
-            let shown = commit_row(&mut app, meta, &mut effects);
-            let after = live_value(&app, key)
-                .unwrap_or_else(|| panic!("`{key}`: the value is gone after the commit"));
-            assert_ne!(
-                before, after,
-                "`{key}`: the commit did not change the value that the running app reads"
-            );
-            if let Some(shown) = shown {
-                assert_eq!(
-                    shown, after,
-                    "`{key}`: the running app reads another value than the one committed"
-                );
-            }
-            assert_eq!(
-                settings_state(&app).value_for(key),
-                Some(after.clone()),
-                "`{key}`: the open sheet does not show the new value"
-            );
-            for effect in &effects {
-                if let Effect::PersistSetting {
-                    key: written,
-                    value,
-                    ..
-                } = effect
-                    && *written == key
-                    && !matches!(value, SettingValue::String(_))
-                {
-                    assert_eq!(
-                        *value, after,
-                        "`{key}`: the write carries another value than the app reads"
-                    );
-                }
-            }
-
-            let persisted = effects.iter().any(is_persist);
-            let runtime = row_runtime(key).unwrap_or_else(|| {
-                panic!(
-                    "`{key}` has no entry in `xai_grok_shell::config::settings_runtime`. Name how a running agent takes the row, so that its path is tested."
-                )
-            });
-            match runtime {
-                RowRuntime::Watched { .. } | RowRuntime::ReadAtUse { .. } => assert!(
-                    persisted,
-                    "`{key}`: the agent reads the row from the config, so the commit must write it. Effects: {effects:?}"
-                ),
-                RowRuntime::Sent { method } => assert!(
-                    effects.iter().any(|effect| matches!(
-                        effect,
-                        Effect::NotifyHunkTrackerMode { .. } | Effect::PersistPermissionMode { .. }
-                    )),
-                    "`{key}`: the commit must send the value to the agent ({method}). Effects: {effects:?}"
-                ),
-                RowRuntime::Pager => assert!(
-                    persisted || meta.owner == SettingOwner::Pager,
-                    "`{key}`: a row that is not pager-only state must write its value. Effects: {effects:?}"
-                ),
-            }
-            if key == "permission_mode" {
-                let flags = crate::app::event_loop::session_flags_for_effects(&mut app, &[]);
-                assert_eq!(
-                    (flags.yolo_mode, flags.auto_mode),
-                    (
-                        after == SettingValue::Enum("always-approve"),
-                        after == SettingValue::Enum("auto")
-                    ),
-                    "the next `session/new` must carry the new default mode {after:?}"
-                );
-            }
-            committed += 1;
         }
-        assert!(committed > 0, "the walk committed no row");
+        assert_eq!(value_rows + groups, rows.len());
+        assert!(
+            value_rows > groups && groups > 0,
+            "the walk must commit value rows and open groups, it saw {value_rows} and {groups}"
+        );
+    });
+}
+
+enum Walked {
+    Value,
+    Group,
+}
+
+/// Walk one row in the running `app`: open a group, or commit a value row and check what the commit left.
+fn walk_row(app: &mut AppView, meta: &SettingMeta) -> Walked {
+    let key = meta.key;
+    if let SettingKind::Group { children } = &meta.kind {
+        assert_eq!(
+            live_value(app, key),
+            None,
+            "`{key}` is a group and holds no value"
+        );
+        assert!(!children.is_empty(), "`{key}` is a group with no row");
+        for child in *children {
+            assert!(
+                app.settings_registry
+                    .find(child)
+                    .is_some_and(|row| !matches!(row.kind, SettingKind::Group { .. })),
+                "`{key}`: its row `{child}` is not a registered value row"
+            );
+        }
+        focus_row(app, key);
+        let mut effects = Vec::new();
+        press(app, KeyCode::Enter, &mut effects);
+        assert!(
+            matches!(
+                settings_state(app).mode(),
+                SettingsModalMode::PickingGroup { key: open, .. } if open == key
+            ),
+            "`{key}`: Enter must open the sheet of the group"
+        );
+        assert!(
+            effects.is_empty(),
+            "`{key}`: opening a group changes nothing"
+        );
+        return Walked::Group;
+    }
+
+    let before = live_value(app, key)
+        .unwrap_or_else(|| panic!("`{key}`: the running app holds no value for the row"));
+    let mut effects = Vec::new();
+    let shown = commit_row(app, meta, &mut effects);
+    let after = live_value(app, key)
+        .unwrap_or_else(|| panic!("`{key}`: the value is gone after the commit"));
+    assert_ne!(
+        before, after,
+        "`{key}`: the commit did not change the value that the running app reads"
+    );
+    if let Some(shown) = shown {
+        assert_eq!(
+            shown, after,
+            "`{key}`: the running app reads another value than the one committed"
+        );
+    }
+    assert_eq!(
+        settings_state(app).value_for(key),
+        Some(after.clone()),
+        "`{key}`: the open sheet does not show the new value"
+    );
+    for effect in &effects {
+        if let Effect::PersistSetting {
+            key: written,
+            value,
+            ..
+        } = effect
+            && *written == key
+            && !matches!(value, SettingValue::String(_))
+        {
+            assert_eq!(
+                *value, after,
+                "`{key}`: the write carries another value than the app reads"
+            );
+        }
+    }
+
+    let persisted = effects.iter().any(is_persist);
+    let runtime = row_runtime(key).unwrap_or_else(|| {
+        panic!(
+            "`{key}` has no entry in `xai_grok_shell::config::settings_runtime`. Name how a running agent takes the row, so that its path is tested."
+        )
+    });
+    match runtime {
+        RowRuntime::Watched { .. } | RowRuntime::ReadAtUse { .. } => assert!(
+            persisted,
+            "`{key}`: the agent reads the row from the config, so the commit must write it. Effects: {effects:?}"
+        ),
+        RowRuntime::Sent { method } => assert!(
+            effects.iter().any(|effect| matches!(
+                effect,
+                Effect::NotifyHunkTrackerMode { .. } | Effect::PersistPermissionMode { .. }
+            )),
+            "`{key}`: the commit must send the value to the agent ({method}). Effects: {effects:?}"
+        ),
+        RowRuntime::Pager => assert!(
+            persisted || meta.owner == SettingOwner::Pager,
+            "`{key}`: a row that is not pager-only state must write its value. Effects: {effects:?}"
+        ),
+    }
+    if key == "permission_mode" {
+        let flags = crate::app::event_loop::session_flags_for_effects(app, &[]);
+        assert_eq!(
+            (flags.yolo_mode, flags.auto_mode),
+            (
+                after == SettingValue::Enum("always-approve"),
+                after == SettingValue::Enum("auto")
+            ),
+            "the next `session/new` must carry the new default mode {after:?}"
+        );
+    }
+    Walked::Value
+}
+
+/// A registry with one more row, in a running app.
+fn running_app_with_row(row: SettingMeta) -> AppView {
+    let mut app = running_app();
+    let mut rows = app.settings_registry.all().to_vec();
+    rows.retain(|known| known.key != row.key);
+    rows.push(row);
+    app.settings_registry = Arc::new(crate::settings::SettingsRegistry::from_entries(rows));
+    app
+}
+
+fn walk_panic(row: SettingMeta) -> String {
+    let outcome = std::panic::catch_unwind(|| {
+        let mut app = running_app_with_row(row.clone());
+        let _ = walk_row(&mut app, &row);
+    });
+    let payload = outcome.expect_err("the walk must fail on this row");
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| {
+            payload
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
+        })
+        .unwrap_or_default()
+}
+
+/// The walk fails on a row that the running app cannot take: a row no reader knows, and a row whose commit has no action.
+#[test]
+fn the_walk_fails_on_a_row_with_no_runtime_support() {
+    with_theme_test_env(|| {
+        let _gates = RowGates::open();
+        let row = |key, kind| SettingMeta {
+            key,
+            category: crate::settings::SettingCategory::Advanced,
+            owner: SettingOwner::Shell,
+            label: "A row with no support",
+            description: "A row that nothing applies.",
+            keywords: &["none"],
+            kind,
+        };
+        let unread = walk_panic(row(
+            "a_row_nothing_reads",
+            SettingKind::Bool { default: false },
+        ));
+        assert!(
+            unread.contains("the running app holds no value for the row"),
+            "{unread}"
+        );
+        // The key is a real Bool row. As a number row its commit finds no action, so nothing changes.
+        let no_action = walk_panic(row(
+            "show_timestamps",
+            SettingKind::Int {
+                default: 1,
+                min: 0,
+                max: 9,
+            },
+        ));
+        assert!(
+            no_action.contains("the commit did not change the value"),
+            "{no_action}"
+        );
     });
 }
 
