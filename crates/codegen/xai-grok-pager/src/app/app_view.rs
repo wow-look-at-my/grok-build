@@ -5100,7 +5100,10 @@ impl AppView {
     /// In-window it does at most one cheap `changeCount` read per `POLL_INTERVAL`.
     /// It pays for the heavier type classification ONLY on a changeCount delta.
     pub(crate) fn poll_clipboard_focus_tip(&mut self) -> bool {
-        let now = std::time::Instant::now();
+        self.poll_clipboard_focus_tip_at(std::time::Instant::now())
+    }
+    /// [`Self::poll_clipboard_focus_tip`] at a given time, so a test moves past the throttle and the cooldown.
+    fn poll_clipboard_focus_tip_at(&mut self, now: std::time::Instant) -> bool {
         if !self.clipboard_tip_in_poll_window(now) {
             return false;
         }

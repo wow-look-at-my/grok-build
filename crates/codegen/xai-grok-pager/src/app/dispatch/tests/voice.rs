@@ -973,6 +973,39 @@ fn voice_stt_language_change_recycles_pipeline() {
     ));
 }
 
+/// The capture after a language change asks for a new pipeline, and the app holds the new language for it.
+/// The event loop starts that pipeline from `app.voice_config`.
+#[test]
+fn voice_stt_language_change_reaches_the_next_capture() {
+    if !xai_grok_voice::AUDIO_SUPPORTED {
+        return;
+    }
+    let mut app = test_app_with_agent();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    app.voice_mode_enabled = true;
+    app.voice_cmd_tx = Some(tx);
+    dispatch(Action::EnableVoiceMode, &mut app);
+    assert!(app.voice_listening());
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(xai_grok_voice::VoiceCommand::PttPress { .. })
+    ));
+
+    let _ = dispatch(Action::SetVoiceSttLanguage("es".to_string()), &mut app);
+    assert!(!app.voice_listening());
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(xai_grok_voice::VoiceCommand::Shutdown)
+    ));
+
+    dispatch(Action::EnableVoiceMode, &mut app);
+    assert!(
+        app.voice_state.is_pending_cold_start(),
+        "the next capture must ask the event loop for a new pipeline"
+    );
+    assert_eq!(app.voice_config.language, "es");
+}
+
 /// With the UI key unset and a `[voice].language` in effect, selecting the UI default (English) must still commit.
 /// The rollback value is the language actually in effect, not the unset-UI default.
 #[test]

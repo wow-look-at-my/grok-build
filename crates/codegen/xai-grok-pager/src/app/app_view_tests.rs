@@ -430,6 +430,51 @@ fn clipboard_poll_no_op_when_flag_off() {
             .is_active()
     );
 }
+/// The image-input row gates the clipboard-image tip of a running pager, in both directions.
+/// The clipboard hook stands in for a copied image, so no real clipboard is read.
+#[test]
+fn contextual_hint_image_input_row_gates_the_clipboard_tip_at_runtime() {
+    use crate::app::actions::Action;
+    use crate::clipboard::{
+        ClipboardProbeHook, clear_clipboard_probe_hook, set_clipboard_probe_hook,
+    };
+    let copied_image = |change_count: u64| ClipboardProbeHook {
+        snapshot: Some((Some(change_count), true)),
+        snapshot_supported: Some(true),
+        ..Default::default()
+    };
+    let mut app = test_app_with_agent();
+    let id = super::super::agent::AgentId(0);
+    app.agents.get_mut(&id).unwrap().last_terminal_size = (80, 30);
+    app.notification_service.focus_tracker.on_focus_gained();
+    let tip_shown = |app: &AppView| app.agents.get(&id).unwrap().ephemeral_tip.is_active();
+    let start = std::time::Instant::now();
+    // Each step is a new copy, later than the throttle and the cooldown of the step before.
+    let step = std::time::Duration::from_secs(60);
+
+    let _ = crate::app::dispatch::dispatch(Action::SetContextualHintImageInput(true), &mut app);
+    set_clipboard_probe_hook(copied_image(1));
+    assert!(app.poll_clipboard_focus_tip_at(start), "on raises the tip");
+    assert!(tip_shown(&app));
+    app.agents.get_mut(&id).unwrap().ephemeral_tip.clear_all();
+
+    let _ = crate::app::dispatch::dispatch(Action::SetContextualHintImageInput(false), &mut app);
+    set_clipboard_probe_hook(copied_image(2));
+    assert!(
+        !app.poll_clipboard_focus_tip_at(start + step),
+        "off must not raise the tip for a new image"
+    );
+    assert!(!tip_shown(&app));
+
+    let _ = crate::app::dispatch::dispatch(Action::SetContextualHintImageInput(true), &mut app);
+    set_clipboard_probe_hook(copied_image(3));
+    assert!(
+        app.poll_clipboard_focus_tip_at(start + step + step),
+        "on again raises the tip"
+    );
+    assert!(tip_shown(&app));
+    clear_clipboard_probe_hook();
+}
 /// It opens only with contextual hints on, the probe supported, the fire cooldown clear, the terminal focused, and the active agent eligible.
 /// Flipping any one closes it so the poll reads the clipboard zero times.
 /// (Probe support is macOS-only, so the in-window result tracks the platform.)
