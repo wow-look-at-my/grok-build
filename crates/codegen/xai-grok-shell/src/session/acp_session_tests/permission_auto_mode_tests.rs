@@ -181,6 +181,118 @@ async fn classifier_refresh_clears_stale_transcript() {
         .await;
 }
 
+/// A catalog model that sends to `server` over the Messages API.
+fn classifier_catalog_entry(
+    model_id: &str,
+    server: &xai_grok_test_support::MockInferenceServer,
+) -> crate::agent::config::ModelEntry {
+    crate::agent::config::ModelEntry {
+        info: crate::agent::config::ModelInfo {
+            user_selectable: true,
+            model: model_id.to_string(),
+            context_window: std::num::NonZeroU64::new(128_000).unwrap(),
+            base_url: server.url(),
+            api_backend: crate::sampling::ApiBackend::Messages,
+            ..Default::default()
+        },
+        mtls_cert_dir: None,
+        api_key: Some("test-key".to_string()),
+        env_key: None,
+        auth_provider: None,
+        api_base_url: None,
+    }
+}
+
+async fn classify_bash(session: &SessionActor, command: &str, call_id: &str) {
+    let _ = session
+        .permissions
+        .request(PermissionRequest::new(
+            AccessKind::Bash(command.into()),
+            acp::ToolCallUpdate::new(acp::ToolCallId::new(Arc::from(call_id)), Default::default()),
+        ))
+        .await;
+}
+
+/// A session already in auto mode keeps its classifier worker. A reload of the
+/// `permission_classifier` slot must reach the next classification of that worker.
+#[tokio::test(flavor = "current_thread")]
+async fn a_slot_reload_moves_the_classifier_of_a_session_already_in_auto_mode() {
+    use crate::session::harness_models::ResolvedHarnessModels;
+    use xai_grok_test_support::MockInferenceServer;
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _grx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, _prx) = tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let mut actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            install_real_permissions(&mut actor);
+            actor.permissions.set_auto_mode(true);
+
+            let verdict = r#"{"thinking":"fine","shouldBlock":false,"reason":"ok"}"#;
+            let old_server = MockInferenceServer::start().await.unwrap();
+            let new_server = MockInferenceServer::start().await.unwrap();
+            old_server.set_response(verdict);
+            new_server.set_response(verdict);
+            let tmp = tempfile::TempDir::new().unwrap();
+            let mut catalog = indexmap::IndexMap::new();
+            catalog.insert(
+                "classifier-old".to_string(),
+                classifier_catalog_entry("classifier-old", &old_server),
+            );
+            catalog.insert(
+                "classifier-new".to_string(),
+                classifier_catalog_entry("classifier-new", &new_server),
+            );
+            actor.models_manager = crate::agent::remote_config::ModelsManager::new(
+                None,
+                catalog,
+                acp::ModelId::new("default"),
+                Arc::new(xai_grok_login::AuthManager::new(
+                    tmp.path(),
+                    Default::default(),
+                )),
+                crate::agent::config::Config::default(),
+            );
+            actor.harness_models =
+                ResolvedHarnessModels::from_pairs(&[("permission_classifier", "classifier-old")]);
+
+            let session = Arc::new(actor);
+            session.wire_permission_auto_llm_classifier().await;
+            // Neither command is a routine one, so each reaches the model.
+            classify_bash(&session, "my-custom-build --release", "tc-old").await;
+            let old_calls = old_server.messages_request_count();
+            assert!(
+                old_calls >= 1,
+                "the pinned model must take the first classification: {}",
+                old_server.request_log_summary()
+            );
+            assert_eq!(new_server.messages_request_count(), 0);
+
+            let mut config = crate::agent::config::Config::default();
+            config.models.permission_classifier = Some("classifier-new".to_owned());
+            session.harness_models.reload(&config);
+            assert!(
+                session.permissions.has_llm_side_query(),
+                "the reload must keep the worker"
+            );
+
+            classify_bash(&session, "other-custom-tool --deploy-all", "tc-new").await;
+            assert!(
+                new_server.messages_request_count() >= 1,
+                "after the reload the running worker must call the new model: {}",
+                new_server.request_log_summary()
+            );
+            assert_eq!(
+                old_server.messages_request_count(),
+                old_calls,
+                "after the reload the old model must get no call"
+            );
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn set_auto_mode_off_clears_side_query_flag() {
     let local = tokio::task::LocalSet::new();

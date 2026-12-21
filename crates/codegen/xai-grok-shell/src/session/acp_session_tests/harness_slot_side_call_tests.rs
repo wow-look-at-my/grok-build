@@ -273,6 +273,62 @@ async fn two_pass_prefire_samples_with_the_dense_summarization_model() {
         .await;
 }
 
+/// One reloaded web search sampler goes to every session. Each session takes a first-party
+/// sampler only when its own model sends to the same endpoint.
+#[tokio::test(flavor = "current_thread")]
+async fn a_reloaded_web_search_sampler_is_checked_against_the_session_endpoint() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _grx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, _prx) = tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            let session_base_url = actor
+                .chat_state_handle
+                .get_sampling_config()
+                .await
+                .expect("the session has a sampling config")
+                .base_url;
+            let sampler = |base_url: &str| xai_grok_sampler::SamplerConfig {
+                base_url: base_url.to_owned(),
+                model: "search-model".into(),
+                ..Default::default()
+            };
+            let taken = async |base_url: &str, first_party_only: bool| {
+                actor
+                    .web_search_for_this_endpoint(Some(sampler(base_url)), first_party_only)
+                    .await
+                    .map(|config| config.model)
+            };
+            let elsewhere = "http://127.0.0.1:9/v1";
+            assert_ne!(session_base_url, elsewhere);
+
+            assert_eq!(
+                taken(&session_base_url, true).await.as_deref(),
+                Some("search-model")
+            );
+            assert_eq!(
+                taken(elsewhere, true).await,
+                None,
+                "a first-party sampler must not serve a session on another endpoint"
+            );
+            assert_eq!(
+                taken(elsewhere, false).await.as_deref(),
+                Some("search-model"),
+                "a model the user set serves a session on any endpoint"
+            );
+            assert_eq!(
+                actor
+                    .web_search_for_this_endpoint(None, false)
+                    .await
+                    .map(|c| c.model),
+                None
+            );
+        })
+        .await;
+}
+
 /// With no dense model set, compaction keeps the session's model and window.
 #[tokio::test(flavor = "current_thread")]
 async fn compaction_without_a_dense_model_keeps_the_session_model() {

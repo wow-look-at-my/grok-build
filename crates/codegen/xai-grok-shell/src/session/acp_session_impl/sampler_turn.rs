@@ -9,6 +9,14 @@ use xai_grok_telemetry::region::Parent;
 
 const CLASSIFIER_REQUEST_TOKEN_RESERVE: u64 = 16_384;
 
+/// What one auto-mode classification sends with.
+pub(crate) struct PermissionClassifierRoute {
+    /// The client, model and context window of the classifier model. `None` is the session's own.
+    pub(crate) sampler: Option<(xai_grok_sampler::SamplingClient, String, u64)>,
+    pub(crate) reasoning_effort: Option<xai_grok_sampling_types::ReasoningEffort>,
+    pub(crate) timeout: std::time::Duration,
+}
+
 fn classifier_request_fits_context(input_tokens: u64, context_window: u64) -> bool {
     input_tokens <= context_window.saturating_sub(CLASSIFIER_REQUEST_TOKEN_RESERVE)
 }

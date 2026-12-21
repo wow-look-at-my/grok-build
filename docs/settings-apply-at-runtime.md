@@ -27,8 +27,14 @@ No row of the Settings sheet needs a restart or a new session. `SettingMeta` has
 ## Model slots
 
 - `ReloadModels` marks every harness slot stale, so a session resolves a slot again at its next use.
-- The `web_search` model is part of the built agent. The `image_description` model is a field of the session. The session title sampler belongs to the persistence actor (`PersistenceMsg::TitleSampler`). `ReloadAuxModels` sends all of them to each resident session after a model reload.
+- The `web_search` model is part of the built agent. The `image_description` model is a field of the session. The session title sampler belongs to the persistence actor (`PersistenceMsg::TitleSampler`). `ReloadAuxModels` sends all of them to each resident session and each running subagent session after a model reload. The command carries one web search sampler, and each session checks it against its own endpoint (`web_search_for_this_endpoint`).
+- The auto-mode classifier worker resolves its model, effort and timeout at each classification (`permission_classifier_route`). The prompt type is read when the worker is wired.
 - `handle_reload_models` runs `resolve_subagents` again. The next spawn reads the new `[subagents]` models.
+
+## The embedding model
+
+- `ConfigUpdate::Memory` calls `ModelsManager::set_configured_embedding`. Recall reads the choice at each call (`SessionRecall::embedding_route`), for a provider's model and for a model at the endpoint of the memory config.
+- The memory backend of the older memory mode reads the model from `ReloadedEmbeddingModel` at each provider build. The stored vectors are not embedded again. The `base_url`, the key and the dimensions of `[memory.embedding]` are read when a session starts.
 
 ## The hunk tracker
 
