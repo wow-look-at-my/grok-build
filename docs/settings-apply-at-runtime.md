@@ -35,6 +35,13 @@ No row of the Settings sheet needs a restart or a new session. `SettingMeta` has
 - A client that names a mode gets an actor in every session, in any mode. With `off` the actor starts paused: `HunkTrackerHandle::set_tracking(None)` makes the handle send nothing, the same as `noop()`.
 - `set-mode` calls `set_tracking` on every resident session and records the mode for later sessions (`set_hunk_mode_override`). A mode that pauses the tracker drops the tracked state.
 
+## The default permission mode
+
+- The `permission_mode` row is the mode that a new session starts in. `AppView::new_session_permission_mode` reads it from `default_yolo` and `default_permission_mode`. The row does not show the mode of the session in focus.
+- A commit calls `set_default_permission_mode` (`app/dispatch/modes.rs`). It stores `ui.permission_mode` and changes no open session. An agent that has no session yet takes the new mode, because its session starts later.
+- `note_persisted_default` copies each `Effect::PersistPermissionMode` onto the default.
+- `session_flags_for_effects` sends the default with each `session/new`, as `_meta.yoloMode` and `_meta.autoMode`. The next session takes a changed default with no restart.
+
 ## Pager rows that resolve again
 
 - Show tips: `apply_show_tips` resolves the tip list with the new value in place of the user key.
