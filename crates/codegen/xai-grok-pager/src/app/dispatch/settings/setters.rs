@@ -2804,6 +2804,11 @@ pub(super) fn apply_motion_clocks(
     app: &mut AppView,
     clocks: crate::app::display_refresh_startup::MotionClocks,
 ) {
+    tracing::debug!(
+        min_draw_ms = clocks.min_draw_interval.as_millis() as u64,
+        scroll_ms = clocks.scroll_cadence.as_millis() as u64,
+        "motion clocks applied"
+    );
     app.motion_clocks = clocks;
     app.scroll_state.set_redraw_cadence(clocks.scroll_cadence);
 }
