@@ -1133,6 +1133,7 @@ fn message_delta_with_cost(ticks: Option<i64>, cost: Option<f64>) -> MessageStre
             cache_creation_input_tokens: None,
             cost_in_usd_ticks: ticks,
             cost: cost.map(xai_grok_sampling_types::UsageCost::from),
+            ..Default::default()
         },
     }
 }
