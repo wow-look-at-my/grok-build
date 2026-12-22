@@ -510,8 +510,8 @@ fn split_model_rest<'a>(models: &ModelState, args: &'a str) -> Option<(acp::Mode
     (!rest.is_empty()).then_some((id, rest))
 }
 
-/// A trailing space on a model with a window or effort sub-menu signals "more input expected" to the prompt widget.
-/// Enter then advances to that sub-menu instead of submitting.
+/// A trailing space on a model with a window or effort sub-menu signals "more
+/// input expected" to the prompt widget.
 fn chained_insert(models: &ModelState, id: &acp::ModelId, token: &str) -> String {
     if has_chained_args(models, id) {
         format!("{token} ")
@@ -617,9 +617,8 @@ fn route_item(models: &ModelState) -> Option<ArgItem> {
     })
 }
 
-/// One row per model. A model with one route picks it, and chains into its window or effort sub-menu.
-/// A model with several inserts its name and a space, which opens the provider phase.
-/// A batch route is left out, except the one the session runs.
+/// One row per model. A model with one route picks it, and chains into its
+/// window or effort sub-menu.
 fn build_model_items(models: &ModelState) -> Vec<ArgItem> {
     models
         .tree()

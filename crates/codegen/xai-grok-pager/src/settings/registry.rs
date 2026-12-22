@@ -2665,7 +2665,7 @@ mod tests {
     }
 
     /// The model picker keeps "(no override)" first, puts a family's newest version
-    /// before the older ones, and drops a model with neither a name nor an id.
+    /// before the older ones. It drops a model with neither a name nor an id.
     #[test]
     fn model_catalog_choices_are_sorted_and_never_blank() {
         let model = |name: &str, id: &str| {
