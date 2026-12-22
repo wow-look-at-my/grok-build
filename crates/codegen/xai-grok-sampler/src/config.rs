@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use xai_grok_sampling_types::{
     ApiBackend, ChatMessageProfile, CompactionAtTokens, CompactionsRemaining, ConversationGroupId,
-    DoomLoopRecoveryPolicy, ReasoningEffort, ReasoningSummary,
+    DoomLoopRecoveryPolicy, ReasoningEffort, ReasoningSummary, RequestLane,
 };
 
 use crate::attribution::SharedAttributionCallback;
@@ -144,6 +144,10 @@ pub struct SamplerConfig {
     #[serde(default)]
     pub output_rate_floor: Option<xai_grok_sampling_types::OutputRateFloorPolicy>,
 
+    /// The speed setting that the conversation requests follow. `None` asks for no speed.
+    #[serde(default)]
+    pub request_lane: Option<RequestLane>,
+
     /// Per-request header injector (e.g. OTel traceparent). Called in `post()`.
     #[serde(skip)]
     pub header_injector: Option<SharedHeaderInjector>,
@@ -192,6 +196,7 @@ impl Default for SamplerConfig {
             compaction_at_tokens: None,
             doom_loop_recovery: None,
             output_rate_floor: None,
+            request_lane: None,
             header_injector: None,
         }
     }

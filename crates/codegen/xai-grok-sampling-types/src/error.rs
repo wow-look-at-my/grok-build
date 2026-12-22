@@ -112,6 +112,9 @@ pub struct RequestTransport {
     pub headers_ms: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub server_timing: Vec<ServerTiming>,
+    /// `None` when the request asked for no speed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<crate::SentSpeed>,
 }
 
 /// The `Server-Timing` metric a relay reports for its body decode.
@@ -583,6 +586,30 @@ impl SamplingError {
             return false;
         }
         message.to_ascii_lowercase().contains("effort")
+    }
+
+    /// The server refused the service tier or the fast mode of the request.
+    /// It reads the message alone, so ask it only about a request that named a speed.
+    pub fn is_request_speed_rejected_error(&self) -> bool {
+        let SamplingError::Api {
+            status, message, ..
+        } = self
+        else {
+            return false;
+        };
+        if !matches!(status.as_u16(), 400 | 403 | 422) {
+            return false;
+        }
+        let message = message.to_ascii_lowercase();
+        [
+            "service_tier",
+            "service tier",
+            "speed",
+            "fast mode",
+            "fast-mode",
+        ]
+        .iter()
+        .any(|name| message.contains(name))
     }
 
     /// The server rejected the request because an image could not be processed. [`INVALID_IMAGE_ERROR_CODE`] is the signal.

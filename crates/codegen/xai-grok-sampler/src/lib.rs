@@ -34,6 +34,7 @@ mod prewarm;
 pub mod provider_route;
 mod request_compression;
 pub mod request_slots;
+mod request_speed;
 pub mod retry;
 pub mod sampling_log;
 mod shared_http;
@@ -71,6 +72,7 @@ pub use request_slots::{
     DEFAULT_MAX_PARALLEL_REQUESTS, QueueAwareElapsed, set_max_parallel_requests,
     timeout_excluding_queue,
 };
+pub use request_speed::{request_speed, set_request_speed};
 pub use retry::{
     DEFAULT_MAX_RETRIES, MAX_RETRY_BACKOFF, RATE_LIMIT_RETRY_DISABLED, RATE_LIMIT_RETRY_THRESHOLD,
     RetryDecision, STREAM_INTERRUPT_MAX_RETRIES, classify_error, format_sampling_error,

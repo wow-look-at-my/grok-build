@@ -503,6 +503,7 @@ impl SessionActor {
         ) {
             config.model = settings.model.clone();
         }
+        config.request_lane = Some(self.slot_lane("recap"));
         if self
             .models_manager
             .model_supports_reasoning_effort_value(&config.model, settings.reasoning_effort)
@@ -617,7 +618,7 @@ impl SessionActor {
         cwd: &str,
         model_override: Option<&str>,
     ) -> Option<String> {
-        let sampling_client = self.prepare_chat_completion(false).await.ok()?;
+        let sampling_client = self.prepare_background_client().await.ok()?;
 
         let system = "You are a shell command autocomplete engine. \
             Given a partial command, output ONLY the completed command. \
@@ -690,6 +691,7 @@ impl SessionActor {
             }
         };
         config.reasoning_effort = None;
+        config.request_lane = Some(self.slot_lane("prompt_suggestion"));
         config
     }
 

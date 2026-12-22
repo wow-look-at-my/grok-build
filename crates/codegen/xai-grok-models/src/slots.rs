@@ -39,6 +39,21 @@ impl ModelSlot {
             .expect("every slot has a setting key")
     }
 
+    /// Whether no turn waits for this slot's calls. They follow the background request speed.
+    pub fn runs_in_background(&self) -> bool {
+        matches!(
+            self.id,
+            "session_summary"
+                | "prompt_suggestion"
+                | "laziness_classifier"
+                | "recap"
+                | "turn_summary"
+                | "thinking_summary"
+                | "model_input_summary"
+                | "memory_flush"
+        )
+    }
+
     /// The compiled default for this slot, or `None` when the slot
     /// inherits the session model.
     pub fn compiled_default(&self) -> Option<&'static str> {
@@ -308,6 +323,47 @@ mod tests {
             slot_setting_keys().len(),
             HARNESS_MODEL_SLOTS.len(),
             "slot_setting_keys and HARNESS_MODEL_SLOTS drifted"
+        );
+    }
+
+    /// A new slot fails here until somebody says whether a turn waits for it.
+    #[test]
+    fn every_slot_is_named_as_awaited_or_background() {
+        let ids = |background: bool| {
+            HARNESS_MODEL_SLOTS
+                .iter()
+                .filter(|slot| slot.runs_in_background() == background)
+                .map(|slot| slot.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(true),
+            [
+                "session_summary",
+                "prompt_suggestion",
+                "laziness_classifier",
+                "recap",
+                "turn_summary",
+                "thinking_summary",
+                "model_input_summary",
+                "memory_flush",
+            ]
+        );
+        assert_eq!(
+            ids(false),
+            [
+                "web_search",
+                "image_description",
+                "permission_classifier",
+                "compaction",
+                "side_note",
+                "todo_capture",
+                "memory_recall",
+                "goal_planner",
+                "goal_strategist",
+                "goal_skeptic",
+                "goal_summarizer",
+            ]
         );
     }
 

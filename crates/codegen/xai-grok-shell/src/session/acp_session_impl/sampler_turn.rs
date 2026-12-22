@@ -4,6 +4,7 @@
 use super::*;
 use crate::session::persistence::{PersistedAgent, PersistenceMsg};
 use xai_grok_login::backend::{ActiveAuthBackend, AuthBackend};
+use xai_grok_sampling_types::RequestLane;
 use xai_grok_telemetry::region;
 use xai_grok_telemetry::region::Parent;
 
@@ -821,6 +822,7 @@ impl SessionActor {
             // The sampler sends the opt-in header itself when this is set.
             doom_loop_recovery: self.doom_loop_recovery,
             output_rate_floor: self.output_rate_floor.get(),
+            request_lane: Some(self.request_lane()),
             header_injector: Some(std::sync::Arc::new(TraceContextInjector)),
         }
     }
@@ -1013,6 +1015,29 @@ impl SessionActor {
             creds.client_version.clone(),
         )
     }
+    /// The speed setting that this session's turns follow.
+    pub(crate) fn request_lane(&self) -> RequestLane {
+        if self.startup_hints.is_subagent {
+            RequestLane::Background
+        } else {
+            RequestLane::Main
+        }
+    }
+    /// The speed setting that the calls of a harness model slot follow.
+    pub(crate) fn slot_lane(&self, slot: &str) -> RequestLane {
+        if xai_grok_models::slot_by_id(slot).is_some_and(|slot| slot.runs_in_background()) {
+            RequestLane::Background
+        } else {
+            self.request_lane()
+        }
+    }
+    /// The session's own client, for a call that no turn waits for.
+    pub(super) async fn prepare_background_client(
+        &self,
+    ) -> Result<xai_grok_sampler::SamplingClient, acp::Error> {
+        let client = self.prepare_chat_completion(false).await?;
+        Ok(client.with_request_lane(RequestLane::Background))
+    }
     /// Resolve a dedicated sampler for a harness model slot. `None` means the
     /// slot inherits the session model, and the caller keeps the client and
     /// config it already has.
@@ -1060,6 +1085,7 @@ impl SessionActor {
             self.client_identifier.clone(),
             Some(self.max_retries),
         );
+        cfg.request_lane = Some(self.slot_lane(label));
         match self.sampling_client(cfg.clone()) {
             Ok(client) => Some((client, cfg)),
             Err(e) => {

@@ -225,7 +225,10 @@ impl SessionActor {
                 reasoning_effort,
             });
         }
-        let client = self.prepare_chat_completion(false).await?;
+        let client = self
+            .prepare_chat_completion(false)
+            .await?
+            .with_request_lane(self.slot_lane(slot));
         let context_window = sampling_config
             .as_ref()
             .map(|c| c.context_window.get())
