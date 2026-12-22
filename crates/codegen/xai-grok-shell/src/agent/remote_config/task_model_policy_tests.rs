@@ -15,24 +15,27 @@ fn snapshot(families: &[Option<&str>]) -> TaskModelCatalogSnapshot {
 }
 
 #[test]
-fn selection_is_hidden_only_for_an_enabled_all_xai_catalog() {
-    let all_xai = || snapshot(&[Some("xai"), Some("xai")]);
-    assert_eq!(
-        TaskModelSelection::Inherited,
-        resolve_presentation(true, all_xai()).selection
-    );
-    assert_eq!(
-        TaskModelSelection::Selectable,
-        resolve_presentation(true, snapshot(&[Some("xai"), None])).selection
-    );
-    assert_eq!(
-        TaskModelSelection::Selectable,
-        resolve_presentation(false, all_xai()).selection
-    );
-    let mut provisional = all_xai();
+fn the_setting_alone_decides_the_selection_for_every_catalog() {
+    let mut provisional = snapshot(&[Some("xai")]);
     provisional.authority = CatalogAuthority::Provisional;
-    assert_eq!(
-        TaskModelSelection::Selectable,
-        resolve_presentation(true, provisional).selection
-    );
+    let catalogs = [
+        snapshot(&[Some("xai"), Some("xai")]),
+        snapshot(&[Some("xai"), Some("anthropic")]),
+        snapshot(&[Some("anthropic")]),
+        snapshot(&[Some("xai"), None]),
+        snapshot(&[]),
+        provisional,
+    ];
+    for catalog in catalogs {
+        assert_eq!(
+            TaskModelSelection::Inherited,
+            resolve_presentation(true, catalog.clone()).selection,
+            "on must hide the model argument for {catalog:?}"
+        );
+        assert_eq!(
+            TaskModelSelection::Selectable,
+            resolve_presentation(false, catalog.clone()).selection,
+            "off must offer the model argument for {catalog:?}"
+        );
+    }
 }

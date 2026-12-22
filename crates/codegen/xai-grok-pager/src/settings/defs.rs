@@ -1100,12 +1100,16 @@ pub(crate) fn default_settings_with_subagent_rows(
             key: "subagent_model_inheritance",
             category: SettingCategory::Models,
             owner: SettingOwner::Shell,
-            label: "Subagent model inheritance",
-            description: "On: Grok cannot set models for subagents\n\
-                          Off: Grok may choose a different model for a subagent.\n\
-                          NOTE: This setting only applies when all models are xAI \
-                          \"model_family\". You likely don't need to configure this setting.",
+            label: "Stop Grok picking subagent models",
+            description: "On: Grok cannot name a model when it starts a subagent. The subagent \
+                          uses the model you set for its type, else the main agent's model.\n\
+                          Off: Grok can name any model in your picker. It is told to do so only \
+                          when you ask for one.",
             keywords: &[
+                "choose",
+                "select",
+                "specify",
+                "block",
                 "subagent",
                 "subagents",
                 "subagent model",
