@@ -377,6 +377,66 @@ async fn a_prompt_suggestion_pin_sends_the_wire_id_to_the_endpoint_of_its_model(
         .await;
 }
 
+/// The main session follows the main speed, and so does each call its turn waits for.
+/// A pinned slot and an inherited one take the same lane. Everything a subagent sends is background.
+#[tokio::test(flavor = "current_thread")]
+async fn each_request_follows_the_speed_of_its_lane() {
+    use xai_grok_sampling_types::RequestLane::{Background, Main};
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _grx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, _prx) = tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let mut actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            let tmp = tempfile::TempDir::new().unwrap();
+            let mut catalog = indexmap::IndexMap::new();
+            catalog.insert("pinned".to_string(), catalog_entry("pinned"));
+            actor.models_manager = crate::agent::remote_config::ModelsManager::new(
+                None,
+                catalog,
+                agent_client_protocol::ModelId::new("default"),
+                std::sync::Arc::new(xai_grok_login::AuthManager::new(
+                    tmp.path(),
+                    Default::default(),
+                )),
+                crate::agent::config::Config::default(),
+            );
+
+            let pins = [("side_note", "pinned"), ("thinking_summary", "pinned")];
+            for (is_subagent, awaited) in [(false, Main), (true, Background)] {
+                actor.startup_hints.is_subagent = is_subagent;
+                assert_eq!(
+                    actor.reconstruct_full_config().await.request_lane,
+                    Some(awaited)
+                );
+                let (compaction, _) = actor.compaction_sampler().await.expect("compaction");
+                assert_eq!(compaction.request_lane(), Some(awaited));
+                let model = session_model(&actor).await;
+                assert_eq!(
+                    actor
+                        .prompt_suggest_sampler_config(&model)
+                        .await
+                        .request_lane,
+                    Some(Background)
+                );
+                for pins in [&[][..], &pins[..]] {
+                    actor.harness_models = ResolvedHarnessModels::from_pairs(pins);
+                    for (slot, lane) in [("side_note", awaited), ("thinking_summary", Background)] {
+                        let setup = actor.prepare_side_call(slot).await.expect("side call");
+                        assert_eq!(setup.model == "pinned", !pins.is_empty());
+                        assert_eq!(
+                            setup.client.request_lane(),
+                            Some(lane),
+                            "`{slot}`, subagent: {is_subagent}, pins: {pins:?}"
+                        );
+                    }
+                }
+            }
+        })
+        .await;
+}
+
 /// With no dense model set, compaction keeps the session's model and window.
 #[tokio::test(flavor = "current_thread")]
 async fn compaction_without_a_dense_model_keeps_the_session_model() {
