@@ -2349,7 +2349,8 @@ mod tests {
             .search("memory")
             .first()
             .map(|meta| meta.key);
-        assert_eq!(first, Some("memory"));
+        // The sheet draws a match on a child row as its group.
+        assert_eq!(first, Some("memory.embedding.model"));
     }
 
     #[test]
