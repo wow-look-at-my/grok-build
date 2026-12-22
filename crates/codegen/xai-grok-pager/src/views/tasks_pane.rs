@@ -1489,6 +1489,11 @@ impl TasksPane {
                 &Span::styled(format!("{model_text} "), mstyle),
                 model_w,
             );
+            crate::views::tooltip::register(
+                buf,
+                Rect::new(rx, y, model_w.saturating_sub(1), 1),
+                crate::views::tooltip::TooltipSource::ModelNamed(model_text.to_owned()),
+            );
         }
         if !badge.is_empty() {
             rx = rx.saturating_sub(badge_w);
@@ -1879,6 +1884,36 @@ mod tests {
                     .collect::<String>()
             })
             .collect()
+    }
+    #[test]
+    fn the_model_of_a_subagent_row_has_a_tooltip() {
+        use crate::views::tooltip::{TooltipSource, take_targets_for_test};
+        let mut info = make_info();
+        info.attempt.model = Some("grok-3".into());
+        let subagents = HashMap::from([(info.child_session_id.to_string(), info)]);
+        let none = std::collections::BTreeMap::new();
+        let mut pane = TasksPane::new();
+        pane.overlay.show();
+        pane.sync(&none, &subagents, &HashMap::new(), &[]);
+        let area = Rect::new(0, 0, 90, 12);
+        let mut buf = Buffer::empty(area);
+        let _ = take_targets_for_test(&buf);
+        pane.render(
+            area,
+            &mut buf,
+            false,
+            &crate::appearance::LayoutConfig::default(),
+            &none,
+            &subagents,
+            &HashMap::new(),
+        );
+        assert_eq!(
+            take_targets_for_test(&buf),
+            vec![(
+                "grok-3".to_owned(),
+                TooltipSource::ModelNamed("grok-3".into())
+            )]
+        );
     }
     #[test]
     fn render_shows_line_count_badge_for_bg_task_with_stdout() {

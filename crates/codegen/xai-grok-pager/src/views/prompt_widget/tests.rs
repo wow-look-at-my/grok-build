@@ -4181,6 +4181,7 @@
             }];
             let info = PromptInfo {
                 model_name: "grok",
+                model_id: None,
                 flags: &flags,
                 ..Default::default()
             };
@@ -4226,6 +4227,55 @@
         }
     }
 
+    /// The tooltip target of the info line is the model label and nothing beside it.
+    #[test]
+    fn the_model_label_on_the_info_line_has_a_tooltip() {
+        use crate::views::tooltip::{TooltipSource, take_targets_for_test};
+        let theme = Theme::current();
+        let area = Rect::new(0, 0, 50, 1);
+        let flags = [PromptFlag {
+            text: "plan",
+            color: None,
+            bold: false,
+        }];
+        for (multiline, usage_warning) in [(false, None), (true, Some("5% left"))] {
+            for (model_id, expected) in [
+                (
+                    Some("gw/opus"),
+                    vec![(
+                        "Opus 模型".to_owned(),
+                        TooltipSource::Model("gw/opus".into()),
+                    )],
+                ),
+                (None, vec![]),
+            ] {
+                let info = PromptInfo {
+                    model_name: "Opus 模型",
+                    model_id,
+                    flags: &flags,
+                    multiline,
+                    usage_warning,
+                    usage_warning_critical: false,
+                };
+                let mut buf = Buffer::empty(area);
+                let _ = take_targets_for_test(&buf);
+                PromptWidget::new().render_info_line(
+                    &mut buf,
+                    area,
+                    &info,
+                    theme.bg_base,
+                    &theme,
+                    true,
+                );
+                let targets: Vec<_> = take_targets_for_test(&buf)
+                    .into_iter()
+                    .map(|(text, source)| (text.replace("模 型 ", "模型"), source))
+                    .collect();
+                assert_eq!(targets, expected, "multiline {multiline}");
+            }
+        }
+    }
+
     /// Plan mode recolors the composer border (`border_color_override`), but the model-name caption
     /// drawn over the border must not inherit that accent from the cells underneath.
     #[test]
@@ -4242,6 +4292,7 @@
         }];
         let info = PromptInfo {
             model_name: "grok",
+            model_id: None,
             flags: &flags,
             ..Default::default()
         };
@@ -4295,6 +4346,7 @@
         let flags = [flag("plan"), flag("always-approve")];
         let row = info_row(&PromptInfo {
             model_name: "",
+            model_id: None,
             flags: &flags,
             ..Default::default()
         });
@@ -4304,6 +4356,7 @@
         let flags = [flag("plan")];
         let row = info_row(&PromptInfo {
             model_name: "",
+            model_id: None,
             flags: &flags,
             usage_warning: Some("5% usage left"),
             ..Default::default()
@@ -4328,6 +4381,7 @@
             }];
             let info = PromptInfo {
                 model_name: "grok",
+                model_id: None,
                 flags: &flags,
                 multiline: true,
                 ..Default::default()
@@ -5186,6 +5240,7 @@
         };
         let info = PromptInfo {
             model_name: "grok-3",
+            model_id: None,
             ..Default::default()
         };
         let mut pw = PromptWidget::new();

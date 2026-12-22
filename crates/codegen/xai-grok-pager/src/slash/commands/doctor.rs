@@ -72,6 +72,7 @@ impl SlashCommand for DoctorCommand {
                     description: label.into(),
                     loaded_in_vram: None,
                     favorite: false,
+                    model_id: None,
                 })
                 .collect::<Vec<_>>();
             return (!items.is_empty()).then_some(items);
@@ -83,6 +84,7 @@ impl SlashCommand for DoctorCommand {
             description: "Show automatic fixes available here".into(),
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         }])
     }
 

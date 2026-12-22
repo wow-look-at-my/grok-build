@@ -100,6 +100,7 @@ mod tests {
         let mut prompt = PromptWidget::new();
         let info = PromptInfo {
             model_name: "test",
+            model_id: None,
             flags: &[],
             multiline: false,
             usage_warning: None,

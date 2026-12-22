@@ -77,6 +77,8 @@ pub struct ArgItem {
     pub loaded_in_vram: Option<bool>,
     /// Whether the config marks the model this row names as a favorite.
     pub favorite: bool,
+    /// The catalog id of the model this row names.
+    pub model_id: Option<String>,
 }
 
 /// A saved or built-in workflow the `/workflow` picker can launch, sourced from ACP commands that carry `_meta.workflowSource`.
@@ -262,11 +264,22 @@ pub trait SlashCommand: Send + Sync {
         self.suggest_args(ctx, args_query)
     }
 
+    /// The rows for a typed `query`, best first, for a command that ranks its own
+    /// rows. `None` leaves the match to the caller.
+    fn search_query(&self, _ctx: &AppCtx, _query: &str) -> Option<Vec<ArgItem>> {
+        None
+    }
+
     /// `insert_text` of the row the args menu (dropdown or modal picker) opens on when no selection carries over.
     /// Resolved by exact equality against the rows built from `suggest_args(ctx, args_query)`; `None` or an
     /// unmatched value keeps the first row.
     fn preselected_arg(&self, _ctx: &AppCtx, _args_query: &str) -> Option<String> {
         None
+    }
+
+    /// Whether `args` only open another level of rows, so Enter must not run them yet.
+    fn args_open_a_level(&self, _ctx: &AppCtx, _args: &str) -> bool {
+        false
     }
 
     /// Whether rows with equal fuzzy scores keep the order `suggest_args` gave them.

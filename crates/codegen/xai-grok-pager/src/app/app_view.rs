@@ -691,6 +691,8 @@ pub struct AppView {
     /// Used by the welcome screen to render fine-grained hover effects.
     /// One example: brighter red on the import row's `[x]` when the mouse is exactly on those cells.
     pub last_mouse_pos: Option<(u16, u16)>,
+    /// The tooltip of the control under the pointer.
+    pub(crate) tooltip: crate::views::tooltip::Tooltip,
     /// Origin (column, row) of the in-progress scroll gesture.
     /// Reused by `update_tick`'s residual flush so sub-line carry / stream-gap flushes route via `hit_test` to the originating pane.
     /// They would otherwise leak into scrollback.
@@ -1398,6 +1400,7 @@ impl AppView {
             welcome_show_changelog_action: false,
             welcome_import_banner_rect: None,
             last_mouse_pos: None,
+            tooltip: Default::default(),
             last_scroll_pos: None,
             last_cache_evict_at: None,
             welcome_prompt_rect: None,
@@ -2236,6 +2239,18 @@ impl AppView {
         self.handle_input_at_with_paste_provenance(ev, Instant::now(), PasteProvenance::Terminal)
     }
     pub(crate) fn handle_input_at_with_paste_provenance(
+        &mut self,
+        ev: &Event,
+        arrived_at: Instant,
+        paste_provenance: PasteProvenance,
+    ) -> InputOutcome {
+        let tooltip_left = self.tooltip.observe(ev, Instant::now());
+        match self.route_input_at(ev, arrived_at, paste_provenance) {
+            InputOutcome::Unchanged if tooltip_left => InputOutcome::Changed,
+            outcome => outcome,
+        }
+    }
+    fn route_input_at(
         &mut self,
         ev: &Event,
         arrived_at: Instant,
@@ -4257,7 +4272,7 @@ impl AppView {
             terminal,
             cursor,
             crate::terminal::terminal_context(),
-            |f, link_spans| {
+            crate::views::tooltip::over_frame(&mut self.tooltip, |f, link_spans| {
                 let full_area = f.area();
                 let tracing_height = 0u16;
                 #[allow(unused_variables)]
@@ -4367,6 +4382,7 @@ impl AppView {
                                 announcement: hero_announcement,
                                 tip,
                                 model_name: &model_name,
+                                model_id: self.models.current_model_id_str(),
                                 model_notice: model_notice.as_ref(),
                                 flags: &flags_vec,
                                 selected: self.welcome_menu_index,
@@ -4852,7 +4868,7 @@ impl AppView {
                     panel.render(full_area, f.buffer_mut());
                 }
                 (None, Self::merge_escapes(notif_escapes, None))
-            },
+            }),
         );
         if let Some(started) = fps_frame_started {
             self.fps_hud.record(started.elapsed());
@@ -5154,6 +5170,7 @@ impl AppView {
         self.fps_hud.note_tick();
         let mut needs_redraw = false;
         needs_redraw |= self.poll_clipboard_focus_tip();
+        needs_redraw |= self.tick_tooltip();
         if matches!(self.active_view, ActiveView::Welcome) {
             self.welcome_tick = self.welcome_tick.wrapping_add(1);
             if let Some(expires_at) = self.welcome_toast.as_ref().map(|(_, at)| *at) {
@@ -5506,7 +5523,47 @@ impl AppView {
     /// [`TickDemand::Slow`] runs at [`SLOW_TICK_INTERVAL`] and is used when the only reasons to tick are low-frequency by construction.
     /// An app that *looks* idle thus doesn't spin a 30fps loop for them.
     pub fn tick_demand(&self) -> TickDemand {
-        self.view_tick_demand().max(self.status_line_tick_demand())
+        let tooltip = if self.tooltip.is_waiting() {
+            TickDemand::Slow
+        } else {
+            TickDemand::None
+        };
+        self.view_tick_demand()
+            .max(self.status_line_tick_demand())
+            .max(tooltip)
+    }
+    /// Show the tooltip of the control the pointer rests on, once the wait is over.
+    fn tick_tooltip(&mut self) -> bool {
+        let Some(source) = self.tooltip.due(Instant::now()) else {
+            return false;
+        };
+        let card = self
+            .models_on_screen()
+            .into_iter()
+            .find_map(|models| crate::views::model_card::card_for(models, &source));
+        self.tooltip.show(card)
+    }
+    /// The model catalogs behind the current view, the innermost view first.
+    fn models_on_screen(&self) -> Vec<&ModelState> {
+        let mut catalogs = Vec::new();
+        match self.active_view {
+            ActiveView::Agent(id) => {
+                if let Some(agent) = self.agents.get(&id) {
+                    let child = agent
+                        .active_subagent
+                        .as_ref()
+                        .and_then(|child| agent.subagent_views.get(child));
+                    catalogs.extend(child.map(|child| &child.session.models));
+                    catalogs.push(&agent.session.models);
+                }
+            }
+            ActiveView::AgentDashboard => {
+                catalogs.extend(self.dashboard.as_ref().map(|dashboard| &dashboard.models));
+            }
+            ActiveView::Welcome => {}
+        }
+        catalogs.push(&self.models);
+        catalogs
     }
     fn view_tick_demand(&self) -> TickDemand {
         if self.pending_action.is_some() {

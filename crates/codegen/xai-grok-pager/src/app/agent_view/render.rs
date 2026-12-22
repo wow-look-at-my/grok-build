@@ -80,6 +80,24 @@ enum ShortcutsBarContent {
     Hidden,
 }
 impl AgentView {
+    /// Give the model name on each visible subagent row its tooltip.
+    fn register_scrollback_models(&self, area: Rect, buf: &Buffer) {
+        use crate::scrollback::block::RenderBlock;
+        use crate::views::tooltip::{TooltipSource, register_text};
+        for y in area.y..area.bottom() {
+            let entry = self
+                .scrollback
+                .entry_index_at_screen_row(y, area)
+                .and_then(|idx| self.scrollback.get(idx));
+            if let Some(RenderBlock::Subagent(block)) = entry.map(|entry| &entry.block)
+                && let Some(model) = block.model.as_deref()
+            {
+                let source = TooltipSource::ModelNamed(model.to_owned());
+                register_text(buf, Rect { y, ..area }, model, source);
+            }
+        }
+    }
+
     /// A running goal with no todo item is invalid, so the status bar draws no goal chip for it.
     /// Logs one error line per goal, not one per frame.
     fn report_goal_without_todos(&mut self, goal_id: String) {
@@ -1656,6 +1674,7 @@ impl AgentView {
                     &self.scrollback,
                     scratch,
                 );
+            self.register_scrollback_models(layout.scrollback_content, buf);
             let sb_output = sb_rendered.output;
             sticky_gap_row = sb_output.sticky_gap_row;
             self.update_scrollback_selection_state(
@@ -2206,6 +2225,17 @@ impl AgentView {
                         compaction_model: self.session.compaction_model.as_deref(),
                     },
                 );
+                if let (Some(brand), Some(id)) = (
+                    serving_provider.as_ref(),
+                    self.session.models.current_model_id_str(),
+                ) {
+                    crate::views::tooltip::register_text(
+                        buf,
+                        turn_area,
+                        &brand.name,
+                        crate::views::tooltip::TooltipSource::Model(id.to_owned()),
+                    );
+                }
                 // A dropdown paints over this row, so the mark under it is not placed.
                 turn_row_icon = turn_output.provider_icon.filter(|_| !dropdown_open);
                 self.hit_cancel_button
@@ -2456,6 +2486,7 @@ impl AgentView {
         let info = match &self.prompt_mode {
             PromptMode::Normal => PromptInfo {
                 model_name: &model_label,
+                model_id: self.session.models.current_model_id_str(),
                 flags: &flags,
                 multiline,
                 usage_warning,
@@ -2466,6 +2497,7 @@ impl AgentView {
                 editing_label = format!("editing queued #{pos}");
                 PromptInfo {
                     model_name: &editing_label,
+                    model_id: None,
                     flags: &flags,
                     multiline,
                     usage_warning,
@@ -2476,6 +2508,7 @@ impl AgentView {
         let info = if let Some(label) = self.prompt_input_mode.prompt_info_override() {
             PromptInfo {
                 model_name: label,
+                model_id: None,
                 flags: &[],
                 multiline: false,
                 usage_warning,
@@ -4408,6 +4441,18 @@ impl AgentView {
                     live,
                     self.hit_hops_close.hovered,
                 );
+                if let Some(id) = self.session.models.current_model_id_str() {
+                    use crate::views::tooltip::{TooltipSource, cover, register_text};
+                    cover(rect);
+                    let source = TooltipSource::Model(id.to_owned());
+                    register_text(buf, rect, &dialog.model_label, source.clone());
+                    if let Some(brand) = provider.as_ref() {
+                        for y in rect.y.saturating_add(1)..rect.bottom() {
+                            let row = Rect { y, ..rect };
+                            register_text(buf, row, &brand.name, source.clone());
+                        }
+                    }
+                }
                 self.hit_hops_close.rect = output.close;
                 self.hops_dialog_rows = output.rows;
                 dialog_icon = output.icon;

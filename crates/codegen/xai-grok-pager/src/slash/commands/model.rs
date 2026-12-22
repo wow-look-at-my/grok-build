@@ -2,14 +2,11 @@
 //! A trailing space after the picked model re-opens the dropdown into a window sub-menu when the model offers several, then the effort sub-menu.
 
 use agent_client_protocol as acp;
-use xai_grok_shell::sampling::types::{
-    ReasoningEffortOption, endpoint_meta, favorite_meta, loaded_in_vram_meta, provider_meta,
-    supports_reasoning_effort_meta,
-};
-
-use super::model_order::{is_batch_model, newest_first};
+use xai_grok_sampling_types::model_endpoint::split_pinned_model;
+use xai_grok_shell::sampling::types::{ReasoningEffortOption, endpoint_meta, provider_meta};
 
 use crate::acp::model_state::ModelState;
+use crate::acp::model_tree::{ModelTree, TreePath, TreeRow};
 use crate::app::actions::{Action, ModelChoice};
 use crate::slash::command::{
     AppCtx, ArgItem, CommandExecCtx, CommandResult, SlashCommand, slash_meta,
@@ -60,6 +57,23 @@ impl SlashCommand for ModelCommand {
             Some(SubPhase::Rows(items)) => Some(items),
             Some(SubPhase::Done) | None => Some(build_model_items(ctx.models)),
         }
+    }
+
+    fn search_query(&self, ctx: &AppCtx, query: &str) -> Option<Vec<ArgItem>> {
+        if query.trim().is_empty() || sub_phase(ctx.models, query).is_some() {
+            return None;
+        }
+        let mut items = arg_items(ctx.models, "", |tree| tree.search(query));
+        if ROUTE_ARG.starts_with(&query.trim().to_lowercase()) {
+            items.extend(route_item(ctx.models));
+        }
+        (!items.is_empty()).then_some(items)
+    }
+
+    fn args_open_a_level(&self, ctx: &AppCtx, args: &str) -> bool {
+        let args = format!("{} ", args.trim());
+        winning_route(ctx.models, &args)
+            .is_some_and(|path| path_text(&path).eq_ignore_ascii_case(&args))
     }
 
     fn keeps_arg_order_on_ties(&self) -> bool {
@@ -157,19 +171,52 @@ impl SlashCommand for ModelCommand {
     }
 }
 
-fn supports_reasoning_effort(info: &acp::ModelInfo) -> bool {
-    supports_reasoning_effort_meta(info.meta.as_ref())
-}
-
 /// The arg picker title for the `/model` sub-menu that `args_query` has reached.
 pub(crate) fn picker_title(models: &ModelState, args_query: &str) -> &'static str {
-    if winning_route(models, args_query).is_some() {
-        return "Pick provider";
+    if let Some(path) = winning_route(models, args_query) {
+        return if is_tier_level(models, &path) {
+            "Pick tier"
+        } else {
+            "Pick provider"
+        };
     }
     match chained_phase(models, args_query) {
         Some(ChainedPhase::Window { .. }) => "Pick context window",
         Some(ChainedPhase::Effort { .. }) => "Pick reasoning effort",
+        Some(ChainedPhase::Done) | None if models.endpoints_pending => {
+            "Pick model \u{00B7} loading endpoint tiers\u{2026}"
+        }
         Some(ChainedPhase::Done) | None => "Pick model",
+    }
+}
+
+/// Whether the rows of `path` are the tiers of one provider.
+fn is_tier_level(models: &ModelState, path: &TreePath) -> bool {
+    path.provider.is_some()
+        || models
+            .tree()
+            .model_for_token(&path.model)
+            .is_some_and(|model| model.providers.len() == 1)
+}
+
+/// The args that open the level above `args_query`. Empty is the model list.
+pub(crate) fn parent_query(models: &ModelState, args_query: &str) -> String {
+    let parent = match winning_route(models, args_query) {
+        Some(path) => path.provider.is_some().then_some(TreePath {
+            model: path.model,
+            provider: None,
+        }),
+        None => detect_chained_prefix(models, args_query)
+            .and_then(|(id, _)| models.tree().parent_of(id.0.as_ref())),
+    };
+    parent.map(|path| path_text(&path)).unwrap_or_default()
+}
+
+/// The args that open `path`. The trailing space asks for the next level.
+fn path_text(path: &TreePath) -> String {
+    match &path.provider {
+        Some(provider) => format!("{} {provider} ", path.model),
+        None => format!("{} ", path.model),
     }
 }
 
@@ -191,10 +238,7 @@ fn chained_phase(models: &ModelState, args_query: &str) -> Option<ChainedPhase> 
     let (model_id, len) = detect_chained_prefix(models, args_query)?;
     let (key, rest) = args_query.split_at(len);
     let windows = models.context_window_options_for(&model_id);
-    let reasoning = models
-        .available
-        .get(&model_id)
-        .is_some_and(supports_reasoning_effort);
+    let reasoning = models.takes_effort(&model_id);
 
     let phase = match committed_first_token(rest) {
         // A committed window advances the chain to the effort phase
@@ -280,8 +324,8 @@ enum SubPhase {
 
 /// The route, window or effort sub-menu `args_query` leads into, or `None` while the user is still picking a model.
 fn sub_phase(models: &ModelState, args_query: &str) -> Option<SubPhase> {
-    if let Some(group) = winning_route(models, args_query) {
-        return Some(SubPhase::Rows(build_route_items(models, &group)));
+    if let Some(path) = winning_route(models, args_query) {
+        return Some(SubPhase::Rows(build_level_items(models, &path)));
     }
     Some(match chained_phase(models, args_query)? {
         ChainedPhase::Window { model_id, prefix } => {
@@ -294,29 +338,40 @@ fn sub_phase(models: &ModelState, args_query: &str) -> Option<SubPhase> {
     })
 }
 
-/// The models behind the shared name `args_query` leads with, when the route phase beats the chained sub-menu.
-/// The longer typed token wins. On a tie the route phase wins: a shared name can equal another model's id, and the group row inserts that name.
-fn winning_route<'a>(models: &'a ModelState, args_query: &str) -> Option<Vec<&'a acp::ModelId>> {
-    let (group, route_len) = detect_route_phase(models, args_query)?;
+/// The level `args_query` leads into, when it beats the chained sub-menu.
+/// The longer typed token wins. On a tie an id opens its own sub-menu, unless
+/// the text is what the model's row inserts.
+fn winning_route(models: &ModelState, args_query: &str) -> Option<TreePath> {
+    let (path, route_len, inserted) = detect_level(models, args_query)?;
     match detect_chained_prefix(models, args_query) {
         Some((_, chained_len)) if chained_len > route_len => None,
-        _ => Some(group),
+        Some((_, chained_len)) if chained_len == route_len && !inserted => None,
+        _ => Some(path),
     }
 }
 
 /// Whether picking this model chains into a sub-menu (windows or effort).
-fn has_chained_args(models: &ModelState, id: &acp::ModelId, info: &acp::ModelInfo) -> bool {
-    supports_reasoning_effort(info) || models.context_window_options_for(id).len() > 1
+fn has_chained_args(models: &ModelState, id: &acp::ModelId) -> bool {
+    models.takes_effort(id) || models.context_window_options_for(id).len() > 1
 }
 
 /// The model and the matched length when `args_query` is `"<model with a sub-menu> ..."`.
 /// Longest-name-first to disambiguate names that share a prefix.
 fn detect_chained_prefix(models: &ModelState, args_query: &str) -> Option<(acp::ModelId, usize)> {
+    // A pinned id is not in the catalog before its first pick.
+    if let Some(first) = args_query.split_whitespace().next()
+        && leads_with(args_query, first)
+        && split_pinned_model(first).is_some()
+        && let Some(id) = models.resolve_by_name_or_id(first)
+        && has_chained_args(models, &id)
+    {
+        return Some((id, first.len()));
+    }
     // A model is typed by its id, or by its name when no other model has it. A shared name leads to the route phase instead.
     let mut candidates: Vec<(&acp::ModelId, &str)> = models
         .available
         .iter()
-        .filter(|(id, info)| has_chained_args(models, id, info))
+        .filter(|(id, _)| has_chained_args(models, id))
         .flat_map(|(id, info)| {
             let name = (!name_is_shared(models, id)).then_some((id, info.name.as_str()));
             std::iter::once((id, id.0.as_ref())).chain(name)
@@ -324,14 +379,23 @@ fn detect_chained_prefix(models: &ModelState, args_query: &str) -> Option<(acp::
         .collect();
     candidates.sort_by_key(|(_, name)| std::cmp::Reverse(name.len()));
 
-    candidates
+    let (id, name) = candidates
         .into_iter()
-        .find(|(_, name)| leads_with(args_query, name))
-        .map(|(id, name)| (id.clone(), name.len()))
+        .find(|(_, name)| leads_with(args_query, name))?;
+    (!starts_a_longer_name(&models.tree(), args_query, name)).then(|| (id.clone(), name.len()))
 }
 
-fn is_favorite(info: &acp::ModelInfo) -> bool {
-    favorite_meta(info.meta.as_ref())
+/// Whether the text after `name` is on its way to a longer model name, such as
+/// `Foo 2` where both `Foo` and `Foo 2000` exist.
+fn starts_a_longer_name(tree: &ModelTree, args_query: &str, name: &str) -> bool {
+    let typed = args_query.trim();
+    typed.len() > name.len()
+        && tree
+            .models
+            .iter()
+            .flat_map(|model| &model.tokens)
+            .filter_map(|token| token.get(..typed.len()))
+            .any(|head| head.eq_ignore_ascii_case(typed))
 }
 
 /// Where a model routes: its provider, else its endpoint host.
@@ -357,10 +421,11 @@ fn name_is_shared(models: &ModelState, id: &acp::ModelId) -> bool {
 }
 
 /// The text that selects this model on the command line: the name when the
-/// name resolves back to this model, else the unique id. A name that another
-/// model shares, or that is another model's id, resolves elsewhere.
+/// name resolves back to this model alone, else the unique id. A name that
+/// another model shares, or that is another model's id, resolves elsewhere.
 fn pick_token(models: &ModelState, id: &acp::ModelId) -> String {
     match models.available.get(id) {
+        Some(_) if name_is_shared(models, id) => id.0.to_string(),
         Some(info) if models.resolve_by_name_or_id(&info.name).as_ref() == Some(id) => {
             info.name.clone()
         }
@@ -378,9 +443,10 @@ fn models_named<'a>(models: &'a ModelState, name: &str) -> Vec<&'a acp::ModelId>
         .collect()
 }
 
-/// An error when `query` is a name several models share and no model's id.
-/// The name alone cannot say which route to take.
+/// An error when `query` names a model with several providers or tiers and is
+/// no model's id. The name alone cannot say which route to take.
 fn ambiguous_name(models: &ModelState, query: &str) -> Option<String> {
+    const SHOWN: usize = 8;
     if models
         .available
         .keys()
@@ -388,35 +454,69 @@ fn ambiguous_name(models: &ModelState, query: &str) -> Option<String> {
     {
         return None;
     }
-    let group = models_named(models, query);
-    if group.len() < 2 {
+    let tree = models.tree();
+    let ids: Vec<&str> = match tree.model_for_token(query) {
+        Some(model) if model.single_leaf().is_none() => {
+            model.leaves().map(|leaf| leaf.id.as_str()).collect()
+        }
+        _ => models_named(models, query)
+            .into_iter()
+            .map(|id| id.0.as_ref())
+            .collect(),
+    };
+    if ids.len() < 2 {
         return None;
     }
-    let ids: Vec<&str> = group.iter().map(|id| id.0.as_ref()).collect();
+    let shown: Vec<&str> = ids.iter().take(SHOWN).copied().collect();
+    let more = match ids.len().saturating_sub(SHOWN) {
+        0 => String::new(),
+        rest => format!(", and {rest} more"),
+    };
     Some(format!(
-        "Several providers serve '{query}'. Pick one: {}",
-        ids.join(", ")
+        "Several providers serve '{query}'. Pick one: {}{more}",
+        shown.join(", ")
     ))
 }
 
-/// The models behind a shared name, and the name's length, when `args_query`
-/// is `"<shared name> ..."`. Longest name first, so a name that is a prefix of
-/// another does not win.
-fn detect_route_phase<'a>(
-    models: &'a ModelState,
-    args_query: &str,
-) -> Option<(Vec<&'a acp::ModelId>, usize)> {
-    let mut names: Vec<&str> = models
-        .available
+/// The level that `args_query` leads into, the length of the text that names it,
+/// and whether that text is what the model's row inserts. Longest name first, so
+/// a name that is a prefix of another does not win.
+fn detect_level(models: &ModelState, args_query: &str) -> Option<(TreePath, usize, bool)> {
+    let tree = models.tree();
+    let (model, token) = tree
+        .models
         .iter()
-        .filter(|(id, _)| name_is_shared(models, id))
-        .map(|(_, info)| info.name.as_str())
-        .collect();
-    names.sort_by_key(|name| std::cmp::Reverse(name.len()));
-    names
-        .into_iter()
-        .find(|name| leads_with(args_query, name))
-        .map(|name| (models_named(models, name), name.len()))
+        .filter(|model| model.single_leaf().is_none())
+        .flat_map(|model| model.tokens.iter().map(move |token| (model, token)))
+        .filter(|(_, token)| leads_with(args_query, token))
+        .max_by_key(|(_, token)| token.len())?;
+    if starts_a_longer_name(&tree, args_query, token) {
+        return None;
+    }
+    let rest = args_query.get(token.len()..)?;
+    let typed = rest.trim_start();
+    let provider = model
+        .providers
+        .iter()
+        .filter(|provider| provider.tiers.len() > 1 && model.providers.len() > 1)
+        .filter(|provider| leads_with(typed, &provider.token))
+        .max_by_key(|provider| provider.token.len());
+    let path = TreePath {
+        model: model.token().to_owned(),
+        provider: provider.map(|provider| provider.token.clone()),
+    };
+    let len = match provider {
+        Some(provider) => args_query.len() - typed.len() + provider.token.len(),
+        None => token.len(),
+    };
+    // More text that no row holds belongs to another model's name, or to a search.
+    let filter = args_query.get(len..)?.trim().to_lowercase();
+    let held = filter.is_empty()
+        || tree.rows(&path).iter().any(|row| {
+            row.label.to_lowercase().contains(&filter)
+                || row.model_id.to_lowercase().contains(&filter)
+        });
+    held.then(|| (path, len, token == model.token()))
 }
 
 /// The model with a sub-menu that `args` leads with, and the window or effort text after it.
@@ -426,15 +526,10 @@ fn split_model_rest<'a>(models: &ModelState, args: &'a str) -> Option<(acp::Mode
     (!rest.is_empty()).then_some((id, rest))
 }
 
-/// A trailing space on a model with a window or effort sub-menu signals "more input expected" to the prompt widget.
-/// Enter then advances to that sub-menu instead of submitting.
-fn chained_insert(
-    models: &ModelState,
-    id: &acp::ModelId,
-    token: &str,
-    info: &acp::ModelInfo,
-) -> String {
-    if has_chained_args(models, id, info) {
+/// A trailing space on a model with a window or effort sub-menu signals "more
+/// input expected" to the prompt widget.
+fn chained_insert(models: &ModelState, id: &acp::ModelId, token: &str) -> String {
+    if has_chained_args(models, id) {
         format!("{token} ")
     } else {
         token.to_owned()
@@ -459,55 +554,74 @@ fn split_window_effort<'a>(
     }
 }
 
-/// The row description: the model's own, else where it routes.
-fn row_description(info: &acp::ModelInfo) -> String {
-    match info.description.as_deref() {
-        Some(d) if !d.trim().is_empty() => d.to_owned(),
-        _ => route_label(info)
-            .map(|route| format!("via {route}"))
-            .unwrap_or_default(),
-    }
+/// The rows of one level of the tree, for the `/model` provider and tier phases.
+fn build_level_items(models: &ModelState, path: &TreePath) -> Vec<ArgItem> {
+    let typed = path_text(path);
+    arg_items(models, &typed, |tree| tree.rows(path))
 }
 
-/// One row per route for the `/model` route phase. A route that differs from the others only in its id shows its id.
-fn build_route_items(models: &ModelState, group: &[&acp::ModelId]) -> Vec<ArgItem> {
-    let labels: Vec<String> = group
-        .iter()
-        .map(|id| {
-            models
-                .available
-                .get(*id)
-                .and_then(route_label)
-                .unwrap_or_else(|| id.0.to_string())
-        })
-        .collect();
-    let mut items = Vec::with_capacity(group.len());
-    for (idx, id) in group.iter().enumerate() {
-        let Some(info) = models.available.get(*id) else {
-            continue;
-        };
-        let Some(label) = labels.get(idx) else {
-            continue;
-        };
-        let shared_label = labels.iter().filter(|l| *l == label).count() > 1;
-        let mut display = if shared_label {
-            id.0.to_string()
-        } else {
-            label.clone()
-        };
-        if models.current.as_ref() == Some(*id) {
-            display.push_str(" (current)");
-        }
-        items.push(ArgItem {
-            display,
-            match_text: format!("{} {}", label, id.0),
-            insert_text: chained_insert(models, id, id.0.as_ref(), info),
-            description: info.description.clone().unwrap_or_default(),
-            loaded_in_vram: loaded_in_vram_meta(info.meta.as_ref()),
-            favorite: is_favorite(info),
+/// The tree rows that `pick` selects, as picker rows. The tree is read once for all of them.
+fn arg_items(
+    models: &ModelState,
+    typed: &str,
+    pick: impl FnOnce(&ModelTree) -> Vec<TreeRow>,
+) -> Vec<ArgItem> {
+    let tree = models.tree();
+    pick(&tree)
+        .into_iter()
+        .map(|row| arg_item(models, &tree, row, typed))
+        .collect()
+}
+
+/// A tree row as a picker row. `typed` is the text that opened its level, empty for the model list and a search.
+fn arg_item(models: &ModelState, tree: &ModelTree, row: TreeRow, typed: &str) -> ArgItem {
+    let id = acp::ModelId::new(row.model_id.clone());
+    let has_current = models
+        .current
+        .as_ref()
+        .is_some_and(|current| match &row.opens {
+            Some(path) => tree.is_below(path, current.0.as_ref()),
+            None => *current == id,
         });
+    let info = models.available.get(&id).filter(|_| row.opens.is_none());
+    let listed_name = info.is_some_and(|info| typed.is_empty() && row.label == info.name);
+    let insert_text = match &row.opens {
+        Some(path) => path_text(path),
+        None if listed_name => chained_insert(models, &id, &pick_token(models, &id)),
+        None => chained_insert(models, &id, id.0.as_ref()),
+    };
+    let own = info
+        .and_then(|info| info.description.as_deref())
+        .filter(|text| !text.trim().is_empty());
+    let route = info
+        .filter(|_| listed_name)
+        .and_then(route_label)
+        .map(|route| format!("via {route}"));
+    let description = match (own, route) {
+        (Some(own), _) => own.to_owned(),
+        (None, Some(route)) if row.detail.is_empty() => route,
+        (None, Some(route)) => format!("{route} \u{00B7} {}", row.detail),
+        (None, None) => row.detail,
+    };
+    let match_text = if listed_name {
+        insert_text.trim_end().to_owned()
+    } else {
+        format!("{typed}{} {}", row.label, id.0)
+    };
+    let mut display = row.label;
+    if has_current {
+        display.push_str(" (current)");
     }
-    items
+    ArgItem {
+        display,
+        match_text,
+        insert_text,
+        description,
+        // Only a provider that reports residency answers this, so the dot appears beside local models and nowhere else.
+        loaded_in_vram: row.loaded_in_vram,
+        favorite: row.favorite,
+        model_id: Some(row.model_id),
+    }
 }
 
 const ROUTE_ARG: &str = "route";
@@ -523,89 +637,14 @@ fn route_item(models: &ModelState) -> Option<ArgItem> {
         description: format!("Proxy hops to {provider}: show, measure, toggle"),
         loaded_in_vram: None,
         favorite: false,
+        model_id: None,
     })
 }
 
-/// One row per model name. A model with a window or effort sub-menu gets a trailing space in `insert_text`, so the prompt widget chains into it.
-/// A name that several models share is one row. It inserts the name and a space, which opens the route phase: one row per provider serving it.
-/// Every model is listed, except a batch route the session is not running.
-/// The ones the config marked come first, then the newest of each family.
+/// One row per model. A model with one route picks it, and chains into its
+/// window or effort sub-menu.
 fn build_model_items(models: &ModelState) -> Vec<ArgItem> {
-    let current_id = models.current.as_ref();
-    let mut items: Vec<ArgItem> = Vec::with_capacity(models.available.len());
-    let mut grouped: Vec<String> = Vec::new();
-    for (id, info) in &models.available {
-        if is_batch_model(id.0.as_ref()) && current_id != Some(id) {
-            continue;
-        }
-        if name_is_shared(models, id) {
-            let key = info.name.to_lowercase();
-            if grouped.contains(&key) {
-                continue;
-            }
-            let group = models_named(models, &info.name);
-            let infos: Vec<&acp::ModelInfo> = group
-                .iter()
-                .filter_map(|id| models.available.get(*id))
-                .collect();
-            let has_current = group.iter().any(|g| current_id == Some(*g));
-            grouped.push(key);
-            let routes: Vec<String> = group
-                .iter()
-                .zip(&infos)
-                .map(|(id, i)| {
-                    provider_meta(i.meta.as_ref())
-                        .or_else(|| endpoint_meta(i.meta.as_ref()))
-                        .unwrap_or(id.0.as_ref())
-                        .to_owned()
-                })
-                .collect();
-            let loaded = infos
-                .iter()
-                .filter_map(|i| loaded_in_vram_meta(i.meta.as_ref()))
-                .reduce(|a, b| a || b);
-            items.push(ArgItem {
-                display: if has_current {
-                    format!("{} (current)", info.name)
-                } else {
-                    info.name.clone()
-                },
-                match_text: info.name.clone(),
-                insert_text: format!("{} ", info.name),
-                description: format!("{} providers: {}", group.len(), routes.join(", ")),
-                loaded_in_vram: loaded,
-                favorite: infos.iter().any(|i| is_favorite(i)),
-            });
-            continue;
-        }
-
-        let is_current = current_id == Some(id);
-        let mut display = info.name.clone();
-        if is_current {
-            display.push_str(" (current)");
-        }
-
-        let token = pick_token(models, id);
-        items.push(ArgItem {
-            display,
-            insert_text: chained_insert(models, id, &token, info),
-            match_text: token,
-            description: row_description(info),
-            // Only a provider that reports residency answers this, so the dot appears beside local models and nowhere else.
-            loaded_in_vram: loaded_in_vram_meta(info.meta.as_ref()),
-            favorite: is_favorite(info),
-        });
-    }
-    let plain_name = |item: &ArgItem| {
-        let name = item.display.strip_suffix(" (current)");
-        name.unwrap_or(&item.display).to_owned()
-    };
-    items.sort_by(|a, b| {
-        b.favorite
-            .cmp(&a.favorite)
-            .then_with(|| newest_first(&plain_name(a), &plain_name(b)))
-    });
-    items
+    arg_items(models, "", ModelTree::root_rows)
 }
 
 /// One row per selectable window for the `/model` chained window phase.
@@ -627,10 +666,7 @@ fn window_insert_text(
     prefix: &str,
     window: u64,
 ) -> String {
-    let chains_to_effort = models
-        .available
-        .get(model_id)
-        .is_some_and(supports_reasoning_effort);
+    let chains_to_effort = models.takes_effort(model_id);
     let label = format_window(window);
     if chains_to_effort {
         format!("{prefix} {label} ")
@@ -642,7 +678,7 @@ fn window_insert_text(
 /// One row per effort level for the `/model` chained effort phase.
 /// `prefix` is the name or catalog id the user typed. `insert_text` is `"{prefix} {effort}"`.
 fn build_effort_items(models: &ModelState, model_id: &acp::ModelId, prefix: &str) -> Vec<ArgItem> {
-    if !models.available.contains_key(model_id) {
+    if !models.takes_effort(model_id) {
         return Vec::new();
     }
     let is_current_model = models.current.as_ref() == Some(model_id);
@@ -660,7 +696,7 @@ fn effort_insert_text(prefix: &str, option: &ReasoningEffortOption) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::num::NonZeroU64;
     use std::sync::Arc;
@@ -846,12 +882,15 @@ mod tests {
         let state = state_with_a_shared_name();
         let items = ModelCommand.search_args(&ctx_for(&state), "").unwrap();
         let displays: Vec<&str> = items.iter().map(|i| i.display.as_str()).collect();
-        assert_eq!(displays, vec!["Grok 4.7", "grok-4.7"]);
+        assert_eq!(displays, vec!["Grok 4.7"]);
         assert_eq!(
-            items[1].insert_text, "grok-4.7 ",
+            items[0].insert_text, "Grok 4.7 ",
             "the trailing space chains into the route phase"
         );
-        assert_eq!(items[1].description, "2 providers: local, relay");
+        assert_eq!(
+            items[0].description,
+            "3 providers: api.example.invalid, local, relay"
+        );
     }
 
     #[test]
@@ -863,7 +902,11 @@ mod tests {
         let displays: Vec<&str> = items.iter().map(|i| i.display.as_str()).collect();
         assert_eq!(
             displays,
-            vec!["local (localhost:18080)", "relay (relay.example)"]
+            vec![
+                "api.example.invalid",
+                "local (localhost:18080)",
+                "relay (relay.example)"
+            ]
         );
     }
 
@@ -896,11 +939,23 @@ mod tests {
         ] {
             state.available.insert(id, info);
         }
-        let items = ModelCommand
-            .suggest_args(&ctx_for(&state), "grok-4.7 ")
-            .unwrap();
-        let inserts: Vec<&str> = items.iter().map(|i| i.insert_text.as_str()).collect();
-        assert_eq!(inserts, vec!["local/grok-4.7", "relay/grok-4.7"]);
+        let inserts = |query: &str| -> Vec<String> {
+            ModelCommand
+                .suggest_args(&ctx_for(&state), query)
+                .unwrap()
+                .into_iter()
+                .map(|item| item.insert_text)
+                .collect()
+        };
+        let group = inserts("").remove(0);
+        let routes = inserts(&group);
+        assert_eq!(routes, ["grok-4.7 ", "local/grok-4.7", "relay/grok-4.7"]);
+        assert!(
+            inserts(&routes[0])
+                .iter()
+                .all(|row| row.starts_with("grok-4.7 ") && row != "grok-4.7 "),
+            "the picked route goes on to its effort, not back to the routes"
+        );
     }
 
     #[test]
@@ -936,7 +991,10 @@ mod tests {
         let items = ModelCommand
             .suggest_args(&ctx_for(&state), "grok-4.7 ")
             .unwrap();
-        for (item, expected) in items.iter().zip(["local/grok-4.7", "relay/grok-4.7"]) {
+        for (item, expected) in items
+            .iter()
+            .zip(["grok-4.7", "local/grok-4.7", "relay/grok-4.7"])
+        {
             assert_eq!(item.insert_text, expected);
             let mut ctx = dummy_exec_ctx(&state);
             match ModelCommand.run(&mut ctx, &item.insert_text) {
@@ -965,6 +1023,133 @@ mod tests {
             .suggest_args(&ctx_for(&state), &routes[1].insert_text)
             .unwrap();
         assert_eq!(items[0].insert_text, "relay/r xhigh");
+    }
+
+    const ULTRAFAST: &str = "openrouter/deepseek/deepseek-v4.1-flash-1017#fireworks/ultrafast";
+
+    /// A reasoning model on an aggregator, with the tiers of its upstreams.
+    pub(crate) fn state_with_tiers() -> ModelState {
+        use xai_grok_sampling_types::model_endpoint::{ModelEndpoint, ModelEndpointCatalog};
+        let plain = "openrouter/deepseek/deepseek-v4.1-flash-1017";
+        let mut state = ModelState::default();
+        let (id, mut info) = model_with_reasoning(plain, "DeepSeek V4.1 Flash 1017");
+        if let Some(meta) = info.meta.as_mut() {
+            meta.insert("provider".into(), "openrouter".into());
+            meta.insert("endpoint".into(), "openrouter.ai".into());
+        }
+        state.available.insert(id, info);
+        let endpoint = |upstream: &str, tag: &str| ModelEndpoint {
+            tag: tag.into(),
+            upstream: upstream.into(),
+            context_window: Some(500_000),
+            ..ModelEndpoint::default()
+        };
+        let mut catalog = ModelEndpointCatalog::default();
+        catalog.endpoints.insert(
+            plain.into(),
+            vec![
+                endpoint("Fireworks", "fireworks"),
+                endpoint("Fireworks", "fireworks/ultrafast"),
+                endpoint("Together", "together"),
+            ],
+        );
+        state.endpoints = std::sync::Arc::new(catalog);
+        state
+    }
+
+    #[test]
+    fn the_phases_lead_from_a_model_to_one_tier_and_back() {
+        let state = state_with_tiers();
+        let mut typed = String::new();
+        for (title, pick) in [
+            ("Pick model", "DeepSeek V4.1 Flash 1017"),
+            ("Pick provider", "Fireworks"),
+            ("Pick tier", "ultrafast"),
+        ] {
+            assert_eq!(picker_title(&state, &typed), title);
+            let rows = ModelCommand.suggest_args(&ctx_for(&state), &typed).unwrap();
+            let row = rows
+                .iter()
+                .find(|row| row.display == pick)
+                .unwrap_or_else(|| panic!("no {pick} row after {typed:?}: {rows:?}"));
+            typed.clone_from(&row.insert_text);
+        }
+        assert_eq!(typed, format!("{ULTRAFAST} "));
+        assert_eq!(picker_title(&state, &typed), "Pick reasoning effort");
+
+        let tiers = parent_query(&state, &typed);
+        assert_eq!(picker_title(&state, &tiers), "Pick tier");
+        let providers = parent_query(&state, &tiers);
+        assert_eq!(picker_title(&state, &providers), "Pick provider");
+        assert_eq!(parent_query(&state, &providers), "");
+    }
+
+    #[test]
+    fn a_pinned_id_runs_before_the_catalog_holds_it() {
+        let mut state = state_with_tiers();
+        {
+            let mut ctx = dummy_exec_ctx(&state);
+            match ModelCommand.run(&mut ctx, ULTRAFAST) {
+                CommandResult::Action(Action::SetDefaultModel(id)) => {
+                    assert_eq!(id.0.as_ref(), ULTRAFAST);
+                }
+                other => panic!("expected the pinned id, got {other:?}"),
+            }
+            let unknown = "openrouter/deepseek/deepseek-v4.1-flash-1017#fireworks/warp";
+            assert!(matches!(
+                ModelCommand.run(&mut ctx, unknown),
+                CommandResult::Error(_)
+            ));
+        }
+        let id = acp::ModelId::new(Arc::from(ULTRAFAST));
+        assert!(state.adopt_pinned(&id));
+        state.set_current(id.clone(), None);
+        assert_eq!(
+            state.current_model_name().as_deref(),
+            Some("DeepSeek V4.1 Flash 1017 \u{00B7} Fireworks ultrafast")
+        );
+        assert_eq!(state.model_default_window(&id), Some(500_000));
+        let rows = ModelCommand.search_args(&ctx_for(&state), "").unwrap();
+        assert_eq!(rows[0].display, "DeepSeek V4.1 Flash 1017 (current)");
+    }
+
+    #[test]
+    fn a_name_that_extends_another_models_name_stays_in_the_list() {
+        let mut state = state_with_tiers();
+        let (id, info) = model_with_reasoning("openrouter/flash", "DeepSeek V4.1 Flash");
+        state.available.insert(id, info);
+        let ctx = ctx_for(&state);
+        let offers = |query: &str| {
+            let rows = ModelCommand.search_query(&ctx, query).unwrap_or_default();
+            rows.iter()
+                .any(|row| row.display.starts_with("DeepSeek V4.1 Flash 1017"))
+        };
+        for query in [
+            "deepseek v4.1 flash 1",
+            "deepseek v4.1 flash 101",
+            "deepseek v4.1 flash 1017",
+        ] {
+            assert!(offers(query), "{query:?} lists the longer name");
+            assert_eq!(picker_title(&state, query), "Pick model", "{query:?}");
+        }
+        assert_eq!(
+            picker_title(&state, "deepseek v4.1 flash 1017 "),
+            "Pick provider"
+        );
+        for effort in ["", "h", "high"] {
+            let query = format!("deepseek v4.1 flash {effort}");
+            assert_eq!(picker_title(&state, &query), "Pick reasoning effort");
+        }
+    }
+
+    #[test]
+    fn a_typed_search_offers_the_tier_at_once() {
+        let state = state_with_tiers();
+        let rows = ModelCommand
+            .search_query(&ctx_for(&state), "fireworks superfast deepseek flash")
+            .unwrap();
+        assert_eq!(rows[0].insert_text, format!("{ULTRAFAST} "));
+        assert_eq!(rows[0].model_id.as_deref(), Some(ULTRAFAST));
     }
 
     #[test]

@@ -361,6 +361,7 @@ The TUI supports mouse interaction:
 - **Scroll wheel** to scroll through the scrollback
 - **Click** on the prompt area to focus it
 - **Hover** over the prompt to see a highlight (configurable via `pager.json`)
+- **Rest** the pointer on a model name to see its full name, id, provider, cost, speed and context window. This works in the prompt border, the pickers, Settings, the tasks pane, the dashboard and the route dialog
 - **Middle click** on Linux X11/XWayland to paste the PRIMARY selection
 
 ---

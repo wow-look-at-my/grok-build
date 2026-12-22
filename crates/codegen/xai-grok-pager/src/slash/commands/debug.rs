@@ -99,6 +99,7 @@ impl SlashCommand for DebugCommand {
                     description: desc.to_string(),
                     loaded_in_vram: None,
                     favorite: false,
+                    model_id: None,
                 })
                 .collect(),
         )

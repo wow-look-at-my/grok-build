@@ -266,6 +266,9 @@ impl SourceFilter {
         }
     }
 }
+/// The label of the detail row that names a session's model.
+pub(crate) const MODEL_FIELD_LABEL: &str = "Model";
+
 #[derive(Debug, Clone)]
 pub(crate) struct PickerSelectionAnchor {
     key: Option<PickerSelectionKey>,
@@ -685,7 +688,7 @@ pub(crate) fn build_session_entry_data(
                 field_data.push(("ID".into(), entry.id.clone()));
                 field_data.push(("CWD".into(), entry.cwd.clone()));
                 if let Some(ref model) = entry.model_id {
-                    field_data.push(("Model".into(), model.clone()));
+                    field_data.push((MODEL_FIELD_LABEL.into(), model.clone()));
                 }
                 let fmt_time = |dt: chrono::DateTime<chrono::Utc>| {
                     dt.with_timezone(&chrono::Local)

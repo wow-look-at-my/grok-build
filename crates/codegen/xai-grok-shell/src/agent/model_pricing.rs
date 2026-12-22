@@ -136,6 +136,10 @@ pub(crate) fn resolve(model_id: &str) -> ModelPricing {
     if let Some(listed) = listed_price(model_id) {
         return listed;
     }
+    // Only the provider's listing prices one endpoint. The catalog has the plain model's price.
+    if xai_grok_sampling_types::model_endpoint::split_pinned_model(model_id).is_some() {
+        return configured.model;
+    }
     if model_id.is_empty()
         || !configured.lookup_enabled
         || configured.catalog_url.trim().is_empty()

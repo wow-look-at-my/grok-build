@@ -2488,6 +2488,10 @@ pub(crate) fn execute(
                 });
             meta.auth_abort_handle = Some((request_seq, abort_handle));
         }
+        Effect::FetchModelEndpoints => {
+            let tx = acp_tx.clone();
+            tasks.spawn(async move { fetch_model_endpoints(&tx).await });
+        }
         Effect::PollAuthUrl { request_seq } => {
             let tx = acp_tx.clone();
             let abort_handle = tasks
