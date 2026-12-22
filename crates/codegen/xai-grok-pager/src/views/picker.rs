@@ -1147,6 +1147,11 @@ pub fn render_picker_row(
                     Span::styled(first_val, field_value_style),
                 ]);
                 buf.set_line(x + indent, fy, &line, width.saturating_sub(indent));
+                if field.label == crate::views::session_picker::MODEL_FIELD_LABEL {
+                    use crate::views::tooltip::{TooltipSource, register_text};
+                    let row = Rect::new(x + indent, fy, width.saturating_sub(indent), 1);
+                    register_text(buf, row, val, TooltipSource::ModelNamed(val.to_owned()));
+                }
                 // Continuation lines (indented to align with value column).
                 while !remaining.is_empty() {
                     rows += 1;

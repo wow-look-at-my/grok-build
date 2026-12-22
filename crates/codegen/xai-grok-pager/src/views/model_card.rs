@@ -15,7 +15,6 @@ type Meta = serde_json::Map<String, serde_json::Value>;
 pub fn model_id_of(models: &ModelState, source: &TooltipSource) -> Option<acp::ModelId> {
     match source {
         TooltipSource::Text(_) => None,
-        TooltipSource::CurrentModel => models.current.clone(),
         TooltipSource::Model(id) => known_id(models, id),
         TooltipSource::ModelNamed(name) => known_id(models, name).or_else(|| {
             let mut named = models
@@ -171,6 +170,9 @@ fn price_text(input: Option<f64>, output: Option<f64>, cached: Option<f64>) -> O
 
 /// Dollars with cents, and up to more digits for a rate that needs them.
 fn dollars(rate: f64) -> String {
+    if rate < 0.0001 {
+        return "<$0.0001".to_owned();
+    }
     let mut text = format!("{rate:.4}");
     for _ in 0..2 {
         if text.ends_with('0') {
@@ -346,6 +348,7 @@ mod tests {
         assert_eq!(dollars(1.2), "$1.20");
         assert_eq!(dollars(0.375), "$0.375");
         assert_eq!(dollars(15.0), "$15.00");
+        assert_eq!(dollars(0.000_01), "<$0.0001");
         assert_eq!(tokens_text(200_000), "200k");
         assert_eq!(tokens_text(1_000_000), "1M");
         assert_eq!(tokens_text(1_572_864), "1.5M");

@@ -216,6 +216,21 @@ pub fn render_dropdown(
         buf.set_line_safe(area.x, y, line, row_w as u16);
     }
 
+    let mut model_rows: Vec<(Rect, Option<&str>)> = Vec::new();
+    let mut last_item = None;
+    for (y, &item) in (area.y..).zip(&row_items) {
+        match model_rows.last_mut().filter(|_| last_item == Some(item)) {
+            Some((rect, _)) => rect.height += 1,
+            None => {
+                let id = items.get(item).and_then(|row| row.model_id.as_deref());
+                model_rows.push((Rect::new(area.x, y, row_w as u16, 1), id));
+            }
+        }
+        last_item = Some(item);
+    }
+    crate::views::tooltip::cover(area);
+    crate::views::tooltip::register_model_rows(buf, model_rows);
+
     if needs_scrollbar {
         // Intersect with the frame buffer so a resize race cannot paint past `buf.area` (same failure mode as item rows)
         let sb_x = area.x + area.width.saturating_sub(1);

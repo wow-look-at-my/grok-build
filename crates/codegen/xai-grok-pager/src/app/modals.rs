@@ -1852,6 +1852,16 @@ impl AgentView {
                         &[],
                         false,
                     );
+                    if let Some(hits) = &state.hit_areas {
+                        let id_of = |i: &usize| items.get(*i)?.model_id.as_deref();
+                        crate::views::tooltip::register_model_rows(
+                            buf,
+                            hits.item_rects
+                                .iter()
+                                .zip(&hits.entry_indices)
+                                .map(|(rect, i)| (*rect, id_of(i))),
+                        );
+                    }
                 }
             } else if let modal::ActiveModal::SessionPicker {
                 entries,

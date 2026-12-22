@@ -80,6 +80,24 @@ enum ShortcutsBarContent {
     Hidden,
 }
 impl AgentView {
+    /// Give the model name on each visible subagent row its tooltip.
+    fn register_scrollback_models(&self, area: Rect, buf: &Buffer) {
+        use crate::scrollback::block::RenderBlock;
+        use crate::views::tooltip::{TooltipSource, register_text};
+        for y in area.y..area.bottom() {
+            let entry = self
+                .scrollback
+                .entry_index_at_screen_row(y, area)
+                .and_then(|idx| self.scrollback.get(idx));
+            if let Some(RenderBlock::Subagent(block)) = entry.map(|entry| &entry.block)
+                && let Some(model) = block.model.as_deref()
+            {
+                let source = TooltipSource::ModelNamed(model.to_owned());
+                register_text(buf, Rect { y, ..area }, model, source);
+            }
+        }
+    }
+
     /// A running goal with no todo item is invalid, so the status bar draws no goal chip for it.
     /// Logs one error line per goal, not one per frame.
     fn report_goal_without_todos(&mut self, goal_id: String) {
@@ -4438,6 +4456,18 @@ impl AgentView {
                     live,
                     self.hit_hops_close.hovered,
                 );
+                if let Some(id) = self.session.models.current_model_id_str() {
+                    use crate::views::tooltip::{TooltipSource, cover, register_text};
+                    cover(rect);
+                    let source = TooltipSource::Model(id.to_owned());
+                    register_text(buf, rect, &dialog.model_label, source.clone());
+                    if let Some(brand) = provider.as_ref() {
+                        for y in rect.y.saturating_add(1)..rect.bottom() {
+                            let row = Rect { y, ..rect };
+                            register_text(buf, row, &brand.name, source.clone());
+                        }
+                    }
+                }
                 self.hit_hops_close.rect = output.close;
                 self.hops_dialog_rows = output.rows;
                 dialog_icon = output.icon;

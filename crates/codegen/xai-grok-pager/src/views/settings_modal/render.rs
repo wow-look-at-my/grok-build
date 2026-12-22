@@ -702,6 +702,16 @@ pub(super) fn render_rows(
                     is_expanded,
                     is_hovered,
                 );
+                if let (SettingKind::DynamicEnum { .. }, SettingValue::String(model)) =
+                    (&meta.kind, value)
+                {
+                    let width = value_rect.width.saturating_sub(ROW_CHEVRON_COL_W);
+                    crate::views::tooltip::register(
+                        buf,
+                        Rect { width, ..value_rect },
+                        crate::views::tooltip::TooltipSource::ModelNamed(model.clone()),
+                    );
+                }
                 if let Some(slot) = state.value_hit_rects.get_mut(row_idx) {
                     *slot = value_rect;
                 }
@@ -1257,6 +1267,11 @@ pub(super) fn render_picking_enum(
         }
     }
 
+    let model_rows = picker_choice_rects.iter().copied().zip(&choices);
+    crate::views::tooltip::register_model_rows(
+        buf,
+        model_rows.map(|(rect, choice)| (rect, choice.model_id.as_deref())),
+    );
     PICKER_RECTS_SCRATCH.with(|cell| {
         *cell.borrow_mut() = picker_choice_rects;
     });

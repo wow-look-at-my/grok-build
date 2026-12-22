@@ -26,8 +26,6 @@ pub enum TooltipSource {
     Model(String),
     /// The model with this id or display name. It must name exactly one model.
     ModelNamed(String),
-    /// The model of the session on screen.
-    CurrentModel,
     /// This text.
     Text(String),
 }
@@ -95,6 +93,19 @@ pub fn register_text(buf: &Buffer, row: Rect, needle: &str, source: TooltipSourc
         if rest.is_empty() {
             register(buf, Rect::new(x, row.y, end - x, 1), source);
             return;
+        }
+    }
+}
+
+/// Give each list row a tooltip for the model it names. `rows` holds each
+/// visible row with its model id, if it names one.
+pub fn register_model_rows<'a>(
+    buf: &Buffer,
+    rows: impl IntoIterator<Item = (Rect, Option<&'a str>)>,
+) {
+    for (rect, id) in rows {
+        if let Some(id) = id {
+            register(buf, rect, TooltipSource::Model(id.to_owned()));
         }
     }
 }
@@ -503,8 +514,8 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, 30, 1));
         buf.set_string(0, 0, "模型 (opus) x", Style::default());
         let mut tooltip = Tooltip::default();
-        register_text(&buf, buf.area, "opus", TooltipSource::CurrentModel);
-        register_text(&buf, buf.area, "absent", TooltipSource::CurrentModel);
+        register_text(&buf, buf.area, "opus", TooltipSource::Text("opus".into()));
+        register_text(&buf, buf.area, "absent", TooltipSource::Text("opus".into()));
         tooltip.end_frame(&mut buf);
         let rects: Vec<Rect> = tooltip.targets.iter().map(|t| t.rect).collect();
         assert_eq!(rects, vec![Rect::new(6, 0, 4, 1)]);
