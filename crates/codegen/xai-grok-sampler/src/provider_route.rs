@@ -67,7 +67,6 @@ fn describe(route: &ProviderRoute) -> String {
     }
 }
 
-
 /// The route of the provider at `base_url`.
 pub fn route_for(base_url: &str) -> Option<ProviderRoute> {
     let wanted = endpoint_url_key(base_url);
