@@ -10,6 +10,7 @@ use xai_grok_sampling_types::model_endpoint::{
 use xai_grok_sampling_types::{endpoint_meta, favorite_meta, loaded_in_vram_meta, provider_meta};
 
 use crate::slash::commands::model_order::{is_batch_model, newest_first};
+use crate::usd::price_per_mtok;
 
 /// Between the levels of a full path.
 const PATH_SEPARATOR: &str = " \u{203A} ";
@@ -221,25 +222,12 @@ fn same_vendor(a: &str, b: &str) -> bool {
     a == b || (a.len().min(b.len()) >= 4 && (a.starts_with(b) || b.starts_with(a)))
 }
 
-fn usd(value: f64) -> String {
-    if value == 0.0 || value >= 0.1 {
-        return format!("${value:.2}");
-    }
-    let text = format!("{value:.4}");
-    let short = text.trim_end_matches('0');
-    if short.ends_with('.') {
-        format!("${value:.2e}")
-    } else {
-        format!("${short}")
-    }
-}
-
 fn facts(speed: Option<f64>, input: Option<f64>, output: Option<f64>) -> String {
     let speed = speed
         .filter(|speed| *speed > 0.0)
         .map(|speed| format!("{speed:.0} tok/s"));
-    let input = input.map(|price| format!("{} in", usd(price)));
-    let output = output.map(|price| format!("{} out", usd(price)));
+    let input = input.map(|price| format!("{} in", price_per_mtok(price)));
+    let output = output.map(|price| format!("{} out", price_per_mtok(price)));
     [speed, input, output]
         .into_iter()
         .flatten()

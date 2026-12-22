@@ -51,12 +51,38 @@ impl fmt::Display for Usd {
     }
 }
 
+/// A price in dollars for a million tokens. Cents, and up to four decimals for a
+/// price under ten cents, where a cent hides the difference between two tiers.
+pub fn price_per_mtok(price: f64) -> String {
+    if price == 0.0 || price >= 0.1 {
+        return format!("${price:.2}");
+    }
+    let text = format!("{price:.4}");
+    match text.trim_end_matches(['0', '.']) {
+        "" => "<$0.0001".to_owned(),
+        short => format!("${short}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn text(usd: Usd) -> String {
         usd.to_string()
+    }
+
+    #[test]
+    fn a_token_price_keeps_the_digits_that_matter() {
+        for (price, shown) in [
+            (0.0, "$0.00"),
+            (0.075, "$0.075"),
+            (0.00001, "<$0.0001"),
+            (1.2, "$1.20"),
+            (15.0, "$15.00"),
+        ] {
+            assert_eq!(price_per_mtok(price), shown);
+        }
     }
 
     fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
