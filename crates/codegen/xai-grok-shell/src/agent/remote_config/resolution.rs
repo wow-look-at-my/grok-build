@@ -9,6 +9,7 @@ use crate::agent::config::{self, ModelEntry};
 use crate::agent::model_provider_discovery::pick_by_model_id;
 use agent_client_protocol as acp;
 use xai_grok_sampling_types::ReasoningEffort;
+use xai_grok_sampling_types::model_endpoint::endpoint_url_key;
 
 /// Resolve a model's context window from a `/v1/models` listing, per exact
 /// requested slug. The listing is the parsed provider response (each entry
@@ -782,6 +783,35 @@ pub(crate) fn merge_additive_catalog(
     catalog.extend(additive);
     apply_favorites(cfg, &mut catalog);
     catalog
+}
+
+/// Whether `disabled_models` names this entry.
+pub(crate) fn is_disabled(cfg: &config::Config, key: &str, entry: &ModelEntry) -> bool {
+    ModelGlobSet::compile(cfg.models.disabled_models.as_deref())
+        .is_ok_and(|set| set.is_some_and(|set| set.matches(key, &entry.model)))
+}
+
+/// Apply the filters that can name a pinned entry itself. It already carries the
+/// answers for its plain model. The user's own allowlist can add a pin only by its
+/// exact id: a glob can match the tag and let any model through.
+pub(crate) fn filter_pinned_entry(cfg: &config::Config, key: &str, entry: &mut ModelEntry) {
+    if let EffectiveAllowlist::User(patterns) = effective_allowlist(cfg)
+        && patterns.iter().any(|pattern| pattern == key)
+        && !entry.info.base_url.trim().is_empty()
+    {
+        entry.info.user_selectable = true;
+    }
+    if ModelGlobSet::compile(cfg.models.hidden_models.as_deref())
+        .is_ok_and(|set| set.is_some_and(|set| set.matches(key, &entry.model)))
+    {
+        entry.info.hidden = true;
+    }
+    if let Some(effort) = cfg.models.default_reasoning_effort
+        && cfg.models.default.as_deref() == Some(key)
+        && entry.info.supports_reasoning_effort
+    {
+        entry.info.reasoning_effort = Some(effort);
+    }
 }
 
 /// The entry keeps its own model id, and `model_at` picks the id for this effort when a request is prepared.

@@ -740,6 +740,8 @@ pub struct WelcomeRenderParams<'a> {
     pub model_name: &'a str,
     /// The catalog id behind `model_name`.
     pub model_id: Option<&'a str>,
+    /// The catalog id behind `model_name`.
+    pub model_id: Option<&'a str>,
     /// The current model's notice, painted directly above the prompt.
     pub model_notice: Option<&'a xai_grok_shell::sampling::types::ModelNotice>,
     pub flags: &'a [PromptFlag<'a>],
@@ -844,6 +846,7 @@ pub fn render_welcome(
             let msg = error.as_deref().map(|e| (e, theme.accent_error));
             let info = PromptInfo {
                 model_name: params.model_name,
+                model_id: params.model_id,
                 model_id: params.model_id,
                 flags: params.flags,
                 multiline: false,
@@ -2270,6 +2273,7 @@ fn render_welcome_done(
         let usage_info = PromptInfo {
             model_name: p.model_name,
             model_id: p.model_id,
+            model_id: p.model_id,
             flags: p.flags,
             multiline: false,
             usage_warning: usage_warning_text.as_deref(),
@@ -3039,6 +3043,7 @@ mod tests {
             announcement: None,
             tip: None,
             model_name: "test",
+            model_id: None,
             model_id: None,
             model_notice: None,
             flags: &[],

@@ -1494,6 +1494,11 @@ impl TasksPane {
                 Rect::new(rx, y, model_w.saturating_sub(1), 1),
                 crate::views::tooltip::TooltipSource::ModelNamed(model_text.to_owned()),
             );
+            crate::views::tooltip::register(
+                buf,
+                Rect::new(rx, y, model_w.saturating_sub(1), 1),
+                crate::views::tooltip::TooltipSource::ModelNamed(model_text.to_owned()),
+            );
         }
         if !badge.is_empty() {
             rx = rx.saturating_sub(badge_w);

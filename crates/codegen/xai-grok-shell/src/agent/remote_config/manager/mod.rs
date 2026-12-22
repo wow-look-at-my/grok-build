@@ -1,5 +1,6 @@
 //! In-memory model catalog: fetch, refresh, resolution, and selection.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -10,7 +11,7 @@ use agent_client_protocol as acp;
 
 use super::{
     CatalogSource, HttpModelsEndpoint, ModelFetchAuth, ModelsCacheManager, ModelsCacheScope,
-    ModelsEndpoint, allowlist_excludes_all_message, allowlist_matches_nothing, available_models,
+    ModelsEndpoint, allowlist_excludes_all_message, allowlist_matches_nothing, apply_favorites, available_models,
     fallback_model_id, is_campaign_only_flip, merge_additive_catalog,
     models_endpoint_empty_message, models_fetch_enabled, resolve_catalog_key,
     resolve_default_model, resolve_model_catalog, resolve_models_cache_scope,
@@ -37,7 +38,11 @@ enum CatalogProgress {
     Ready,
 }
 
+use crate::agent::model_endpoints::{self, EndpointsByModel};
 use crate::agent::model_provider_discovery::ConfiguredEmbedding;
+use xai_grok_sampling_types::model_endpoint::{
+    ModelEndpointCatalog, pin_model, split_pinned_model,
+};
 
 /// Catalog fields written together under one lock, so readers never see a torn mix.
 #[derive(Default)]
@@ -58,6 +63,12 @@ struct Inner {
     /// Models autodetected from each `[model_providers.<id>]` listing.
     provider_models:
         RwLock<IndexMap<String, crate::agent::model_provider_discovery::DiscoveredModel>>,
+    /// The upstream endpoints of those models, by `<provider>/<slug>`.
+    model_endpoints: RwLock<EndpointsByModel>,
+    /// Set once no endpoint listing is in flight or to come.
+    model_endpoints_complete: AtomicBool,
+    /// Pinned ids a client or a session asked for. A config reload keeps them.
+    pins: RwLock<BTreeSet<String>>,
     /// The embedding models those listings named. They are in no chat catalog.
     embedding_models: RwLock<Vec<crate::agent::model_provider_discovery::ListedEmbeddingModel>>,
     /// `[memory.embedding]` as a config reload last read it. `None` until the first reload.
@@ -228,6 +239,9 @@ impl ModelsManagerBuilder {
                     ..Default::default()
                 }),
                 provider_models: RwLock::new(IndexMap::new()),
+                model_endpoints: RwLock::new(EndpointsByModel::new()),
+                model_endpoints_complete: AtomicBool::new(false),
+                pins: RwLock::new(BTreeSet::new()),
                 embedding_models: RwLock::new(Vec::new()),
                 configured_embedding: RwLock::new(None),
                 reloaded_embedding_model: Default::default(),
@@ -296,7 +310,13 @@ impl ModelsManager {
             })
         });
         let has_prefetched = prefetched_models.is_some();
-        let catalog = resolve_model_catalog(cfg, prefetched_models.clone());
+        let mut catalog = resolve_model_catalog(cfg, prefetched_models.clone());
+        model_endpoints::add_pinned_entries(
+            cfg,
+            &mut catalog,
+            &BTreeSet::new(),
+            &EndpointsByModel::new(),
+        );
 
         // Only against a real catalog. A fleet pin on built-ins-only (custom endpoint, cold cache) would reject a valid policy before the first fetch. The catalog still marks unselectable entries; this check runs after prefetch / cache.
         if has_prefetched {
@@ -948,7 +968,110 @@ impl ModelsManager {
             cfg,
             &self.inner.provider_models.read(),
         );
-        merge_additive_catalog(cfg, base, &discovered)
+        let mut catalog = merge_additive_catalog(cfg, base, &discovered.entries);
+        let endpoints = self.endpoints_by_catalog_key(&discovered.catalog_keys);
+        model_endpoints::add_pinned_entries(
+            cfg,
+            &mut catalog,
+            &self.inner.pins.read(),
+            &endpoints,
+        );
+        apply_favorites(cfg, &mut catalog);
+        catalog
+    }
+
+    fn endpoints_by_catalog_key(
+        &self,
+        catalog_keys: &IndexMap<String, String>,
+    ) -> EndpointsByModel {
+        self.inner
+            .model_endpoints
+            .read()
+            .iter()
+            .filter_map(|(listed, endpoints)| {
+                Some((catalog_keys.get(listed)?.clone(), endpoints.clone()))
+            })
+            .collect()
+    }
+
+    /// The endpoints of every model a client can pick, by catalog key.
+    pub(crate) fn endpoint_catalog(&self) -> ModelEndpointCatalog {
+        let discovered = crate::agent::model_provider_discovery::resolve_discovered_models(
+            &self.inner.cfg.read(),
+            &self.inner.provider_models.read(),
+        );
+        let mut endpoints = self.endpoints_by_catalog_key(&discovered.catalog_keys);
+        let cat = self.inner.catalog.read();
+        endpoints.retain(|key, _| {
+            cat.models
+                .get(key)
+                .is_some_and(|entry| entry.info.user_selectable && !entry.info.hidden)
+        });
+        ModelEndpointCatalog {
+            endpoints,
+            complete: self.inner.model_endpoints_complete.load(Ordering::Acquire),
+        }
+    }
+
+    /// Read the endpoint listings of the discovered models, then tell the clients.
+    pub(crate) async fn load_model_endpoints(&self, cache_path: &std::path::Path) {
+        let cfg = self.inner.cfg.read().clone();
+        let models = self.inner.provider_models.read().clone();
+        let found = model_endpoints::fetch_endpoints(&cfg, &models, cache_path).await;
+        let count = found.len();
+        *self.inner.model_endpoints.write() = found;
+        self.inner
+            .model_endpoints_complete
+            .store(true, Ordering::Release);
+        if count == 0 {
+            return;
+        }
+        tracing::info!(models = count, "read the upstream endpoints of listed models");
+        // The config can change while the requests run.
+        let cfg = self.inner.cfg.read().clone();
+        let prefetched = self.inner.catalog.read().prefetched.clone();
+        self.rebuild(&cfg, prefetched);
+        self.reselect_current_model_if_missing(&cfg);
+        self.notify_models_updated();
+    }
+
+    /// Put the entry of a pinned id in the catalog. Returns whether `id` names an entry now.
+    /// A plain id needs none, so it gives `false`.
+    pub(crate) fn ensure_pinned(&self, id: &str) -> bool {
+        let Some((plain, tag)) = split_pinned_model(id) else {
+            return false;
+        };
+        if self.catalog_key(id).is_some() {
+            return true;
+        }
+        let Some(plain_key) = self.catalog_key(plain) else {
+            return false;
+        };
+        let pin = pin_model(plain_key.0.as_ref(), tag);
+        self.inner.pins.write().insert(pin.clone());
+        let cfg = self.inner.cfg.read().clone();
+        let prefetched = self.inner.catalog.read().prefetched.clone();
+        self.rebuild(&cfg, prefetched);
+        if self.catalog_key(&pin).is_none() {
+            self.inner.pins.write().remove(&pin);
+            return false;
+        }
+        self.notify_models_updated();
+        true
+    }
+
+    /// Why a pinned id names no entry, for the user. `None` for a plain id.
+    pub(crate) fn pin_error(&self, id: &str) -> Option<String> {
+        let (plain, tag) = split_pinned_model(id)?;
+        let Some(plain_key) = self.catalog_key(plain) else {
+            return Some(format!("unknown model id `{plain}`"));
+        };
+        let key = plain_key.0.as_ref();
+        let listed = self.endpoint_catalog().endpoints;
+        Some(
+            model_endpoints::unknown_tag_error(key, tag, listed.get(key))
+                .unwrap_or_else(|| format!("`{key}` has no usable endpoint `{tag}`")),
+        )
     }
 
     fn rebuild(&self, cfg: &config::Config, prefetched: Option<IndexMap<String, ModelEntry>>) {

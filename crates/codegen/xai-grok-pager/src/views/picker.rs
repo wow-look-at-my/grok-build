@@ -691,6 +691,7 @@ pub fn render_popup_frame(
     crate::views::file_search::line_viewer::dim_area(buf, area, theme.bg_base, 0.5);
     Clear.render(popup_area, buf);
     crate::views::tooltip::cover(area);
+    crate::views::tooltip::cover(area);
     buf.set_style(popup_area, base_style);
     border.render(popup_area, buf);
     Some(inner)
@@ -1300,6 +1301,7 @@ pub fn render_floating_frame(
 
     // Clear and draw bordered popup.
     Clear.render(popup_area, buf);
+    crate::views::tooltip::cover(area);
     crate::views::tooltip::cover(area);
     let base_style = Style::default().fg(theme.text_primary).bg(theme.bg_base);
     buf.set_style(popup_area, base_style);

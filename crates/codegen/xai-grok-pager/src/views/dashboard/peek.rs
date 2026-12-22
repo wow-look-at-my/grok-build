@@ -97,6 +97,8 @@ pub struct PeekPanelState {
     pub model_name: Option<String>,
     /// The catalog id behind `model_name`.
     pub model_id: Option<String>,
+    /// The catalog id behind `model_name`.
+    pub model_id: Option<String>,
     /// Whether the peeked agent runs in always-approve (yolo) mode.
     /// Shown as an `always-approve` flag next to the model on the bottom border, the same signal the dashboard row badge carried.
     pub auto_approve: bool,
@@ -124,6 +126,7 @@ impl PeekPanelState {
             selected_option: None,
             // Populated by the render-time refresh from the live agent (see `peek_model_and_mode`); defaults are harmless until then
             model_name: None,
+            model_id: None,
             model_id: None,
             auto_approve: false,
             auto: false,
@@ -297,6 +300,7 @@ pub fn compute_peek_fields(
 pub struct PeekModeBadge {
     pub model: Option<String>,
     pub model_id: Option<String>,
+    pub model_id: Option<String>,
     pub yolo: bool,
     pub auto: bool,
     pub mode_label: Option<&'static str>,
@@ -311,6 +315,7 @@ pub fn peek_model_and_mode(
     let default = || PeekModeBadge {
         model: None,
         model_id: None,
+        model_id: None,
         yolo: false,
         auto: false,
         mode_label: None,
@@ -319,6 +324,11 @@ pub fn peek_model_and_mode(
         DashboardRowId::TopLevel(id) => match agents.get(id) {
             Some(agent) => PeekModeBadge {
                 model: agent.session.models.current_model_name(),
+                model_id: agent
+                    .session
+                    .models
+                    .current_model_id_str()
+                    .map(str::to_owned),
                 model_id: agent
                     .session
                     .models
@@ -375,6 +385,7 @@ fn paint_peek_config_badge(
     }
     let info = PromptInfo {
         model_name: &model_label,
+        model_id: panel.model_id.as_deref(),
         model_id: panel.model_id.as_deref(),
         flags: &flags,
         multiline,

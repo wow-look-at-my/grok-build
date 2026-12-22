@@ -2058,6 +2058,7 @@ impl Config {
     ) -> Option<xai_grok_sampling_types::OutputRateFloorPolicy> {
         use xai_grok_sampling_types::OutputRateFloorPolicy as Policy;
         let models = resolve_model_list(self, None);
+        let model_id = super::model_endpoints::routing_id(self, model_id);
         let per_model = find_model_by_id(&models, model_id)
             .and_then(|e| e.info.min_output_tokens_per_sec)
             .filter(|f| f.is_finite());
@@ -3615,6 +3616,7 @@ fn default_models(endpoints: &EndpointsConfig) -> IndexMap<String, ModelEntryCon
                 loaded_in_vram: None,
                 listed_apis: ListedApis::Unknown,
                 listed_embedding: false,
+                endpoints_link: None,
             };
             (key, config)
         })
@@ -3787,6 +3789,9 @@ pub struct ModelEntryConfig {
     /// The listing says this model serves embeddings and cannot chat.
     #[serde(skip, default)]
     pub listed_embedding: bool,
+    /// The row's `links.details`, where an aggregator lists the endpoints of this model.
+    #[serde(skip, default)]
+    pub endpoints_link: Option<String>,
 }
 
 /// What a listing row says about the APIs that serve its model.
@@ -3914,6 +3919,7 @@ impl Default for ModelEntryConfig {
             loaded_in_vram: None,
             listed_apis: ListedApis::Unknown,
             listed_embedding: false,
+            endpoints_link: None,
             strict_message_schema: false,
         }
     }
@@ -5046,7 +5052,10 @@ pub(crate) fn try_resolve_model_credentials(
         .map_err(|e| tracing::warn!(error = %e, "config parse failed for credential resolution"))
         .ok()?;
     let models = resolve_model_list(&cfg, None);
-    let entry = find_model_by_id(&models, model_id)?;
+    let entry = find_model_by_id(
+        &models,
+        super::model_endpoints::routing_id(&cfg, model_id),
+    )?;
     let mut credentials = resolve_credentials(entry, session_key);
     enforce_disable_api_key_auth(
         &mut credentials,
@@ -5183,6 +5192,8 @@ fn with_resolved_model<T>(
         return f(ModelLookup::ConfigUnavailable);
     };
     let models = resolve_model_list(&cfg, None);
+    // A pin changes no route and no credential.
+    let model_id = super::model_endpoints::routing_id(&cfg, model_id);
     let listed;
     let entry = match find_model_by_id(&models, model_id) {
         Some(entry) => Some(entry),
@@ -5238,7 +5249,9 @@ fn listing_owner<'a>(
         .iter()
         .filter(|(_, provider)| provider.autodetect_enabled())
         .filter(|(_, provider)| {
-            provider_base_url(provider).is_some_and(|url| same_endpoint(url, endpoint))
+            provider_base_url(provider).is_some_and(|url| {
+                xai_grok_sampling_types::model_endpoint::same_endpoint_url(url, endpoint)
+            })
         })
         .map(|(id, _)| id.as_str());
     let first = owners.next()?;
@@ -5257,9 +5270,6 @@ fn provider_base_url(
         .or(provider.api_base_url.as_deref())
 }
 
-fn same_endpoint(a: &str, b: &str) -> bool {
-    a.trim_end_matches('/') == b.trim_end_matches('/')
-}
 /// The `SamplerConfig` for an embedding model that a provider serves.
 /// It is built the way a chat model of that provider is, so the call carries the provider's
 /// credential, headers and hops. `base_url` is the OpenAI-compatible base that serves `/embeddings`.
@@ -5797,6 +5807,9 @@ fn acp_model_meta(info: &ModelInfo) -> serde_json::Map<String, serde_json::Value
     }
     if let Some(notice) = &info.notice {
         map.insert(MODEL_NOTICE_META_KEY.to_owned(), notice.to_meta_value());
+    }
+    if let Some(pricing) = super::model_endpoints::pricing_meta(&info.pricing) {
+        map.insert("pricing".to_owned(), pricing);
     }
     map
 }
