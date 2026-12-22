@@ -1085,7 +1085,6 @@ struct AttachmentsProbeResult {
 /// Re-exported so pager code does not import the shell directly.
 pub use xai_grok_shared::clipboard::{ImageData, OSASCRIPT_WAIT};
 
-/// One pasteboard snapshot `(change_count, has_pasteable_image)` with no data read.
 /// macOS reads it in a single native pass. Linux reads the clipboard watch, which can trail a copy for a moment.
 /// `(None, false)` when no probe answers.
 pub fn clipboard_image_snapshot() -> (Option<u64>, bool) {

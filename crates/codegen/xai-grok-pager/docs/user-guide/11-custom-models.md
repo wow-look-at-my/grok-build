@@ -408,7 +408,7 @@ A picked tier has an id of its own: the model's id, `#`, and the endpoint. Use i
 }
 ```
 
-A request with such an id goes to that endpoint only. When the endpoint is down, the request fails and does not move to another one.
+A request with such an id goes to that endpoint only. When the endpoint is down, the request fails and does not move to another.
 
 ### Favorite Models
 
