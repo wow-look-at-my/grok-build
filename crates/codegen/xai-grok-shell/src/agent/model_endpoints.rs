@@ -367,7 +367,6 @@ pub(crate) fn configured_pins(cfg: &config::Config) -> BTreeSet<String> {
         .chain(role_models)
         .chain(persona_models)
         .chain([cfg.default_model_override.as_deref()])
-        .chain(xai_grok_models::HARNESS_MODEL_SLOTS.iter().map(|_| None))
         .chain(cfg.config_models.keys().map(|key| Some(key.as_str())))
         .chain(
             cfg.model_providers

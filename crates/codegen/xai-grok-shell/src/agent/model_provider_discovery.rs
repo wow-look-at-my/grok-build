@@ -391,7 +391,7 @@ pub(crate) async fn discover_provider_listings(cfg: &config::Config) -> Provider
     // Several providers on one gateway get the same listing. One row for each endpoint is enough.
     let mut seen = std::collections::HashSet::new();
     embedding_models
-        .retain(|found| seen.insert((normalize_url(&found.base_url), found.model.clone())));
+        .retain(|found| seen.insert((endpoint_url_key(&found.base_url), found.model.clone())));
     // A stable sort keeps the config order inside each group.
     embedding_models.sort_by_key(|found| !found.local);
     ProviderDiscovery {
@@ -420,7 +420,7 @@ fn leave_out_models_of_another_api(listings: &mut [ProviderListing<'_>]) {
         .map(|l| {
             (
                 l.provider.api_backend.clone(),
-                normalize_url(&l.url),
+                endpoint_url_key(&l.url),
                 l.models.iter().map(|m| m.model.clone()).collect(),
             )
         })
@@ -726,14 +726,10 @@ fn same_endpoint(block: &ConfigModelOverride, provider: &ModelProviderConfig) ->
         provider_urls
             .into_iter()
             .flatten()
-            .any(|p| normalize_url(b) == normalize_url(p))
+            .any(|p| same_endpoint_url(b, p))
     })
 }
 
-/// A URL with its case and trailing slashes removed, for comparison only.
-fn normalize_url(url: &str) -> String {
-    url.trim().trim_end_matches('/').to_ascii_lowercase()
-}
 
 /// The provider's static headers, then each `env_http_headers` header whose variable is set.
 fn listing_headers(provider: &ModelProviderConfig) -> Vec<(String, String)> {

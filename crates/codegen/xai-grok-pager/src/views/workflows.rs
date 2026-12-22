@@ -1072,7 +1072,13 @@ fn render_detail(
                 Style::default().fg(theme.gray),
                 meta_x,
             );
-            trail_x += unicode_width::UnicodeWidthStr::width(model_txt.as_str()) as u16 + 2;
+            let model_w = unicode_width::UnicodeWidthStr::width(model_txt.as_str()) as u16;
+            crate::views::tooltip::register(
+                buf,
+                Rect::new(trail_x, y, model_w.min(meta_x.saturating_sub(trail_x)), 1),
+                crate::views::tooltip::TooltipSource::ModelNamed(model.to_owned()),
+            );
+            trail_x += model_w + 2;
         }
         if let Some(activity) = live_status.and_then(|l| l.activity.as_deref()) {
             let activity_txt = truncate_to_width(

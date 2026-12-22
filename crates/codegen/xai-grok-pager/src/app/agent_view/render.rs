@@ -1656,6 +1656,7 @@ impl AgentView {
                     &self.scrollback,
                     scratch,
                 );
+            self.register_scrollback_models(layout.scrollback_content, buf);
             let sb_output = sb_rendered.output;
             sticky_gap_row = sb_output.sticky_gap_row;
             self.update_scrollback_selection_state(
@@ -2206,6 +2207,17 @@ impl AgentView {
                         compaction_model: self.session.compaction_model.as_deref(),
                     },
                 );
+                if let (Some(brand), Some(id)) = (
+                    serving_provider.as_ref(),
+                    self.session.models.current_model_id_str(),
+                ) {
+                    crate::views::tooltip::register_text(
+                        buf,
+                        turn_area,
+                        &brand.name,
+                        crate::views::tooltip::TooltipSource::Model(id.to_owned()),
+                    );
+                }
                 // A dropdown paints over this row, so the mark under it is not placed.
                 turn_row_icon = turn_output.provider_icon.filter(|_| !dropdown_open);
                 self.hit_cancel_button
@@ -2456,6 +2468,7 @@ impl AgentView {
         let info = match &self.prompt_mode {
             PromptMode::Normal => PromptInfo {
                 model_name: &model_label,
+                model_id: self.session.models.current_model_id_str(),
                 flags: &flags,
                 multiline,
                 usage_warning,
@@ -2466,6 +2479,7 @@ impl AgentView {
                 editing_label = format!("editing queued #{pos}");
                 PromptInfo {
                     model_name: &editing_label,
+                    model_id: None,
                     flags: &flags,
                     multiline,
                     usage_warning,
@@ -2476,6 +2490,7 @@ impl AgentView {
         let info = if let Some(label) = self.prompt_input_mode.prompt_info_override() {
             PromptInfo {
                 model_name: label,
+                model_id: None,
                 flags: &[],
                 multiline: false,
                 usage_warning,

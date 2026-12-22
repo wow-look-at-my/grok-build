@@ -242,12 +242,12 @@ pub(crate) fn resolve_route_catalog_key(
     model: &str,
     base_url: &str,
 ) -> Option<acp::ModelId> {
-    let base_url = normalize_route_url(base_url);
+    let base_url = endpoint_url_key(base_url);
     let on_route = |entry: &ModelEntry| {
         !base_url.is_empty()
             && std::iter::once(entry.info.base_url.as_str())
                 .chain(entry.api_base_url.as_deref())
-                .any(|url| normalize_route_url(url) == base_url)
+                .any(|url| endpoint_url_key(url) == base_url)
     };
     if let Some(entry) = models.get(model)
         && on_route(entry)
@@ -264,10 +264,6 @@ pub(crate) fn resolve_route_catalog_key(
     .or_else(|| resolve_catalog_key(models, &acp::ModelId::new(model)))
 }
 
-/// A URL without case or trailing slashes, for comparison only.
-fn normalize_route_url(url: &str) -> String {
-    url.trim().trim_end_matches('/').to_ascii_lowercase()
-}
 
 /// Catalog key for a persisted session model id, restricted to **selectable** entries.
 pub(crate) fn selectable_catalog_key_for_persisted(
