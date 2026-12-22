@@ -1,13 +1,22 @@
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::{Arc, Mutex, PoisonError};
+
 use agent_client_protocol as acp;
 use indexmap::IndexMap;
 use xai_grok_shell::sampling::types::{
-    ModelNotice, REASONING_EFFORTS_META_KEY, ReasoningEffort, ReasoningEffortMetaState,
-    ReasoningEffortOption, endpoint_meta, parse_canonical_effort_token, parse_context_window_meta,
+    FAVORITE_META_KEY, ModelNotice, REASONING_EFFORTS_META_KEY, ReasoningEffort,
+    ReasoningEffortMetaState, ReasoningEffortOption, endpoint_meta, favorite_meta,
+    loaded_in_vram_meta, parse_canonical_effort_token, parse_context_window_meta,
     parse_context_windows_meta, parse_model_notice_meta, parse_reasoning_effort_meta,
     parse_reasoning_efforts_meta, provider_meta, reasoning_effort_meta_state,
     supports_reasoning_effort_meta,
 };
 
+use xai_grok_sampling_types::model_endpoint::{
+    ModelEndpoint, ModelEndpointCatalog, pin_model, split_pinned_model,
+};
+
+use super::model_tree::ModelTree;
 use crate::slash::commands::effort_levels::legacy_effort_options;
 
 fn canonical_effort_if_offered(
@@ -133,6 +142,12 @@ pub struct ModelState {
     served_model_name: Option<String>,
     /// The embedding models of the configured providers, and those providers. No chat model is in it.
     pub embedding: xai_grok_shell::extensions::memory::EmbeddingCatalog,
+    /// The upstream endpoints the shell listed, by the catalog key of the plain model.
+    pub endpoints: Arc<ModelEndpointCatalog>,
+    /// The shell still reads endpoint listings.
+    pub endpoints_pending: bool,
+    /// The last tree built, with a fingerprint of what it was built from.
+    tree_cache: Arc<Mutex<Option<(u64, Arc<ModelTree>)>>>,
 }
 
 impl ModelState {
@@ -140,14 +155,133 @@ impl ModelState {
         self.available.is_empty()
     }
 
+    /// The catalog as model, provider and tier. It is built again only when its input changed.
+    pub fn tree(&self) -> Arc<ModelTree> {
+        let mut hasher = DefaultHasher::new();
+        Arc::as_ptr(&self.endpoints).hash(&mut hasher);
+        self.current
+            .as_ref()
+            .map(|id| id.0.as_ref())
+            .hash(&mut hasher);
+        for (id, info) in &self.available {
+            id.0.as_ref().hash(&mut hasher);
+            info.name.hash(&mut hasher);
+            let meta = info.meta.as_ref();
+            provider_meta(meta).hash(&mut hasher);
+            endpoint_meta(meta).hash(&mut hasher);
+            favorite_meta(meta).hash(&mut hasher);
+            loaded_in_vram_meta(meta).hash(&mut hasher);
+            meta.and_then(|meta| meta.get("pricing"))
+                .map(ToString::to_string)
+                .hash(&mut hasher);
+        }
+        let fingerprint = hasher.finish();
+        let mut cache = self
+            .tree_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some((built_from, tree)) = cache.as_ref()
+            && *built_from == fingerprint
+        {
+            return tree.clone();
+        }
+        let tree = Arc::new(ModelTree::build(
+            &self.available,
+            &self.endpoints,
+            self.current.as_ref(),
+        ));
+        *cache = Some((fingerprint, tree.clone()));
+        tree
+    }
+
+    /// The listed endpoint that a pinned id names.
+    pub fn endpoint_for(&self, id: &str) -> Option<&ModelEndpoint> {
+        let (plain, tag) = split_pinned_model(id)?;
+        self.endpoints
+            .endpoints
+            .get(plain)?
+            .iter()
+            .find(|endpoint| endpoint.tag.eq_ignore_ascii_case(tag))
+    }
+
+    /// The catalog entry of `id`, or of the model that `id` pins to an endpoint.
+    fn entry(&self, id: &acp::ModelId) -> Option<&acp::ModelInfo> {
+        self.available.get(id).or_else(|| {
+            let (plain, _) = split_pinned_model(id.0.as_ref())?;
+            self.available.get(&acp::ModelId::new(plain.to_owned()))
+        })
+    }
+
+    /// The pinned id that `query` spells. `None` when its model is not in the
+    /// catalog, or when that model's listing has no such endpoint.
+    fn resolve_pinned(&self, query: &str) -> Option<acp::ModelId> {
+        let (plain, tag) = split_pinned_model(query)?;
+        let plain = self
+            .available
+            .keys()
+            .find(|id| id.0.as_ref().eq_ignore_ascii_case(plain))?;
+        let tag = match self.endpoints.endpoints.get(plain.0.as_ref()) {
+            Some(listed) => listed
+                .iter()
+                .find(|endpoint| endpoint.tag.eq_ignore_ascii_case(tag))?
+                .tag
+                .as_str(),
+            // The shell knows the listing and refuses a tag it does not have.
+            None => tag,
+        };
+        Some(acp::ModelId::new(pin_model(plain.0.as_ref(), tag)))
+    }
+
+    /// Put a pinned model in the local catalog, so a pick shows before the
+    /// shell's next listing arrives. True when the catalog holds `id` now.
+    pub fn adopt_pinned(&mut self, id: &acp::ModelId) -> bool {
+        if self.available.contains_key(id) {
+            return true;
+        }
+        if self.resolve_pinned(id.0.as_ref()).is_none() {
+            return false;
+        }
+        let Some(plain) = self.entry(id) else {
+            return false;
+        };
+        let mut info = plain.clone();
+        info.model_id = id.clone();
+        let endpoint = self.endpoint_for(id.0.as_ref());
+        let tag = split_pinned_model(id.0.as_ref()).map_or("", |(_, tag)| tag);
+        info.name = match endpoint {
+            Some(endpoint) => match endpoint.variant() {
+                Some(variant) => {
+                    format!("{} \u{00B7} {} {variant}", plain.name, endpoint.upstream)
+                }
+                None => format!("{} \u{00B7} {}", plain.name, endpoint.upstream),
+            },
+            None => format!("{} \u{00B7} {tag}", plain.name),
+        };
+        if let Some(meta) = info.meta.as_mut() {
+            // Neither the plain model's price nor its mark belongs to one endpoint.
+            meta.remove("pricing");
+            meta.remove(FAVORITE_META_KEY);
+            if let Some(window) = endpoint.and_then(|endpoint| endpoint.context_window) {
+                meta.insert("totalContextTokens".to_owned(), window.into());
+            }
+        }
+        self.available.insert(id.clone(), info);
+        true
+    }
+
+    /// Take the shell's new state and keep the endpoint listing, which arrives on its own.
+    pub fn replace(&mut self, state: Option<acp::SessionModelState>) {
+        let endpoints = std::mem::take(&mut self.endpoints);
+        let endpoints_pending = self.endpoints_pending;
+        *self = Self::from(state);
+        self.endpoints_pending = endpoints_pending;
+        self.endpoints = endpoints;
+    }
+
     /// Display name for the current model.
     pub fn current_model_name(&self) -> Option<String> {
         let current = self.current.as_ref()?;
-        if let Some(model_info) = self.available.get(current) {
-            Some(model_info.name.clone())
-        } else {
-            Some(current.0.to_string())
-        }
+        Some(self.display_name_for(current))
     }
 
     /// The footer's model label: the served model for a routed turn, else the current model's name.
@@ -245,8 +379,7 @@ impl ModelState {
 
     /// The model's catalog default (`totalContextTokens`).
     pub(crate) fn model_default_window(&self, id: &acp::ModelId) -> Option<u64> {
-        self.available
-            .get(id)
+        self.entry(id)
             .and_then(|info| info.meta.as_ref())
             .and_then(|meta| meta.get("totalContextTokens"))
             .and_then(|value| value.as_u64())
@@ -261,8 +394,7 @@ impl ModelState {
     }
 
     pub(crate) fn context_window_options_for(&self, id: &acp::ModelId) -> Vec<u64> {
-        self.available
-            .get(id)
+        self.entry(id)
             .and_then(|info| parse_context_windows_meta(info.meta.as_ref()))
             .map(|windows| windows.into_iter().map(|w| w.get()).collect())
             .unwrap_or_default()
@@ -277,6 +409,10 @@ impl ModelState {
     /// Leaves `current` and `reasoning_effort` alone; those change only via `/model`, create, or load.
     pub fn update_catalog(&mut self, new_available: IndexMap<acp::ModelId, acp::ModelInfo>) {
         self.available = new_available;
+        // A listing that predates the pick does not name the pinned model yet.
+        if let Some(current) = self.current.clone() {
+            self.adopt_pinned(&current);
+        }
     }
 
     /// Set the current model and resolve reasoning effort from catalog meta.
@@ -310,7 +446,7 @@ impl ModelState {
         &self,
         id: &acp::ModelId,
     ) -> Vec<ReasoningEffortOption> {
-        let Some(info) = self.available.get(id) else {
+        let Some(info) = self.entry(id) else {
             return Vec::new();
         };
         if !supports_reasoning_effort_meta(info.meta.as_ref()) {
@@ -337,8 +473,7 @@ impl ModelState {
             .reasoning_effort
             .filter(|_| self.current.as_ref() == Some(id));
         let meta_default = self
-            .available
-            .get(id)
+            .entry(id)
             .and_then(|info| parse_reasoning_effort_meta(info.meta.as_ref()));
         live.and_then(offered)
             .or_else(|| meta_default.and_then(offered))
@@ -391,7 +526,7 @@ impl ModelState {
         token: &str,
         resolved: Option<ReasoningEffort>,
     ) -> Result<ReasoningEffort, EffortTokenError> {
-        let info = self.available.get(id);
+        let info = self.entry(id);
         let supports = info
             .map(|info| supports_reasoning_effort_meta(info.meta.as_ref()))
             .unwrap_or(false);
@@ -450,6 +585,13 @@ impl ModelState {
                     .map(|(id, _)| id)
             })
             .cloned()
+            .or_else(|| self.resolve_pinned(query))
+    }
+
+    /// Whether `id` takes a reasoning effort.
+    pub(crate) fn takes_effort(&self, id: &acp::ModelId) -> bool {
+        self.entry(id)
+            .is_some_and(|info| supports_reasoning_effort_meta(info.meta.as_ref()))
     }
 
     /// Resolve `name` against one provider, the `/model <name> <provider>`
@@ -481,6 +623,10 @@ impl ModelState {
         self.available
             .get(id)
             .map(|info| info.name.clone())
+            .or_else(|| {
+                split_pinned_model(id.0.as_ref())?;
+                self.tree().path_label(id.0.as_ref())
+            })
             .unwrap_or_else(|| id.0.to_string())
     }
 
@@ -544,6 +690,9 @@ impl From<Option<acp::SessionModelState>> for ModelState {
                     model_changed_during_switch: false,
                     served_model_name: None,
                     embedding,
+                    endpoints: Default::default(),
+                    endpoints_pending: false,
+                    tree_cache: Default::default(),
                 }
             })
             .unwrap_or_default()
@@ -569,6 +718,17 @@ mod tests {
         );
         state.current = Some(id_a);
         state
+    }
+
+    #[test]
+    fn a_catalog_replace_keeps_the_endpoint_listing() {
+        let mut state = sample_models();
+        let mut catalog = ModelEndpointCatalog::default();
+        catalog.endpoints.insert("model-a".into(), Vec::new());
+        state.endpoints = Arc::new(catalog);
+        state.replace(None);
+        assert!(state.available.is_empty());
+        assert!(state.endpoints.endpoints.contains_key("model-a"));
     }
 
     #[test]

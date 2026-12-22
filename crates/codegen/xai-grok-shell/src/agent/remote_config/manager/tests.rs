@@ -537,6 +537,7 @@ fn a_provider_models_requests_go_to_the_provider_url() {
             ..Default::default()
         },
         loaded_in_vram: None,
+        endpoints_url: None,
     };
     let mut discovered = IndexMap::new();
     for slug in ["slug-a", "slug-b", "slug-c", "slug-d"] {
@@ -639,6 +640,7 @@ fn a_default_that_names_a_listed_model_takes_effect_when_the_listing_lands() {
                 ..Default::default()
             },
             loaded_in_vram: None,
+            endpoints_url: None,
         },
     );
     mgr.set_provider_models(discovered);

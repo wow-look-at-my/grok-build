@@ -114,6 +114,8 @@ pub struct SuggestionRow {
     pub loaded_in_vram: Option<bool>,
     /// Whether the config marks the model this row names as a favorite.
     pub favorite: bool,
+    /// The catalog id of the model this row names.
+    pub model_id: Option<String>,
 }
 
 impl SuggestionRow {
@@ -135,6 +137,7 @@ impl SuggestionRow {
             provenance: collides_with_builtin_or_skill.then(|| trigger.provenance.clone()),
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         }
     }
 
@@ -148,6 +151,7 @@ impl SuggestionRow {
             provenance: None,
             loaded_in_vram: item.loaded_in_vram,
             favorite: item.favorite,
+            model_id: item.model_id.clone(),
         }
     }
 
@@ -478,6 +482,17 @@ impl SlashController {
 
     pub fn current_title(&self) -> Option<&str> {
         self.current_title.as_deref()
+    }
+
+    /// Whether the command line `text` only opens another level of argument rows.
+    pub(crate) fn opens_a_level(&self, text: &str, models: &ModelState) -> bool {
+        parse_invocation(text).is_some_and(|invocation| {
+            self.registry
+                .get_for_dispatch(invocation.token)
+                .is_some_and(|command| {
+                    command.args_open_a_level(&self.app_ctx(models), invocation.args)
+                })
+        })
     }
 
     pub(crate) fn app_ctx<'a>(&'a self, models: &'a ModelState) -> AppCtx<'a> {
@@ -1247,9 +1262,19 @@ impl SlashController {
         }
         // `ctx` borrows `&self` and `self.matcher.rank` below needs `&mut self`, so ask before ranking
         let target = command.preselected_arg(&ctx, query);
+        let ranked = command.search_query(&ctx, query);
         let trimmed = query.trim();
         let rows: Vec<SuggestionRow> = if trimmed.is_empty() {
             items.iter().map(SuggestionRow::from_arg).collect()
+        } else if let Some(ranked) = ranked {
+            ranked
+                .iter()
+                .map(|item| {
+                    let mut row = SuggestionRow::from_arg(item);
+                    row.indices = self.argument_highlight_indices(trimmed, &row.display);
+                    row
+                })
+                .collect()
         } else {
             let fallbacks: Vec<String> = items.iter().map(label_match_haystack).collect();
             let cands: Vec<(&ArgItem, &str)> = items
@@ -2515,6 +2540,7 @@ mod tests {
             provenance: None,
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         };
         // Without smart-case, starts_with("p") fails on "Privacy" and the ghost disappears
         // The dropdown would still highlight the row via CaseMatching::Smart
@@ -3499,6 +3525,7 @@ mod tests {
                 description: String::new(),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             };
             if let Some(rest) = args_query.strip_prefix("first")
                 && rest.starts_with(char::is_whitespace)

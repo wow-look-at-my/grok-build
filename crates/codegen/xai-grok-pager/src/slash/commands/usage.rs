@@ -76,6 +76,7 @@ impl SlashCommand for UsageCommand {
                 description: "View usage".into(),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             },
             ArgItem {
                 display: "manage".into(),
@@ -84,6 +85,7 @@ impl SlashCommand for UsageCommand {
                 description: "Manage billing".into(),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             },
         ])
     }

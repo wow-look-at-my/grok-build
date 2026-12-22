@@ -1169,6 +1169,10 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
         } => handle_auth_url_ready(app, request_seq, auth_url, external, mode),
         TaskResult::AuthCodeSubmitted { .. } => vec![],
         TaskResult::AuthCancelComplete => vec![],
+        TaskResult::ModelEndpointsLoaded { result } => {
+            handle_model_endpoints_loaded(app, result);
+            vec![]
+        }
         TaskResult::McpsListLoaded { agent_id, result } => {
             use crate::views::extensions_modal::TabDataState;
             if let Some(agent) = app.agents.get_mut(&agent_id)
@@ -2308,4 +2312,36 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             result,
         } => super::hops::handle_hop_enabled_persisted(app, agent_id, hop_id, enabled, result),
     }
+}
+
+/// Show the endpoint tiers wherever a model is picked. A shell that does not
+/// know the method leaves each model with the providers the catalog names.
+fn handle_model_endpoints_loaded(
+    app: &mut AppView,
+    result: Result<xai_grok_sampling_types::model_endpoint::ModelEndpointCatalog, String>,
+) {
+    let (catalog, pending) = match result {
+        Ok(catalog) => {
+            let pending = !catalog.complete;
+            (catalog, pending)
+        }
+        Err(error) => {
+            tracing::info!(%error, "no endpoint catalog; the model picker shows no tiers");
+            (Default::default(), false)
+        }
+    };
+    let endpoints = std::sync::Arc::new(catalog);
+    let take = |models: &mut crate::acp::model_state::ModelState| {
+        models.endpoints = endpoints.clone();
+        models.endpoints_pending = pending;
+    };
+    take(&mut app.models);
+    for agent in app.agents.values_mut() {
+        take(&mut agent.session.models);
+        agent.refresh_model_picker();
+    }
+    if let Some(dashboard) = app.dashboard.as_mut() {
+        take(&mut dashboard.models);
+    }
+    super::refresh_open_settings_modals(app);
 }
