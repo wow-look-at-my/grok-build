@@ -805,7 +805,7 @@ pub(super) async fn fetch_model_endpoints(tx: &AcpAgentTx) -> TaskResult {
     TaskResult::ModelEndpointsLoaded { result }
 }
 /// Read the catalog from the reply, inside or outside the usual `result` envelope.
-fn parse_model_endpoints(
+pub(super) fn parse_model_endpoints(
     reply: &str,
 ) -> Result<xai_grok_sampling_types::model_endpoint::ModelEndpointCatalog, String> {
     let mut value: serde_json::Value = serde_json::from_str(reply)
