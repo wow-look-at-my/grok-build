@@ -2913,10 +2913,10 @@ fn a_rest_on_a_model_name_shows_its_card() {
     app.models
         .available
         .insert(id.clone(), acp::ModelInfo::new(id, "Opus".to_owned()));
-    let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 40, 5));
+    let mut buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 40, 5));
     buf.set_string(2, 1, "Opus", ratatui::style::Style::default());
     let source = TooltipSource::Model("gw/opus".into());
-    register(&buf, Rect::new(2, 1, 4, 1), source);
+    register(&buf, ratatui::layout::Rect::new(2, 1, 4, 1), source);
     app.tooltip.end_frame(&mut buf);
 
     let idle = app.tick_demand();

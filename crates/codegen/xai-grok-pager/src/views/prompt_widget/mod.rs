@@ -3641,7 +3641,7 @@ impl PromptWidget {
                 return;
             };
             let at = u16::try_from(model_at).unwrap_or(u16::MAX).min(line_w);
-            let width = u16::try_from(info.model_name.width()).unwrap_or(u16::MAX);
+            let width = u16::try_from(Span::raw(info.model_name).width()).unwrap_or(u16::MAX);
             let rect = Rect::new(line_x + at, area.y, width.min(line_w - at), 1);
             let source = crate::views::tooltip::TooltipSource::Model(id.to_owned());
             crate::views::tooltip::register(buf, rect, source);
