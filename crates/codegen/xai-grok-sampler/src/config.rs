@@ -144,7 +144,7 @@ pub struct SamplerConfig {
     #[serde(default)]
     pub output_rate_floor: Option<xai_grok_sampling_types::OutputRateFloorPolicy>,
 
-    /// The speed setting that the conversation requests follow. `None` asks for no speed.
+    /// The priority setting that the conversation requests follow. `None` asks for no priority.
     #[serde(default)]
     pub request_lane: Option<RequestLane>,
 

@@ -1015,7 +1015,7 @@ impl SessionActor {
             creds.client_version.clone(),
         )
     }
-    /// The speed setting that this session's turns follow.
+    /// The priority setting that this session's turns follow.
     pub(crate) fn request_lane(&self) -> RequestLane {
         if self.startup_hints.is_subagent {
             RequestLane::Background
@@ -1023,7 +1023,7 @@ impl SessionActor {
             RequestLane::Main
         }
     }
-    /// The speed setting that the calls of a harness model slot follow.
+    /// The priority setting that the calls of a harness model slot follow.
     pub(crate) fn slot_lane(&self, slot: &str) -> RequestLane {
         if xai_grok_models::slot_by_id(slot).is_some_and(|slot| slot.runs_in_background()) {
             RequestLane::Background

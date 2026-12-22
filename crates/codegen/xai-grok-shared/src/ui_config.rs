@@ -91,12 +91,12 @@ pub struct UiConfig {
     /// The most model requests this process sends at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_parallel_requests: Option<u32>,
-    /// The speed to ask the provider for in the main session.
+    /// The service tier to ask the provider for in the main session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub request_speed: Option<String>,
+    pub request_priority: Option<String>,
     /// The same choice for subagents and for side calls that no turn waits for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub background_request_speed: Option<String>,
+    pub background_request_priority: Option<String>,
     /// Theme to use when the OS is in dark mode. Written by the pager's theme persist module.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_dark_theme: Option<String>,
@@ -334,8 +334,8 @@ impl Default for UiConfig {
             output_rate_max_retries: None,
             ttft_timeout_secs: None,
             max_parallel_requests: None,
-            request_speed: None,
-            background_request_speed: None,
+            request_priority: None,
+            background_request_priority: None,
             auto_dark_theme: None,
             auto_light_theme: None,
             scroll_speed: None,

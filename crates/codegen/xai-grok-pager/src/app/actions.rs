@@ -606,9 +606,9 @@ pub enum Action {
     /// Set `[ui].ttft_timeout_secs`: how long a model call may go without output before it is reissued.
     SetTtftTimeoutSecs(i64),
     /// Set the service tier that requests of one lane ask for.
-    SetRequestSpeed(
+    SetRequestPriority(
         xai_grok_sampling_types::RequestLane,
-        xai_grok_sampling_types::RequestSpeed,
+        xai_grok_sampling_types::RequestPriority,
     ),
     /// Set `[ui].thinking_summary_history_window_secs`.
     SetThinkingSummaryHistoryWindowSecs(i64),

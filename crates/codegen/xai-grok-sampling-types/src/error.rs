@@ -112,9 +112,9 @@ pub struct RequestTransport {
     pub headers_ms: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub server_timing: Vec<ServerTiming>,
-    /// `None` when the request asked for no speed.
+    /// `None` when the request asked for no priority.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub speed: Option<crate::SentSpeed>,
+    pub priority: Option<crate::SentPriority>,
 }
 
 /// The `Server-Timing` metric a relay reports for its body decode.
@@ -589,8 +589,8 @@ impl SamplingError {
     }
 
     /// The server refused the service tier or the fast mode of the request.
-    /// It reads the message alone, so ask it only about a request that named a speed.
-    pub fn is_request_speed_rejected_error(&self) -> bool {
+    /// It reads the message alone, so ask it only about a request that named a priority.
+    pub fn is_request_priority_rejected_error(&self) -> bool {
         let SamplingError::Api {
             status, message, ..
         } = self

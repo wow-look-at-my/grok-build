@@ -914,16 +914,16 @@ pub async fn set_model_input_display(value: String) -> Result<()> {
     update_config(|cfg| cfg.ui.model_input_display = Some(value)).await
 }
 
-/// Persist the request speed of `lane` in `[ui]`.
-pub async fn set_request_speed(
+/// Persist the request priority of `lane` in `[ui]`.
+pub async fn set_request_priority(
     lane: xai_grok_sampling_types::RequestLane,
-    speed: xai_grok_sampling_types::RequestSpeed,
+    priority: xai_grok_sampling_types::RequestPriority,
 ) -> Result<()> {
     use xai_grok_sampling_types::RequestLane;
-    let value = Some(speed.as_canonical().to_owned());
+    let value = Some(priority.as_canonical().to_owned());
     update_config(|cfg| match lane {
-        RequestLane::Main => cfg.ui.request_speed = value,
-        RequestLane::Background => cfg.ui.background_request_speed = value,
+        RequestLane::Main => cfg.ui.request_priority = value,
+        RequestLane::Background => cfg.ui.background_request_priority = value,
     })
     .await
 }

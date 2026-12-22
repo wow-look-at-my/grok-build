@@ -3,7 +3,7 @@
 //! See the module-level docs in `mod.rs` for the architectural rationale.
 
 use agent_client_protocol as acp;
-use xai_grok_sampling_types::{RequestLane, RequestSpeed};
+use xai_grok_sampling_types::{RequestLane, RequestPriority};
 use xai_grok_shell::agent::config::{
     ConfigSource, Feature, FeatureConfigLayers, FeatureSources, Resolved, UiConfig,
 };
@@ -728,15 +728,15 @@ fn build_search_haystack(m: &SettingMeta) -> String {
 
 // Snapshot reads: the one place that maps a SettingKey to its live field
 
-/// The speed `ui` names for `lane`. An unset or unknown value reads as `Auto`.
-pub(crate) fn request_speed_of(ui: &UiConfig, lane: RequestLane) -> RequestSpeed {
+/// The priority `ui` names for `lane`. An unset or unknown value reads as `Auto`.
+pub(crate) fn request_priority_of(ui: &UiConfig, lane: RequestLane) -> RequestPriority {
     let value = match lane {
-        RequestLane::Main => &ui.request_speed,
-        RequestLane::Background => &ui.background_request_speed,
+        RequestLane::Main => &ui.request_priority,
+        RequestLane::Background => &ui.background_request_priority,
     };
     value
         .as_deref()
-        .and_then(RequestSpeed::from_canonical)
+        .and_then(RequestPriority::from_canonical)
         .unwrap_or_default()
 }
 
@@ -967,11 +967,11 @@ pub fn current_value_for(
             ),
         )),
         "ttft_timeout_secs" => Some(SettingValue::Int(i64::from(ui.ttft_timeout_secs_value()))),
-        "request_speed" => Some(SettingValue::Enum(
-            request_speed_of(ui, RequestLane::Main).as_canonical(),
+        "request_priority" => Some(SettingValue::Enum(
+            request_priority_of(ui, RequestLane::Main).as_canonical(),
         )),
-        "background_request_speed" => Some(SettingValue::Enum(
-            request_speed_of(ui, RequestLane::Background).as_canonical(),
+        "background_request_priority" => Some(SettingValue::Enum(
+            request_priority_of(ui, RequestLane::Background).as_canonical(),
         )),
         // CLI batch: snapshot mirrors; `None` means the effective default `true`
         "show_tips" => Some(SettingValue::Bool(pager.show_tips.unwrap_or(true))),
@@ -1200,14 +1200,17 @@ mod tests {
                     );
                 }
                 (
-                    "request_speed" | "background_request_speed",
+                    "request_priority" | "background_request_priority",
                     SettingKind::Enum {
                         default, choices, ..
                     },
                 ) => {
-                    assert_eq!(*default, RequestSpeed::default().as_canonical());
+                    assert_eq!(*default, RequestPriority::default().as_canonical());
                     let listed: Vec<_> = choices.iter().map(|c| c.canonical).collect();
-                    assert_eq!(listed, RequestSpeed::ALL.map(RequestSpeed::as_canonical));
+                    assert_eq!(
+                        listed,
+                        RequestPriority::ALL.map(RequestPriority::as_canonical)
+                    );
                 }
                 ("theme", SettingKind::Enum { default, .. }) => {
                     assert_eq!(

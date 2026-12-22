@@ -41,8 +41,8 @@ fn name_rejected_tools<'a>(message: String, names: impl Iterator<Item = &'a str>
 use xai_grok_sampling_types::{
     ChatCompletionChunk, ChatCompletionRequest, ChatCompletionResponse, ConversationRequest,
     ConversationResponse, CreateResponseWrapper, DEFAULT_EXACT_REPETITION_MIN_TOKENS,
-    DOOM_LOOP_CHECK_HEADER, EXACT_REPETITION_CHECK_HEADER, MessagesRequestWrapper, RequestLane,
-    RequestSpeed, ResponseModelMetadata, Result, SamplingError, SentCredential, SpeedFields,
+    DOOM_LOOP_CHECK_HEADER, EXACT_REPETITION_CHECK_HEADER, MessagesRequestWrapper, PriorityFields,
+    RequestLane, RequestPriority, ResponseModelMetadata, Result, SamplingError, SentCredential,
     build_messages_request, is_check_event, messages, rs,
 };
 
@@ -740,13 +740,13 @@ struct StreamingChatRequest<'a> {
     stream_options: StreamOptions,
 }
 
-/// A request body with the fields that ask for a speed.
+/// A request body with the fields that ask for a priority.
 #[derive(Serialize)]
-struct WithSpeed<'a, T: Serialize + ?Sized> {
+struct WithPriority<'a, T: Serialize + ?Sized> {
     #[serde(flatten)]
     inner: &'a T,
     #[serde(flatten)]
-    speed: SpeedFields,
+    priority: PriorityFields,
 }
 
 /// Add `beta` to the `anthropic-beta` list that the request already has.
@@ -1288,7 +1288,7 @@ impl SamplingClient {
         self
     }
 
-    /// The same client with its conversation requests at the speed of `lane`.
+    /// The same client with its conversation requests at the priority of `lane`.
     pub fn with_request_lane(mut self, lane: RequestLane) -> Self {
         self.request_lane = Some(lane);
         self
@@ -1298,17 +1298,17 @@ impl SamplingClient {
         self.request_lane
     }
 
-    /// The speed to ask for. A tier that `extra_body` names wins over the setting.
-    fn asked_speed(&self) -> RequestSpeed {
+    /// The priority to ask for. A tier that `extra_body` names wins over the setting.
+    fn asked_priority(&self) -> RequestPriority {
         let in_extra_body = ["service_tier", "speed"]
             .iter()
             .any(|key| self.extra_body.contains_key(*key));
         // Ollama's native API has no tiers.
         if in_extra_body || self.defaults.api_backend == ApiBackend::Ollama {
-            return RequestSpeed::Auto;
+            return RequestPriority::Auto;
         }
         self.request_lane
-            .map(crate::request_speed::request_speed)
+            .map(crate::request_priority::request_priority)
             .unwrap_or_default()
     }
 
@@ -1665,15 +1665,15 @@ impl SamplingClient {
         builder: HttpRequest,
         payload: &T,
     ) -> Result<HttpRequest> {
-        let speed = crate::request_speed::sending()
-            .map(|speed| speed.sent.wire_fields(&self.defaults.api_backend))
+        let priority = crate::request_priority::sending()
+            .map(|priority| priority.sent.wire_fields(&self.defaults.api_backend))
             .unwrap_or_default();
-        let built = if speed == SpeedFields::default() {
+        let built = if priority == PriorityFields::default() {
             builder.json(payload)
         } else {
-            with_anthropic_beta(builder, speed.anthropic_beta).json(&WithSpeed {
+            with_anthropic_beta(builder, priority.anthropic_beta).json(&WithPriority {
                 inner: payload,
-                speed,
+                priority,
             })
         };
         let mut request = built.inspect_err(|e| {
@@ -1842,7 +1842,7 @@ impl SamplingClient {
             wire_bytes: sent.wire_bytes,
             headers_ms: u64::try_from(sent_at.elapsed().as_millis()).unwrap_or(u64::MAX),
             server_timing,
-            speed: crate::request_speed::sending(),
+            priority: crate::request_priority::sending(),
         });
         Ok(response)
     }
@@ -2912,7 +2912,7 @@ impl SamplingClient {
         Ok(())
     }
 
-    /// Run `send` with the speed fallback ([`crate::request_speed`]), the effort fallback ([`crate::effort_fallback`]) and the tool-schema fallback ([`crate::tool_schema_fallback`]).
+    /// Run `send` with the priority fallback ([`crate::request_priority`]), the effort fallback ([`crate::effort_fallback`]) and the tool-schema fallback ([`crate::tool_schema_fallback`]).
     /// Every `conversation*` method goes through it.
     async fn with_tool_schema_fallback<T, Fut>(
         &self,
@@ -2927,7 +2927,7 @@ impl SamplingClient {
             .clone()
             .unwrap_or_else(|| self.defaults.model.clone());
         let route = format!("{} {model}", self.base_url);
-        crate::request_speed::send(&route, self.asked_speed(), request, |r| {
+        crate::request_priority::send(&route, self.asked_priority(), request, |r| {
             crate::effort_fallback::send(&route, r, |r| {
                 crate::tool_schema_fallback::send(&model, r, &send)
             })

@@ -181,8 +181,8 @@ const FOLLOW_UP_BEHAVIOR_CHOICES: &[EnumChoice] = &[
     },
 ];
 
-// Canonicals match `RequestSpeed::as_canonical`.
-const REQUEST_SPEED_CHOICES: &[EnumChoice] = &[
+// Canonicals match `RequestPriority::as_canonical`.
+const REQUEST_PRIORITY_CHOICES: &[EnumChoice] = &[
     EnumChoice {
         canonical: "auto",
         display: "Auto",
@@ -191,7 +191,7 @@ const REQUEST_SPEED_CHOICES: &[EnumChoice] = &[
     EnumChoice {
         canonical: "flex",
         display: "Flex",
-        description: "Cheaper and slower. The provider may be out of flex capacity.",
+        description: "Cheaper, served after other requests. The provider may be out of capacity.",
     },
     EnumChoice {
         canonical: "standard",
@@ -201,12 +201,12 @@ const REQUEST_SPEED_CHOICES: &[EnumChoice] = &[
     EnumChoice {
         canonical: "priority",
         display: "Priority",
-        description: "Faster, at a higher price. Claude calls it fast mode.",
+        description: "Ask to be served ahead of standard requests, at a higher price. No guarantee of speed.",
     },
     EnumChoice {
         canonical: "ultrafast",
         display: "Ultrafast",
-        description: "The fastest OpenRouter tier. Priority where a provider refuses it.",
+        description: "OpenRouter's top tier. Falls back to priority where a provider refuses it.",
     },
 ];
 
@@ -939,15 +939,15 @@ pub(crate) fn default_settings_with_subagent_rows(
                 children: OUTPUT_RATE_FLOOR_CHILDREN,
             },
         },
-        // SHARED. `[ui].request_speed` and `[ui].background_request_speed`.
+        // SHARED. `[ui].request_priority` and `[ui].background_request_priority`.
         SettingMeta {
-            key: "request_speed",
+            key: "request_priority",
             category: SettingCategory::Agent,
             owner: SettingOwner::Shared,
-            label: "Request speed: main session",
+            label: "Request priority: main session",
             description: "The service tier your session asks the provider for. A provider \
                           that refuses it serves its default instead; /hops shows what was \
-                          sent. A faster tier costs more, and a cost the provider does \
+                          sent. A higher tier costs more, and a cost the provider does \
                           not report is estimated at standard rates.",
             keywords: &[
                 "speed",
@@ -963,15 +963,15 @@ pub(crate) fn default_settings_with_subagent_rows(
             ],
             kind: SettingKind::Enum {
                 default: "auto",
-                choices: REQUEST_SPEED_CHOICES,
+                choices: REQUEST_PRIORITY_CHOICES,
                 supports_preview: false,
             },
         },
         SettingMeta {
-            key: "background_request_speed",
+            key: "background_request_priority",
             category: SettingCategory::Agent,
             owner: SettingOwner::Shared,
-            label: "Request speed: background",
+            label: "Request priority: background",
             description: "The service tier for subagents, and for calls no turn waits for: \
                           titles, summaries, suggestions and memory. It does not follow the \
                           main session's row.",
@@ -989,7 +989,7 @@ pub(crate) fn default_settings_with_subagent_rows(
             ],
             kind: SettingKind::Enum {
                 default: "auto",
-                choices: REQUEST_SPEED_CHOICES,
+                choices: REQUEST_PRIORITY_CHOICES,
                 supports_preview: false,
             },
         },

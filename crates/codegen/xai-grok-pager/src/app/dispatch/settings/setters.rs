@@ -5,7 +5,7 @@ use crate::app::actions::{Effect, ModelChoice};
 use crate::app::app_view::{ActiveView, AppView};
 use crate::settings::{FeatureOverrideState, PendingWrite};
 use agent_client_protocol as acp;
-use xai_grok_sampling_types::{RequestLane, RequestSpeed};
+use xai_grok_sampling_types::{RequestLane, RequestPriority};
 use xai_grok_shell::agent::config::Feature;
 
 /// Set multiline input mode: swap Enter and Shift+Enter behavior.
@@ -2639,31 +2639,35 @@ pub(in crate::app::dispatch) fn set_ttft_timeout_secs(app: &mut AppView, new: i6
     }]
 }
 
-pub(super) fn set_request_speed_inner(app: &mut AppView, lane: RequestLane, speed: RequestSpeed) {
-    let value = Some(speed.as_canonical().to_owned());
+pub(super) fn set_request_priority_inner(
+    app: &mut AppView,
+    lane: RequestLane,
+    priority: RequestPriority,
+) {
+    let value = Some(priority.as_canonical().to_owned());
     match lane {
-        RequestLane::Main => app.current_ui.request_speed = value,
-        RequestLane::Background => app.current_ui.background_request_speed = value,
+        RequestLane::Main => app.current_ui.request_priority = value,
+        RequestLane::Background => app.current_ui.background_request_priority = value,
     }
 }
 
 /// The config watcher of each agent loads the saved value, and the next request takes it.
-pub(in crate::app::dispatch) fn set_request_speed(
+pub(in crate::app::dispatch) fn set_request_priority(
     app: &mut AppView,
     lane: RequestLane,
-    new: RequestSpeed,
+    new: RequestPriority,
 ) -> Vec<Effect> {
-    let prev = crate::settings::request_speed_of(&app.current_ui, lane);
+    let prev = crate::settings::request_priority_of(&app.current_ui, lane);
     if prev == new {
         return vec![];
     }
-    set_request_speed_inner(app, lane, new);
+    set_request_priority_inner(app, lane, new);
     refresh_open_settings_modals(app);
     let key = lane.setting_key();
     tracing::info!(target: "settings", key, value = new.as_canonical(), "setting changed");
     let label = match lane {
-        RequestLane::Main => "Main session speed",
-        RequestLane::Background => "Background speed",
+        RequestLane::Main => "Main session priority",
+        RequestLane::Background => "Background priority",
     };
     app.show_toast(&format!("\u{2713} {label}: {}", new.as_canonical()));
     vec![Effect::PersistSetting {

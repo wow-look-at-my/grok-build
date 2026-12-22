@@ -144,17 +144,17 @@ const STATIC_ROWS: &[(&str, StaticRuntime)] = &[
         Watched(RATE_FLOOR, "[ui]\nttft_timeout_secs = 7"),
     ),
     (
-        "request_speed",
+        "request_priority",
         ReadAtUse(
-            "xai_grok_sampler::request_speed(Main)",
-            "[ui]\nrequest_speed = \"priority\"",
+            "xai_grok_sampler::request_priority(Main)",
+            "[ui]\nrequest_priority = \"priority\"",
         ),
     ),
     (
-        "background_request_speed",
+        "background_request_priority",
         ReadAtUse(
-            "xai_grok_sampler::request_speed(Background)",
-            "[ui]\nbackground_request_speed = \"flex\"",
+            "xai_grok_sampler::request_priority(Background)",
+            "[ui]\nbackground_request_priority = \"flex\"",
         ),
     ),
     ("theme", Pager),
@@ -361,16 +361,16 @@ mod tests {
     /// The value the reader `reader` answers from the config on disk now.
     async fn read_at_use(reader: &str) -> String {
         use xai_grok_sampling_types::RequestLane;
-        // The watcher loads the config after a change, and the load sets the speeds.
-        let speed = |lane| {
+        // The watcher loads the config after a change, and the load sets the priority.
+        let priority = |lane| {
             crate::config::load_effective_config().expect("the config loads");
-            xai_grok_sampler::request_speed(lane)
+            xai_grok_sampler::request_priority(lane)
                 .as_canonical()
                 .to_owned()
         };
         match reader {
-            "xai_grok_sampler::request_speed(Main)" => speed(RequestLane::Main),
-            "xai_grok_sampler::request_speed(Background)" => speed(RequestLane::Background),
+            "xai_grok_sampler::request_priority(Main)" => priority(RequestLane::Main),
+            "xai_grok_sampler::request_priority(Background)" => priority(RequestLane::Background),
             "util::config::required_answer_enabled" => {
                 crate::util::config::required_answer_enabled().to_string()
             }

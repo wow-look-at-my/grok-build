@@ -39,7 +39,7 @@ impl ModelSlot {
             .expect("every slot has a setting key")
     }
 
-    /// Whether no turn waits for this slot's calls. They follow the background request speed.
+    /// Whether no turn waits for this slot's calls. They follow the background request priority.
     pub fn runs_in_background(&self) -> bool {
         matches!(
             self.id,

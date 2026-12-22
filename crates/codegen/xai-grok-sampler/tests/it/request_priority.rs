@@ -1,4 +1,4 @@
-//! What each speed setting puts on the wire, driven through the real client against a mock server.
+//! What each priority setting puts on the wire, driven through the real client against a mock server.
 
 use std::sync::{Arc, Mutex};
 
@@ -8,11 +8,13 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
-use xai_grok_sampler::{ApiBackend, SamplerConfig, SamplingClient, set_request_speed};
-use xai_grok_sampling_types::{ConversationItem, ConversationRequest, RequestLane, RequestSpeed};
+use xai_grok_sampler::{ApiBackend, SamplerConfig, SamplingClient, set_request_priority};
+use xai_grok_sampling_types::{
+    ConversationItem, ConversationRequest, RequestLane, RequestPriority,
+};
 
-/// Every test sets the process-wide speeds, so the tests take turns.
-static SPEEDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Every test sets the process-wide priorities, so the tests take turns.
+static PRIORITIES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Asked {
@@ -99,10 +101,10 @@ fn drain(log: &Log) -> Vec<Asked> {
 }
 
 #[tokio::test]
-async fn each_lane_sends_its_own_speed_and_a_change_reaches_a_live_client() {
-    let _turn = SPEEDS.lock().await;
-    set_request_speed(RequestLane::Main, RequestSpeed::Priority);
-    set_request_speed(RequestLane::Background, RequestSpeed::Flex);
+async fn each_lane_sends_its_own_priority_and_a_change_reaches_a_live_client() {
+    let _turn = PRIORITIES.lock().await;
+    set_request_priority(RequestLane::Main, RequestPriority::Priority);
+    set_request_priority(RequestLane::Background, RequestPriority::Flex);
     let (base_url, log) = provider(&[]).await;
     let main = SamplingClient::new(config(&base_url, Some(RequestLane::Main))).unwrap();
     let background = main.clone().with_request_lane(RequestLane::Background);
@@ -111,7 +113,7 @@ async fn each_lane_sends_its_own_speed_and_a_change_reaches_a_live_client() {
     for client in [&main, &background, &no_lane] {
         client.conversation_collect(hello()).await.unwrap();
     }
-    set_request_speed(RequestLane::Main, RequestSpeed::Auto);
+    set_request_priority(RequestLane::Main, RequestPriority::Auto);
     main.conversation_collect(hello()).await.unwrap();
 
     assert_eq!(
@@ -126,16 +128,16 @@ async fn each_lane_sends_its_own_speed_and_a_change_reaches_a_live_client() {
 }
 
 #[tokio::test]
-async fn a_refused_speed_is_answered_and_the_transport_record_says_so() {
-    let _turn = SPEEDS.lock().await;
-    set_request_speed(RequestLane::Main, RequestSpeed::Ultrafast);
+async fn a_refused_priority_is_answered_and_the_transport_record_says_so() {
+    let _turn = PRIORITIES.lock().await;
+    set_request_priority(RequestLane::Main, RequestPriority::Ultrafast);
     let (base_url, log) = provider(&["ultrafast"]).await;
     let client = SamplingClient::new(config(&base_url, Some(RequestLane::Main))).unwrap();
 
     let (_, metadata) = client.conversation_stream(hello()).await.unwrap();
-    let speed = metadata.unwrap().transport.unwrap().speed.unwrap();
-    assert_eq!(speed.asked, RequestSpeed::Ultrafast);
-    assert_eq!(speed.sent, RequestSpeed::Priority);
+    let priority = metadata.unwrap().transport.unwrap().priority.unwrap();
+    assert_eq!(priority.asked, RequestPriority::Ultrafast);
+    assert_eq!(priority.sent, RequestPriority::Priority);
     client.conversation_collect(hello()).await.unwrap();
     assert_eq!(
         drain(&log),
@@ -150,8 +152,8 @@ async fn a_refused_speed_is_answered_and_the_transport_record_says_so() {
 
 #[tokio::test]
 async fn messages_asks_for_fast_mode_beside_the_configured_betas() {
-    let _turn = SPEEDS.lock().await;
-    set_request_speed(RequestLane::Main, RequestSpeed::Priority);
+    let _turn = PRIORITIES.lock().await;
+    set_request_priority(RequestLane::Main, RequestPriority::Priority);
     let (base_url, log) = provider(&["fast"]).await;
     let mut config = config(&base_url, Some(RequestLane::Main));
     config.api_backend = ApiBackend::Messages;
@@ -180,8 +182,8 @@ async fn messages_asks_for_fast_mode_beside_the_configured_betas() {
 
 #[tokio::test]
 async fn responses_carries_the_tier() {
-    let _turn = SPEEDS.lock().await;
-    set_request_speed(RequestLane::Main, RequestSpeed::Standard);
+    let _turn = PRIORITIES.lock().await;
+    set_request_priority(RequestLane::Main, RequestPriority::Standard);
     let (base_url, log) = provider(&[]).await;
     let mut config = config(&base_url, Some(RequestLane::Main));
     config.api_backend = ApiBackend::Responses;
@@ -193,8 +195,8 @@ async fn responses_carries_the_tier() {
 
 #[tokio::test]
 async fn a_tier_in_extra_body_wins_over_the_setting() {
-    let _turn = SPEEDS.lock().await;
-    set_request_speed(RequestLane::Main, RequestSpeed::Priority);
+    let _turn = PRIORITIES.lock().await;
+    set_request_priority(RequestLane::Main, RequestPriority::Priority);
     let (base_url, log) = provider(&[]).await;
     let mut config = config(&base_url, Some(RequestLane::Main));
     config

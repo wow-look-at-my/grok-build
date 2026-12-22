@@ -393,9 +393,9 @@ Every one of those is the test doing its job. Making them pass there means weake
 
 [docs/model-request-parallelism-cap.md](docs/model-request-parallelism-cap.md) holds this section.
 
-## Request-speed notes
+## Request-priority notes
 
-[docs/request-speed-notes.md](docs/request-speed-notes.md) holds this section: the service tier of the main session and of background work.
+[docs/request-priority-notes.md](docs/request-priority-notes.md) holds this section: the service tier of the main session and of background work.
 
 ## Workflow agent-concurrency notes
 

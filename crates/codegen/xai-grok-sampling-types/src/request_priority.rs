@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ApiBackend;
 
-/// Which of those speed settings a request follows.
+/// Which of those priority settings a request follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestLane {
@@ -20,8 +20,8 @@ impl RequestLane {
     /// The key of this lane's setting in the `ui` section.
     pub fn setting_key(self) -> &'static str {
         match self {
-            Self::Main => "request_speed",
-            Self::Background => "background_request_speed",
+            Self::Main => "request_priority",
+            Self::Background => "background_request_priority",
         }
     }
 
@@ -30,10 +30,10 @@ impl RequestLane {
     }
 }
 
-/// How fast, and at what price, the provider is asked to serve a request.
+/// The place in the queue, and so the price, that a request asks for. It is no guarantee of speed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RequestSpeed {
+pub enum RequestPriority {
     /// The request names no tier.
     #[default]
     Auto,
@@ -43,9 +43,9 @@ pub enum RequestSpeed {
     Ultrafast,
 }
 
-/// The body fields and the header that ask for one speed.
+/// The body fields and the header that ask for one priority.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-pub struct SpeedFields {
+pub struct PriorityFields {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub service_tier: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -55,7 +55,7 @@ pub struct SpeedFields {
     pub anthropic_beta: Option<&'static str>,
 }
 
-impl RequestSpeed {
+impl RequestPriority {
     pub const ALL: [Self; 5] = [
         Self::Auto,
         Self::Flex,
@@ -78,7 +78,7 @@ impl RequestSpeed {
         Self::ALL.into_iter().find(|s| s.as_canonical() == value)
     }
 
-    /// The speeds to ask for, best first. The provider's own default follows the last one.
+    /// The priorities to ask for, best first. The provider's own default follows the last one.
     pub fn candidates(self) -> &'static [Self] {
         match self {
             Self::Auto => &[],
@@ -90,15 +90,15 @@ impl RequestSpeed {
     }
 
     /// Messages has its own names.
-    pub fn wire_fields(self, backend: &ApiBackend) -> SpeedFields {
-        let tier = |name| SpeedFields {
+    pub fn wire_fields(self, backend: &ApiBackend) -> PriorityFields {
+        let tier = |name| PriorityFields {
             service_tier: Some(name),
             ..Default::default()
         };
         let messages = *backend == ApiBackend::Messages;
         match self {
-            Self::Auto => SpeedFields::default(),
-            Self::Priority if messages => SpeedFields {
+            Self::Auto => PriorityFields::default(),
+            Self::Priority if messages => PriorityFields {
                 speed: Some("fast"),
                 anthropic_beta: Some("fast-mode-2026-02-01"),
                 ..Default::default()
@@ -110,12 +110,12 @@ impl RequestSpeed {
     }
 }
 
-/// The speed the setting asked for, and the one the request carried.
+/// The priority the setting asked for, and the one the request carried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SentSpeed {
-    pub asked: RequestSpeed,
+pub struct SentPriority {
+    pub asked: RequestPriority,
     /// `Auto` after the provider refused every candidate.
-    pub sent: RequestSpeed,
+    pub sent: RequestPriority,
 }
 
 #[cfg(test)]
@@ -123,44 +123,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_speed_round_trips_through_its_config_spelling() {
-        for speed in RequestSpeed::ALL {
+    fn every_priority_round_trips_through_its_config_spelling() {
+        for priority in RequestPriority::ALL {
             assert_eq!(
-                RequestSpeed::from_canonical(speed.as_canonical()),
-                Some(speed)
+                RequestPriority::from_canonical(priority.as_canonical()),
+                Some(priority)
             );
         }
-        assert_eq!(RequestSpeed::from_canonical("turbo"), None);
+        assert_eq!(RequestPriority::from_canonical("turbo"), None);
     }
 
     #[test]
     fn each_api_gets_its_own_spelling() {
-        let body = |speed: RequestSpeed, backend| {
-            serde_json::to_value(speed.wire_fields(&backend)).unwrap()
+        let body = |priority: RequestPriority, backend| {
+            serde_json::to_value(priority.wire_fields(&backend)).unwrap()
         };
         for backend in [ApiBackend::ChatCompletions, ApiBackend::Responses] {
             assert_eq!(
-                body(RequestSpeed::Auto, backend.clone()),
+                body(RequestPriority::Auto, backend.clone()),
                 serde_json::json!({})
             );
-            for (speed, tier) in [
-                (RequestSpeed::Flex, "flex"),
-                (RequestSpeed::Standard, "default"),
-                (RequestSpeed::Priority, "priority"),
-                (RequestSpeed::Ultrafast, "ultrafast"),
+            for (priority, tier) in [
+                (RequestPriority::Flex, "flex"),
+                (RequestPriority::Standard, "default"),
+                (RequestPriority::Priority, "priority"),
+                (RequestPriority::Ultrafast, "ultrafast"),
             ] {
                 assert_eq!(
-                    body(speed, backend.clone()),
+                    body(priority, backend.clone()),
                     serde_json::json!({ "service_tier": tier })
                 );
             }
         }
         assert_eq!(
-            body(RequestSpeed::Priority, ApiBackend::Messages),
+            body(RequestPriority::Priority, ApiBackend::Messages),
             serde_json::json!({ "speed": "fast" })
         );
         assert_eq!(
-            body(RequestSpeed::Standard, ApiBackend::Messages),
+            body(RequestPriority::Standard, ApiBackend::Messages),
             serde_json::json!({ "service_tier": "standard_only" })
         );
     }

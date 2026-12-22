@@ -431,7 +431,7 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `ui.collapsed_edit_blocks` | `boolean` | `yes` | `user` | Show edits as one-line +N/-M summaries. Also GROK_COLLAPSED_EDIT_BLOCKS. |
 | `ui.combine_queued_prompts` | `boolean` | `yes` | `user` | Merge consecutive plain follow-ups into one turn. |
 | `ui.compact_mode` | `boolean` | `yes` | `user` | Denser message padding. Also `/compact-mode`. |
-| `ui.background_request_speed` | `auto / flex / standard / priority / ultrafast` | `yes` | `user` | Service tier for subagents and for calls no turn waits for. Default `auto`. |
+| `ui.background_request_priority` | `auto / flex / standard / priority / ultrafast` | `yes` | `user` | Service tier for subagents and for calls no turn waits for. Default `auto`. |
 | `ui.confirm_before_rewind` | `boolean` | `yes` | `user` | Ask before rewinding conversation history. |
 | `ui.contextual_hints.image_input` | `boolean` | `yes` | `user` | Clipboard image paste tip when the model accepts images. It acts on macOS, and on a local Linux session whose display server offers Wayland data-control or X11 XFixes. Settings lists its row only there. On Linux, turning it off stops the clipboard watch. |
 | `ui.contextual_hints.plan_mode` | `boolean` | `yes` | `user` | Suggest plan mode (Shift+Tab) for planning-style prompts. |
@@ -461,7 +461,7 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `ui.prompt_suggestions` | `boolean` | `yes` | `user` | Next-prompt ghost text after each turn. Also GROK_PROMPT_SUGGESTIONS; a remote kill-switch can disable it fleet-wide. |
 | `ui.remember_tool_approvals` | `boolean` | `yes` | `user` | Show per-tool Always allow options. Also GROK_REMEMBER_TOOL_APPROVALS. |
 | `ui.render_mermaid` | `auto / on / off` | `yes` | `user` | How mermaid fences render: clickable open row or raw source. |
-| `ui.request_speed` | `auto / flex / standard / priority / ultrafast` | `yes` | `user` | Service tier the main session asks the provider for. Default `auto`: ask for nothing. |
+| `ui.request_priority` | `auto / flex / standard / priority / ultrafast` | `yes` | `user` | Service tier the main session asks the provider for. Default `auto`: ask for nothing. |
 | `ui.screen_mode` | `fullscreen / minimal` | `yes` | `user` | Still loads; has no effect. |
 | `ui.scroll_lines` | `integer` | `yes` | `user` | Lines per scroll tick (1–10). Also GROK_SCROLL_LINES. |
 | `ui.scroll_mode` | `auto / wheel / trackpad` | `yes` | `user` | Scroll input classification. Also GROK_SCROLL_MODE. |

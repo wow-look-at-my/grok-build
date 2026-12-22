@@ -1080,8 +1080,8 @@ fn rows_contain_categories_and_settings_through_pr_14() {
         "split_and_tee_commands",
         // The "Slow output" group. Its rows show only inside its sheet.
         "output_rate_floor",
-        "request_speed",
-        "background_request_speed",
+        "request_priority",
+        "background_request_priority",
         "permission_mode",
         // SHELL-owned remember_tool_approvals (Agent category, registered right after permission_mode).
         "remember_tool_approvals",

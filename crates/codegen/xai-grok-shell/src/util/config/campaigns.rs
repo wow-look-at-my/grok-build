@@ -10,7 +10,7 @@ use xai_grok_config::effective_config::{
     CampaignOverlay, CampaignSources, cached_remote_campaigns, dismiss_campaign_ids,
     remote_campaigns_from_settings, resolve_dismissable_campaigns, set_remote_campaigns,
 };
-use xai_grok_sampling_types::{RequestLane, RequestSpeed};
+use xai_grok_sampling_types::{RequestLane, RequestPriority};
 
 /// The remote/override-aware effective config.
 pub fn load_effective_config() -> std::io::Result<toml::Value> {
@@ -23,7 +23,7 @@ pub fn load_effective_config_with_layers()
     let loaded = xai_grok_config::effective_config::load_effective_config_with_layers()?;
     allow_urls_written_in_config(&loaded.layers);
     apply_max_parallel_requests(&loaded.effective);
-    apply_request_speeds(&loaded.effective);
+    apply_request_priorities(&loaded.effective);
     Ok(loaded)
 }
 
@@ -35,7 +35,7 @@ pub fn load_effective_config_disk_only() -> std::io::Result<toml::Value> {
     allow_urls_written_in_config(&layers);
     let effective = layers.effective_config_disk_only();
     apply_max_parallel_requests(&effective);
-    apply_request_speeds(&effective);
+    apply_request_priorities(&effective);
     Ok(effective)
 }
 
@@ -76,32 +76,32 @@ fn max_parallel_requests(effective: &toml::Value) -> Result<u32, String> {
         .ok_or_else(|| value.to_string())
 }
 
-/// Every load of the config sets the speed of each lane, so the next request of a running session takes a change.
-fn apply_request_speeds(effective: &toml::Value) {
+/// Every load of the config sets the priority of each lane, so the next request of a running session takes a change.
+fn apply_request_priorities(effective: &toml::Value) {
     for lane in RequestLane::ALL {
-        match request_speed(effective, lane) {
-            Ok(speed) => xai_grok_sampler::set_request_speed(lane, speed),
+        match request_priority(effective, lane) {
+            Ok(priority) => xai_grok_sampler::set_request_priority(lane, priority),
             Err(value) => tracing::error!(
                 key = lane.setting_key(),
                 value = %value,
-                speed = xai_grok_sampler::request_speed(lane).as_canonical(),
-                "a request speed in `ui` must be auto, flex, standard, priority or ultrafast; the speed keeps its current value"
+                priority = xai_grok_sampler::request_priority(lane).as_canonical(),
+                "a request priority in `ui` must be auto, flex, standard, priority or ultrafast; the priority keeps its current value"
             ),
         }
     }
 }
 
-/// The speed that `[ui]` names for `lane`, or `Auto` when unset.
-fn request_speed(effective: &toml::Value, lane: RequestLane) -> Result<RequestSpeed, String> {
+/// The priority that `[ui]` names for `lane`, or `Auto` when unset.
+fn request_priority(effective: &toml::Value, lane: RequestLane) -> Result<RequestPriority, String> {
     let Some(value) = effective
         .get("ui")
         .and_then(|ui| ui.get(lane.setting_key()))
     else {
-        return Ok(RequestSpeed::Auto);
+        return Ok(RequestPriority::Auto);
     };
     value
         .as_str()
-        .and_then(RequestSpeed::from_canonical)
+        .and_then(RequestPriority::from_canonical)
         .ok_or_else(|| value.to_string())
 }
 
@@ -411,26 +411,26 @@ mod tests {
     }
 
     #[test]
-    fn each_lane_reads_its_own_speed_key() {
-        let parse = |text: &str, lane| request_speed(&toml::from_str(text).unwrap(), lane);
-        let main_only = "[ui]\nrequest_speed = \"priority\"";
+    fn each_lane_reads_its_own_priority_key() {
+        let parse = |text: &str, lane| request_priority(&toml::from_str(text).unwrap(), lane);
+        let main_only = "[ui]\nrequest_priority = \"priority\"";
         assert_eq!(
             parse(main_only, RequestLane::Main),
-            Ok(RequestSpeed::Priority)
+            Ok(RequestPriority::Priority)
         );
         assert_eq!(
             parse(main_only, RequestLane::Background),
-            Ok(RequestSpeed::Auto),
-            "an unset background speed does not take the main one"
+            Ok(RequestPriority::Auto),
+            "an unset background priority does not take the main one"
         );
         assert_eq!(
             parse(
-                "[ui]\nbackground_request_speed = \"flex\"",
+                "[ui]\nbackground_request_priority = \"flex\"",
                 RequestLane::Background
             ),
-            Ok(RequestSpeed::Flex)
+            Ok(RequestPriority::Flex)
         );
-        assert!(parse("[ui]\nrequest_speed = \"turbo\"", RequestLane::Main).is_err());
+        assert!(parse("[ui]\nrequest_priority = \"turbo\"", RequestLane::Main).is_err());
     }
 
     fn models_default_patch(default: &str) -> toml::Table {

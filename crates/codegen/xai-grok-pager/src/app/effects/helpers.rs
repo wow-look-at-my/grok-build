@@ -1454,16 +1454,16 @@ pub(crate) async fn persist_setting(
                 .await
                 .map_err(|e| e.to_string())
         }
-        "request_speed" | "background_request_speed" => {
-            use xai_grok_sampling_types::{RequestLane, RequestSpeed};
+        "request_priority" | "background_request_priority" => {
+            use xai_grok_sampling_types::{RequestLane, RequestPriority};
             let (Some(lane), SettingValue::Enum(s)) = (RequestLane::from_setting_key(key), &value)
             else {
                 return Err(kind_mismatch(key, "Enum", &value));
             };
-            let Some(speed) = RequestSpeed::from_canonical(s) else {
-                return Err(format!("`{s}` is not a request speed"));
+            let Some(priority) = RequestPriority::from_canonical(s) else {
+                return Err(format!("`{s}` is not a request priority"));
             };
-            xai_grok_shell::util::config::set_request_speed(lane, speed)
+            xai_grok_shell::util::config::set_request_priority(lane, priority)
                 .await
                 .map_err(|e| e.to_string())
         }

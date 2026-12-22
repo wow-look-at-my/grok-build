@@ -377,10 +377,10 @@ async fn a_prompt_suggestion_pin_sends_the_wire_id_to_the_endpoint_of_its_model(
         .await;
 }
 
-/// The main session follows the main speed, and so does each call its turn waits for.
+/// The main session follows the main priority, and so does each call its turn waits for.
 /// A pinned slot and an inherited one take the same lane. Everything a subagent sends is background.
 #[tokio::test(flavor = "current_thread")]
-async fn each_request_follows_the_speed_of_its_lane() {
+async fn each_request_follows_the_priority_of_its_lane() {
     use xai_grok_sampling_types::RequestLane::{Background, Main};
     let local = tokio::task::LocalSet::new();
     local
