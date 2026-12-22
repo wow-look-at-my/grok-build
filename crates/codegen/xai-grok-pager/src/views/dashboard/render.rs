@@ -2117,6 +2117,11 @@ fn paint_dispatch_config_badge(
 
     let info = PromptInfo {
         model_name: &model_label,
+        model_id: state
+            .pending_model
+            .as_ref()
+            .map(|model| model.id.0.as_ref())
+            .or_else(|| state.models.current_model_id_str()),
         flags: &flags,
         multiline: state.multiline_mode,
         usage_warning: None,

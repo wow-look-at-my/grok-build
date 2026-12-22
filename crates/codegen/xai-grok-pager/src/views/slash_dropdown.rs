@@ -216,6 +216,21 @@ pub fn render_dropdown(
         buf.set_line_safe(area.x, y, line, row_w as u16);
     }
 
+    let mut model_rows: Vec<(Rect, Option<&str>)> = Vec::new();
+    let mut last_item = None;
+    for (y, &item) in (area.y..).zip(&row_items) {
+        match model_rows.last_mut().filter(|_| last_item == Some(item)) {
+            Some((rect, _)) => rect.height += 1,
+            None => {
+                let id = items.get(item).and_then(|row| row.model_id.as_deref());
+                model_rows.push((Rect::new(area.x, y, row_w as u16, 1), id));
+            }
+        }
+        last_item = Some(item);
+    }
+    crate::views::tooltip::cover(area);
+    crate::views::tooltip::register_model_rows(buf, model_rows);
+
     if needs_scrollbar {
         // Intersect with the frame buffer so a resize race cannot paint past `buf.area` (same failure mode as item rows)
         let sb_x = area.x + area.width.saturating_sub(1);
@@ -573,6 +588,7 @@ mod tests {
                 provenance: None,
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             })
             .collect();
         assert_eq!(desired_item_rows(&matches, 80), MAX_DROPDOWN_ROWS);
@@ -597,6 +613,7 @@ mod tests {
                 provenance: None,
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             })
             .collect();
         let snap = SlashSnapshot {
@@ -623,6 +640,7 @@ mod tests {
             provenance: None,
             loaded_in_vram: loaded,
             favorite: false,
+            model_id: None,
         }
     }
 
@@ -714,6 +732,7 @@ mod tests {
         let rows = vec![
             SuggestionRow {
                 favorite: true,
+                model_id: None,
                 ..model_row("kept", None)
             },
             model_row("other", None),
@@ -741,6 +760,28 @@ mod tests {
 
     /// A list with no local models in it must look exactly as it did before
     /// the dot existed.
+    #[test]
+    fn each_model_row_has_a_tooltip_and_a_command_row_has_none() {
+        use crate::views::tooltip::{TooltipSource, take_targets_for_test};
+        let mut model = model_row("Opus", None);
+        model.model_id = Some("gw/opus".into());
+        let mut command = model_row("route", None);
+        command.model_id = None;
+        let snap = SlashSnapshot {
+            open: true,
+            matches: vec![model, command],
+            ..Default::default()
+        };
+        let area = Rect::new(0, 0, 40, 4);
+        let mut buf = Buffer::empty(area);
+        let _ = take_targets_for_test(&buf);
+        render_dropdown(&mut buf, area, &snap, None, &Theme::current());
+        let targets = take_targets_for_test(&buf);
+        assert_eq!(targets.len(), 1, "{targets:?}");
+        assert!(targets[0].0.contains("Opus"));
+        assert_eq!(targets[0].1, TooltipSource::Model("gw/opus".into()));
+    }
+
     #[test]
     fn a_list_with_no_local_models_reserves_nothing() {
         let rows = vec![model_row("grok-4", None), model_row("claude", None)];
@@ -779,6 +820,7 @@ mod tests {
                 provenance: Some(CommandProvenance::Builtin),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             },
             SuggestionRow {
                 display: "/acme:login".into(),
@@ -791,6 +833,7 @@ mod tests {
                 }),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             },
         ];
         let snap = SlashSnapshot {
@@ -830,6 +873,7 @@ mod tests {
             provenance: None,
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         }
     }
 
@@ -1182,6 +1226,7 @@ mod label_column_width_tests {
             provenance: None,
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         }
     }
 

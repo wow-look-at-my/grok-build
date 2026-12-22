@@ -1785,6 +1785,7 @@ impl MvpAgent {
         session_id: &acp::SessionId,
         persisted_model: acp::ModelId,
     ) -> acp::ModelId {
+        self.models_manager.ensure_pinned(persisted_model.0.as_ref());
         let models = self.models_manager.models();
         let available = self.models_manager.available();
         self.session_registry.take_unavailable_model(session_id);
