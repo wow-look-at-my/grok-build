@@ -1044,6 +1044,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_peeked_model_has_a_tooltip() {
+        use crate::views::tooltip::{TooltipSource, take_targets_for_test};
+        let mut panel = panel_with_status("Response");
+        panel.model_name = Some("Opus".into());
+        panel.model_id = Some("gw/opus".into());
+        let area = ratatui::layout::Rect::new(0, 0, 60, 6);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        let _ = take_targets_for_test(&buf);
+        paint_peek_config_badge(
+            &mut buf,
+            area,
+            &Theme::current(),
+            &panel,
+            &test_reply(),
+            false,
+        );
+        assert_eq!(
+            take_targets_for_test(&buf),
+            vec![("Opus".to_owned(), TooltipSource::Model("gw/opus".into()))]
+        );
+    }
+
     /// The peeked agent's model and always-approve flag render on the box's bottom border (the same config-badge slot the dispatch box uses).
     /// They render in both summary mode and pending-question (approval) mode.
     #[test]

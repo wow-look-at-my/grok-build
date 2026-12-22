@@ -2903,6 +2903,39 @@ fn welcome_consent_quit_works_while_the_body_is_unreadable() {
         InputOutcome::Action(Action::Quit)
     ));
 }
+/// The app wakes for a waiting tooltip only, shows the card of the session's
+/// model, and redraws when an input takes it away.
+#[test]
+fn a_rest_on_a_model_name_shows_its_card() {
+    use crate::views::tooltip::{TOOLTIP_DELAY, TooltipSource, register};
+    let mut app = test_app();
+    let id = acp::ModelId::new(std::sync::Arc::from("gw/opus"));
+    app.models
+        .available
+        .insert(id.clone(), acp::ModelInfo::new(id, "Opus".to_owned()));
+    let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, 40, 5));
+    buf.set_string(2, 1, "Opus", ratatui::style::Style::default());
+    let source = TooltipSource::Model("gw/opus".into());
+    register(&buf, Rect::new(2, 1, 4, 1), source);
+    app.tooltip.end_frame(&mut buf);
+
+    let idle = app.tick_demand();
+    let moved = left_mouse(MouseEventKind::Moved, 3, 1);
+    app.tooltip.observe(&moved, Instant::now());
+    assert!(app.tick_demand() >= TickDemand::Slow);
+    assert!(!app.tick_tooltip(), "the pointer did not rest long enough");
+
+    let earlier = Instant::now() - TOOLTIP_DELAY;
+    app.tooltip.observe(&left_mouse(MouseEventKind::Moved, 9, 1), earlier);
+    app.tooltip.observe(&moved, earlier);
+    assert!(app.tick_tooltip());
+    assert_eq!(app.tooltip.card().map(|c| c.title.as_str()), Some("Opus"));
+    assert_eq!(app.tick_demand(), idle, "a shown tooltip needs no tick");
+
+    let key = Event::Key(KeyEvent::new(KeyCode::F(12), KeyModifiers::NONE));
+    assert!(!matches!(app.handle_input(&key), InputOutcome::Unchanged));
+    assert_eq!(app.tooltip.card(), None);
+}
 #[test]
 fn welcome_consent_hover_tracks_the_menu_row_and_the_link() {
     let mut app = consent_pending_app();

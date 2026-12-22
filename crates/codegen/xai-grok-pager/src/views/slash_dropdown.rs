@@ -761,6 +761,28 @@ mod tests {
     /// A list with no local models in it must look exactly as it did before
     /// the dot existed.
     #[test]
+    fn each_model_row_has_a_tooltip_and_a_command_row_has_none() {
+        use crate::views::tooltip::{TooltipSource, take_targets_for_test};
+        let mut model = model_row("Opus", None);
+        model.model_id = Some("gw/opus".into());
+        let mut command = model_row("route", None);
+        command.model_id = None;
+        let snap = SlashSnapshot {
+            open: true,
+            matches: vec![model, command],
+            ..Default::default()
+        };
+        let area = Rect::new(0, 0, 40, 4);
+        let mut buf = Buffer::empty(area);
+        let _ = take_targets_for_test(&buf);
+        render_dropdown(&mut buf, area, &snap, None, &Theme::current());
+        let targets = take_targets_for_test(&buf);
+        assert_eq!(targets.len(), 1, "{targets:?}");
+        assert!(targets[0].0.contains("Opus"));
+        assert_eq!(targets[0].1, TooltipSource::Model("gw/opus".into()));
+    }
+
+    #[test]
     fn a_list_with_no_local_models_reserves_nothing() {
         let rows = vec![model_row("grok-4", None), model_row("claude", None)];
         assert_eq!(dot_column_w(&rows), 0);

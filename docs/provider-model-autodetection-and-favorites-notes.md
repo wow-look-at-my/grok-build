@@ -19,3 +19,10 @@
 - An invalid favorites glob fails OPEN and marks nothing. `allowed_models` fails closed, because it decides what may be used at all. A favorite decides only what the picker shows first, and failing it closed empties that list.
 - The pager's `build_model_items` lists every model, favorites first. `slash_dropdown.rs` draws a favorite's star in a column reserved for the whole list. A typed query ranks the rows by match, and a tie keeps the list's order (`keeps_arg_order_on_ties`).
 - Each family's newest version comes first (`newest_first` in `model_order.rs`). The order comes from the name, because a listing carries no release date. A `:batch` route is not listed, unless the session runs it: a batch endpoint refuses `chat/completions`.
+
+## Upstream endpoints and pinned ids
+
+- An aggregator's listing row links the endpoints of its model in `links.details`. That link is the evidence, not a hostname. `model_endpoints.rs` reads the links in the background after discovery and caches the answers on disk. It refuses a link to another origin, because the request carries the provider's key. `example.invalid/models/endpoints` serves the result.
+- A pinned id is `<catalog key>#<endpoint tag>`. `add_pinned_entries` gives each wanted pin its own catalog entry, a copy of the plain one with the price and the window of the endpoint. The wire id holds the pin too, so a lookup by model id and URL tells the tiers apart.
+- Pins come from the config (`configured_pins`) and from `ModelsManager::ensure_pinned`. Every path that takes a model id from a user or a session calls the second one before its lookup. A pin that names no endpoint is an error, not the plain model.
+- A pin is no way round `allowed_models`. Its entry copies the plain model's answer. The user's own list can add a pin by its exact id only, because a glob can match the tag.
