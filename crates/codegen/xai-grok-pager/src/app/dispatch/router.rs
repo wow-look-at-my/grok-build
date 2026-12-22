@@ -986,6 +986,7 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
                     ));
                 return vec![];
             }
+            agent.session.models.adopt_pinned(&choice.model_id);
             let models = &agent.session.models;
             choice.context_window_selection = choice.context_window_selection.filter(|window| {
                 models.current.as_ref() == Some(&choice.model_id)

@@ -1431,7 +1431,8 @@ pub(in crate::app::dispatch) fn handle_session_created(
         }
         agent.bind_session_id(session_id);
         if let Some(m) = new_models {
-            app.models = Some(m).into();
+            app.models.replace(Some(m));
+            app.pending_effects.push(Effect::FetchModelEndpoints);
             agent.session.models = app.models.clone();
         }
         agent.apply_session_modes(modes);
@@ -1561,7 +1562,8 @@ pub(in crate::app::dispatch) fn handle_worktree_session_created(
         agent.is_worktree = true;
         crate::git_info::populate_from_cwd_async(session_cwd.clone());
         if let Some(m) = new_models {
-            app.models = Some(m).into();
+            app.models.replace(Some(m));
+            app.pending_effects.push(Effect::FetchModelEndpoints);
             agent.session.models = app.models.clone();
         }
         agent.apply_session_modes(modes);
@@ -1935,13 +1937,8 @@ pub(in crate::app::dispatch) fn handle_switch_model_complete(
         let mut effects = match result {
             Ok(()) => {
                 agent.session.user_model_preference = Some(model_id.clone());
-                let display_name = agent
-                    .session
-                    .models
-                    .available
-                    .get(&model_id)
-                    .map(|info| info.name.clone())
-                    .unwrap_or_else(|| model_id.0.to_string());
+                agent.session.models.adopt_pinned(&model_id);
+                let display_name = agent.session.models.display_name_for(&model_id);
                 let prev_model = agent.session.models.current.clone();
                 let prev_effort = agent.session.models.reasoning_effort;
                 agent.session.models.set_current(model_id.clone(), effort);

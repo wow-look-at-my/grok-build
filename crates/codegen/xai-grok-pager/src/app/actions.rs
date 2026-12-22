@@ -1879,6 +1879,8 @@ pub enum Effect {
         use_oauth: bool,
         force_interactive: bool,
     },
+    /// Ask the shell which upstream endpoints serve each model.
+    FetchModelEndpoints,
     /// Poll for auth URL from the agent (ext request).
     PollAuthUrl { request_seq: u64 },
     /// Submit a manually-pasted auth code (ext request).
@@ -3195,6 +3197,10 @@ pub enum TaskResult {
     },
     /// Shell acknowledged logout (auth cleared).
     LogoutComplete,
+    /// The shell answered which endpoints serve each model.
+    ModelEndpointsLoaded {
+        result: Result<xai_grok_sampling_types::model_endpoint::ModelEndpointCatalog, String>,
+    },
     /// Best-effort `example.invalid/auth/cancel` finished (no UI update; state already left Authenticating).
     AuthCancelComplete,
     /// Shell responded to `example.invalid/auth/check_subscription`.

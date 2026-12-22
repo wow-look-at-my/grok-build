@@ -788,6 +788,37 @@ pub(super) async fn send_logout(tx: &AcpAgentTx) {
         tracing::warn!(error = %e, "logout failed");
     }
 }
+/// Ask the shell for the endpoint catalog. A shell without the method gives an error.
+pub(super) async fn fetch_model_endpoints(tx: &AcpAgentTx) -> TaskResult {
+    use xai_grok_sampling_types::model_endpoint::{
+        MODEL_ENDPOINTS_METHOD, ModelEndpointCatalog,
+    };
+    let request = async {
+        let params = serde_json::value::to_raw_value(&serde_json::json!({}))
+            .map_err(|e| e.to_string())?;
+        let response = acp_send(acp::ExtRequest::new(MODEL_ENDPOINTS_METHOD, params.into()), tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        parse_model_endpoints(response.0.get())
+    };
+    let result: Result<ModelEndpointCatalog, String> = request.await;
+    TaskResult::ModelEndpointsLoaded { result }
+}
+/// Read the catalog from the reply, inside or outside the usual `result` envelope.
+pub(super) fn parse_model_endpoints(
+    reply: &str,
+) -> Result<xai_grok_sampling_types::model_endpoint::ModelEndpointCatalog, String> {
+    let mut value: serde_json::Value = serde_json::from_str(reply)
+        .map_err(|e| e.to_string())?;
+    if let Some(error) = value.get("error").filter(|error| !error.is_null()) {
+        return Err(error.to_string());
+    }
+    let body = value.get_mut("result").map(serde_json::Value::take).unwrap_or(value);
+    if body.get("endpoints").is_none() {
+        return Err("the reply holds no endpoint catalog".to_string());
+    }
+    serde_json::from_value(body).map_err(|e| e.to_string())
+}
 /// Best-effort `example.invalid/auth/cancel`: stops the shell's device/loopback wait so a later login is single-flight.
 /// Errors are ignored; the UI already left `Authenticating`.
 /// `request_seq` scopes the cancel to the abandoned attempt.

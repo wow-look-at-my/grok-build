@@ -146,6 +146,7 @@ impl HttpRequest {
     /// Serialize `payload` as the body. A caller-set `Content-Type` wins.
     fn json<T: Serialize + ?Sized>(mut self, payload: &T) -> Result<Self> {
         let json = serde_json::to_vec(payload).map_err(SamplingError::Serialization)?;
+        let json = pinned_body(&json)?.unwrap_or(json);
         if !self.headers.contains_key(CONTENT_TYPE) {
             self.headers
                 .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
@@ -153,6 +154,31 @@ impl HttpRequest {
         self.body = Some(json);
         Ok(self)
     }
+}
+
+/// The body of a request whose model id pins an endpoint, with the pin in the
+/// `provider` object. `None` for a plain model id.
+fn pinned_body(json: &[u8]) -> Result<Option<Vec<u8>>> {
+    use xai_grok_sampling_types::model_endpoint::{apply_endpoint_pin, split_pinned_model};
+
+    #[derive(serde::Deserialize)]
+    struct ModelOnly<'a> {
+        #[serde(borrow, default)]
+        model: Option<std::borrow::Cow<'a, str>>,
+    }
+
+    let pinned = serde_json::from_slice::<ModelOnly<'_>>(json)
+        .ok()
+        .and_then(|body| body.model)
+        .is_some_and(|model| split_pinned_model(&model).is_some());
+    if !pinned {
+        return Ok(None);
+    }
+    let mut body = serde_json::from_slice(json).map_err(SamplingError::Serialization)?;
+    apply_endpoint_pin(&mut body);
+    serde_json::to_vec(&body)
+        .map(Some)
+        .map_err(SamplingError::Serialization)
 }
 
 /// The tail of the credential that produced `response`. `xai-grok-net` records it for a key
@@ -4644,6 +4670,73 @@ mod tests {
                 *seen.lock().unwrap(),
                 vec![None, Some("zstd".to_owned())],
                 "{backend:?} streaming={streaming}"
+            );
+        }
+    }
+
+    /// A pinned model id reaches the wire as a plain id and a `provider` object, on every API.
+    #[tokio::test]
+    async fn a_pinned_model_goes_only_to_its_endpoint() {
+        for backend in [
+            ApiBackend::ChatCompletions,
+            ApiBackend::Responses,
+            ApiBackend::Messages,
+        ] {
+            let seen = Arc::new(std::sync::Mutex::new(None::<serde_json::Value>));
+            let handler = post({
+                let seen = seen.clone();
+                move |body: Bytes| {
+                    let seen = seen.clone();
+                    async move {
+                        *seen.lock().unwrap() = serde_json::from_slice(&body).ok();
+                        axum::response::Response::builder()
+                            .header("content-type", "text/event-stream")
+                            .body(axum::body::Body::from("data: [DONE]\n\n"))
+                            .unwrap()
+                    }
+                }
+            });
+            let app = Router::new()
+                .route("/v1/chat/completions", handler.clone())
+                .route("/v1/responses", handler.clone())
+                .route("/v1/messages", handler);
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = xai_spawn::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+            let client = SamplingClient::new(SamplerConfig {
+                base_url: format!("http://{addr}/v1"),
+                api_backend: backend.clone(),
+                model: "deepseek/deepseek-v4.1-flash-1017#fireworks/ultrafast".to_owned(),
+                ..minimal_config()
+            })
+            .unwrap();
+            let request = large_user_request();
+            let sent = match backend {
+                ApiBackend::Responses => client
+                    .conversation_stream_responses(request)
+                    .await
+                    .map(drop),
+                ApiBackend::Messages => {
+                    client.conversation_stream_messages(request).await.map(drop)
+                }
+                _ => client.conversation_stream(request).await.map(drop),
+            };
+            sent.unwrap_or_else(|e| panic!("{backend:?}: {e}"));
+            server.abort();
+            let body = seen.lock().unwrap().take().expect("a JSON body");
+            assert_eq!(
+                body["model"], "deepseek/deepseek-v4.1-flash-1017",
+                "{backend:?}"
+            );
+            assert_eq!(
+                body["provider"],
+                serde_json::json!({
+                    "order": ["fireworks/ultrafast"],
+                    "allow_fallbacks": false,
+                }),
+                "{backend:?}"
             );
         }
     }

@@ -119,6 +119,7 @@ pub(crate) fn refresh_open_settings_modals(app: &mut AppView) {
                 keep_awake: keep_awake_from_app,
                 memory_settings: memory_settings_from_app.clone(),
                 embedding: agent.session.models.embedding.clone(),
+                model_tree: Some(agent.session.models.tree()),
             };
         }
     }
@@ -272,6 +273,7 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(app: &mut AppView) -> Vec
         keep_awake: keep_awake_from_app,
         memory_settings: memory_settings_from_app,
         embedding: agent.session.models.embedding.clone(),
+        model_tree: Some(agent.session.models.tree()),
     };
     let state = Box::new(SettingsModalState::new(
         registry,
@@ -616,6 +618,14 @@ pub(crate) fn build_pager_snapshot(app: &AppView) -> crate::settings::PagerLocal
             || app.models.embedding.clone(),
             |agent| agent.session.models.embedding.clone(),
         ),
+        model_tree: agent_model_tree(app),
+    }
+}
+
+fn agent_model_tree(app: &AppView) -> Option<std::sync::Arc<crate::acp::model_tree::ModelTree>> {
+    match app.active_view {
+        ActiveView::Agent(id) => app.agents.get(&id).map(|agent| agent.session.models.tree()),
+        _ => None,
     }
 }
 

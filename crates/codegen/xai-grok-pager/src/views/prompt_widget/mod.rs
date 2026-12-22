@@ -339,6 +339,8 @@ pub fn mode_flags<'a>(
 pub struct PromptInfo<'a> {
     /// Primary label to display on the info line (left side).
     pub model_name: &'a str,
+    /// The catalog id behind `model_name`, for its tooltip. `None` when the label names no model.
+    pub model_id: Option<&'a str>,
     /// Flags to display on the left side, joined by " · " (e.g., "plan", "always-approve").
     pub flags: &'a [PromptFlag<'a>],
     /// Whether multiline mode is active (shown right-aligned).
@@ -3589,10 +3591,12 @@ impl PromptWidget {
             left_spans.push(Span::styled(warning.to_owned(), warning_style));
         }
         let mut needs_sep = info.usage_warning.is_some();
+        let mut model_at = 0;
         if !info.model_name.is_empty() {
             if needs_sep {
                 left_spans.push(Span::styled(" · ", sep_style));
             }
+            model_at = left_spans.iter().map(Span::width).sum();
             left_spans.push(Span::styled(info.model_name, model_style));
             needs_sep = true;
         }
@@ -3632,6 +3636,17 @@ impl PromptWidget {
         // Trailing pad mirrors the leading pad above.
         left_spans.push(Span::styled(" ", pad_style));
 
+        let register_model = |buf: &Buffer, line_x: u16, line_w: u16| {
+            let Some(id) = info.model_id else {
+                return;
+            };
+            let at = u16::try_from(model_at).unwrap_or(u16::MAX).min(line_w);
+            let width = u16::try_from(Span::raw(info.model_name).width()).unwrap_or(u16::MAX);
+            let rect = Rect::new(line_x + at, area.y, width.min(line_w - at), 1);
+            let source = crate::views::tooltip::TooltipSource::Model(id.to_owned());
+            crate::views::tooltip::register(buf, rect, source);
+        };
+
         // Build right-side spans: "multiline" indicator.
         let mut right_spans: Vec<Span<'static>> = Vec::new();
         if info.multiline {
@@ -3649,6 +3664,7 @@ impl PromptWidget {
             let total_w = left_w + 1 + right_w; // 1 for gap
             let x = area.x + area.width.saturating_sub(total_w);
             buf.set_line_safe(x, area.y, &left_line, left_w);
+            register_model(buf, x, left_w);
             let rx = area.x + area.width.saturating_sub(right_w);
             buf.set_line_safe(rx, area.y, &right_line, right_w);
         } else {
@@ -3657,6 +3673,7 @@ impl PromptWidget {
             let text_w = (line.width() as u16).min(area.width);
             let x = area.x + area.width.saturating_sub(text_w);
             buf.set_line_safe(x, area.y, &line, text_w);
+            register_model(buf, x, text_w);
         }
     }
 }

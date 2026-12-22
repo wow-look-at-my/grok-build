@@ -1273,7 +1273,7 @@ pub(super) fn handle_session_notification_with_origin(
             }
             use xai_grok_shell::sampling::types::ReasoningEffort;
             let new_model_id = acp::ModelId::new(model_id.clone());
-            if !agent.session.models.available.contains_key(&new_model_id) {
+            if !agent.session.models.adopt_pinned(&new_model_id) {
                 tracing::warn!(
                     session_id = session_notif.session_id.0.as_ref(),
                     model_id = %model_id,

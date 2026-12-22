@@ -40,7 +40,7 @@ pub mod mcps;
 pub mod memory;
 pub mod model;
 pub mod model_agent;
-mod model_order;
+pub(crate) mod model_order;
 pub mod multiline;
 pub mod new;
 pub mod personas;

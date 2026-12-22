@@ -61,6 +61,10 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 [docs/status-bar-notes.md](docs/status-bar-notes.md) holds this section: the order of the top-right items. This also covers the merged todo and goal chip, the context percent, and the dashboard button.
 
+## Tooltip notes
+
+[docs/tooltip-notes.md](docs/tooltip-notes.md) holds this section: how a renderer gives a control a tooltip, what hides it, and the model card.
+
 ## Git status reuse in `git_gate`
 
 - `git_gate` joins same status and diff walks and keeps the result for `SNAPSHOT_TTL`.

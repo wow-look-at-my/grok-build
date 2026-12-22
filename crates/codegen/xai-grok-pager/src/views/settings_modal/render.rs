@@ -11,7 +11,8 @@ use super::state::{
 };
 use crate::render::line_utils::truncate_str;
 use crate::settings::{
-    OwnedEnumChoice, SettingKey, SettingKind, SettingMeta, SettingValue, StringValidator,
+    OwnedEnumChoice, PagerLocalSnapshot, SettingKey, SettingKind, SettingMeta, SettingValue,
+    StringValidator,
 };
 use crate::theme::Theme;
 use crate::views::modal_list::render_section_header;
@@ -669,7 +670,8 @@ pub(super) fn render_rows(
                 };
 
                 // Decide 1 vs 2 line layout; fall back to 1 if viewport is tight.
-                let value_display = value_display(meta, value);
+                let shown = shown_value(meta, value, &state.pager_snapshot);
+                let value_display = value_display(meta, &shown);
                 let layout_decision = row_layout(area.width, meta.label, &value_display);
                 let want_two_lines = !matches!(layout_decision, RowLayout::OneLine);
                 // Only allocate 2 lines if the viewport has room.
@@ -695,13 +697,26 @@ pub(super) fn render_rows(
                     buf,
                     render_area,
                     meta,
-                    value,
+                    &shown,
                     max_label_w,
                     is_selected,
                     theme,
                     is_expanded,
                     is_hovered,
                 );
+                if let (SettingKind::DynamicEnum { .. }, SettingValue::String(model)) =
+                    (&meta.kind, value)
+                {
+                    let width = value_rect.width.saturating_sub(ROW_CHEVRON_COL_W);
+                    crate::views::tooltip::register(
+                        buf,
+                        Rect {
+                            width,
+                            ..value_rect
+                        },
+                        crate::views::tooltip::TooltipSource::ModelNamed(model.clone()),
+                    );
+                }
                 if let Some(slot) = state.value_hit_rects.get_mut(row_idx) {
                     *slot = value_rect;
                 }
@@ -803,7 +818,8 @@ fn compute_filtered_row_heights(state: &SettingsModalState, area_width: u16) -> 
                     continue;
                 };
                 let is_expanded = state.expanded_keys.contains(key);
-                let value_display = value_display(meta, &value);
+                let shown = shown_value(meta, &value, &state.pager_snapshot);
+                let value_display = value_display(meta, &shown);
                 let layout = row_layout(area_width, meta.label, &value_display);
                 let mut h: u16 = match layout {
                     RowLayout::OneLine => 1,
@@ -1067,7 +1083,7 @@ pub(super) fn render_picking_enum(
             continue;
         };
         let is_focused = choice_i == choices_idx;
-        let is_current = committed_canonical.is_some_and(|c| c == choice.canonical);
+        let is_current = committed_canonical.is_some_and(|c| state.choice_holds(choice, c));
 
         let is_hovered = !is_focused && state.hover_row == Some(choice_i);
         let bg = settings_list_row_bg(theme, is_focused, is_hovered);
@@ -1257,6 +1273,11 @@ pub(super) fn render_picking_enum(
         }
     }
 
+    let model_rows = picker_choice_rects.iter().copied().zip(&choices);
+    crate::views::tooltip::register_model_rows(
+        buf,
+        model_rows.map(|(rect, choice)| (rect, choice.model_id.as_deref())),
+    );
     PICKER_RECTS_SCRATCH.with(|cell| {
         *cell.borrow_mut() = picker_choice_rects;
     });
@@ -1375,7 +1396,10 @@ fn render_picking_group(
                 crate::settings::embedding_model_value_text(model, &state.pager_snapshot)
             }
             Some(v @ (SettingValue::Int(_) | SettingValue::String(_) | SettingValue::Enum(_))) => {
-                value_display(child_meta, v)
+                value_display(
+                    child_meta,
+                    &shown_value(child_meta, v, &state.pager_snapshot),
+                )
             }
             _ => if on { "on" } else { "off" }.to_string(),
         };
@@ -2176,6 +2200,24 @@ pub(super) const ROW_RIGHT_PAD_W: u16 = 1;
 const ROW_CHEVRON_W: u16 = 2;
 /// Chevron column width, reserved for all rows for alignment.
 pub(super) const ROW_CHEVRON_COL_W: u16 = ROW_CHEVRON_W;
+
+/// The value a row draws: a stored model id reads as the model's name.
+fn shown_value(
+    meta: &SettingMeta,
+    value: &SettingValue,
+    snapshot: &PagerLocalSnapshot,
+) -> SettingValue {
+    match (&meta.kind, value) {
+        (
+            SettingKind::DynamicEnum {
+                source: crate::settings::DynamicEnumSource::ActiveModelCatalog,
+                ..
+            },
+            SettingValue::String(id),
+        ) if !id.is_empty() => SettingValue::String(snapshot.model_label(id)),
+        _ => value.clone(),
+    }
+}
 
 /// Value-column text, shared by layout, scroll math, and paint.
 pub(super) fn value_display(meta: &SettingMeta, value: &SettingValue) -> String {

@@ -18,6 +18,7 @@ pub mod doom_loop;
 pub mod error;
 pub mod gemini_thinking;
 pub mod messages;
+pub mod model_endpoint;
 pub mod ollama;
 pub mod output_rate;
 pub mod provider_error;

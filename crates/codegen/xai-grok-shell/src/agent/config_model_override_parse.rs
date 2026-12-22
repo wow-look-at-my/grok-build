@@ -1092,6 +1092,7 @@ mod tests {
             "loaded_in_vram",
             "listed_apis",
             "listed_embedding",
+            "endpoints_link",
             "reasoning_effort_server_default",
             "variants",
         ];
