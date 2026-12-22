@@ -6,7 +6,7 @@ use xai_grok_sampling_types::model_endpoint::split_pinned_model;
 use xai_grok_shell::sampling::types::{ReasoningEffortOption, endpoint_meta, provider_meta};
 
 use crate::acp::model_state::ModelState;
-use crate::acp::model_tree::{TreePath, TreeRow};
+use crate::acp::model_tree::{ModelTree, TreePath, TreeRow};
 use crate::app::actions::{Action, ModelChoice};
 use crate::slash::command::{
     AppCtx, ArgItem, CommandExecCtx, CommandResult, SlashCommand, slash_meta,
@@ -63,13 +63,7 @@ impl SlashCommand for ModelCommand {
         if query.trim().is_empty() || sub_phase(ctx.models, query).is_some() {
             return None;
         }
-        let mut items: Vec<ArgItem> = ctx
-            .models
-            .tree()
-            .search(query)
-            .into_iter()
-            .map(|row| arg_item(ctx.models, row, ""))
-            .collect();
+        let mut items = arg_items(ctx.models, "", |tree| tree.search(query));
         if ROUTE_ARG.starts_with(&query.trim().to_lowercase()) {
             items.extend(route_item(ctx.models));
         }
@@ -541,22 +535,30 @@ fn split_window_effort<'a>(
 /// The rows of one level of the tree, for the `/model` provider and tier phases.
 fn build_level_items(models: &ModelState, path: &TreePath) -> Vec<ArgItem> {
     let typed = path_text(path);
-    models
-        .tree()
-        .rows(path)
+    arg_items(models, &typed, |tree| tree.rows(path))
+}
+
+/// The tree rows that `pick` selects, as picker rows. The tree is read once for all of them.
+fn arg_items(
+    models: &ModelState,
+    typed: &str,
+    pick: impl FnOnce(&ModelTree) -> Vec<TreeRow>,
+) -> Vec<ArgItem> {
+    let tree = models.tree();
+    pick(&tree)
         .into_iter()
-        .map(|row| arg_item(models, row, &typed))
+        .map(|row| arg_item(models, &tree, row, typed))
         .collect()
 }
 
 /// A tree row as a picker row. `typed` is the text that opened its level, empty for the model list and a search.
-fn arg_item(models: &ModelState, row: TreeRow, typed: &str) -> ArgItem {
+fn arg_item(models: &ModelState, tree: &ModelTree, row: TreeRow, typed: &str) -> ArgItem {
     let id = acp::ModelId::new(row.model_id.clone());
     let has_current = models
         .current
         .as_ref()
         .is_some_and(|current| match &row.opens {
-            Some(path) => models.tree().is_below(path, current.0.as_ref()),
+            Some(path) => tree.is_below(path, current.0.as_ref()),
             None => *current == id,
         });
     let info = models.available.get(&id).filter(|_| row.opens.is_none());
@@ -620,12 +622,7 @@ fn route_item(models: &ModelState) -> Option<ArgItem> {
 /// One row per model. A model with one route picks it, and chains into its
 /// window or effort sub-menu.
 fn build_model_items(models: &ModelState) -> Vec<ArgItem> {
-    models
-        .tree()
-        .root_rows()
-        .into_iter()
-        .map(|row| arg_item(models, row, ""))
-        .collect()
+    arg_items(models, "", ModelTree::root_rows)
 }
 
 /// One row per selectable window for the `/model` chained window phase.

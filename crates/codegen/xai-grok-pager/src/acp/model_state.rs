@@ -171,6 +171,9 @@ impl ModelState {
             endpoint_meta(meta).hash(&mut hasher);
             favorite_meta(meta).hash(&mut hasher);
             loaded_in_vram_meta(meta).hash(&mut hasher);
+            meta.and_then(|meta| meta.get("pricing"))
+                .map(ToString::to_string)
+                .hash(&mut hasher);
         }
         let fingerprint = hasher.finish();
         let mut cache = self
