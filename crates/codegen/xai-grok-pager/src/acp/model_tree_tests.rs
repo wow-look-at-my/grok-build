@@ -346,7 +346,7 @@ fn a_query_for_a_model_finds_the_model() {
     let tree = flash_tree();
     let rows = tree.search("deepseek flash");
     let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
-    assert_eq!(labels, ["DeepSeek V4.1 Flash 1017", "DeepSeek V4.1 Flash"]);
+    assert_eq!(labels, ["DeepSeek V4.1 Flash", "DeepSeek V4.1 Flash 1017"]);
     assert!(rows.iter().all(|row| row.opens.is_some()));
     assert!(tree.search("no such model").is_empty());
 }

@@ -7839,7 +7839,7 @@ fn picker_wheel_scrolls_from_anywhere_in_the_list() {
     assert!(matches!(out, SettingsKeyOutcome::Changed), "got {out:?}");
     assert_eq!(picker_choice_idx(&s), 3, "the `… N more` row must scroll");
 
-    let choice_row = find_row(&buf, "Model 002");
+    let choice_row = find_row(&buf, "Model 197");
     let _ = handle_settings_mouse(&mut s, MouseEventKind::ScrollDown, col, choice_row);
     assert_eq!(picker_choice_idx(&s), 6, "a choice row must scroll");
 
@@ -7859,9 +7859,9 @@ fn picker_wheel_scrolls_from_anywhere_in_the_list() {
     let area = buf.area;
     let mut buf = Buffer::empty(area);
     render_settings_modal(&mut buf, area, &mut s, false, None);
-    find_row(&buf, "Model 062");
+    find_row(&buf, "Model 137");
     assert!(
-        !(0..area.height).any(|y| buffer_row_text(&buf, y).contains("Model 000")),
+        !(0..area.height).any(|y| buffer_row_text(&buf, y).contains("Model 199")),
         "the viewport must follow the focus"
     );
 
@@ -7908,7 +7908,7 @@ fn slash_starts_a_search_in_the_model_picker() {
     assert_eq!(picker_choices_len(&s, "models.goal_planner"), 10);
     let out = handle_settings_key(&mut s, &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert!(
-        matches!(out, SettingsKeyOutcome::Action(Action::SetHarnessModel("goal_planner", ref m)) if m == "vendor/model-150"),
+        matches!(out, SettingsKeyOutcome::Action(Action::SetHarnessModel("goal_planner", ref m)) if m == "vendor/model-159"),
         "Enter commits the first match, got {out:?}"
     );
 }
