@@ -22,6 +22,7 @@ pub mod model_endpoint;
 pub mod ollama;
 pub mod output_rate;
 pub mod provider_error;
+pub mod request_priority;
 pub mod serde_helpers;
 pub mod tool_overrides;
 pub mod types;
@@ -43,6 +44,7 @@ pub use self::output_rate::{
     OutputRateFloorPolicy, OutputRateGate, OutputRateHealth, OutputRateMeter, RateTick,
     ToolCallFragment, classify_rate,
 };
+pub use self::request_priority::{PriorityFields, RequestLane, RequestPriority, SentPriority};
 pub use self::tool_overrides::{
     ClearableField, MAX_WEB_SEARCH_DOMAINS, SearchDateBound, SearchDateBoundError, ToolOverrides,
     ToolOverridesUpdate, WebSearchOptions, WebSearchOptionsError, XSearchOptions,

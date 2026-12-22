@@ -1553,7 +1553,8 @@
 						"compactions_remaining": null,
 						"compaction_at_tokens": null,
 						"doom_loop_recovery": null,
-						"output_rate_floor": null
+						"output_rate_floor": null,
+						"request_lane": null
 					},
 					"type": "object",
 					"properties": {
@@ -1824,6 +1825,18 @@
 							"description": "Floor on the model's output tokens/sec; `None` (or an unarmed policy) leaves the stream ungated.",
 							"default": null
 						},
+						"request_lane": {
+							"anyOf": [
+								{
+									"$ref": "#/$defs/RequestLane"
+								},
+								{
+									"type": "null"
+								}
+							],
+							"description": "The priority setting that the conversation requests follow. `None` asks for no priority.",
+							"default": null
+						},
 						"allowed_domains": {
 							"type": "array",
 							"items": {
@@ -2067,6 +2080,20 @@
 					"format": "uint32",
 					"minimum": 0,
 					"description": "The most model requests this process sends at once."
+				},
+				"request_priority": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "The service tier to ask the provider for in the main session."
+				},
+				"background_request_priority": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "The same choice for subagents and for side calls that no turn waits for."
 				},
 				"auto_dark_theme": {
 					"type": [
@@ -5971,6 +5998,21 @@
 				}
 			],
 			"description": "Set by the shell. `Zstd` is the cli-chat-proxy that advertised it in its\nsettings."
+		},
+		"RequestLane": {
+			"oneOf": [
+				{
+					"type": "string",
+					"const": "main",
+					"description": "The user's own session, and each call that its turn waits for."
+				},
+				{
+					"type": "string",
+					"const": "background",
+					"description": "A subagent, and each side call that no turn waits for."
+				}
+			],
+			"description": "Which of those priority settings a request follows."
 		},
 		"S3AccessCredentials": {
 			"type": "object",

@@ -511,7 +511,7 @@ impl SessionActor {
     /// Make the dream model call using the session's sampling client.
     async fn run_dream_model_call(&self, user_message: &str) -> Result<String, acp::Error> {
         let sampling_client = self.memory_billed_client(
-            self.prepare_chat_completion(false).await?,
+            self.prepare_background_client().await?,
             &self.memory.token_totals.dream_cost_usd_ticks,
         );
         let model = self
@@ -590,7 +590,7 @@ impl SessionActor {
             };
             let sampling_client = match &flush_sampler {
                 Some((client, _)) => client.clone(),
-                None => self.prepare_chat_completion(false).await?,
+                None => self.prepare_background_client().await?,
             };
             let MemoryFlushSnapshot {
                 counts,
@@ -889,7 +889,7 @@ impl SessionActor {
         let sampling_client = match &slot_sampler {
             Some((client, _)) => client.clone(),
             None => self
-                .prepare_chat_completion(false)
+                .prepare_background_client()
                 .await
                 .map_err(|e| format!("failed to prepare client: {e}"))?,
         };

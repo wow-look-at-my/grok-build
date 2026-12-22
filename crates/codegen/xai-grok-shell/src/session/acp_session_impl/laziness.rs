@@ -444,7 +444,7 @@ impl SessionActor {
         });
         let sampling_client = match slot_sampler.map(|(client, _)| client) {
             Some(c) => Ok(c),
-            None => self.prepare_chat_completion(false).await,
+            None => self.prepare_background_client().await,
         };
         let sampling_client = match sampling_client {
             Ok(c) => c,

@@ -143,7 +143,7 @@ impl SessionActor {
                 context_window: config.context_window,
             });
         }
-        let client = self.prepare_chat_completion(false).await?;
+        let client = self.prepare_background_client().await?;
         let config = self.chat_state_handle.get_sampling_config().await;
         Ok(MemoryModelClient {
             client,
