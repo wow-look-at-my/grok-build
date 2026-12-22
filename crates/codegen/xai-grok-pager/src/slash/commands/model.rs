@@ -373,10 +373,23 @@ fn detect_chained_prefix(models: &ModelState, args_query: &str) -> Option<(acp::
         .collect();
     candidates.sort_by_key(|(_, name)| std::cmp::Reverse(name.len()));
 
-    candidates
+    let (id, name) = candidates
         .into_iter()
-        .find(|(_, name)| leads_with(args_query, name))
-        .map(|(id, name)| (id.clone(), name.len()))
+        .find(|(_, name)| leads_with(args_query, name))?;
+    (!starts_a_longer_name(&models.tree(), args_query, name)).then(|| (id.clone(), name.len()))
+}
+
+/// Whether the text after `name` is on its way to a longer model name, such as
+/// `Foo 2` where both `Foo` and `Foo 2000` exist.
+fn starts_a_longer_name(tree: &ModelTree, args_query: &str, name: &str) -> bool {
+    let typed = args_query.trim();
+    typed.len() > name.len()
+        && tree
+            .models
+            .iter()
+            .flat_map(|model| &model.tokens)
+            .filter_map(|token| token.get(..typed.len()))
+            .any(|head| head.eq_ignore_ascii_case(typed))
 }
 
 /// Where a model routes: its provider, else its endpoint host.
@@ -471,6 +484,9 @@ fn detect_level(models: &ModelState, args_query: &str) -> Option<(TreePath, usiz
         .flat_map(|model| model.tokens.iter().map(move |token| (model, token)))
         .filter(|(_, token)| leads_with(args_query, token))
         .max_by_key(|(_, token)| token.len())?;
+    if starts_a_longer_name(&tree, args_query, token) {
+        return None;
+    }
     let rest = args_query.get(token.len()..)?;
     let typed = rest.trim_start();
     let provider = model
@@ -1089,6 +1105,35 @@ mod tests {
         assert_eq!(state.model_default_window(&id), Some(500_000));
         let rows = ModelCommand.search_args(&ctx_for(&state), "").unwrap();
         assert_eq!(rows[0].display, "DeepSeek V4.1 Flash 1017 (current)");
+    }
+
+    #[test]
+    fn a_name_that_extends_another_models_name_stays_in_the_list() {
+        let mut state = state_with_tiers();
+        let (id, info) = model_with_reasoning("openrouter/flash", "DeepSeek V4.1 Flash");
+        state.available.insert(id, info);
+        let ctx = ctx_for(&state);
+        let offers = |query: &str| {
+            let rows = ModelCommand.search_query(&ctx, query).unwrap_or_default();
+            rows.iter()
+                .any(|row| row.display.starts_with("DeepSeek V4.1 Flash 1017"))
+        };
+        for query in [
+            "deepseek v4.1 flash 1",
+            "deepseek v4.1 flash 101",
+            "deepseek v4.1 flash 1017",
+        ] {
+            assert!(offers(query), "{query:?} lists the longer name");
+            assert_eq!(picker_title(&state, query), "Pick model", "{query:?}");
+        }
+        assert_eq!(
+            picker_title(&state, "deepseek v4.1 flash 1017 "),
+            "Pick provider"
+        );
+        for effort in ["", "h", "high"] {
+            let query = format!("deepseek v4.1 flash {effort}");
+            assert_eq!(picker_title(&state, &query), "Pick reasoning effort");
+        }
     }
 
     #[test]
