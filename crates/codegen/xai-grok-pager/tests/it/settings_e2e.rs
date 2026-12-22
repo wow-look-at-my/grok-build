@@ -4534,6 +4534,13 @@ fn pr15_int_stepper_commit_dispatches_typed_setter() {
 /// `default_model` DynamicEnum picker: Enter opens, catalog rows dispatch `SetDefaultModel(<ModelId>)` resolved from snapshot.
 #[test]
 fn pr14_default_model_picker_commits_resolved_model_id() {
+    // The picker lists the newest model of a family first.
+    for (presses, expected) in [(1, "grok-4.5"), (2, "grok-3")] {
+        assert_default_model_row_commits(presses, expected);
+    }
+}
+
+fn assert_default_model_row_commits(presses: usize, expected: &str) {
     let snapshot = PagerLocalSnapshot {
         available_models: vec![
             (
@@ -4563,18 +4570,19 @@ fn pr14_default_model_picker_commits_resolved_model_id() {
         "Enter must transition to PickingEnum for default_model"
     );
 
-    // The picker sorts the catalog, so one row is "Grok 3".
-    let outcome = handle_settings_key(&mut s, &press(KeyCode::Down));
-    assert!(
-        matches!(outcome, SettingsKeyOutcome::Changed),
-        "Down on picker must move the focus, got {outcome:?}"
-    );
+    for _ in 0..presses {
+        let outcome = handle_settings_key(&mut s, &press(KeyCode::Down));
+        assert!(
+            matches!(outcome, SettingsKeyOutcome::Changed),
+            "Down on picker must move the focus, got {outcome:?}"
+        );
+    }
 
     // Enter commits the selected model.
     let outcome = handle_settings_key(&mut s, &press(KeyCode::Enter));
     match outcome {
         SettingsKeyOutcome::Action(Action::SetDefaultModel(id)) => {
-            assert_eq!(id.0.as_ref(), "grok-3", "committed id must match snapshot");
+            assert_eq!(id.0.as_ref(), expected, "committed id must match snapshot");
         }
         other => panic!("expected SetDefaultModel(<id>) on commit, got {other:?}"),
     }
