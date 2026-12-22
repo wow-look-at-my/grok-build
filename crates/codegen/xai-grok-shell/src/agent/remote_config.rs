@@ -24,10 +24,10 @@ pub(crate) use prefetch::{
 pub(crate) use resolution::{
     CatalogSource, allowlist_denied_message, allowlist_excludes_all_message,
     allowlist_matches_nothing, apply_favorites, available_models, fallback_model_id,
-    filter_pinned_entry, is_disabled, merge_additive_catalog,
-    models_endpoint_empty_message, resolve_catalog_key, resolve_context_window,
-    resolve_context_window_from_provider, resolve_default_model, resolve_model_catalog,
-    resolve_route_catalog_key, selectable_catalog_key_for_persisted, validate_selectable,
+    filter_pinned_entry, is_disabled, merge_additive_catalog, models_endpoint_empty_message,
+    resolve_catalog_key, resolve_context_window, resolve_context_window_from_provider,
+    resolve_default_model, resolve_model_catalog, resolve_route_catalog_key,
+    selectable_catalog_key_for_persisted, validate_selectable,
 };
 pub(crate) use synthetic::{is_synthetic_listing, parse_synthetic_model_entry};
 #[cfg(test)]

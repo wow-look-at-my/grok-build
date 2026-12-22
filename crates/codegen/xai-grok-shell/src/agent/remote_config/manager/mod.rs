@@ -11,8 +11,8 @@ use agent_client_protocol as acp;
 
 use super::{
     CatalogSource, HttpModelsEndpoint, ModelFetchAuth, ModelsCacheManager, ModelsCacheScope,
-    ModelsEndpoint, allowlist_excludes_all_message, allowlist_matches_nothing, apply_favorites, available_models,
-    fallback_model_id, is_campaign_only_flip, merge_additive_catalog,
+    ModelsEndpoint, allowlist_excludes_all_message, allowlist_matches_nothing, apply_favorites,
+    available_models, fallback_model_id, is_campaign_only_flip, merge_additive_catalog,
     models_endpoint_empty_message, models_fetch_enabled, resolve_catalog_key,
     resolve_default_model, resolve_model_catalog, resolve_models_cache_scope,
     resolve_route_catalog_key, task_model_error_for_catalog, validate_selectable,
@@ -970,12 +970,7 @@ impl ModelsManager {
         );
         let mut catalog = merge_additive_catalog(cfg, base, &discovered.entries);
         let endpoints = self.endpoints_by_catalog_key(&discovered.catalog_keys);
-        model_endpoints::add_pinned_entries(
-            cfg,
-            &mut catalog,
-            &self.inner.pins.read(),
-            &endpoints,
-        );
+        model_endpoints::add_pinned_entries(cfg, &mut catalog, &self.inner.pins.read(), &endpoints);
         apply_favorites(cfg, &mut catalog);
         catalog
     }
@@ -1026,7 +1021,10 @@ impl ModelsManager {
         if count == 0 {
             return;
         }
-        tracing::info!(models = count, "read the upstream endpoints of listed models");
+        tracing::info!(
+            models = count,
+            "read the upstream endpoints of listed models"
+        );
         // The config can change while the requests run.
         let cfg = self.inner.cfg.read().clone();
         let prefetched = self.inner.catalog.read().prefetched.clone();

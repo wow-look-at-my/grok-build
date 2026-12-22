@@ -265,7 +265,6 @@ pub(crate) fn resolve_route_catalog_key(
     .or_else(|| resolve_catalog_key(models, &acp::ModelId::new(model)))
 }
 
-
 /// Catalog key for a persisted session model id, restricted to **selectable** entries.
 pub(crate) fn selectable_catalog_key_for_persisted(
     models: &IndexMap<String, ModelEntry>,

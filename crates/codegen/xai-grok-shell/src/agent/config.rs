@@ -5052,10 +5052,7 @@ pub(crate) fn try_resolve_model_credentials(
         .map_err(|e| tracing::warn!(error = %e, "config parse failed for credential resolution"))
         .ok()?;
     let models = resolve_model_list(&cfg, None);
-    let entry = find_model_by_id(
-        &models,
-        super::model_endpoints::routing_id(&cfg, model_id),
-    )?;
+    let entry = find_model_by_id(&models, super::model_endpoints::routing_id(&cfg, model_id))?;
     let mut credentials = resolve_credentials(entry, session_key);
     enforce_disable_api_key_auth(
         &mut credentials,

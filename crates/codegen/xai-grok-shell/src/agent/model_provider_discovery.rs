@@ -756,7 +756,6 @@ fn same_endpoint(block: &ConfigModelOverride, provider: &ModelProviderConfig) ->
     })
 }
 
-
 /// The provider's static headers, then each `env_http_headers` header whose variable is set.
 pub(crate) fn listing_headers(provider: &ModelProviderConfig) -> Vec<(String, String)> {
     crate::remote::provider_headers(&provider.extra_headers, &provider.env_http_headers)
@@ -1062,7 +1061,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         let loaded = discovered
@@ -1158,7 +1158,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         assert_eq!(
             discovered
                 .get("ollama/m:latest")
@@ -1271,7 +1272,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         let big = discovered
@@ -1308,7 +1310,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         let model = discovered
@@ -1345,7 +1348,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         let fable = discovered
@@ -1383,7 +1387,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         for key in ["gateway/small-one", "gateway/no-window-one"] {
@@ -1439,7 +1444,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         assert_eq!(
@@ -1465,7 +1471,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         // Nothing says that the Messages route refuses `gpt-6`. `chat-only`
@@ -1490,7 +1497,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         assert_eq!(
@@ -1547,7 +1555,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         assert!(
@@ -1582,7 +1591,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         assert!(
@@ -1604,7 +1614,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         assert!(
@@ -1631,7 +1642,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         assert!(
@@ -1659,7 +1671,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         assert!(
@@ -1690,7 +1703,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         let big = &discovered["gateway/big-one"];
@@ -1726,7 +1740,8 @@ mod tests {
             upper = base.to_uppercase(),
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         assert!(
@@ -1760,7 +1775,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         assert!(
@@ -1798,7 +1814,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server.abort();
 
         let mut catalog = crate::agent::remote_config::resolve_model_catalog(&cfg, None);
@@ -1834,7 +1851,8 @@ mod tests {
             "#
         ));
 
-        let discovered = resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
+        let discovered =
+            resolve_discovered_models(&cfg, &discover_provider_models(&cfg).await).entries;
         server_a.abort();
         server_b.abort();
 
