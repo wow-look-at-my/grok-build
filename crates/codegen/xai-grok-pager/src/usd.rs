@@ -51,8 +51,8 @@ impl fmt::Display for Usd {
     }
 }
 
-/// A price in dollars for a tokens. Cents, and a bounded number of decimals for
-/// a price under cents, where a cent hides the difference between tiers.
+/// The token price a listing states, in dollars. It keeps fractions of a cent,
+/// because tiers can differ by less than a cent.
 pub fn price_per_mtok(price: f64) -> String {
     if price > 0.0 && price < 0.0001 {
         return "<$0.0001".to_owned();
