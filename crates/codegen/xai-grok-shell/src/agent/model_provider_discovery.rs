@@ -1891,7 +1891,7 @@ mod tests {
 
         let discovered = discover_provider_models(&cfg).await;
         server.abort();
-        let resolved = resolve_discovered_models(&cfg, &discovered);
+        let resolved = resolve_discovered_models(&cfg, &discovered).entries;
 
         let coder = resolved
             .get("coder")
@@ -1962,7 +1962,7 @@ mod tests {
             name = "Big"
             "#
         ));
-        let resolved = resolve_discovered_models(&after, &discovered);
+        let resolved = resolve_discovered_models(&after, &discovered).entries;
 
         let big = resolved
             .get("big")
