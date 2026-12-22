@@ -973,6 +973,81 @@ fn voice_stt_language_change_recycles_pipeline() {
     ));
 }
 
+/// The capture after a language change asks for a new pipeline, and the app holds the new language for it.
+/// The event loop starts that pipeline from `app.voice_config`.
+#[test]
+fn voice_stt_language_change_reaches_the_next_capture() {
+    if !xai_grok_voice::AUDIO_SUPPORTED {
+        return;
+    }
+    let mut app = test_app_with_agent();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    app.voice_mode_enabled = true;
+    app.voice_cmd_tx = Some(tx);
+    dispatch(Action::EnableVoiceMode, &mut app);
+    assert!(app.voice_listening());
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(xai_grok_voice::VoiceCommand::PttPress { .. })
+    ));
+
+    let _ = dispatch(Action::SetVoiceSttLanguage("es".to_string()), &mut app);
+    assert!(!app.voice_listening());
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(xai_grok_voice::VoiceCommand::Shutdown)
+    ));
+
+    dispatch(Action::EnableVoiceMode, &mut app);
+    assert!(
+        app.voice_state.is_pending_cold_start(),
+        "the next capture must ask the event loop for a new pipeline"
+    );
+    assert_eq!(app.voice_config.language, "es");
+}
+
+/// The pipeline start after a language change hands the new language to the pipeline.
+/// The test takes the place of the pipeline, so no audio device opens.
+#[test]
+fn voice_stt_language_change_reaches_the_next_pipeline_start() {
+    let mut app = test_app_with_agent();
+    let (old_tx, mut old_rx) = tokio::sync::mpsc::channel(8);
+    app.voice_cmd_tx = Some(old_tx);
+    app.voice_config.language = "en".into();
+
+    let _ = dispatch(Action::SetVoiceSttLanguage("es".to_string()), &mut app);
+    assert!(matches!(
+        old_rx.try_recv(),
+        Ok(xai_grok_voice::VoiceCommand::Shutdown)
+    ));
+    assert!(
+        app.voice_cmd_tx.is_none(),
+        "the old pipeline must be gone, so the next capture starts a new one"
+    );
+
+    let mut started = None;
+    let _events = crate::app::event_loop::start_voice_pipeline(&mut app, |config, cmd_rx, _| {
+        started = Some((config, cmd_rx));
+    });
+    let (config, mut cmd_rx) = started.expect("the start must run the pipeline");
+    assert_eq!(config.language, "es");
+
+    let sender = app
+        .voice_cmd_tx
+        .as_ref()
+        .expect("the app must hold the new pipeline's sender");
+    sender
+        .try_send(xai_grok_voice::VoiceCommand::Shutdown)
+        .expect("the new pipeline's channel has room");
+    assert!(
+        matches!(
+            cmd_rx.try_recv(),
+            Ok(xai_grok_voice::VoiceCommand::Shutdown)
+        ),
+        "the app's sender must reach the pipeline that got the new language"
+    );
+}
+
 /// With the UI key unset and a `[voice].language` in effect, selecting the UI default (English) must still commit.
 /// The rollback value is the language actually in effect, not the unset-UI default.
 #[test]

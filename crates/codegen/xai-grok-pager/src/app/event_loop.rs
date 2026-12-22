@@ -1872,17 +1872,17 @@ pub(crate) async fn run(
             if app.voice_cmd_tx.is_none() && app.voice_can_start_pipeline() {
                 let stt_routes = crate::voice::build_stt_routes(voice_auth_factory.clone());
                 app.voice_auth = Some(stt_routes.auth.clone());
-                let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel(32);
-                let (event_tx, event_rx) = tokio::sync::mpsc::channel(128);
-                let voice_config = app.voice_config.clone();
-                xai_spawn::spawn(xai_grok_voice::run_voice_pipeline(
-                    voice_config,
-                    stt_routes,
-                    cmd_rx,
-                    event_tx,
+                voice_rx = Some(start_voice_pipeline(
+                    &mut app,
+                    |voice_config, cmd_rx, event_tx| {
+                        xai_spawn::spawn(xai_grok_voice::run_voice_pipeline(
+                            voice_config,
+                            stt_routes,
+                            cmd_rx,
+                            event_tx,
+                        ));
+                    },
                 ));
-                app.voice_cmd_tx = Some(cmd_tx);
-                voice_rx = Some(event_rx);
                 tracing::info!("voice pipeline started (/voice or Ctrl+Space)");
                 if matches!(
                     app.active_view,
@@ -3174,25 +3174,9 @@ async fn drain_and_process(
             return false;
         }
         if let Event::Key(ke) = ev
-            && app.voice_mode_enabled
-            && xai_grok_voice::AUDIO_SUPPORTED
-            && is_voice_chord(ke)
-            && voice_chord_claims_event(
-                ke.kind,
-                app.current_ui.voice_keybind_enabled.unwrap_or(true),
-                app.voice_hold_owned(),
-            )
+            && let Some(action) =
+                voice_chord_intercept(app, ke, crate::app::kitty_releases_reported())
         {
-            let hold_mode = crate::settings::canonical_voice_capture_mode(
-                app.current_ui.voice_capture_mode.as_deref(),
-            ) == "hold";
-            let action = voice_chord_action(
-                hold_mode,
-                crate::app::kitty_releases_reported(),
-                ke.kind,
-                app.voice_listening(),
-                app.voice_hold_owned(),
-            );
             if let Some(action) = action {
                 let effs = dispatch::dispatch(action, app);
                 if process_effects(effs, tasks, app, progress_tx) {
@@ -3417,6 +3401,36 @@ fn voice_chord_action(
         None
     }
 }
+/// The voice-chord intercept for one key event. `None` leaves the event to the normal input path.
+/// `Some(None)` claims the event and dispatches nothing.
+/// Each call reads the capture mode from `current_ui`, so a Settings change applies to the next key event.
+fn voice_chord_intercept(
+    app: &AppView,
+    ke: &KeyEvent,
+    releases_reported: bool,
+) -> Option<Option<crate::app::actions::Action>> {
+    let claimed = app.voice_mode_enabled
+        && xai_grok_voice::AUDIO_SUPPORTED
+        && is_voice_chord(ke)
+        && voice_chord_claims_event(
+            ke.kind,
+            app.current_ui.voice_keybind_enabled.unwrap_or(true),
+            app.voice_hold_owned(),
+        );
+    if !claimed {
+        return None;
+    }
+    let hold_mode =
+        crate::settings::canonical_voice_capture_mode(app.current_ui.voice_capture_mode.as_deref())
+            == "hold";
+    Some(voice_chord_action(
+        hold_mode,
+        releases_reported,
+        ke.kind,
+        app.voice_listening(),
+        app.voice_hold_owned(),
+    ))
+}
 /// Whether the event-loop intercept claims a voice-chord key event (pure for unit tests).
 /// Its release only ever stops capture, so flipping the setting off mid-hold must not orphan it and wedge the mic open.
 /// Outside a hold, a bare release is never ours (normal typing) and a press honors the setting.
@@ -3437,6 +3451,22 @@ fn is_voice_chord(ke: &KeyEvent) -> bool {
                 || (ke.code == KeyCode::F(8) && ke.modifiers.is_empty())
         }
     }
+}
+/// Start a voice pipeline from the app's current voice config and keep its command sender on the app.
+/// `start` runs the pipeline. Returns the receiver of the pipeline's events.
+pub(in crate::app) fn start_voice_pipeline(
+    app: &mut AppView,
+    start: impl FnOnce(
+        xai_grok_voice::VoiceConfig,
+        tokio::sync::mpsc::Receiver<xai_grok_voice::VoiceCommand>,
+        tokio::sync::mpsc::Sender<xai_grok_voice::TaggedVoiceEvent>,
+    ),
+) -> tokio::sync::mpsc::Receiver<xai_grok_voice::TaggedVoiceEvent> {
+    let (cmd_tx, cmd_rx) = tokio::sync::mpsc::channel(32);
+    let (event_tx, event_rx) = tokio::sync::mpsc::channel(128);
+    start(app.voice_config.clone(), cmd_rx, event_tx);
+    app.voice_cmd_tx = Some(cmd_tx);
+    event_rx
 }
 /// On terminals without bracketed paste, pasted text arrives as individual key events.
 /// Enter keys mid-run would otherwise trigger "submit prompt" and split multi-line pastes.
@@ -4584,6 +4614,81 @@ mod tests {
                 "voice_chord_action({hold},{releases},{kind:?},{listening},{owned})"
             );
         }
+    }
+    /// The capture-mode row changes what the voice key does in a running pager.
+    /// The fake pipeline is a command channel, so no microphone is read.
+    #[test]
+    fn voice_capture_mode_row_changes_the_chord_of_a_running_app() {
+        use crate::app::actions::Action;
+        if !xai_grok_voice::AUDIO_SUPPORTED {
+            return;
+        }
+        let mut app = crate::app::app_view::tests::test_app_with_agent();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        app.voice_mode_enabled = true;
+        app.voice_cmd_tx = Some(tx);
+        // Returns whether the intercept claimed the key event.
+        let chord = |app: &mut AppView, kind: KeyEventKind| -> bool {
+            let ke = KeyEvent {
+                code: KeyCode::F(8),
+                modifiers: KeyModifiers::NONE,
+                kind,
+                state: KeyEventState::NONE,
+            };
+            let Some(action) = voice_chord_intercept(app, &ke, true) else {
+                return false;
+            };
+            if let Some(action) = action {
+                let _ = dispatch::dispatch(action, app);
+            }
+            true
+        };
+        let mut next_command = || rx.try_recv().ok();
+
+        let _ = dispatch::dispatch(Action::SetVoiceCaptureMode("hold".to_owned()), &mut app);
+        assert!(chord(&mut app, KeyEventKind::Press));
+        assert!(app.voice_listening(), "a hold press starts the capture");
+        assert!(app.voice_hold_owned());
+        assert!(matches!(
+            next_command(),
+            Some(xai_grok_voice::VoiceCommand::PttPress { .. })
+        ));
+        assert!(chord(&mut app, KeyEventKind::Release));
+        assert!(!app.voice_listening(), "a hold release stops the capture");
+        assert!(matches!(
+            next_command(),
+            Some(xai_grok_voice::VoiceCommand::PttRelease)
+        ));
+
+        let _ = dispatch::dispatch(Action::SetVoiceCaptureMode("toggle".to_owned()), &mut app);
+        assert!(chord(&mut app, KeyEventKind::Press));
+        assert!(app.voice_listening(), "a toggle press starts the capture");
+        assert!(!app.voice_hold_owned());
+        assert!(matches!(
+            next_command(),
+            Some(xai_grok_voice::VoiceCommand::PttPress { .. })
+        ));
+        assert!(
+            !chord(&mut app, KeyEventKind::Release),
+            "toggle mode does not claim the release"
+        );
+        assert!(
+            app.voice_listening(),
+            "the capture stays on after the release in toggle mode"
+        );
+        assert!(next_command().is_none());
+        assert!(chord(&mut app, KeyEventKind::Press));
+        assert!(!app.voice_listening(), "the second press stops the capture");
+        assert!(matches!(
+            next_command(),
+            Some(xai_grok_voice::VoiceCommand::PttRelease)
+        ));
+
+        let _ = dispatch::dispatch(Action::SetVoiceCaptureMode("hold".to_owned()), &mut app);
+        assert!(chord(&mut app, KeyEventKind::Press));
+        assert!(app.voice_hold_owned(), "hold mode applies again");
+        assert!(chord(&mut app, KeyEventKind::Release));
+        assert!(!app.voice_listening());
     }
     /// Hold-owned events are claimed even with the setting off (a dropped release would wedge the mic open, a past regression).
     /// Otherwise presses honor the setting and bare releases are never claimed.

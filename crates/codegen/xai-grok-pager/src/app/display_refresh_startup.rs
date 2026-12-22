@@ -46,12 +46,66 @@ fn parse_cadence_ms(raw: Option<&str>, default_ms: u64) -> u64 {
     .clamp(CADENCE_ENV_MIN_MS, CADENCE_ENV_MAX_MS)
 }
 
-/// Read a cadence env knob: `(set, ms)`. `set` is true when the var is present.
-/// (Empty/invalid still counts as set and yields `default_ms` after the 1..=100 clamp.)
-fn cadence_ms_from_env(name: &str, default_ms: u64) -> (bool, u64) {
-    match std::env::var(name) {
-        Ok(raw) => (true, parse_cadence_ms(Some(&raw), default_ms)),
-        Err(_) => (false, default_ms),
+const ENV_MIN_DRAW_MS: &str = "GROK_MIN_DRAW_MS";
+const ENV_SCROLL_CADENCE_MS: &str = "GROK_SCROLL_CADENCE_MS";
+
+/// The env cadence knobs. A clock is `Some` when its var is present.
+/// An empty or invalid value still pins its clock, at the parse default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CadenceEnv {
+    min_draw_ms: Option<u64>,
+    scroll_ms: Option<u64>,
+}
+
+impl CadenceEnv {
+    fn from_raw(min_draw: Option<&str>, scroll: Option<&str>, default_ms: u64) -> Self {
+        let pin = |raw: Option<&str>| raw.map(|raw| parse_cadence_ms(Some(raw), default_ms));
+        Self {
+            min_draw_ms: pin(min_draw),
+            scroll_ms: pin(scroll),
+        }
+    }
+
+    /// A var that is not valid Unicode reads as absent.
+    fn read(default_ms: u64) -> Self {
+        #[cfg(test)]
+        if let Some((min_draw, scroll)) = test_support::hooked_env() {
+            return Self::from_raw(min_draw.as_deref(), scroll.as_deref(), default_ms);
+        }
+        let min_draw = std::env::var(ENV_MIN_DRAW_MS).ok();
+        let scroll = std::env::var(ENV_SCROLL_CADENCE_MS).ok();
+        Self::from_raw(min_draw.as_deref(), scroll.as_deref(), default_ms)
+    }
+
+    /// Auto-cadence sets a clock only when env leaves that clock free.
+    fn leaves_a_clock_to_auto(self) -> bool {
+        self.min_draw_ms.is_none() || self.scroll_ms.is_none()
+    }
+}
+
+/// Whether the auto-cadence setting can change a paint clock. False when env pins both clocks.
+pub(crate) fn auto_cadence_has_a_clock() -> bool {
+    CadenceEnv::read(DISPLAY_REFRESH_DEFAULT_CADENCE_MS).leaves_a_clock_to_auto()
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::cell::RefCell;
+
+    type RawEnv = (Option<String>, Option<String>);
+
+    thread_local! {
+        static ENV: RefCell<Option<RawEnv>> = const { RefCell::new(None) };
+    }
+
+    /// Make this thread read `GROK_MIN_DRAW_MS` and `GROK_SCROLL_CADENCE_MS` as these raw values. `None` reads the process env.
+    pub(crate) fn set_cadence_env_hook(env: Option<(Option<&str>, Option<&str>)>) {
+        let env = env.map(|(m, s)| (m.map(str::to_owned), s.map(str::to_owned)));
+        ENV.with(|e| *e.borrow_mut() = env);
+    }
+
+    pub(super) fn hooked_env() -> Option<RawEnv> {
+        ENV.with(|e| e.borrow().clone())
     }
 }
 
@@ -121,13 +175,9 @@ fn resolve(
 ) -> (MotionClocks, StartupTel) {
     let policy = resolve_display_refresh(requirements, user, managed, remote);
     let default_cadence_ms = DISPLAY_REFRESH_DEFAULT_CADENCE_MS;
-    let (min_draw_env_set, min_draw_env_ms) =
-        cadence_ms_from_env("GROK_MIN_DRAW_MS", default_cadence_ms);
-    let (scroll_env_set, scroll_env_ms) =
-        cadence_ms_from_env("GROK_SCROLL_CADENCE_MS", default_cadence_ms);
-    let both_env_cadence = min_draw_env_set && scroll_env_set;
+    let env = CadenceEnv::read(default_cadence_ms);
     let need_probe_for_cadence =
-        policy.probe_enabled && policy.auto_cadence_enabled && !both_env_cadence;
+        policy.probe_enabled && policy.auto_cadence_enabled && env.leaves_a_clock_to_auto();
     let plan = if !policy.probe_enabled {
         ProbePlan::Disabled
     } else if need_probe_for_cadence {
@@ -139,12 +189,7 @@ fn resolve(
         ProbePlan::Sync(p) => p.hz,
         ProbePlan::Disabled | ProbePlan::Async => None,
     };
-    let cadence = resolve_motion_cadence(
-        &policy,
-        probe_hz,
-        min_draw_env_set.then_some(min_draw_env_ms),
-        scroll_env_set.then_some(scroll_env_ms),
-    );
+    let cadence = resolve_motion_cadence(&policy, probe_hz, env.min_draw_ms, env.scroll_ms);
     let clocks = MotionClocks {
         min_draw_interval: Duration::from_millis(cadence.min_draw_ms),
         scroll_cadence: Duration::from_millis(cadence.scroll_ms),
@@ -255,5 +300,54 @@ mod tests {
         assert_eq!(parse_cadence_ms(Some(" 8 "), 16), 8, "trim + in range");
         assert_eq!(parse_cadence_ms(Some("1"), 16), 1, "min inclusive");
         assert_eq!(parse_cadence_ms(Some("100"), 16), 100, "max inclusive");
+    }
+
+    /// The row has an effect exactly when turning auto on moves a clock, for a display that the probe reads at a set value Hz.
+    #[test]
+    fn auto_cadence_has_a_clock_only_when_env_leaves_one_free() {
+        let cases: [(Option<&str>, Option<&str>, bool); 8] = [
+            (None, None, true),
+            (Some("10"), None, true),
+            (None, Some("12"), true),
+            (Some("nope"), None, true),
+            (Some("10"), Some("12"), false),
+            (Some("16"), Some("16"), false),
+            (Some("nope"), Some(""), false),
+            (Some(" "), Some("8"), false),
+        ];
+        let on = xai_grok_shell::util::config::DisplayRefreshPolicy::default();
+        let off = xai_grok_shell::util::config::DisplayRefreshPolicy {
+            auto_cadence_enabled: false,
+            ..on
+        };
+        for (min_draw, scroll, has_a_clock) in cases {
+            let env = CadenceEnv::from_raw(min_draw, scroll, DISPLAY_REFRESH_DEFAULT_CADENCE_MS);
+            assert_eq!(
+                env.leaves_a_clock_to_auto(),
+                has_a_clock,
+                "{min_draw:?} {scroll:?}"
+            );
+            let clocks = |policy| {
+                let c = resolve_motion_cadence(&policy, Some(120), env.min_draw_ms, env.scroll_ms);
+                (c.min_draw_ms, c.scroll_ms)
+            };
+            assert_eq!(
+                clocks(on) != clocks(off),
+                has_a_clock,
+                "{min_draw:?} {scroll:?}"
+            );
+        }
+    }
+
+    /// The hook stands in for the process env.
+    #[test]
+    fn auto_cadence_has_a_clock_reads_the_env_hook() {
+        test_support::set_cadence_env_hook(Some((Some("10"), Some("12"))));
+        assert!(!auto_cadence_has_a_clock());
+        test_support::set_cadence_env_hook(Some((Some("10"), None)));
+        assert!(auto_cadence_has_a_clock());
+        test_support::set_cadence_env_hook(Some((None, None)));
+        assert!(auto_cadence_has_a_clock());
+        test_support::set_cadence_env_hook(None);
     }
 }

@@ -51,7 +51,7 @@ pub(crate) mod voice_state;
 pub(crate) mod worktree_session;
 pub(crate) use dispatch::dashboard_stop_readiness;
 /// Display-refresh probe + motion cadence + terminal telemetry at startup.
-mod display_refresh_startup;
+pub(crate) mod display_refresh_startup;
 pub(crate) mod effects;
 pub(crate) mod error_display;
 mod x10_filter;

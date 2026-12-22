@@ -2,6 +2,10 @@
 
 No row of the Settings sheet needs a restart or a new session. `SettingMeta` has no restart flag, and `no_setting_description_asks_for_a_restart` (`settings/registry.rs`) fails on a row that tells the user to restart.
 
+The sheet lists `display_refresh_auto_cadence` and `contextual_hints.image_input` only where the probe the row acts through works (`RowGates` in `views/settings_modal/state.rs`). The cadence row needs the cached startup probe to read a rate (`outcome=ok`), on every OS. The gate never probes and never waits on a probe. The cadence row is also hidden when `GROK_MIN_DRAW_MS` and `GROK_SCROLL_CADENCE_MS` are both present, because they pin both paint clocks (`auto_cadence_has_a_clock` in `app/display_refresh_startup.rs`). With one of them present, the row still sets the other clock. The image row is listed on macOS, and on Linux once the clipboard watch connected and found wlr-data-control or XFixes (`clipboard_watch::Capability`). The app starts the watch at startup. With the row off the watch runs only that check, and the row off stops a running watch.
+
+A session over SSH lists neither row. A stored value still loads while its row is hidden.
+
 ## Where a change is applied
 
 | The value lives in | What applies a change |

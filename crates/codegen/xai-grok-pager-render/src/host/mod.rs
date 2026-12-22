@@ -5,8 +5,18 @@ use std::ffi::OsString;
 use std::sync::OnceLock;
 
 mod display_refresh;
+#[cfg(target_os = "linux")]
+mod display_refresh_linux;
 
-pub use display_refresh::{DisplayRefreshProbeResult, DisplayRefreshSource, probe_display_refresh};
+#[cfg(any(test, feature = "test-support"))]
+pub use display_refresh::test_support::{
+    clear_display_refresh_probe_hook, set_display_refresh_probe_hook,
+    set_display_refresh_probe_result_hook, set_display_refresh_probe_supported_hook,
+};
+pub use display_refresh::{
+    DisplayRefreshProbeResult, DisplayRefreshSource, display_refresh_probe_supported,
+    probe_display_refresh,
+};
 
 /// Process env as UTF-8. Skips non-Unicode entries (`vars()` panics on those).
 pub fn collect_unicode_env() -> HashMap<String, String> {

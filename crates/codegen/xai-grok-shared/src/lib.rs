@@ -8,6 +8,8 @@
 #![deny(clippy::indexing_slicing)]
 
 pub mod clipboard;
+#[cfg(target_os = "linux")]
+mod clipboard_watch;
 pub mod placeholder_images;
 pub mod session;
 pub mod stderr;
