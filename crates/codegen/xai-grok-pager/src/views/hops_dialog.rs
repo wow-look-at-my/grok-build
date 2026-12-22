@@ -624,9 +624,27 @@ mod tests {
             "{rows:?}"
         );
         assert!(
-            row_with(&rows, "Priority").contains("priority (the provider refused ultrafast)"),
+            row_with(&rows, "Priority")
+                .contains("asked for priority (the provider refused ultrafast)"),
             "{rows:?}"
         );
+    }
+
+    #[test]
+    fn a_tier_the_provider_lowered_shows_beside_the_one_asked_for() {
+        let priority = Some(SentPriority {
+            asked: RequestPriority::Priority,
+            sent: RequestPriority::Priority,
+        });
+        assert_eq!(
+            priority_summary(priority, Some("standard")).as_deref(),
+            Some("asked for priority \u{b7} served at standard")
+        );
+        assert_eq!(
+            priority_summary(None, Some("standard")).as_deref(),
+            Some("served at standard")
+        );
+        assert_eq!(priority_summary(None, None), None);
     }
 
     #[test]
