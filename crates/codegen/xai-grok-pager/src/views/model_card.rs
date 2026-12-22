@@ -46,7 +46,8 @@ pub fn card_for(models: &ModelState, source: &TooltipSource) -> Option<TooltipCa
             rows: Vec::new(),
         });
     }
-    model_card(models, &model_id_of(models, source)?, None)
+    let id = model_id_of(models, source)?;
+    model_card(models, &id, models.endpoint_for(id.0.as_ref()))
 }
 
 /// The card of the model `id`. `endpoint` is the endpoint that a pinned id names, when a listing has it.

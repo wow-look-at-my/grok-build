@@ -206,7 +206,6 @@ pub(crate) fn test_app() -> AppView {
         welcome_import_banner_rect: None,
         last_mouse_pos: None,
         tooltip: Default::default(),
-        tooltip: Default::default(),
         last_scroll_pos: None,
         last_cache_evict_at: None,
         welcome_prompt_rect: None,

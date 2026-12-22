@@ -693,8 +693,6 @@ pub struct AppView {
     pub last_mouse_pos: Option<(u16, u16)>,
     /// The tooltip of the control under the pointer.
     pub(crate) tooltip: crate::views::tooltip::Tooltip,
-    /// The tooltip of the control under the pointer.
-    pub(crate) tooltip: crate::views::tooltip::Tooltip,
     /// Origin (column, row) of the in-progress scroll gesture.
     /// Reused by `update_tick`'s residual flush so sub-line carry / stream-gap flushes route via `hit_test` to the originating pane.
     /// They would otherwise leak into scrollback.
@@ -1402,7 +1400,6 @@ impl AppView {
             welcome_show_changelog_action: false,
             welcome_import_banner_rect: None,
             last_mouse_pos: None,
-            tooltip: Default::default(),
             tooltip: Default::default(),
             last_scroll_pos: None,
             last_cache_evict_at: None,
@@ -2242,18 +2239,6 @@ impl AppView {
         self.handle_input_at_with_paste_provenance(ev, Instant::now(), PasteProvenance::Terminal)
     }
     pub(crate) fn handle_input_at_with_paste_provenance(
-        &mut self,
-        ev: &Event,
-        arrived_at: Instant,
-        paste_provenance: PasteProvenance,
-    ) -> InputOutcome {
-        let tooltip_left = self.tooltip.observe(ev, Instant::now());
-        match self.route_input_at(ev, arrived_at, paste_provenance) {
-            InputOutcome::Unchanged if tooltip_left => InputOutcome::Changed,
-            outcome => outcome,
-        }
-    }
-    fn route_input_at(
         &mut self,
         ev: &Event,
         arrived_at: Instant,
@@ -4398,7 +4383,6 @@ impl AppView {
                                 tip,
                                 model_name: &model_name,
                                 model_id: self.models.current_model_id_str(),
-                                model_id: self.models.current_model_id_str(),
                                 model_notice: model_notice.as_ref(),
                                 flags: &flags_vec,
                                 selected: self.welcome_menu_index,
@@ -5186,7 +5170,6 @@ impl AppView {
         self.fps_hud.note_tick();
         let mut needs_redraw = false;
         needs_redraw |= self.poll_clipboard_focus_tip();
-        needs_redraw |= self.tick_tooltip();
         needs_redraw |= self.tick_tooltip();
         if matches!(self.active_view, ActiveView::Welcome) {
             self.welcome_tick = self.welcome_tick.wrapping_add(1);

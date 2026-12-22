@@ -4182,7 +4182,6 @@
             let info = PromptInfo {
                 model_name: "grok",
                 model_id: None,
-                model_id: None,
                 flags: &flags,
                 ..Default::default()
             };
@@ -4245,7 +4244,6 @@
         let info = PromptInfo {
             model_name: "grok",
             model_id: None,
-            model_id: None,
             flags: &flags,
             ..Default::default()
         };
@@ -4300,7 +4298,6 @@
         let row = info_row(&PromptInfo {
             model_name: "",
             model_id: None,
-            model_id: None,
             flags: &flags,
             ..Default::default()
         });
@@ -4310,7 +4307,6 @@
         let flags = [flag("plan")];
         let row = info_row(&PromptInfo {
             model_name: "",
-            model_id: None,
             model_id: None,
             flags: &flags,
             usage_warning: Some("5% usage left"),
@@ -4336,7 +4332,6 @@
             }];
             let info = PromptInfo {
                 model_name: "grok",
-                model_id: None,
                 model_id: None,
                 flags: &flags,
                 multiline: true,
@@ -5196,7 +5191,6 @@
         };
         let info = PromptInfo {
             model_name: "grok-3",
-            model_id: None,
             model_id: None,
             ..Default::default()
         };

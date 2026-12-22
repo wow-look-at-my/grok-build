@@ -797,12 +797,6 @@ pub fn render_goal_detail(
                     &id,
                     crate::views::tooltip::TooltipSource::ModelNamed(model_id.clone()),
                 );
-                crate::views::tooltip::register_text(
-                    buf,
-                    Rect::new(x, y, w, 1),
-                    &id,
-                    crate::views::tooltip::TooltipSource::ModelNamed(model_id.clone()),
-                );
                 y += 1;
             }
             if goal.live_tokens_by_model.len() > MAX_MODEL_DISPLAY && y < inner.y + inner.height {

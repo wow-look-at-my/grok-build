@@ -261,7 +261,6 @@ pub fn render_modal_window(
     // Clear cells under the modal so content behind doesn't bleed through.
     Clear.render(modal_area, buf);
     crate::views::tooltip::cover(area);
-    crate::views::tooltip::cover(area);
 
     // The decorative ─ dashes around the title use the border color (gray_dim) so they blend with the border, while the title text itself stays bold
     let border_style = Style::default().fg(theme.gray_dim).bg(theme.bg_base);
