@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use agent_client_protocol as acp;
+use xai_grok_sampling_types::{RequestLane, RequestPriority};
 use xai_grok_shell::agent::config::{
     ConfigSource, Feature, FeatureConfigLayers, FeatureSources, Resolved, UiConfig,
 };
@@ -832,6 +833,18 @@ fn build_search_haystack(m: &SettingMeta) -> String {
 
 // Snapshot reads: the one place that maps a SettingKey to its live field
 
+/// The priority `ui` names for `lane`. An unset or unknown value reads as `Auto`.
+pub(crate) fn request_priority_of(ui: &UiConfig, lane: RequestLane) -> RequestPriority {
+    let value = match lane {
+        RequestLane::Main => &ui.request_priority,
+        RequestLane::Background => &ui.background_request_priority,
+    };
+    value
+        .as_deref()
+        .and_then(RequestPriority::from_canonical)
+        .unwrap_or_default()
+}
+
 /// Read the current value of `key` from `UiConfig` (SHELL/SHARED) or the pager snapshot (PAGER-owned).
 /// Returns `None` for unknown keys.
 /// Adding a new Bool setting requires arms here, in `action_for_bool`, a `Action::SetX` variant, a shell helper, and an e2e test row.
@@ -1065,6 +1078,12 @@ pub fn current_value_for(
             ),
         )),
         "ttft_timeout_secs" => Some(SettingValue::Int(i64::from(ui.ttft_timeout_secs_value()))),
+        "request_priority" => Some(SettingValue::Enum(
+            request_priority_of(ui, RequestLane::Main).as_canonical(),
+        )),
+        "background_request_priority" => Some(SettingValue::Enum(
+            request_priority_of(ui, RequestLane::Background).as_canonical(),
+        )),
         // CLI batch: snapshot mirrors; `None` means the effective default `true`
         "show_tips" => Some(SettingValue::Bool(pager.show_tips.unwrap_or(true))),
         // Harness model slots. An absent slot is "(no override)", the empty
@@ -1273,6 +1292,19 @@ mod tests {
                         *default,
                         ui.follow_up_behavior(),
                         "follow_up_behavior default drifts from UiConfig::default()"
+                    );
+                }
+                (
+                    "request_priority" | "background_request_priority",
+                    SettingKind::Enum {
+                        default, choices, ..
+                    },
+                ) => {
+                    assert_eq!(*default, RequestPriority::default().as_canonical());
+                    let listed: Vec<_> = choices.iter().map(|c| c.canonical).collect();
+                    assert_eq!(
+                        listed,
+                        RequestPriority::ALL.map(RequestPriority::as_canonical)
                     );
                 }
                 ("theme", SettingKind::Enum { default, .. }) => {
@@ -2405,6 +2437,17 @@ mod tests {
     }
 
     /// Search is a literal substring multi-word AND match.
+    /// Search keeps the registry order, so a row above that says "memory" would take the Enter.
+    #[test]
+    fn a_search_for_memory_finds_the_memory_group_first() {
+        let first = SettingsRegistry::defaults()
+            .search("memory")
+            .first()
+            .map(|meta| meta.key);
+        // The sheet draws a match on a child row as its group.
+        assert_eq!(first, Some("memory.embedding.model"));
+    }
+
     #[test]
     fn search_multi_word_and() {
         let reg = SettingsRegistry::defaults();

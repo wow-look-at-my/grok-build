@@ -181,6 +181,25 @@ The `N tok/s` counter beside the timers appears as soon as the measured rate set
 
 The older `agents.output_rate_floor` object (`window_secs`, `max_retries`) still works. A `ui` key wins where both are set.
 
+#### Request priority
+
+Some providers serve the same model at more than one priority. Pick one in `/settings` → **Agent**, or in `ui`. The main session and background work each have their own setting. Neither follows the other. A change applies to the next request of every running session.
+
+```json
+{
+  "ui": {
+    "request_priority": "priority",
+    "background_request_priority": "flex"
+  }
+}
+```
+
+- **Background** covers subagents, session titles, summaries, prompt suggestions and memory. Work that your turn waits for follows the main setting. Compaction, `/btw` and the permission check are examples.
+- A provider can refuse a priority. Grok then sends the request again without it, and remembers the refusal until you change a setting. A refused `ultrafast` tries `priority` first. `/hops` shows what the last request carried.
+- A higher tier costs more, and does not guarantee a faster answer. When the provider reports no price, the cost indicator uses the standard rates. It reads low on `priority` and high on `flex`.
+- To set the priority of one model, write the provider's own field in `models.definitions.<id>.extra_body`. It wins over both settings.
+- Ollama's native API and the web search tool send no priority.
+
 ### Tool configuration
 
 ```json

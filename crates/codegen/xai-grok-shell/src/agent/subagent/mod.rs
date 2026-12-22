@@ -844,6 +844,7 @@ async fn read_parent_sampling_config(
                 doom_loop_recovery: ctx.sampling_config.doom_loop_recovery,
                 // A subagent inherits the parent's floor: it runs the same model against the same endpoint.
                 output_rate_floor: ctx.sampling_config.output_rate_floor,
+                request_lane: Some(xai_grok_sampling_types::RequestLane::Background),
                 header_injector: ctx.sampling_config.header_injector.clone(),
             };
             let model_id = ctx.model_id.clone();
