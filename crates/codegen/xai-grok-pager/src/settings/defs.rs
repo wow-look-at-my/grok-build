@@ -972,9 +972,9 @@ pub(crate) fn default_settings_with_subagent_rows(
             category: SettingCategory::Agent,
             owner: SettingOwner::Shared,
             label: "Request priority: background",
-            description: "The service tier for subagents, and for calls no turn waits for: \
-                          titles, summaries, suggestions and memory. It does not follow the \
-                          main session's row.",
+            description: "The service tier for subagents, and for helper calls that no turn \
+                          waits for, such as naming a session. It does not follow the main \
+                          session's row.",
             keywords: &[
                 "speed",
                 "priority",

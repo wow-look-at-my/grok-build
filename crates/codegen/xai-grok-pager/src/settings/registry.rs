@@ -2342,6 +2342,16 @@ mod tests {
     }
 
     /// Search is a literal substring multi-word AND match.
+    /// Search keeps the registry order, so a row above that says "memory" would take the Enter.
+    #[test]
+    fn a_search_for_memory_finds_the_memory_group_first() {
+        let first = SettingsRegistry::defaults()
+            .search("memory")
+            .first()
+            .map(|meta| meta.key);
+        assert_eq!(first, Some("memory"));
+    }
+
     #[test]
     fn search_multi_word_and() {
         let reg = SettingsRegistry::defaults();
