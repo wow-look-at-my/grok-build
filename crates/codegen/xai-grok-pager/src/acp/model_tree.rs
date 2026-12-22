@@ -487,7 +487,9 @@ impl ModelTree {
                     .tiers
                     .retain(|leaf| split_pinned_model(&leaf.id).is_none());
             }
-            model.providers.retain(|provider| !provider.tiers.is_empty());
+            model
+                .providers
+                .retain(|provider| !provider.tiers.is_empty());
         }
         models.retain(|model| !model.providers.is_empty());
         Self::indexed(models)
