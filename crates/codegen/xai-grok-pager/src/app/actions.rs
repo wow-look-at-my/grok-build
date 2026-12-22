@@ -605,6 +605,11 @@ pub enum Action {
     SetOutputRateMaxRetries(i64),
     /// Set `[ui].ttft_timeout_secs`: how long a model call may go without output before it is reissued.
     SetTtftTimeoutSecs(i64),
+    /// Set the service tier that requests of one lane ask for.
+    SetRequestPriority(
+        xai_grok_sampling_types::RequestLane,
+        xai_grok_sampling_types::RequestPriority,
+    ),
     /// Set `[ui].thinking_summary_history_window_secs`.
     SetThinkingSummaryHistoryWindowSecs(i64),
     /// Set `[ui].thinking_summary_history_min_count`: always include this many of the most recent summaries.

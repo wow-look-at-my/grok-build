@@ -33,6 +33,7 @@ pub mod metrics;
 mod prewarm;
 pub mod provider_route;
 mod request_compression;
+mod request_priority;
 pub mod request_slots;
 pub mod retry;
 pub mod sampling_log;
@@ -67,6 +68,7 @@ pub use events::{
 pub use handle::{CollectedSamplingResult, DoomLoopRecoveryAttempt, SamplerHandle};
 pub use metrics::{InferenceLatencyStats, compute_percentiles};
 pub use prewarm::{PrewarmOutcome, PrewarmReport, prewarm_transport};
+pub use request_priority::{request_priority, set_request_priority};
 pub use request_slots::{
     DEFAULT_MAX_PARALLEL_REQUESTS, QueueAwareElapsed, set_max_parallel_requests,
     timeout_excluding_queue,

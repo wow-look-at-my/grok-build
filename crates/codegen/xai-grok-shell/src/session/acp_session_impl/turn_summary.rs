@@ -174,6 +174,7 @@ impl SessionActor {
             }
             None => session_config,
         };
+        config.request_lane = Some(self.slot_lane("turn_summary"));
         if self
             .models_manager
             .model_supports_reasoning_effort_value(&config.model, settings.reasoning_effort)

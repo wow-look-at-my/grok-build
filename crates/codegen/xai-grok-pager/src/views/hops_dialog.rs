@@ -8,7 +8,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-use xai_grok_sampling_types::{BodyEncoding, RequestTransport};
+use xai_grok_sampling_types::{BodyEncoding, RequestPriority, RequestTransport, SentPriority};
 use xai_grok_shell::agent::model_route::{RouteLink, RouteView};
 
 use crate::render::SafeBuf;
@@ -137,6 +137,19 @@ pub fn transport_summary(transport: &RequestTransport) -> String {
     summary
 }
 
+/// The service tier the last request carried, and what the provider refused.
+fn priority_summary(priority: SentPriority) -> String {
+    let asked = priority.asked.as_canonical();
+    if priority.sent == priority.asked {
+        return asked.to_owned();
+    }
+    let sent = match priority.sent {
+        RequestPriority::Auto => "provider default",
+        sent => sent.as_canonical(),
+    };
+    format!("{sent} (the provider refused {asked})")
+}
+
 /// What each hop said about its own time, from `Server-Timing`.
 pub fn server_timing_summary(transport: &RequestTransport) -> Option<String> {
     // A relay reports its own share. The rest of the wait is the link to it.
@@ -232,6 +245,12 @@ fn detail_lines(
             label("Last request"),
             value(transport_summary(transport), plain),
         ]));
+        if let Some(priority) = transport.priority {
+            lines.push(Line::from(vec![
+                label("Priority"),
+                value(priority_summary(priority), plain),
+            ]));
+        }
         if let Some(timing) = server_timing_summary(transport) {
             lines.push(Line::from(vec![label("Hop timing"), value(timing, plain)]));
         }
@@ -581,6 +600,10 @@ mod tests {
                 dur_ms: Some(640.4),
                 desc: Some("upstream".to_owned()),
             }],
+            priority: Some(SentPriority {
+                asked: RequestPriority::Ultrafast,
+                sent: RequestPriority::Priority,
+            }),
         };
         let live = HopsDialogLive {
             transport: Some(&transport),
@@ -594,6 +617,10 @@ mod tests {
         );
         assert!(
             row_with(&rows, "Hop timing").contains("ai-proxy 640 ms (upstream)"),
+            "{rows:?}"
+        );
+        assert!(
+            row_with(&rows, "Priority").contains("priority (the provider refused ultrafast)"),
             "{rows:?}"
         );
     }
@@ -656,7 +683,7 @@ mod tests {
             plain_bytes: 900,
             wire_bytes: 900,
             headers_ms: 30,
-            server_timing: Vec::new(),
+            ..Default::default()
         };
         assert_eq!(
             transport_summary(&transport),
@@ -676,6 +703,7 @@ mod tests {
             server_timing: xai_grok_sampling_types::parse_server_timing([
                 "relay-decode;dur=1.6, relay-upstream;dur=410.2;desc=\"openrouter\"",
             ]),
+            priority: None,
         };
         assert_eq!(transport.link_ms(), Some(38));
         assert_eq!(

@@ -5442,6 +5442,7 @@ pub(crate) fn stamp_session_local_sampler_fields(
     cfg.conversation_group_id = active_session_config.conversation_group_id.clone();
     cfg.attribution_callback = active_session_config.attribution_callback.clone();
     cfg.usage_sink = active_session_config.usage_sink.clone();
+    cfg.request_lane = active_session_config.request_lane;
     if crate::util::is_xai_api_bearer_url(&cfg.base_url) {
         cfg.bearer_resolver = active_session_config.bearer_resolver.clone();
     }
@@ -5580,6 +5581,8 @@ pub(crate) fn sampling_config_for_model(
         doom_loop_recovery: None,
         // Resolved per session (and re-resolved on a model switch), not here.
         output_rate_floor: None,
+        // The session that sends with this config stamps its own lane.
+        request_lane: None,
         header_injector: None,
     }
 }

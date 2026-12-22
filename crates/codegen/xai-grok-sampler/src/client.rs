@@ -41,9 +41,9 @@ fn name_rejected_tools<'a>(message: String, names: impl Iterator<Item = &'a str>
 use xai_grok_sampling_types::{
     ChatCompletionChunk, ChatCompletionRequest, ChatCompletionResponse, ConversationRequest,
     ConversationResponse, CreateResponseWrapper, DEFAULT_EXACT_REPETITION_MIN_TOKENS,
-    DOOM_LOOP_CHECK_HEADER, EXACT_REPETITION_CHECK_HEADER, MessagesRequestWrapper,
-    ResponseModelMetadata, Result, SamplingError, SentCredential, build_messages_request,
-    is_check_event, messages, rs,
+    DOOM_LOOP_CHECK_HEADER, EXACT_REPETITION_CHECK_HEADER, MessagesRequestWrapper, PriorityFields,
+    RequestLane, RequestPriority, ResponseModelMetadata, Result, SamplingError, SentCredential,
+    build_messages_request, is_check_event, messages, rs,
 };
 
 use crate::config::{AuthScheme, OriginClientInfo, RequestCompression, SamplerConfig};
@@ -766,6 +766,34 @@ struct StreamingChatRequest<'a> {
     stream_options: StreamOptions,
 }
 
+/// A request body with the fields that ask for a priority.
+#[derive(Serialize)]
+struct WithPriority<'a, T: Serialize + ?Sized> {
+    #[serde(flatten)]
+    inner: &'a T,
+    #[serde(flatten)]
+    priority: PriorityFields,
+}
+
+/// Add `beta` to the `anthropic-beta` list that the request already has.
+fn with_anthropic_beta(mut request: HttpRequest, beta: Option<&'static str>) -> HttpRequest {
+    const NAME: HeaderName = HeaderName::from_static("anthropic-beta");
+    let Some(beta) = beta else {
+        return request;
+    };
+    let configured = request
+        .headers
+        .remove(NAME)
+        .and_then(|value| value.to_str().map(str::to_owned).ok())
+        .filter(|list| !list.trim().is_empty());
+    let list = match configured {
+        Some(list) if list.split(',').any(|item| item.trim() == beta) => list,
+        Some(list) => format!("{list},{beta}"),
+        None => beta.to_owned(),
+    };
+    request.header(NAME, list)
+}
+
 #[derive(Serialize)]
 struct StreamOptions {
     include_usage: bool,
@@ -854,6 +882,8 @@ pub struct SamplingClient {
     header_injector: Option<crate::config::SharedHeaderInjector>,
     /// The credential every request carries in place of the configured one. See [`Self::with_request_auth`].
     auth_override: Option<Auth>,
+    /// See [`SamplerConfig::request_lane`].
+    request_lane: Option<RequestLane>,
     /// Endpoint URL builder, resolved once from `base_url` and `query_params`.
     endpoint: EndpointTemplate,
     first_use_noted: Arc<AtomicBool>,
@@ -1262,6 +1292,7 @@ impl SamplingClient {
             bearer_resolver: config.bearer_resolver,
             header_injector: config.header_injector,
             auth_override: None,
+            request_lane: config.request_lane,
             endpoint,
             first_use_noted: Arc::new(AtomicBool::new(false)),
         })
@@ -1281,6 +1312,30 @@ impl SamplingClient {
     pub fn with_usage_sink(mut self, sink: crate::usage_sink::SharedUsageSink) -> Self {
         self.usage_sink = Some(sink);
         self
+    }
+
+    /// The same client with its conversation requests at the priority of `lane`.
+    pub fn with_request_lane(mut self, lane: RequestLane) -> Self {
+        self.request_lane = Some(lane);
+        self
+    }
+
+    pub fn request_lane(&self) -> Option<RequestLane> {
+        self.request_lane
+    }
+
+    /// The priority to ask for. A tier that `extra_body` names wins over the setting.
+    fn asked_priority(&self) -> RequestPriority {
+        let in_extra_body = ["service_tier", "speed"]
+            .iter()
+            .any(|key| self.extra_body.contains_key(*key));
+        // Ollama's native API has no tiers.
+        if in_extra_body || self.defaults.api_backend == ApiBackend::Ollama {
+            return RequestPriority::Auto;
+        }
+        self.request_lane
+            .map(crate::request_priority::request_priority)
+            .unwrap_or_default()
     }
 
     /// Whether this client reports its usage to a sink.
@@ -1636,7 +1691,18 @@ impl SamplingClient {
         builder: HttpRequest,
         payload: &T,
     ) -> Result<HttpRequest> {
-        let mut request = builder.json(payload).inspect_err(|e| {
+        let priority = crate::request_priority::sending()
+            .map(|priority| priority.sent.wire_fields(&self.defaults.api_backend))
+            .unwrap_or_default();
+        let built = if priority == PriorityFields::default() {
+            builder.json(payload)
+        } else {
+            with_anthropic_beta(builder, priority.anthropic_beta).json(&WithPriority {
+                inner: payload,
+                priority,
+            })
+        };
+        let mut request = built.inspect_err(|e| {
             tracing::error!("Failed to serialize request body: {}", e);
         })?;
         let Some(json) = request.body.take() else {
@@ -1802,6 +1868,7 @@ impl SamplingClient {
             wire_bytes: sent.wire_bytes,
             headers_ms: u64::try_from(sent_at.elapsed().as_millis()).unwrap_or(u64::MAX),
             server_timing,
+            priority: crate::request_priority::sending(),
         });
         Ok(response)
     }
@@ -2871,7 +2938,7 @@ impl SamplingClient {
         Ok(())
     }
 
-    /// Run `send` with the effort fallback ([`crate::effort_fallback`]) and the tool-schema fallback ([`crate::tool_schema_fallback`]).
+    /// Run `send` with the priority fallback ([`crate::request_priority`]), the effort fallback ([`crate::effort_fallback`]) and the tool-schema fallback ([`crate::tool_schema_fallback`]).
     /// Every `conversation*` method goes through it.
     async fn with_tool_schema_fallback<T, Fut>(
         &self,
@@ -2886,8 +2953,10 @@ impl SamplingClient {
             .clone()
             .unwrap_or_else(|| self.defaults.model.clone());
         let route = format!("{} {model}", self.base_url);
-        crate::effort_fallback::send(&route, request, |r| {
-            crate::tool_schema_fallback::send(&model, r, &send)
+        crate::request_priority::send(&route, self.asked_priority(), request, |r| {
+            crate::effort_fallback::send(&route, r, |r| {
+                crate::tool_schema_fallback::send(&model, r, &send)
+            })
         })
         .await
     }

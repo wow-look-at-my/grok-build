@@ -57,6 +57,7 @@ impl SummaryGenerator {
     /// The title client, billed to the session ledger. With no ledger yet, the build fails loud and the title comes from the prompt.
     fn title_client(&self) -> Option<crate::sampling::Client> {
         let mut cfg = self.config.sampler_config.clone()?;
+        cfg.request_lane = Some(xai_grok_sampling_types::RequestLane::Background);
         cfg.usage_sink = self
             .ledger
             .as_ref()
