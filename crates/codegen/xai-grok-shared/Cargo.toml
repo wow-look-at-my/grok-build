@@ -53,6 +53,13 @@ arboard = { workspace = true, features = ["wayland-data-control"] }
 # data-control probe in clipboard.rs (`is_primary_selection_supported`).
 [target.'cfg(target_os = "linux")'.dependencies]
 wl-clipboard-rs = { workspace = true }
+# The clipboard watch (clipboard_watch.rs) reads the selection events of XFixes
+# and of wlr-data-control. All crates are in-graph through arboard.
+wayland-client = { workspace = true }
+wayland-protocols-wlr = { workspace = true }
+x11rb = { workspace = true, features = ["xfixes"] }
+# The watch thread waits on the display and on its stop signal in one poll.
+nix = { workspace = true }
 
 [lints]
 workspace = true

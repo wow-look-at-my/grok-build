@@ -18,7 +18,29 @@ use crate::settings::{
 use crate::theme::Theme;
 use xai_grok_shell::agent::config::UiConfig;
 
+/// Make this thread read as a host with, or without, the display and clipboard image probes.
+fn set_host_probes(supported: bool) {
+    crate::host::set_display_refresh_probe_supported_hook(Some(supported));
+    crate::clipboard::set_clipboard_probe_hook(crate::clipboard::ClipboardProbeHook {
+        snapshot_supported: Some(supported),
+        ..Default::default()
+    });
+}
+
+/// Gates with both host probes present.
+fn voice_gates(kitty_releases: bool, voice_mode: bool) -> RowGates {
+    RowGates {
+        kitty_releases,
+        voice_mode,
+        display_refresh_probe: true,
+        auto_cadence_clock_free: true,
+        clipboard_image_probe: true,
+    }
+}
+
 fn make_state() -> SettingsModalState {
+    // The probe rows are listed only on a host that has the probe.
+    set_host_probes(true);
     SettingsModalState::new(
         Arc::new(SettingsRegistry::defaults()),
         UiConfig::default(),
@@ -314,9 +336,9 @@ fn setting_row_visible_gates_voice_capture_on_key_releases() {
     let voice = meta_for(&reg, "voice_capture_mode");
     let timestamps = meta_for(&reg, "show_timestamps");
     // voice_mode = true; kitty_releases varies.
-    assert!(!setting_row_visible(voice, false, true));
-    assert!(setting_row_visible(voice, true, true));
-    assert!(setting_row_visible(timestamps, false, true));
+    assert!(!setting_row_visible(voice, voice_gates(false, true)));
+    assert!(setting_row_visible(voice, voice_gates(true, true)));
+    assert!(setting_row_visible(timestamps, voice_gates(false, true)));
 }
 
 #[test]
@@ -327,17 +349,254 @@ fn setting_row_visible_hides_voice_rows_when_voice_mode_off() {
     let language = meta_for(&reg, "voice_stt_language");
     let timestamps = meta_for(&reg, "show_timestamps");
     // Gate off: all voice rows gone even with kitty releases
-    assert!(!setting_row_visible(keybind, true, false));
-    assert!(!setting_row_visible(capture, true, false));
-    assert!(!setting_row_visible(language, true, false));
+    assert!(!setting_row_visible(keybind, voice_gates(true, false)));
+    assert!(!setting_row_visible(capture, voice_gates(true, false)));
+    assert!(!setting_row_visible(language, voice_gates(true, false)));
     // Non-voice rows unaffected.
-    assert!(setting_row_visible(timestamps, true, false));
+    assert!(setting_row_visible(timestamps, voice_gates(true, false)));
     // Gate on: all visible (kitty releases for capture).
-    assert!(setting_row_visible(keybind, true, true));
-    assert!(setting_row_visible(capture, true, true));
-    assert!(setting_row_visible(language, true, true));
+    assert!(setting_row_visible(keybind, voice_gates(true, true)));
+    assert!(setting_row_visible(capture, voice_gates(true, true)));
+    assert!(setting_row_visible(language, voice_gates(true, true)));
     // The keybind row (unlike capture) doesn't need key-release reporting.
-    assert!(setting_row_visible(keybind, false, true));
+    assert!(setting_row_visible(keybind, voice_gates(false, true)));
+}
+
+/// Each probe row needs its own probe. No other row reads a probe gate.
+#[test]
+fn setting_row_visible_gates_the_probe_rows_on_their_probes() {
+    let reg = SettingsRegistry::defaults();
+    let cadence = meta_for(&reg, "display_refresh_auto_cadence");
+    let image = meta_for(&reg, "contextual_hints.image_input");
+    let gates = |display_refresh_probe, clipboard_image_probe| RowGates {
+        display_refresh_probe,
+        clipboard_image_probe,
+        ..voice_gates(true, true)
+    };
+    assert!(setting_row_visible(cadence, gates(true, false)));
+    assert!(!setting_row_visible(cadence, gates(false, true)));
+    assert!(setting_row_visible(image, gates(false, true)));
+    assert!(!setting_row_visible(image, gates(true, false)));
+    for meta in reg.all() {
+        if meta.key != cadence.key && meta.key != image.key {
+            assert!(
+                setting_row_visible(meta, gates(false, false)),
+                "`{}` must not depend on a host probe",
+                meta.key
+            );
+        }
+    }
+}
+
+fn lists_row(state: &SettingsModalState, target: &str) -> bool {
+    state
+        .rows
+        .iter()
+        .any(|r| matches!(r, RowEntry::Setting { key, .. } if *key == target))
+}
+
+/// The cadence row is in the list and in the search result only on a host that has the display probe.
+#[test]
+fn the_cadence_row_is_listed_only_with_a_display_probe() {
+    set_host_probes(false);
+    let mut state = make_state_on_this_host();
+    assert!(!lists_row(&state, "display_refresh_auto_cadence"));
+    state.set_query("refresh");
+    let found = |state: &SettingsModalState| {
+        state.filtered_indices().iter().any(|&i| {
+            matches!(
+                state.rows.get(i),
+                Some(RowEntry::Setting {
+                    key: "display_refresh_auto_cadence",
+                    ..
+                })
+            )
+        })
+    };
+    assert!(!found(&state), "a search must not list the hidden row");
+
+    set_host_probes(true);
+    state.rebuild_rows();
+    assert!(lists_row(&state, "display_refresh_auto_cadence"));
+    assert!(found(&state), "a search lists the row on a supported host");
+    crate::host::clear_display_refresh_probe_hook();
+    crate::clipboard::clear_clipboard_probe_hook();
+}
+
+/// With both env cadence knobs set, the row changes no clock, so the gate hides it.
+#[test]
+fn key_visible_hides_the_cadence_row_when_env_pins_both_clocks() {
+    let reg = SettingsRegistry::defaults();
+    let cadence = meta_for(&reg, "display_refresh_auto_cadence");
+    let gates = |display_refresh_probe, auto_cadence_clock_free| RowGates {
+        display_refresh_probe,
+        auto_cadence_clock_free,
+        ..voice_gates(true, true)
+    };
+    assert!(setting_row_visible(cadence, gates(true, true)));
+    assert!(!setting_row_visible(cadence, gates(true, false)));
+    assert!(!setting_row_visible(cadence, gates(false, true)));
+    for meta in reg.all() {
+        if meta.key != cadence.key {
+            assert!(
+                setting_row_visible(meta, gates(true, false)),
+                "`{}` must not depend on the env cadence knobs",
+                meta.key
+            );
+        }
+    }
+}
+
+/// The sheet reads the env cadence knobs: both set hides the row, one set or none lists it.
+#[test]
+fn the_cadence_row_is_hidden_when_env_pins_both_clocks() {
+    use crate::app::display_refresh_startup::test_support::set_cadence_env_hook;
+    set_cadence_env_hook(Some((Some("10"), Some("12"))));
+    let mut state = make_state();
+    assert!(!lists_row(&state, "display_refresh_auto_cadence"));
+    set_cadence_env_hook(Some((Some("nope"), Some(""))));
+    state.rebuild_rows();
+    assert!(
+        !lists_row(&state, "display_refresh_auto_cadence"),
+        "an unparseable value still pins its clock"
+    );
+    set_cadence_env_hook(Some((Some("10"), None)));
+    state.rebuild_rows();
+    assert!(lists_row(&state, "display_refresh_auto_cadence"));
+    set_cadence_env_hook(Some((None, Some("12"))));
+    state.rebuild_rows();
+    assert!(lists_row(&state, "display_refresh_auto_cadence"));
+    set_cadence_env_hook(Some((None, None)));
+    state.rebuild_rows();
+    assert!(lists_row(&state, "display_refresh_auto_cadence"));
+    set_cadence_env_hook(None);
+    crate::host::clear_display_refresh_probe_hook();
+    crate::clipboard::clear_clipboard_probe_hook();
+}
+
+/// The cadence row follows the outcome of the display probe: a probe that read no rate hides it.
+#[test]
+fn the_cadence_row_is_listed_only_when_the_probe_read_a_rate() {
+    crate::host::clear_display_refresh_probe_hook();
+    for skip_reason in ["indeterminate", "timeout", "x11_randr_unavailable", "error"] {
+        crate::host::set_display_refresh_probe_result_hook(
+            crate::host::DisplayRefreshProbeResult {
+                hz: None,
+                source: crate::host::DisplayRefreshSource::LinuxX11,
+                skip_reason,
+                duration_ms: 0,
+            },
+        );
+        let state = make_state_on_this_host();
+        assert!(
+            !lists_row(&state, "display_refresh_auto_cadence"),
+            "{skip_reason}"
+        );
+    }
+    crate::host::set_display_refresh_probe_hook(75);
+    let mut state = make_state_on_this_host();
+    assert!(lists_row(&state, "display_refresh_auto_cadence"));
+    crate::host::set_display_refresh_probe_result_hook(crate::host::DisplayRefreshProbeResult {
+        hz: None,
+        source: crate::host::DisplayRefreshSource::LinuxWayland,
+        skip_reason: "wayland_no_output",
+        duration_ms: 0,
+    });
+    state.rebuild_rows();
+    assert!(!lists_row(&state, "display_refresh_auto_cadence"));
+    crate::host::clear_display_refresh_probe_hook();
+}
+
+/// The image hint row is in the sheet of its group only on a host that has the clipboard image probe.
+/// Without it the next row takes its place, so no key reaches the hidden row.
+#[test]
+fn the_image_hint_row_is_in_its_group_sheet_only_with_a_clipboard_probe() {
+    let reg = SettingsRegistry::defaults();
+    let SettingKind::Group { children: all } = &meta_for(&reg, "contextual_hints").kind else {
+        panic!("`contextual_hints` is a group");
+    };
+    let all: &[SettingKey] = all;
+    let position = all
+        .iter()
+        .position(|key| *key == "contextual_hints.image_input")
+        .expect("the image hint is a child of the group");
+
+    set_host_probes(false);
+    let mut state = make_state_on_this_host();
+    let children = group_children(&state, "contextual_hints");
+    assert_eq!(children.len(), all.len() - 1);
+    assert!(!children.contains(&"contextual_hints.image_input"));
+    assert!(state.focus_key("contextual_hints"));
+    let _ = handle_settings_key(
+        &mut state,
+        &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+    );
+    for _ in 0..position {
+        let _ = handle_settings_key(
+            &mut state,
+            &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+        );
+    }
+    let out = handle_settings_key(
+        &mut state,
+        &KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
+    );
+    assert!(
+        !matches!(
+            out,
+            SettingsKeyOutcome::Action(Action::SetContextualHintImageInput(_))
+        ),
+        "the hidden row must take no key, got {out:?}"
+    );
+    set_host_probes(true);
+    assert_eq!(group_children(&state, "contextual_hints"), all.to_vec());
+    let out = handle_settings_key(
+        &mut state,
+        &KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE),
+    );
+    assert!(
+        matches!(
+            out,
+            SettingsKeyOutcome::Action(Action::SetContextualHintImageInput(false))
+        ),
+        "on a supported host the same place holds the image hint, got {out:?}"
+    );
+    crate::host::clear_display_refresh_probe_hook();
+    crate::clipboard::clear_clipboard_probe_hook();
+}
+
+/// A stored value of a hidden row still loads.
+#[test]
+fn a_hidden_probe_row_keeps_its_stored_value() {
+    set_host_probes(false);
+    let mut ui = UiConfig::default();
+    ui.display_refresh.auto_cadence_enabled = Some(false);
+    ui.contextual_hints.image_input = Some(false);
+    let state = SettingsModalState::new(
+        Arc::new(SettingsRegistry::defaults()),
+        ui,
+        PagerLocalSnapshot::default(),
+    );
+    assert!(!lists_row(&state, "display_refresh_auto_cadence"));
+    assert_eq!(
+        state.value_for("display_refresh_auto_cadence"),
+        Some(SettingValue::Bool(false))
+    );
+    assert_eq!(
+        state.value_for("contextual_hints.image_input"),
+        Some(SettingValue::Bool(false))
+    );
+    crate::host::clear_display_refresh_probe_hook();
+    crate::clipboard::clear_clipboard_probe_hook();
+}
+
+/// A state that reads the probe hooks as they are set now.
+fn make_state_on_this_host() -> SettingsModalState {
+    SettingsModalState::new(
+        Arc::new(SettingsRegistry::defaults()),
+        UiConfig::default(),
+        PagerLocalSnapshot::default(),
+    )
 }
 
 #[test]

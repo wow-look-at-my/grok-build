@@ -919,10 +919,13 @@ pub(super) fn compute_filtered(
         return (0..rows.len()).collect();
     }
     let mut matched_keys: Vec<SettingKey> = registry.search(query).iter().map(|m| m.key).collect();
-    // A child row lives only inside its group's sheet, so a match on it shows the group.
+    // A child row lives only inside its group's sheet, so a match on a listed child shows the group.
+    let gates = RowGates::current();
     for meta in registry.all() {
         if let SettingKind::Group { children } = &meta.kind
-            && children.iter().any(|c| matched_keys.contains(c))
+            && visible_children(children, gates)
+                .iter()
+                .any(|c| matched_keys.contains(c))
             && !matched_keys.contains(&meta.key)
         {
             matched_keys.push(meta.key);
@@ -949,30 +952,65 @@ pub(super) fn compute_filtered(
     result
 }
 
+/// The process and host gates that can hide a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RowGates {
+    pub kitty_releases: bool,
+    pub voice_mode: bool,
+    /// The display refresh probe read a rate.
+    pub display_refresh_probe: bool,
+    /// The env cadence knobs leave at least one paint clock to auto-cadence.
+    pub auto_cadence_clock_free: bool,
+    /// The clipboard image probe works: on Linux, the clipboard watch found its protocol or extension.
+    pub clipboard_image_probe: bool,
+}
+
+impl RowGates {
+    pub(super) fn current() -> Self {
+        Self {
+            kitty_releases: crate::app::kitty_releases_reported(),
+            voice_mode: crate::app::voice_mode_enabled(),
+            display_refresh_probe: crate::host::display_refresh_probe_supported(),
+            auto_cadence_clock_free: crate::app::display_refresh_startup::auto_cadence_has_a_clock(
+            ),
+            clipboard_image_probe: crate::clipboard::clipboard_image_probe_supported(),
+        }
+    }
+}
+
+pub(super) fn setting_row_visible(meta: &SettingMeta, gates: RowGates) -> bool {
+    key_visible(meta.key, gates)
+}
+
 /// Row visibility: voice rows need the voice gate; capture needs key releases.
+/// A row that acts through a host probe needs that probe.
+/// The cadence row also needs a paint clock that env does not pin.
 /// Pure for unit tests.
-pub(super) fn setting_row_visible(
-    meta: &SettingMeta,
-    kitty_releases: bool,
-    voice_mode: bool,
-) -> bool {
-    if !voice_mode
+fn key_visible(key: &str, gates: RowGates) -> bool {
+    if !gates.voice_mode
         && matches!(
-            meta.key,
+            key,
             "voice_keybind_enabled" | "voice_capture_mode" | "voice_stt_language"
         )
     {
         return false;
     }
-    if meta.key == "voice_capture_mode" && !kitty_releases {
+    if key == "voice_capture_mode" && !gates.kitty_releases {
+        return false;
+    }
+    if key == "display_refresh_auto_cadence"
+        && !(gates.display_refresh_probe && gates.auto_cadence_clock_free)
+    {
+        return false;
+    }
+    if key == "contextual_hints.image_input" && !gates.clipboard_image_probe {
         return false;
     }
     true
 }
 
 fn build_rows(registry: &SettingsRegistry) -> Vec<RowEntry> {
-    let kitty_releases = crate::app::kitty_releases_reported();
-    let voice_mode = crate::app::voice_mode_enabled();
+    let gates = RowGates::current();
     // Keys that belong to a group sub-sheet are rendered only inside that sheet, never as their own top-level rows
     let group_children: std::collections::HashSet<SettingKey> = registry
         .all()
@@ -991,7 +1029,7 @@ fn build_rows(registry: &SettingsRegistry) -> Vec<RowEntry> {
             if meta.category != *cat {
                 continue;
             }
-            if !setting_row_visible(meta, kitty_releases, voice_mode) {
+            if !setting_row_visible(meta, gates) {
                 continue;
             }
             if group_children.contains(meta.key) {
@@ -1273,12 +1311,21 @@ pub(super) fn validate_string(
 /// language list (25 codes + client-only `auto` = 26) with headroom.
 pub(crate) const MAX_PICKER_CHOICES: usize = 32;
 
-/// The children of a group setting, or an empty slice if `key` is not a group.
-pub(super) fn group_children(state: &SettingsModalState, key: SettingKey) -> &'static [SettingKey] {
+/// The children of a group setting that this host lists. Empty if `key` is not a group.
+pub(super) fn group_children(state: &SettingsModalState, key: SettingKey) -> Vec<SettingKey> {
     match state.registry.find(key).map(|m| &m.kind) {
-        Some(SettingKind::Group { children }) => children,
-        _ => &[],
+        Some(SettingKind::Group { children }) => visible_children(children, RowGates::current()),
+        _ => Vec::new(),
     }
+}
+
+/// The children that `gates` leave in a group sub-sheet, in registry order.
+pub(super) fn visible_children(children: &[SettingKey], gates: RowGates) -> Vec<SettingKey> {
+    children
+        .iter()
+        .copied()
+        .filter(|child| key_visible(child, gates))
+        .collect()
 }
 
 /// The runtime gates that can hide an Enum choice, gathered once per picker query.

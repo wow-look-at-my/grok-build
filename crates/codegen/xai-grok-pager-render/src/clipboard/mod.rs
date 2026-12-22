@@ -875,7 +875,7 @@ fn should_run_attachment_probe(
 /// Cheap enough for the event loop; the heavy probe is deferred.
 pub fn attachment_probe_gate(clipboard_text: Option<&str>) -> Option<Option<u64>> {
     // One snapshot read; a None change_count means the snapshot was unavailable, so the gate must not rule out a raster
-    let (snapshot_change_count, snapshot_has_image) = clipboard_image_snapshot();
+    let (snapshot_change_count, snapshot_has_image) = paste_gate_snapshot();
     should_run_attachment_probe(
         attachment_probe_route(clipboard_text),
         clipboard_image_probe_supported(),
@@ -1085,8 +1085,9 @@ struct AttachmentsProbeResult {
 /// Re-exported so pager code does not import the shell directly.
 pub use xai_grok_shared::clipboard::{ImageData, OSASCRIPT_WAIT};
 
-/// One pasteboard snapshot `(change_count, has_pasteable_image)` read in a single native pass (macOS native, sub-millisecond, no data read).
-/// `(None, false)` off-macOS or when AppKit cannot be loaded.
+/// One pasteboard snapshot `(change_count, has_pasteable_image)` with no data read.
+/// macOS reads it in a single native pass. Linux reads the clipboard watch, which can trail a copy for a moment.
+/// `(None, false)` when no probe answers.
 pub fn clipboard_image_snapshot() -> (Option<u64>, bool) {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(snapshot) = test_support::hook_image_snapshot() {
@@ -1095,9 +1096,18 @@ pub fn clipboard_image_snapshot() -> (Option<u64>, bool) {
     xai_grok_shared::clipboard::clipboard_image_snapshot()
 }
 
-/// Cheap pasteboard `changeCount` read (one native message, no type scan, no data read).
+/// The snapshot the paste gate may trust: one read from the pasteboard at the call. `(None, false)` off macOS, so a paste there always reads.
+fn paste_gate_snapshot() -> (Option<u64>, bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(snapshot) = test_support::hook_image_snapshot() {
+        return snapshot;
+    }
+    xai_grok_shared::clipboard::clipboard_paste_snapshot()
+}
+
+/// Cheap pasteboard `changeCount` read (no type scan, no data read).
 /// The focus-driven clipboard-image tip checks this first: a delta here is what gates the heavier [`clipboard_image_snapshot`] classification.
-/// `None` off-macOS.
+/// `None` when no probe answers.
 pub fn clipboard_change_count() -> Option<u64> {
     // Hook consistency: a hooked snapshot's change_count is the changeCount
     #[cfg(any(test, feature = "test-support"))]
@@ -1107,8 +1117,8 @@ pub fn clipboard_change_count() -> Option<u64> {
     xai_grok_shared::clipboard::clipboard_change_count()
 }
 
-/// Whether the fast image probe exists on this platform.
-/// Gates the focus-driven clipboard-image tip so non-macOS never probes.
+/// Whether the fast image probe exists on this host.
+/// Gates the focus-driven clipboard-image tip so a host with no probe never polls.
 pub fn clipboard_image_probe_supported() -> bool {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(supported) = test_support::hook_image_probe_supported() {
@@ -1117,7 +1127,18 @@ pub fn clipboard_image_probe_supported() -> bool {
     xai_grok_shared::clipboard::clipboard_image_probe_supported()
 }
 
-/// One-time AppKit `dlopen` off the event loop so the first focus-gain probe does not stall a frame. Probe stays synchronous.
+/// Start the Linux clipboard watch when the image-input row is on, or stop it when the row is off.
+/// The first call also finds out whether the host can watch the clipboard. It never blocks.
+pub fn set_image_watch_enabled(enabled: bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    if test_support::record_image_watch_request(enabled) {
+        return;
+    }
+    xai_grok_shared::clipboard::set_clipboard_watch_enabled(enabled);
+}
+
+/// One-time probe setup off the event loop: the AppKit `dlopen` on macOS.
+/// The first focus-gain probe then does not stall a frame.
 pub fn prewarm_image_probe() {
     use std::sync::Once;
     static WARMED: Once = Once::new();
@@ -1321,6 +1342,21 @@ pub mod test_support {
     pub(super) fn hook_image_probe_supported() -> Option<bool> {
         HOOK.with(|h| h.borrow().as_ref().and_then(|hook| hook.snapshot_supported))
     }
+
+    thread_local! {
+        static WATCH_REQUEST: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    /// Keep the watch request of this thread. Returns true while a hook is set, so a test starts no real watch.
+    pub(super) fn record_image_watch_request(enabled: bool) -> bool {
+        WATCH_REQUEST.with(|c| c.set(Some(enabled)));
+        HOOK.with(|h| h.borrow().is_some())
+    }
+
+    /// The last `set_image_watch_enabled` value on this thread.
+    pub fn image_watch_request() -> Option<bool> {
+        WATCH_REQUEST.with(Cell::get)
+    }
 }
 
 #[cfg(all(any(test, feature = "test-support"), target_os = "linux"))]
@@ -1328,7 +1364,7 @@ pub use test_support::primary_selection_read_call_count;
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::{
     ClipboardProbeHook, clear_clipboard_probe_hook, clipboard_probe_call_count,
-    set_clipboard_probe_hook,
+    image_watch_request, set_clipboard_probe_hook,
 };
 
 // ===========================================================================
