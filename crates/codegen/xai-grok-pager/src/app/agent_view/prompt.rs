@@ -223,10 +223,13 @@ impl AgentView {
                         self.prompt.slash_commit_preview();
                         self.prompt.accept_slash_completion(&self.session.models);
                         let chains = had_selection
-                            && !crate::slash::is_command_complete(
+                            && (!crate::slash::is_command_complete(
                                 self.prompt.text(),
                                 self.prompt.slash_controller.registry(),
-                            );
+                            ) || self
+                                .prompt
+                                .slash_controller
+                                .opens_a_level(self.prompt.text(), &self.session.models));
                         if chains {
                             return InputOutcome::Changed;
                         }
@@ -1094,6 +1097,40 @@ mod shift_tab_cycle_mode_tests {
             ),
             "got {outcome:?}; prompt={:?}",
             agent.prompt.text()
+        );
+    }
+
+    /// Enter walks from the model to its provider to its tier, and only the tier is sent.
+    #[test]
+    fn enter_opens_each_model_level_before_it_sends() {
+        let mut agent = super::test_fixtures::make_agent();
+        agent.session.models = crate::slash::commands::model::tests::state_with_tiers();
+        let mut typed = "/model deepseek v4.1 flash 1017".to_owned();
+        for next in ["fireworks", "ultrafast"] {
+            agent.prompt.set_text(&typed);
+            agent.prompt.set_cursor(typed.len());
+            agent.prompt.refresh_slash(&agent.session.models);
+            let outcome = agent
+                .handle_prompt_key_for_test(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            assert!(
+                matches!(outcome, InputOutcome::Changed),
+                "{typed:?} got {outcome:?}"
+            );
+            assert!(agent.prompt.slash_open(), "{typed:?} opens the next level");
+            typed = format!("{}{next}", agent.prompt.text());
+        }
+        agent.prompt.set_text(&typed);
+        agent.prompt.set_cursor(typed.len());
+        agent.prompt.refresh_slash(&agent.session.models);
+        let outcome =
+            agent.handle_prompt_key_for_test(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(
+            matches!(
+                outcome,
+                InputOutcome::Action(Action::SendPrompt(ref text))
+                    if text == "/model openrouter/deepseek/deepseek-v4.1-flash-1017#fireworks/ultrafast"
+            ),
+            "got {outcome:?}"
         );
     }
 

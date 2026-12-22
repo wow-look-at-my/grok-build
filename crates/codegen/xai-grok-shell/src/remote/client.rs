@@ -949,6 +949,11 @@ pub(crate) fn parse_remote_model_value(
         loaded_in_vram: None,
         listed_apis,
         listed_embedding,
+        endpoints_link: obj
+            .get("links")
+            .and_then(|links| links.get("details"))
+            .and_then(|link| link.as_str())
+            .map(str::to_owned),
         inference_idle_timeout_secs: get_u64(obj, "inferenceIdleTimeoutSecs")
             .or_else(|| get_u64(obj, "inference_idle_timeout_secs")),
         max_retries: get_u64(obj, "maxRetries")

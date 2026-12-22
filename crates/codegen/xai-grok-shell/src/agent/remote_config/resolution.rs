@@ -9,6 +9,7 @@ use crate::agent::config::{self, ModelEntry};
 use crate::agent::model_provider_discovery::pick_by_model_id;
 use agent_client_protocol as acp;
 use xai_grok_sampling_types::ReasoningEffort;
+use xai_grok_sampling_types::model_endpoint::endpoint_url_key;
 
 /// Resolve a model's context window from a `/v1/models` listing, per exact
 /// requested slug. The listing is the parsed provider response (each entry
@@ -242,12 +243,12 @@ pub(crate) fn resolve_route_catalog_key(
     model: &str,
     base_url: &str,
 ) -> Option<acp::ModelId> {
-    let base_url = normalize_route_url(base_url);
+    let base_url = endpoint_url_key(base_url);
     let on_route = |entry: &ModelEntry| {
         !base_url.is_empty()
             && std::iter::once(entry.info.base_url.as_str())
                 .chain(entry.api_base_url.as_deref())
-                .any(|url| normalize_route_url(url) == base_url)
+                .any(|url| endpoint_url_key(url) == base_url)
     };
     if let Some(entry) = models.get(model)
         && on_route(entry)
@@ -262,11 +263,6 @@ pub(crate) fn resolve_route_catalog_key(
     )
     .map(|(key, _)| acp::ModelId::new(key.clone()))
     .or_else(|| resolve_catalog_key(models, &acp::ModelId::new(model)))
-}
-
-/// A URL without case or trailing slashes, for comparison only.
-fn normalize_route_url(url: &str) -> String {
-    url.trim().trim_end_matches('/').to_ascii_lowercase()
 }
 
 /// Catalog key for a persisted session model id, restricted to **selectable** entries.
@@ -786,6 +782,35 @@ pub(crate) fn merge_additive_catalog(
     catalog.extend(additive);
     apply_favorites(cfg, &mut catalog);
     catalog
+}
+
+/// Whether `disabled_models` names this entry.
+pub(crate) fn is_disabled(cfg: &config::Config, key: &str, entry: &ModelEntry) -> bool {
+    ModelGlobSet::compile(cfg.models.disabled_models.as_deref())
+        .is_ok_and(|set| set.is_some_and(|set| set.matches(key, &entry.model)))
+}
+
+/// Apply the filters that can name a pinned entry itself. It already carries the
+/// answers for its plain model. The user's own allowlist can add a pin only by its
+/// exact id: a glob can match the tag and let any model through.
+pub(crate) fn filter_pinned_entry(cfg: &config::Config, key: &str, entry: &mut ModelEntry) {
+    if let EffectiveAllowlist::User(patterns) = effective_allowlist(cfg)
+        && patterns.iter().any(|pattern| pattern == key)
+        && !entry.info.base_url.trim().is_empty()
+    {
+        entry.info.user_selectable = true;
+    }
+    if ModelGlobSet::compile(cfg.models.hidden_models.as_deref())
+        .is_ok_and(|set| set.is_some_and(|set| set.matches(key, &entry.model)))
+    {
+        entry.info.hidden = true;
+    }
+    if let Some(effort) = cfg.models.default_reasoning_effort
+        && cfg.models.default.as_deref() == Some(key)
+        && entry.info.supports_reasoning_effort
+    {
+        entry.info.reasoning_effort = Some(effort);
+    }
 }
 
 /// The entry keeps its own model id, and `model_at` picks the id for this effort when a request is prepared.

@@ -114,6 +114,7 @@ fn list_path_completions(cwd: &Path, query: &str) -> Vec<ArgItem> {
             },
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         });
 
         // Pre-sort cap to avoid pathological directories.

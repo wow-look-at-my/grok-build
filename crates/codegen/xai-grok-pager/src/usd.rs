@@ -51,12 +51,41 @@ impl fmt::Display for Usd {
     }
 }
 
+/// The token price a listing states, in dollars. It keeps fractions of a cent,
+/// because tiers can differ by less than a cent.
+pub fn price_per_mtok(price: f64) -> String {
+    if price > 0.0 && price < 0.0001 {
+        return "<$0.0001".to_owned();
+    }
+    let mut text = format!("{price:.4}");
+    for _ in 0..2 {
+        if text.ends_with('0') {
+            text.pop();
+        }
+    }
+    format!("${text}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn text(usd: Usd) -> String {
         usd.to_string()
+    }
+
+    #[test]
+    fn a_token_price_keeps_the_digits_that_matter() {
+        for (price, shown) in [
+            (0.0, "$0.00"),
+            (0.075, "$0.075"),
+            (0.375, "$0.375"),
+            (0.00001, "<$0.0001"),
+            (1.2, "$1.20"),
+            (15.0, "$15.00"),
+        ] {
+            assert_eq!(price_per_mtok(price), shown);
+        }
     }
 
     fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

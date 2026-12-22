@@ -602,6 +602,25 @@ pub(crate) async fn run_shell_child(
         cwd,
         &definition,
     );
+    let definition_model = match &definition.model {
+        xai_grok_agent::config::ModelOverride::Override(id) => Some(id.as_str()),
+        xai_grok_agent::config::ModelOverride::Inherit => None,
+    };
+    let source_model = resume_source.as_ref().and_then(|s| s.model_id.as_deref());
+    for id in [
+        request.runtime_overrides.model.as_deref(),
+        effective_runtime.model.as_deref(),
+        definition_model,
+        source_model,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        // The spawn context holds a copy of the catalog from before this pin.
+        if ctx.models_manager.ensure_pinned(id) {
+            ctx.available_models = ctx.models_manager.models();
+        }
+    }
     let prompt = request.prompt.clone();
     if let Some(ref err) = effective_runtime.persona_error {
         tracing::error!(
@@ -658,7 +677,12 @@ pub(crate) async fn run_shell_child(
                 });
                 model_policy::hidden_selection_message(model_policy::MODEL_PARAM)
             }
-            TaskModelAdmissionError::Unavailable(message) => message,
+            TaskModelAdmissionError::Unavailable(message) => {
+                match ctx.models_manager.catalog_key(&requested) {
+                    Some(_) => message,
+                    None => ctx.models_manager.pin_error(&requested).unwrap_or(message),
+                }
+            }
         };
         return child_run_output(failure_result(&request, &message), completion_data, None);
     }
