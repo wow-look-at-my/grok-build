@@ -3,6 +3,7 @@
 use std::sync::{LazyLock, RwLock};
 
 use indexmap::IndexMap;
+use xai_grok_sampling_types::model_endpoint::endpoint_url_key;
 
 use crate::config::SamplerConfig;
 
@@ -66,14 +67,10 @@ fn describe(route: &ProviderRoute) -> String {
     }
 }
 
-/// A URL without case or trailing slashes, for comparison only.
-fn normalize(url: &str) -> String {
-    url.trim().trim_end_matches('/').to_ascii_lowercase()
-}
 
 /// The route of the provider at `base_url`.
 pub fn route_for(base_url: &str) -> Option<ProviderRoute> {
-    let wanted = normalize(base_url);
+    let wanted = endpoint_url_key(base_url);
     if wanted.is_empty() {
         return None;
     }
@@ -81,7 +78,7 @@ pub fn route_for(base_url: &str) -> Option<ProviderRoute> {
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .iter()
-        .find(|route| normalize(&route.provider_base_url) == wanted)
+        .find(|route| endpoint_url_key(&route.provider_base_url) == wanted)
         .cloned()
 }
 
