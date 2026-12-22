@@ -7,6 +7,7 @@ use xai_grok_shell::sampling::types::{endpoint_meta, loaded_in_vram_meta, provid
 use super::tooltip::{TooltipCard, TooltipSource};
 use crate::acp::model_state::ModelState;
 use crate::slash::commands::context_window::format_window;
+use crate::usd::price_per_mtok;
 
 type Meta = serde_json::Map<String, serde_json::Value>;
 
@@ -164,23 +165,9 @@ fn meta_price(meta: Option<&Meta>) -> Option<String> {
 fn price_text(input: Option<f64>, output: Option<f64>, cached: Option<f64>) -> Option<String> {
     let parts: Vec<String> = [(input, "in"), (output, "out"), (cached, "cached")]
         .into_iter()
-        .filter_map(|(rate, name)| Some(format!("{} {name}", dollars(positive(rate)?))))
+        .filter_map(|(rate, name)| Some(format!("{} {name}", price_per_mtok(positive(rate)?))))
         .collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
-}
-
-/// Dollars with cents, and up to more digits for a rate that needs them.
-fn dollars(rate: f64) -> String {
-    if rate < 0.0001 {
-        return "<$0.0001".to_owned();
-    }
-    let mut text = format!("{rate:.4}");
-    for _ in 0..2 {
-        if text.ends_with('0') {
-            text.pop();
-        }
-    }
-    format!("${text}")
 }
 
 fn latency_text(ms: f64) -> String {
@@ -346,10 +333,6 @@ mod tests {
 
     #[test]
     fn amounts_are_short_and_true() {
-        assert_eq!(dollars(1.2), "$1.20");
-        assert_eq!(dollars(0.375), "$0.375");
-        assert_eq!(dollars(15.0), "$15.00");
-        assert_eq!(dollars(0.000_01), "<$0.0001");
         assert_eq!(tokens_text(200_000), "200k");
         assert_eq!(tokens_text(1_000_000), "1M");
         assert_eq!(tokens_text(1_572_864), "1.5M");
