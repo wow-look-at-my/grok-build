@@ -683,7 +683,7 @@ mod tests {
             plain_bytes: 900,
             wire_bytes: 900,
             headers_ms: 30,
-            server_timing: Vec::new(),
+            ..Default::default()
         };
         assert_eq!(
             transport_summary(&transport),
@@ -703,6 +703,7 @@ mod tests {
             server_timing: xai_grok_sampling_types::parse_server_timing([
                 "relay-decode;dur=1.6, relay-upstream;dur=410.2;desc=\"openrouter\"",
             ]),
+            speed: None,
         };
         assert_eq!(transport.link_ms(), Some(38));
         assert_eq!(
