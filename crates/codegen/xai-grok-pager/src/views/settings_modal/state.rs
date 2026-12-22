@@ -683,7 +683,6 @@ impl SettingsModalState {
                             search_extra: String::new(),
                             model_id: None,
                             opens: None,
-                            opens: None,
                         })
                         .collect(),
                 ),
@@ -1400,6 +1399,7 @@ pub(super) fn picker_choices(state: &SettingsModalState, key: SettingKey) -> Vec
                     description: choice.description.to_string(),
                     search_extra: String::new(),
                     model_id: None,
+                    opens: None,
                 })
                 .collect()
         }

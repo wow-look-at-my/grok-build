@@ -648,10 +648,7 @@ fn window_insert_text(
     prefix: &str,
     window: u64,
 ) -> String {
-    let chains_to_effort = models
-        .available
-        .get(model_id)
-        .is_some_and(supports_reasoning_effort);
+    let chains_to_effort = models.takes_effort(model_id);
     let label = format_window(window);
     if chains_to_effort {
         format!("{prefix} {label} ")
@@ -663,7 +660,7 @@ fn window_insert_text(
 /// One row per effort level for the `/model` chained effort phase.
 /// `prefix` is the name or catalog id the user typed. `insert_text` is `"{prefix} {effort}"`.
 fn build_effort_items(models: &ModelState, model_id: &acp::ModelId, prefix: &str) -> Vec<ArgItem> {
-    if !models.available.contains_key(model_id) {
+    if !models.takes_effort(model_id) {
         return Vec::new();
     }
     let is_current_model = models.current.as_ref() == Some(model_id);

@@ -1019,6 +1019,8 @@ impl ModelsManager {
             .model_endpoints_complete
             .store(true, Ordering::Release);
         if count == 0 {
+            // A client that asked too early learns here that nothing more comes.
+            self.notify_models_updated();
             return;
         }
         tracing::info!(

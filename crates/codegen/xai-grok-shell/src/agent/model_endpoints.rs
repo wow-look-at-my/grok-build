@@ -535,7 +535,7 @@ pub(crate) fn add_pinned_entries(
     }
 }
 
-/// `pricing` of the ACP model meta: USD per tokens, known rates only.
+/// `pricing` of the ACP model meta, in USD per Mtok. An unknown rate has no key.
 pub(crate) fn pricing_meta(pricing: &ModelPricing) -> Option<Value> {
     let rates = [
         ("inputUsdPerMtok", pricing.input_per_token_usd),

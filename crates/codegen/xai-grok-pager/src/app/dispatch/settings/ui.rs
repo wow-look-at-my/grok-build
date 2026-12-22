@@ -623,10 +623,7 @@ pub(crate) fn build_pager_snapshot(app: &AppView) -> crate::settings::PagerLocal
 
 fn agent_model_tree(app: &AppView) -> Option<std::sync::Arc<crate::acp::model_tree::ModelTree>> {
     match app.active_view {
-        ActiveView::Agent(id) => app
-            .agents
-            .get(&id)
-            .map(|agent| agent.session.models.tree()),
+        ActiveView::Agent(id) => app.agents.get(&id).map(|agent| agent.session.models.tree()),
         _ => None,
     }
 }
