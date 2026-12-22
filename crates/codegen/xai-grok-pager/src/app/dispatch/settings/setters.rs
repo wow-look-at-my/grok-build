@@ -1992,7 +1992,7 @@ pub(in crate::app::dispatch) fn set_default_model_inner(
         let Some(agent) = app.agents.get_mut(&aid) else {
             return false;
         };
-        if !agent.session.models.available.contains_key(id) {
+        if !agent.session.models.adopt_pinned(id) {
             return false;
         }
         // Update the agent's session model state's current pointer
@@ -2003,7 +2003,7 @@ pub(in crate::app::dispatch) fn set_default_model_inner(
     // Mirror the new default into the app-level model state too
     // A later `/new` or `/clear` creates a fresh session by cloning `app.models` (`dispatch_new_session_inner_with_id`)
     // Without this mirror, that new session (and the welcome card it commits) would show the previous default until the next `example.invalid/models/update` roundtrip
-    if app.models.available.contains_key(id) {
+    if app.models.adopt_pinned(id) {
         app.models.set_current(id.clone(), None);
     }
     true
@@ -2033,7 +2033,7 @@ pub(in crate::app::dispatch) fn set_default_model(
 
     // Snapshot the previous id and display name from the active agent's session (the same source `set_default_model_inner` mutates and the modal reads)
     let (prev_id, session_id, available_has_new, new_display) = {
-        let Some(agent) = app.agents.get(&aid) else {
+        let Some(agent) = app.agents.get_mut(&aid) else {
             tracing::error!(
                 target: "settings",
                 key = "default_model",
@@ -2043,7 +2043,7 @@ pub(in crate::app::dispatch) fn set_default_model(
         };
         let prev_id = agent.session.models.current.clone();
         let session_id = agent.session.session_id.clone();
-        let available_has_new = agent.session.models.available.contains_key(&new_id);
+        let available_has_new = agent.session.models.adopt_pinned(&new_id);
         let new_display = agent.session.models.display_name_for(&new_id);
         (prev_id, session_id, available_has_new, new_display)
     };
@@ -2235,7 +2235,7 @@ pub(in crate::app::dispatch) fn set_harness_model(
 /// the catalog display name. `None` refuses the commit. The modal's picker
 /// only offers catalog entries, so an id outside the active agent's catalog
 /// is validator skew. `target` names the slot or group in the log.
-fn catalog_display_name(app: &AppView, target: &str, model_id: &str) -> Option<String> {
+fn catalog_display_name(app: &mut AppView, target: &str, model_id: &str) -> Option<String> {
     if model_id.is_empty() {
         return Some("cleared".to_string());
     }
@@ -2248,7 +2248,7 @@ fn catalog_display_name(app: &AppView, target: &str, model_id: &str) -> Option<S
         return None;
     };
     let id = acp::ModelId::new(std::sync::Arc::from(model_id));
-    let Some(agent) = app.agents.get(&aid) else {
+    let Some(agent) = app.agents.get_mut(&aid) else {
         tracing::error!(
             target: "settings",
             target_id = target,
@@ -2256,7 +2256,7 @@ fn catalog_display_name(app: &AppView, target: &str, model_id: &str) -> Option<S
         );
         return None;
     };
-    if !agent.session.models.available.contains_key(&id) {
+    if !agent.session.models.adopt_pinned(&id) {
         tracing::error!(
             target: "settings",
             target_id = target,

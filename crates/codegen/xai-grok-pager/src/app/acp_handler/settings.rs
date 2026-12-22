@@ -40,6 +40,8 @@ pub(super) fn handle_models_update(notif: &acp::ExtNotification, app: &mut AppVi
             // A config edit can change the window. The bar must show it now, not after the next turn.
             agent.refresh_context_total();
         }
+        app.pending_effects
+            .push(crate::app::actions::Effect::FetchModelEndpoints);
         // An open settings sheet lists these models. A listing that arrives late must reach it.
         crate::app::dispatch::refresh_open_settings_modals(app);
         true
