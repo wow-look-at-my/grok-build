@@ -867,12 +867,15 @@ mod tests {
         let state = state_with_a_shared_name();
         let items = ModelCommand.search_args(&ctx_for(&state), "").unwrap();
         let displays: Vec<&str> = items.iter().map(|i| i.display.as_str()).collect();
-        assert_eq!(displays, vec!["Grok 4.7", "grok-4.7"]);
+        assert_eq!(displays, vec!["Grok 4.7"]);
         assert_eq!(
-            items[1].insert_text, "grok-4.7 ",
+            items[0].insert_text, "Grok 4.7 ",
             "the trailing space chains into the route phase"
         );
-        assert_eq!(items[1].description, "2 providers: local, relay");
+        assert_eq!(
+            items[0].description,
+            "3 providers: api.example.invalid, local, relay"
+        );
     }
 
     #[test]
@@ -884,7 +887,11 @@ mod tests {
         let displays: Vec<&str> = items.iter().map(|i| i.display.as_str()).collect();
         assert_eq!(
             displays,
-            vec!["local (localhost:18080)", "relay (relay.example)"]
+            vec![
+                "api.example.invalid",
+                "local (localhost:18080)",
+                "relay (relay.example)"
+            ]
         );
     }
 
@@ -917,11 +924,23 @@ mod tests {
         ] {
             state.available.insert(id, info);
         }
-        let items = ModelCommand
-            .suggest_args(&ctx_for(&state), "grok-4.7 ")
-            .unwrap();
-        let inserts: Vec<&str> = items.iter().map(|i| i.insert_text.as_str()).collect();
-        assert_eq!(inserts, vec!["local/grok-4.7", "relay/grok-4.7"]);
+        let inserts = |query: &str| -> Vec<String> {
+            ModelCommand
+                .suggest_args(&ctx_for(&state), query)
+                .unwrap()
+                .into_iter()
+                .map(|item| item.insert_text)
+                .collect()
+        };
+        let group = inserts("").remove(0);
+        let routes = inserts(&group);
+        assert_eq!(routes, ["grok-4.7 ", "local/grok-4.7", "relay/grok-4.7"]);
+        assert!(
+            inserts(&routes[0])
+                .iter()
+                .all(|row| row.starts_with("grok-4.7 ") && row != "grok-4.7 "),
+            "the picked route goes on to its effort, not back to the routes"
+        );
     }
 
     #[test]
@@ -957,7 +976,10 @@ mod tests {
         let items = ModelCommand
             .suggest_args(&ctx_for(&state), "grok-4.7 ")
             .unwrap();
-        for (item, expected) in items.iter().zip(["local/grok-4.7", "relay/grok-4.7"]) {
+        for (item, expected) in items
+            .iter()
+            .zip(["grok-4.7", "local/grok-4.7", "relay/grok-4.7"])
+        {
             assert_eq!(item.insert_text, expected);
             let mut ctx = dummy_exec_ctx(&state);
             match ModelCommand.run(&mut ctx, &item.insert_text) {
@@ -986,6 +1008,104 @@ mod tests {
             .suggest_args(&ctx_for(&state), &routes[1].insert_text)
             .unwrap();
         assert_eq!(items[0].insert_text, "relay/r xhigh");
+    }
+
+    const ULTRAFAST: &str = "openrouter/deepseek/deepseek-v4.1-flash-1017#fireworks/ultrafast";
+
+    /// A reasoning model on an aggregator, with the tiers of its upstreams.
+    fn state_with_tiers() -> ModelState {
+        use xai_grok_sampling_types::model_endpoint::{ModelEndpoint, ModelEndpointCatalog};
+        let plain = "openrouter/deepseek/deepseek-v4.1-flash-1017";
+        let mut state = ModelState::default();
+        let (id, mut info) = model_with_reasoning(plain, "DeepSeek V4.1 Flash 1017");
+        if let Some(meta) = info.meta.as_mut() {
+            meta.insert("provider".into(), "openrouter".into());
+            meta.insert("endpoint".into(), "openrouter.ai".into());
+        }
+        state.available.insert(id, info);
+        let endpoint = |upstream: &str, tag: &str| ModelEndpoint {
+            tag: tag.into(),
+            upstream: upstream.into(),
+            context_window: Some(500_000),
+            ..ModelEndpoint::default()
+        };
+        let mut catalog = ModelEndpointCatalog::default();
+        catalog.endpoints.insert(
+            plain.into(),
+            vec![
+                endpoint("Fireworks", "fireworks"),
+                endpoint("Fireworks", "fireworks/ultrafast"),
+                endpoint("Together", "together"),
+            ],
+        );
+        state.endpoints = std::sync::Arc::new(catalog);
+        state
+    }
+
+    #[test]
+    fn the_phases_lead_from_a_model_to_one_tier_and_back() {
+        let state = state_with_tiers();
+        let mut typed = String::new();
+        for (title, pick) in [
+            ("Pick model", "DeepSeek V4.1 Flash 1017"),
+            ("Pick provider", "Fireworks"),
+            ("Pick tier", "ultrafast"),
+        ] {
+            assert_eq!(picker_title(&state, &typed), title);
+            let rows = ModelCommand.suggest_args(&ctx_for(&state), &typed).unwrap();
+            let row = rows
+                .iter()
+                .find(|row| row.display == pick)
+                .unwrap_or_else(|| panic!("no {pick} row after {typed:?}: {rows:?}"));
+            typed.clone_from(&row.insert_text);
+        }
+        assert_eq!(typed, format!("{ULTRAFAST} "));
+        assert_eq!(picker_title(&state, &typed), "Pick reasoning effort");
+
+        let tiers = parent_query(&state, &typed);
+        assert_eq!(picker_title(&state, &tiers), "Pick tier");
+        let providers = parent_query(&state, &tiers);
+        assert_eq!(picker_title(&state, &providers), "Pick provider");
+        assert_eq!(parent_query(&state, &providers), "");
+    }
+
+    #[test]
+    fn a_pinned_id_runs_before_the_catalog_holds_it() {
+        let mut state = state_with_tiers();
+        {
+            let mut ctx = dummy_exec_ctx(&state);
+            match ModelCommand.run(&mut ctx, ULTRAFAST) {
+                CommandResult::Action(Action::SetDefaultModel(id)) => {
+                    assert_eq!(id.0.as_ref(), ULTRAFAST);
+                }
+                other => panic!("expected the pinned id, got {other:?}"),
+            }
+            let unknown = "openrouter/deepseek/deepseek-v4.1-flash-1017#fireworks/warp";
+            assert!(matches!(
+                ModelCommand.run(&mut ctx, unknown),
+                CommandResult::Error(_)
+            ));
+        }
+        let id = acp::ModelId::new(Arc::from(ULTRAFAST));
+        assert!(state.adopt_pinned(&id));
+        state.set_current(id.clone(), None);
+        assert_eq!(
+            state.current_model_name().as_deref(),
+            Some("DeepSeek V4.1 Flash 1017 \u{00B7} Fireworks ultrafast")
+        );
+        assert_eq!(state.model_default_window(&id), Some(500_000));
+        let rows = ModelCommand.search_args(&ctx_for(&state), "").unwrap();
+        assert_eq!(rows[0].display, "DeepSeek V4.1 Flash 1017 (current)");
+    }
+
+    #[test]
+    fn a_typed_search_offers_the_tier_at_once() {
+        let state = state_with_tiers();
+        let rows = ModelCommand
+            .search_query(&ctx_for(&state), "fireworks superfast deepseek flash")
+            .unwrap();
+        assert_eq!(rows[0].insert_text, format!("{ULTRAFAST} "));
+        assert_eq!(rows[0].model_id.as_deref(), Some(ULTRAFAST));
     }
 
     #[test]

@@ -295,7 +295,6 @@ pub fn model_choices(
             search_extra: String::new(),
             model_id: None,
             opens: None,
-            opens: None,
         });
     }
     out.extend(model_level_choices(&snapshot.tree(), path, query));

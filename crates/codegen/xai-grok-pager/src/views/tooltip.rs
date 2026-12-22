@@ -9,6 +9,7 @@ use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use xai_ratatui_inline::LinkSpan;
 
 use crate::render::SafeBuf;
 use crate::theme::Theme;
@@ -225,12 +226,11 @@ impl Tooltip {
 }
 
 /// Wrap a frame's draw function: `draw` runs first, then the tooltip goes on top.
-pub fn over_frame<'t, L, R>(
+pub fn over_frame<'t, R>(
     tooltip: &'t mut Tooltip,
-    draw: impl FnOnce(&mut ratatui::Frame<'_>, &mut L) -> R + 't,
-) -> impl FnOnce(&mut ratatui::Frame<'_>, &mut L) -> R + 't
+    draw: impl FnOnce(&mut ratatui::Frame<'_>, &mut Vec<LinkSpan>) -> R + 't,
+) -> impl FnOnce(&mut ratatui::Frame<'_>, &mut Vec<LinkSpan>) -> R + 't
 where
-    L: 't,
     R: 't,
 {
     move |frame, links| {

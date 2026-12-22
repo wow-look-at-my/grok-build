@@ -4,7 +4,10 @@ use std::collections::BTreeMap;
 
 use agent_client_protocol as acp;
 
-use super::registry::{OwnedEnumChoice, PagerLocalSnapshot, model_choice_label};
+use super::registry::{
+    OwnedEnumChoice, PagerLocalSnapshot, model_choice_label, model_level_choices,
+};
+use crate::acp::model_tree::TreePath;
 
 /// The setting key of the row.
 pub const CONTEXT_WINDOW_LIMIT_KEY: &str = "model_context_window";
@@ -201,46 +204,20 @@ pub fn limits_from_config(root: &toml::Value) -> BTreeMap<String, u64> {
         .collect()
 }
 
-/// One chooser row per catalog model. The current model comes first, and the
-/// rest sort by label.
-pub fn choices(snapshot: &PagerLocalSnapshot) -> Vec<OwnedEnumChoice> {
-    let limits = &snapshot.context_limits;
-    let mut labels = row_labels(snapshot);
-    let mut rows: Vec<(bool, OwnedEnumChoice)> = snapshot
-        .available_models
-        .iter()
-        .map(|(name, id)| {
-            let label = labels
-                .remove(id.0.as_ref())
-                .unwrap_or_else(|| model_choice_label(name, id));
-            let window = snapshot.model_windows.get(id.0.as_ref()).copied();
-            let limit = limits.get(id.0.as_ref()).copied();
-            let is_current = match snapshot.current_model_id.as_deref() {
-                Some(current) => current == id.0.as_ref(),
-                None => snapshot.current_model_name.as_deref() == Some(name.as_str()),
-            };
-            (
-                is_current,
-                OwnedEnumChoice {
-                    canonical: id.0.to_string(),
-                    display: choice_display(&label, window, limit),
-                    description: String::new(),
-                    search_extra: label,
-                    model_id: None,
-                },
-            )
-        })
-        .collect();
-    rows.sort_by(|(a_current, a), (b_current, b)| {
-        b_current
-            .cmp(a_current)
-            .then_with(|| {
-                super::registry::natural_cmp_ignore_case(&a.search_extra, &b.search_extra)
-            })
-            .then_with(|| a.canonical.cmp(&b.canonical))
-    });
-    rows.dedup_by(|a, b| a.1.canonical == b.1.canonical);
-    rows.into_iter().map(|(_, choice)| choice).collect()
+/// The chooser rows of one level of the model tree, or of a search. A limit
+/// belongs to a catalog entry, so endpoint tiers are not listed.
+pub fn choices(
+    snapshot: &PagerLocalSnapshot,
+    path: Option<&TreePath>,
+    query: &str,
+) -> Vec<OwnedEnumChoice> {
+    let mut rows = model_level_choices(&snapshot.tree().without_pins(), path, query);
+    for row in rows.iter_mut().filter(|row| row.opens.is_none()) {
+        let window = snapshot.model_windows.get(&row.canonical).copied();
+        let limit = snapshot.context_limits.get(&row.canonical).copied();
+        row.display = choice_display(&row.display, window, limit);
+    }
+    rows
 }
 
 /// The row value: `Big One 350k` for one limit, `2 models` for more, empty for none.
@@ -330,24 +307,23 @@ mod tests {
             current_model_id: Some("beta/opus".to_owned()),
             ..PagerLocalSnapshot::default()
         };
-        let rows: Vec<(String, String)> = choices(&snapshot)
-            .into_iter()
-            .map(|c| (c.canonical, c.display))
-            .collect();
+        let rows = |path: Option<&TreePath>| -> Vec<(String, String)> {
+            choices(&snapshot, path, "")
+                .into_iter()
+                .map(|c| (c.canonical, c.display))
+                .collect()
+        };
+        let models = choices(&snapshot, None, "");
+        let opus = models.first().expect("the shared model");
+        assert_eq!(opus.display, "Opus");
+        assert_eq!(rows(None).get(1), Some(&("solo".into(), "Solo".into())));
         assert_eq!(
-            rows,
+            rows(opus.opens.as_ref()),
             vec![
-                (
-                    "beta/opus".to_owned(),
-                    "Opus (beta) \u{00B7} 350k limit".to_owned()
-                ),
-                (
-                    "alpha/opus".to_owned(),
-                    "Opus (alpha) \u{00B7} 1M".to_owned()
-                ),
-                ("solo".to_owned(), "Solo".to_owned()),
+                ("alpha/opus".into(), "alpha \u{00B7} 1M".into()),
+                ("beta/opus".into(), "beta \u{00B7} 350k limit".into()),
             ],
-            "the current route first, every shared name with its provider"
+            "one model, and each provider with its own limit"
         );
         assert_eq!(summary(&snapshot), "Opus (beta) 350k");
     }
