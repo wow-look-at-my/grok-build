@@ -12,10 +12,10 @@ use super::setters::{
     set_model_group_model_inner, set_model_input_display_inner, set_multiline_mode,
     set_output_rate_max_retries_inner, set_output_rate_sustained_secs_inner,
     set_output_rate_window_secs_inner, set_page_flip_on_send_inner, set_prompt_suggestions_inner,
-    set_remember_tool_approvals_inner, set_render_mermaid_inner, set_required_answer_inner,
-    set_respect_manual_folds_inner, set_scroll_lines_inner, set_scroll_mode_inner,
-    set_scroll_speed_inner, set_show_thinking_blocks_inner, set_show_tips_inner,
-    set_split_and_tee_commands_inner, set_stop_gate_ci_failing_inner,
+    set_remember_tool_approvals_inner, set_render_mermaid_inner, set_request_priority_inner,
+    set_required_answer_inner, set_respect_manual_folds_inner, set_scroll_lines_inner,
+    set_scroll_mode_inner, set_scroll_speed_inner, set_show_thinking_blocks_inner,
+    set_show_tips_inner, set_split_and_tee_commands_inner, set_stop_gate_ci_failing_inner,
     set_stop_gate_unfinished_todos_inner, set_subagent_model_inner, set_theme_inner,
     set_thinking_summaries_inner, set_thinking_summary_history_min_count_inner,
     set_thinking_summary_history_window_secs_inner, set_timeline_inner, set_timestamps,
@@ -30,6 +30,7 @@ use crate::app::dispatch::router::dispatch;
 use crate::app::dispatch::turn::apply_cancel_subagents_preference_global;
 use crate::scrollback::block::RenderBlock;
 use agent_client_protocol as acp;
+use xai_grok_sampling_types::{RequestLane, RequestPriority};
 
 /// Format a "✓ Label: value" success toast.
 pub(in crate::app::dispatch) fn save_success_toast(label: &str, on: bool) -> String {
@@ -825,6 +826,12 @@ pub(in crate::app::dispatch) fn action_for_reset(
             Some(Action::SetOutputRateMaxRetries(*i))
         }
         ("ttft_timeout_secs", SettingValue::Int(i)) => Some(Action::SetTtftTimeoutSecs(*i)),
+        ("request_priority" | "background_request_priority", SettingValue::Enum(s)) => {
+            Some(Action::SetRequestPriority(
+                RequestLane::from_setting_key(key)?,
+                RequestPriority::from_canonical(s)?,
+            ))
+        }
         ("thinking_summary_history_window_secs", SettingValue::Int(i)) => {
             Some(Action::SetThinkingSummaryHistoryWindowSecs(*i))
         }
@@ -1123,6 +1130,13 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
             set_output_rate_max_retries_inner(app, *i)
         }
         ("ttft_timeout_secs", SettingValue::Int(i)) => set_ttft_timeout_secs_inner(app, *i),
+        ("request_priority" | "background_request_priority", SettingValue::Enum(s)) => {
+            if let Some(lane) = RequestLane::from_setting_key(key)
+                && let Some(priority) = RequestPriority::from_canonical(s)
+            {
+                set_request_priority_inner(app, lane, priority);
+            }
+        }
         ("thinking_summary_history_window_secs", SettingValue::Int(i)) => {
             set_thinking_summary_history_window_secs_inner(app, *i)
         }

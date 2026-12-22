@@ -15,6 +15,7 @@ mod cf_edge_error_message;
 mod collect_recovery;
 mod endpoints;
 mod prewarm;
+mod request_priority;
 mod request_query_and_headers;
 mod request_slots;
 mod shared_http_kill_switch;
