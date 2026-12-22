@@ -35,6 +35,7 @@ impl SlashCommand for DocsCommand {
                 description: "Browse in-TUI How-to Guides".into(),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             },
             ArgItem {
                 display: "web".into(),
@@ -43,6 +44,7 @@ impl SlashCommand for DocsCommand {
                 description: "Open docs.example.invalid/build in the browser".into(),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             },
         ];
         items.extend(all_titles().map(|title| ArgItem {
@@ -52,6 +54,7 @@ impl SlashCommand for DocsCommand {
             description: format!("Open \"{title}\""),
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         }));
         Some(items)
     }

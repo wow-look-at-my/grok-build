@@ -573,6 +573,7 @@ mod tests {
                 provenance: None,
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             })
             .collect();
         assert_eq!(desired_item_rows(&matches, 80), MAX_DROPDOWN_ROWS);
@@ -597,6 +598,7 @@ mod tests {
                 provenance: None,
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             })
             .collect();
         let snap = SlashSnapshot {
@@ -623,6 +625,7 @@ mod tests {
             provenance: None,
             loaded_in_vram: loaded,
             favorite: false,
+            model_id: None,
         }
     }
 
@@ -714,6 +717,7 @@ mod tests {
         let rows = vec![
             SuggestionRow {
                 favorite: true,
+                model_id: None,
                 ..model_row("kept", None)
             },
             model_row("other", None),
@@ -779,6 +783,7 @@ mod tests {
                 provenance: Some(CommandProvenance::Builtin),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             },
             SuggestionRow {
                 display: "/acme:login".into(),
@@ -791,6 +796,7 @@ mod tests {
                 }),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             },
         ];
         let snap = SlashSnapshot {
@@ -830,6 +836,7 @@ mod tests {
             provenance: None,
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         }
     }
 
@@ -1182,6 +1189,7 @@ mod label_column_width_tests {
             provenance: None,
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         }
     }
 

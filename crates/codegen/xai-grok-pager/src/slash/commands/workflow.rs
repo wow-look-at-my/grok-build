@@ -24,6 +24,7 @@ fn first_phase_items(ctx: &AppCtx) -> Vec<ArgItem> {
             description: workflow.description.clone(),
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         })
         .collect();
     items.extend(WORKFLOW_OPS.iter().map(|&(op, description)| {
@@ -39,6 +40,7 @@ fn first_phase_items(ctx: &AppCtx) -> Vec<ArgItem> {
             description: description.to_string(),
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         }
     }));
     items
@@ -145,6 +147,7 @@ impl LaunchFlagSpec {
                 description: self.description.to_string(),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             }],
             LaunchValueProvider::ReasoningEffort => ctx
                 .models
@@ -171,6 +174,7 @@ impl LaunchFlagSpec {
                         description,
                         loaded_in_vram: None,
                         favorite: false,
+                        model_id: None,
                     }
                 })
                 .collect(),
@@ -344,6 +348,7 @@ fn manage_run_items(ctx: &AppCtx, op: &str) -> Vec<ArgItem> {
                 description: run.status.replace('_', " "),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             }
         })
         .collect()

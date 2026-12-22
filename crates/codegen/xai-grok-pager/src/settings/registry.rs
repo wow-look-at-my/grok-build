@@ -84,6 +84,8 @@ pub struct OwnedEnumChoice {
     pub description: String,
     /// More text the picker search matches, but does not draw. A model choice holds its model id here.
     pub search_extra: String,
+    /// The catalog id of the model this choice names.
+    pub model_id: Option<String>,
 }
 
 /// Source of runtime choices for a `SettingKind::DynamicEnum`.
@@ -131,6 +133,7 @@ fn embedding_model_choices(snapshot: &PagerLocalSnapshot) -> Vec<OwnedEnumChoice
         display: AUTOMATIC_EMBEDDING_LABEL.to_string(),
         description: automatic_embedding_description(snapshot),
         search_extra: String::new(),
+        model_id: None,
     });
     out.extend(snapshot.embedding.models.iter().map(|model| {
         let kind = if model.local { " \u{00B7} local" } else { "" };
@@ -139,6 +142,7 @@ fn embedding_model_choices(snapshot: &PagerLocalSnapshot) -> Vec<OwnedEnumChoice
             display: model.model.clone(),
             description: format!("{} \u{00B7} {}{kind}", model.provider, model.endpoint),
             search_extra: format!("{} {}", model.provider, model.endpoint),
+            model_id: None,
         }
     }));
     // A model the config file names stays in the list, so the picker opens on it.
@@ -156,6 +160,7 @@ fn embedding_model_choices(snapshot: &PagerLocalSnapshot) -> Vec<OwnedEnumChoice
             display: current.to_string(),
             description,
             search_extra: String::new(),
+            model_id: None,
         });
     }
     out
@@ -198,6 +203,7 @@ pub fn typed_embedding_model_choices(
                     provider.id, provider.endpoint
                 ),
                 search_extra: String::new(),
+                model_id: None,
             }
         })
         .collect()
@@ -218,6 +224,7 @@ pub fn dynamic_enum_choices(
                 display: "(no override)".to_string(),
                 description: "Inherit the default model (no per-user override).".to_string(),
                 search_extra: String::new(),
+                model_id: None,
             });
             let mut models: Vec<OwnedEnumChoice> = snapshot
                 .available_models
@@ -230,6 +237,7 @@ pub fn dynamic_enum_choices(
                     display: label,
                     description: String::new(),
                     search_extra: id,
+                    model_id: None,
                 })
                 .collect();
             // The catalog arrives in provider order. Sort it so a reader can scan the list.

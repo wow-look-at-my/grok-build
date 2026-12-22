@@ -66,6 +66,7 @@ pub(crate) fn build_effort_arg_items(
                 description: option.description.clone().unwrap_or_default(),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             }
         })
         .collect()

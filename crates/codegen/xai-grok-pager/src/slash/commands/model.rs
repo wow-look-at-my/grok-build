@@ -505,6 +505,7 @@ fn build_route_items(models: &ModelState, group: &[&acp::ModelId]) -> Vec<ArgIte
             description: info.description.clone().unwrap_or_default(),
             loaded_in_vram: loaded_in_vram_meta(info.meta.as_ref()),
             favorite: is_favorite(info),
+            model_id: None,
         });
     }
     items
@@ -523,6 +524,7 @@ fn route_item(models: &ModelState) -> Option<ArgItem> {
         description: format!("Proxy hops to {provider}: show, measure, toggle"),
         loaded_in_vram: None,
         favorite: false,
+        model_id: None,
     })
 }
 
@@ -575,6 +577,7 @@ fn build_model_items(models: &ModelState) -> Vec<ArgItem> {
                 description: format!("{} providers: {}", group.len(), routes.join(", ")),
                 loaded_in_vram: loaded,
                 favorite: infos.iter().any(|i| is_favorite(i)),
+                model_id: None,
             });
             continue;
         }
@@ -594,6 +597,7 @@ fn build_model_items(models: &ModelState) -> Vec<ArgItem> {
             // Only a provider that reports residency answers this, so the dot appears beside local models and nowhere else.
             loaded_in_vram: loaded_in_vram_meta(info.meta.as_ref()),
             favorite: is_favorite(info),
+            model_id: None,
         });
     }
     let plain_name = |item: &ArgItem| {

@@ -226,6 +226,7 @@ pub fn choices(snapshot: &PagerLocalSnapshot) -> Vec<OwnedEnumChoice> {
                     display: choice_display(&label, window, limit),
                     description: String::new(),
                     search_extra: label,
+                    model_id: None,
                 },
             )
         })

@@ -77,6 +77,8 @@ pub struct ArgItem {
     pub loaded_in_vram: Option<bool>,
     /// Whether the config marks the model this row names as a favorite.
     pub favorite: bool,
+    /// The catalog id of the model this row names.
+    pub model_id: Option<String>,
 }
 
 /// A saved or built-in workflow the `/workflow` picker can launch, sourced from ACP commands that carry `_meta.workflowSource`.

@@ -114,6 +114,8 @@ pub struct SuggestionRow {
     pub loaded_in_vram: Option<bool>,
     /// Whether the config marks the model this row names as a favorite.
     pub favorite: bool,
+    /// The catalog id of the model this row names.
+    pub model_id: Option<String>,
 }
 
 impl SuggestionRow {
@@ -135,6 +137,7 @@ impl SuggestionRow {
             provenance: collides_with_builtin_or_skill.then(|| trigger.provenance.clone()),
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         }
     }
 
@@ -148,6 +151,7 @@ impl SuggestionRow {
             provenance: None,
             loaded_in_vram: item.loaded_in_vram,
             favorite: item.favorite,
+            model_id: item.model_id.clone(),
         }
     }
 
@@ -2515,6 +2519,7 @@ mod tests {
             provenance: None,
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         };
         // Without smart-case, starts_with("p") fails on "Privacy" and the ghost disappears
         // The dropdown would still highlight the row via CaseMatching::Smart
@@ -3499,6 +3504,7 @@ mod tests {
                 description: String::new(),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             };
             if let Some(rest) = args_query.strip_prefix("first")
                 && rest.starts_with(char::is_whitespace)

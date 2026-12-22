@@ -675,6 +675,7 @@ impl SettingsModalState {
                             display: c.display.to_string(),
                             description: c.description.to_string(),
                             search_extra: String::new(),
+                            model_id: None,
                         })
                         .collect(),
                 ),
@@ -1367,6 +1368,7 @@ pub(super) fn picker_choices(state: &SettingsModalState, key: SettingKey) -> Vec
                     display: choice.display.to_string(),
                     description: choice.description.to_string(),
                     search_extra: String::new(),
+                    model_id: None,
                 })
                 .collect()
         }
