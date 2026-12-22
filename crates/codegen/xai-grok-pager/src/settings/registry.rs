@@ -2,6 +2,8 @@
 //!
 //! See the module-level docs in `mod.rs` for the architectural rationale.
 
+use std::sync::Arc;
+
 use agent_client_protocol as acp;
 use xai_grok_shell::agent::config::{
     ConfigSource, Feature, FeatureConfigLayers, FeatureSources, Resolved, UiConfig,
@@ -9,6 +11,8 @@ use xai_grok_shell::agent::config::{
 use xai_grok_shell::config::EffectiveConfigLayers;
 use xai_grok_shell::util::config::{DISPLAY_REFRESH_DEFAULT_AUTO_CADENCE_ENABLED, RemoteSettings};
 use xai_grok_tools::implementations::grok_build::ask_user_question;
+
+use crate::acp::model_tree::{ModelTree, TreePath, TreeRow};
 
 /// Stable identity for a setting. We deliberately do NOT use a `SettingId` enum: enum renames would ripple through
 /// call sites.
@@ -86,6 +90,56 @@ pub struct OwnedEnumChoice {
     pub search_extra: String,
     /// The catalog id of the model this choice names.
     pub model_id: Option<String>,
+    /// The level this choice opens. Such a choice commits nothing.
+    pub opens: Option<TreePath>,
+}
+
+impl OwnedEnumChoice {
+    /// A row of the model tree. A row that opens a level has a canonical no setting stores.
+    pub fn from_tree_row(row: TreeRow) -> Self {
+        let canonical = match (&row.leaf, &row.opens) {
+            (Some(id), _) => id.clone(),
+            (None, Some(path)) => format!(
+                "\u{1f}{}\u{1f}{}",
+                path.model,
+                path.provider.as_deref().unwrap_or_default()
+            ),
+            (None, None) => String::new(),
+        };
+        Self {
+            canonical,
+            display: row.label,
+            description: row.detail,
+            search_extra: row.model_id.clone(),
+            model_id: Some(row.model_id),
+            opens: row.opens,
+        }
+    }
+}
+
+/// The rows of one level of `tree`, or of a search when the model list has a query.
+pub fn model_level_choices(
+    tree: &ModelTree,
+    path: Option<&TreePath>,
+    query: &str,
+) -> Vec<OwnedEnumChoice> {
+    let rows = match path {
+        None if query.trim().is_empty() => tree.root_rows(),
+        None => tree.search(query),
+        Some(path) => {
+            let query = query.trim().to_lowercase();
+            tree.rows(path)
+                .into_iter()
+                .filter(|row| {
+                    row.label.to_lowercase().contains(&query)
+                        || row.model_id.to_lowercase().contains(&query)
+                })
+                .collect()
+        }
+    };
+    rows.into_iter()
+        .map(OwnedEnumChoice::from_tree_row)
+        .collect()
 }
 
 /// Source of runtime choices for a `SettingKind::DynamicEnum`.
@@ -134,6 +188,7 @@ fn embedding_model_choices(snapshot: &PagerLocalSnapshot) -> Vec<OwnedEnumChoice
         description: automatic_embedding_description(snapshot),
         search_extra: String::new(),
         model_id: None,
+        opens: None,
     });
     out.extend(snapshot.embedding.models.iter().map(|model| {
         let kind = if model.local { " \u{00B7} local" } else { "" };
@@ -143,6 +198,7 @@ fn embedding_model_choices(snapshot: &PagerLocalSnapshot) -> Vec<OwnedEnumChoice
             description: format!("{} \u{00B7} {}{kind}", model.provider, model.endpoint),
             search_extra: format!("{} {}", model.provider, model.endpoint),
             model_id: None,
+            opens: None,
         }
     }));
     // A model the config file names stays in the list, so the picker opens on it.
@@ -161,6 +217,7 @@ fn embedding_model_choices(snapshot: &PagerLocalSnapshot) -> Vec<OwnedEnumChoice
             description,
             search_extra: String::new(),
             model_id: None,
+            opens: None,
         });
     }
     out
@@ -204,6 +261,7 @@ pub fn typed_embedding_model_choices(
                 ),
                 search_extra: String::new(),
                 model_id: None,
+                opens: None,
             }
         })
         .collect()
@@ -217,39 +275,31 @@ pub fn dynamic_enum_choices(
 ) -> Vec<OwnedEnumChoice> {
     match source {
         DynamicEnumSource::EmbeddingModels => embedding_model_choices(snapshot),
-        DynamicEnumSource::ActiveModelCatalog => {
-            let mut out = Vec::with_capacity(snapshot.available_models.len() + 1);
-            out.push(OwnedEnumChoice {
-                canonical: String::new(),
-                display: "(no override)".to_string(),
-                description: "Inherit the default model (no per-user override).".to_string(),
-                search_extra: String::new(),
-                model_id: None,
-            });
-            let mut models: Vec<OwnedEnumChoice> = snapshot
-                .available_models
-                .iter()
-                .map(|(name, id)| (model_choice_label(name, id), id.0.to_string()))
-                // A blank label draws an empty row and collides with the "(no override)" sentinel.
-                .filter(|(label, _)| !label.trim().is_empty())
-                .map(|(label, id)| OwnedEnumChoice {
-                    canonical: label.clone(),
-                    display: label,
-                    description: String::new(),
-                    search_extra: id,
-                    model_id: None,
-                })
-                .collect();
-            // The catalog arrives in provider order. Sort it so a reader can scan the list.
-            models.sort_by(|a, b| {
-                natural_cmp_ignore_case(&a.display, &b.display)
-                    .then_with(|| a.display.cmp(&b.display))
-            });
-            models.dedup_by(|a, b| a.canonical == b.canonical);
-            out.extend(models);
-            out
-        }
+        DynamicEnumSource::ActiveModelCatalog => model_choices(snapshot, None, ""),
     }
+}
+
+/// The choices of a model setting. "(no override)" clears it, and leads the model list.
+pub fn model_choices(
+    snapshot: &PagerLocalSnapshot,
+    path: Option<&TreePath>,
+    query: &str,
+) -> Vec<OwnedEnumChoice> {
+    const CLEAR: &str = "(no override)";
+    let mut out = Vec::new();
+    if path.is_none() && CLEAR.contains(&query.trim().to_lowercase()) {
+        out.push(OwnedEnumChoice {
+            canonical: String::new(),
+            display: CLEAR.to_string(),
+            description: "Inherit the default model (no per-user override).".to_string(),
+            search_extra: String::new(),
+            model_id: None,
+            opens: None,
+            opens: None,
+        });
+    }
+    out.extend(model_level_choices(&snapshot.tree(), path, query));
+    out
 }
 
 /// Compare labels case-insensitively, with each run of digits compared as a number. So
@@ -548,7 +598,7 @@ pub struct PagerLocalSnapshot {
     /// The embedding models of the configured providers, and those providers.
     pub embedding: xai_grok_shell::extensions::memory::EmbeddingCatalog,
     /// The catalog as model, provider and tier. `None` with no active session.
-    pub model_tree: Option<std::sync::Arc<ModelTree>>,
+    pub model_tree: Option<Arc<ModelTree>>,
 }
 
 impl Default for PagerLocalSnapshot {
@@ -623,10 +673,55 @@ impl PagerLocalSnapshot {
         self.available_models.iter().map(|(name, _)| name.as_str())
     }
 
-    /// Resolve a user-supplied name to a `ModelId` via the snapshot.
-    /// Case-insensitive ASCII match against display names only.
-    /// Ids aren't carried in the snapshot's primary key; callers needing id-based resolution should use `ModelState::resolve_by_name_or_id`.
+    /// The catalog as a tree. With no tree from a session, the listed names and routes give one.
+    pub fn tree(&self) -> Arc<ModelTree> {
+        if let Some(tree) = &self.model_tree {
+            return tree.clone();
+        }
+        let available = self
+            .available_models
+            .iter()
+            .map(|(name, id)| {
+                let meta = self.model_routes.get(id.0.as_ref()).map(|route| {
+                    let mut meta = serde_json::Map::new();
+                    meta.insert(
+                        xai_grok_sampling_types::PROVIDER_META_KEY.to_owned(),
+                        route.clone().into(),
+                    );
+                    meta
+                });
+                let info = acp::ModelInfo::new(id.clone(), name.clone()).meta(meta);
+                (id.clone(), info)
+            })
+            .collect();
+        Arc::new(ModelTree::build(&available, &Default::default(), None))
+    }
+
+    /// The catalog id that a stored model setting names. A stored display name
+    /// resolves to its model. Text that names no model stays as written.
+    pub fn model_setting_value(&self, stored: &str) -> String {
+        self.resolve_model_name(stored)
+            .map(|id| id.0.to_string())
+            .unwrap_or_else(|| stored.to_owned())
+    }
+
+    /// What a row shows for a stored model id.
+    pub fn model_label(&self, id: &str) -> String {
+        self.tree().path_label(id).unwrap_or_else(|| id.to_owned())
+    }
+
+    /// Resolve a catalog id, a pinned id or a display name, ignoring case. An id wins over a name.
     pub fn resolve_model_name(&self, query: &str) -> Option<acp::ModelId> {
+        if let Some((_, id)) = self
+            .available_models
+            .iter()
+            .find(|(_, id)| id.0.as_ref().eq_ignore_ascii_case(query))
+        {
+            return Some(id.clone());
+        }
+        if let Some(leaf) = self.tree().leaf(query) {
+            return Some(acp::ModelId::new(leaf.id.clone()));
+        }
         self.available_models
             .iter()
             .find(|(name, id)| {
@@ -944,7 +1039,13 @@ pub fn current_value_for(
         // default_model: reads from the pager snapshot (not UiConfig)
         // None (no catalog yet) renders as the empty string
         "default_model" => Some(SettingValue::String(
-            pager.current_model_name.clone().unwrap_or_default(),
+            pager.current_model_id.clone().unwrap_or_else(|| {
+                pager
+                    .current_model_name
+                    .as_deref()
+                    .map(|name| pager.model_setting_value(name))
+                    .unwrap_or_default()
+            }),
         )),
         // max_thoughts_width: `u16` widened to `i64`.
         "max_thoughts_width" => Some(SettingValue::Int(ui.max_thoughts_width as i64)),
@@ -968,18 +1069,12 @@ pub fn current_value_for(
         // CLI batch: snapshot mirrors; `None` means the effective default `true`
         "show_tips" => Some(SettingValue::Bool(pager.show_tips.unwrap_or(true))),
         // Harness model slots. An absent slot is "(no override)", the empty
-        // canonical. A set one persists a model id, and the DynamicEnum
-        // canonicals are catalog display names, so the snapshot resolves it.
+        // canonical. A set one persists a model id, which is the canonical.
         key if xai_grok_models::slot_for_setting_key(key).is_some() => {
             let slot = xai_grok_models::slot_for_setting_key(key)?;
             Some(SettingValue::String(match ui.harness_models.get(slot.id) {
                 None => String::new(),
-                Some(id) => pager
-                    .available_models
-                    .iter()
-                    .find(|(_, mid)| mid.0.as_ref() == id.as_str())
-                    .map(|(name, mid)| model_choice_label(name, mid))
-                    .unwrap_or_else(|| id.clone()),
+                Some(id) => pager.model_setting_value(id),
             }))
         }
         // Model groups read the same way, from `[model_groups.<id>] model`.
@@ -988,12 +1083,7 @@ pub fn current_value_for(
             Some(SettingValue::String(
                 match ui.model_group_models.get(group.id) {
                     None => String::new(),
-                    Some(id) => pager
-                        .available_models
-                        .iter()
-                        .find(|(_, mid)| mid.0.as_ref() == id.as_str())
-                        .map(|(name, mid)| model_choice_label(name, mid))
-                        .unwrap_or_else(|| id.clone()),
+                    Some(id) => pager.model_setting_value(id),
                 },
             ))
         }
@@ -1006,12 +1096,7 @@ pub fn current_value_for(
             let name = crate::settings::subagent_models::type_for_setting_key(key)?;
             Some(SettingValue::String(match ui.subagent_models.get(name) {
                 None => String::new(),
-                Some(id) => pager
-                    .available_models
-                    .iter()
-                    .find(|(_, mid)| mid.0.as_ref() == id.as_str())
-                    .map(|(name, mid)| model_choice_label(name, mid))
-                    .unwrap_or_else(|| id.clone()),
+                Some(id) => pager.model_setting_value(id),
             }))
         }
 

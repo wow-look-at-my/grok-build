@@ -475,7 +475,25 @@ impl ModelTree {
                 .then_with(|| newest_first(&a.name, &b.name))
         });
         assign_tokens(&mut models, available);
+        Self::indexed(models)
+    }
 
+    /// The same tree without the endpoint pins, for a setting that belongs to a catalog entry.
+    pub fn without_pins(&self) -> Self {
+        let mut models = self.models.clone();
+        for model in &mut models {
+            for provider in &mut model.providers {
+                provider
+                    .tiers
+                    .retain(|leaf| split_pinned_model(&leaf.id).is_none());
+            }
+            model.providers.retain(|provider| !provider.tiers.is_empty());
+        }
+        models.retain(|model| !model.providers.is_empty());
+        Self::indexed(models)
+    }
+
+    fn indexed(models: Vec<ModelNode>) -> Self {
         let mut leaves = HashMap::new();
         for (m, model) in models.iter().enumerate() {
             for (p, provider) in model.providers.iter().enumerate() {
