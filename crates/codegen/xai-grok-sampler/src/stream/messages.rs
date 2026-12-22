@@ -93,6 +93,7 @@ pub fn stream_messages<'a>(
 
         // Final-message-level accumulators
         let mut final_model: Option<String> = None;
+        let mut served_tier: Option<String> = None;
         let mut final_usage = super::usage::MessagesUsageAccumulator::default();
         let mut final_stop_reason: Option<StopReason> = None;
         let mut final_stop_message: Option<String> = None;
@@ -160,6 +161,16 @@ pub fn stream_messages<'a>(
                         yield SamplingEvent::UpstreamProvider {
                             request_id: request_id.clone(),
                             provider: provider.to_owned(),
+                        };
+                    }
+                    served_tier = xai_grok_sampling_types::served_tier(
+                        message.usage.service_tier.as_ref(),
+                        message.usage.speed.as_ref(),
+                    );
+                    if let Some(tier) = served_tier.clone() {
+                        yield SamplingEvent::ServiceTier {
+                            request_id: request_id.clone(),
+                            tier,
                         };
                     }
                     // Yield the real id, model, and input usage before any content
@@ -435,6 +446,17 @@ pub fn stream_messages<'a>(
                 }
 
                 MessageStreamEvent::MessageDelta { delta, usage } => {
+                    let tier = xai_grok_sampling_types::served_tier(
+                        usage.service_tier.as_ref(),
+                        usage.speed.as_ref(),
+                    );
+                    if let Some(tier) = tier.filter(|tier| served_tier.as_ref() != Some(tier)) {
+                        served_tier = Some(tier.clone());
+                        yield SamplingEvent::ServiceTier {
+                            request_id: request_id.clone(),
+                            tier,
+                        };
+                    }
                     // Normalize the provider's stop detail to a plain message; the shell logs it when it shows a refusal
                     if let Some(details) = delta.stop_details {
                         final_stop_message = details.explanation;

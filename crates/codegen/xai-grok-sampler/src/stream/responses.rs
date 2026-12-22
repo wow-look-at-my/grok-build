@@ -443,10 +443,22 @@ pub(crate) fn stream_responses_tracked<'a>(
                 }
 
                 ResponseStreamEvent::ResponseCompleted(completed_event) => {
+                    if let Some(tier) = stashed_tier(&completed_event.response) {
+                        yield SamplingEvent::ServiceTier {
+                            request_id: request_id.clone(),
+                            tier,
+                        };
+                    }
                     final_response = Some(completed_event.response);
                 }
 
                 ResponseStreamEvent::ResponseIncomplete(incomplete_event) => {
+                    if let Some(tier) = stashed_tier(&incomplete_event.response) {
+                        yield SamplingEvent::ServiceTier {
+                            request_id: request_id.clone(),
+                            tier,
+                        };
+                    }
                     final_response = Some(incomplete_event.response);
                     should_break = true;
                 }

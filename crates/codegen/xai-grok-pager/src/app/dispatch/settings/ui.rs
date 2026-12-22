@@ -619,6 +619,11 @@ pub(crate) fn build_pager_snapshot(app: &AppView) -> crate::settings::PagerLocal
             |agent| agent.session.models.embedding.clone(),
         ),
         model_tree: agent_model_tree(app),
+        model_tiers: match app.active_view {
+            ActiveView::Agent(id) => app.agents.get(&id),
+            _ => None,
+        }
+        .and_then(|agent| agent.session.models.current_tiers()),
     }
 }
 
