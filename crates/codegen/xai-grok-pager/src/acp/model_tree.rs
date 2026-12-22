@@ -395,7 +395,7 @@ impl ModelTree {
         let mut entries: Vec<Entry<'_>> = Vec::with_capacity(available.len());
         for (id, info) in available {
             let id_text = id.0.as_ref();
-            if id_text.is_empty() {
+            if id_text.trim().is_empty() {
                 continue;
             }
             let plain = match split_pinned_model(id_text) {

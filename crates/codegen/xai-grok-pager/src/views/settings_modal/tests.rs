@@ -4290,6 +4290,49 @@ fn model_picker_filters_by_label_and_id_and_commits_the_match() {
     );
 }
 
+/// Providers of one model are one row that opens a provider level. Each
+/// provider commits its own id, and Esc goes up one level.
+#[test]
+fn model_picker_commits_the_picked_provider() {
+    use agent_client_protocol as acp;
+    let model = |id: &str| ("Opus".to_owned(), acp::ModelId::new(Arc::from(id)));
+    for (steps, expected) in [(0, "alpha/opus"), (1, "beta/opus")] {
+        let snapshot = PagerLocalSnapshot {
+            available_models: vec![model("alpha/opus"), model("beta/opus")],
+            model_routes: [
+                ("alpha/opus".to_owned(), "alpha".to_owned()),
+                ("beta/opus".to_owned(), "beta".to_owned()),
+            ]
+            .into(),
+            ..PagerLocalSnapshot::default()
+        };
+        let mut s = SettingsModalState::new(
+            Arc::new(SettingsRegistry::defaults()),
+            UiConfig::default(),
+            snapshot,
+        );
+        assert!(s.focus_key("models.goal_planner"));
+        let mut press = |code| {
+            let outcome = handle_settings_key(&mut s, &KeyEvent::new(code, KeyModifiers::NONE));
+            let rows = picker_choices_len(&s, "models.goal_planner");
+            (outcome, rows)
+        };
+        assert_eq!(press(KeyCode::Enter).1, 2, "(no override) and one model");
+        let _ = press(KeyCode::Down);
+        assert_eq!(press(KeyCode::Enter).1, 2, "the two providers");
+        assert!(matches!(press(KeyCode::Esc).0, SettingsKeyOutcome::Changed));
+        let _ = press(KeyCode::Enter);
+        for _ in 0..steps {
+            let _ = press(KeyCode::Down);
+        }
+        let (outcome, _) = press(KeyCode::Enter);
+        assert!(
+            matches!(outcome, SettingsKeyOutcome::Action(Action::SetHarnessModel("goal_planner", ref m)) if m == expected),
+            "expected {expected}, got {outcome:?}"
+        );
+    }
+}
+
 /// The picker never draws a blank choice: a blank display name shows the
 /// model id, and a no-match query shows a message.
 #[test]

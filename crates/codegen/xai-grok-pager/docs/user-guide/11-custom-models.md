@@ -386,6 +386,30 @@ These keys control it:
 
 `models_list_url` is asked for verbatim. The models it names still route to the provider's `base_url`.
 
+### Pick a Provider and a Tier
+
+`/model` and the model rows in `/settings` show one row for each model. A model that you can reach in several ways opens a list of its providers. A provider that serves it at several speeds or prices opens a list of tiers. `Esc`, or `Backspace` with nothing typed, goes back one list.
+
+Type to search all of it at once. Every word must match the model, the provider or the tier:
+
+```text
+fireworks superfast deepseek flash
+```
+
+A tier row shows its price for a million tokens, and its speed when the provider reports one. An aggregator such as OpenRouter also has a row for itself. That row lets it pick the upstream.
+
+A picked tier has an id of its own: the model's id, `#`, and the endpoint. Use it wherever the config takes a model id:
+
+```json
+{
+  "models": {
+    "default": "openrouter/deepseek/deepseek-v4.1-flash-1017#fireworks/ultrafast"
+  }
+}
+```
+
+A request with such an id goes to that endpoint only. When the endpoint is down, the request fails and does not move to another one.
+
 ### Favorite Models
 
 A provider with a large catalog fills the picker. `favorite_models` is a list of glob patterns that marks the models you want in front of you:

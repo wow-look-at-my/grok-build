@@ -2664,8 +2664,8 @@ mod tests {
         assert!(reg.find(key).is_some());
     }
 
-    /// The model picker keeps "(no override)" first, sorts the rest naturally and
-    /// case-insensitively, and drops a model with neither a name nor an id.
+    /// The model picker keeps "(no override)" first, puts a family's newest version
+    /// before the older ones, and drops a model with neither a name nor an id.
     #[test]
     fn model_catalog_choices_are_sorted_and_never_blank() {
         let model = |name: &str, id: &str| {
@@ -2697,11 +2697,27 @@ mod tests {
                 "(no override)",
                 "alpha-id",
                 "Beta",
-                "incoai/glm-4.7",
                 "IncoAI/glm-10",
+                "incoai/glm-4.7",
                 "zeta",
             ]
         );
+    }
+
+    /// A stored display name still reads as its model.
+    #[test]
+    fn a_stored_model_name_reads_as_its_id() {
+        let snapshot = PagerLocalSnapshot {
+            available_models: vec![(
+                "Small".to_owned(),
+                acp::ModelId::new(std::sync::Arc::from("gw/small")),
+            )],
+            ..PagerLocalSnapshot::default()
+        };
+        assert_eq!(snapshot.model_setting_value("small"), "gw/small");
+        assert_eq!(snapshot.model_setting_value("gw/small"), "gw/small");
+        assert_eq!(snapshot.model_setting_value("gone"), "gone");
+        assert_eq!(snapshot.model_label("gw/small"), "Small");
     }
 
     #[test]

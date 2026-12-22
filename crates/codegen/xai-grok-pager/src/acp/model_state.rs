@@ -718,6 +718,17 @@ mod tests {
     }
 
     #[test]
+    fn a_catalog_replace_keeps_the_endpoint_listing() {
+        let mut state = sample_models();
+        let mut catalog = ModelEndpointCatalog::default();
+        catalog.endpoints.insert("model-a".into(), Vec::new());
+        state.endpoints = Arc::new(catalog);
+        state.replace(None);
+        assert!(state.available.is_empty());
+        assert!(state.endpoints.endpoints.contains_key("model-a"));
+    }
+
+    #[test]
     fn test_current_model_name() {
         let state = sample_models();
         assert_eq!(state.current_model_name(), Some("Model A".to_string()));
