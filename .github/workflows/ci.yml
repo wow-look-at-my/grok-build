@@ -106,8 +106,9 @@ jobs:
 
       - uses: ./.github/actions/setup-cargo-timings
 
-      # ripgrep: rg_path() ends at a bare "rg" on PATH, so without it the grep and glob tests fail on empty output. bubblewrap: jail_bwrap_e2e drives the `--sandbox` command builder against real bwrap, and reports a skip without it. mold: .cargo/config.toml links x86_64-unknown-linux-gnu with it.
+      # ripgrep: rg_path() ends at a bare "rg" on PATH, so without it the grep and glob tests fail on empty output. bubblewrap: jail_bwrap_e2e drives the `--sandbox` command builder against real bwrap, and reports a skip without it. mold: .cargo/config.toml links x86_64-unknown-linux-gnu with it. The step's own ceiling makes a stalled mirror fail it with a log instead of spending the job's 75 minutes and uploading nothing.
       - name: Install ripgrep, bubblewrap and mold
+        timeout-minutes: 15
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ripgrep bubblewrap mold
@@ -119,9 +120,11 @@ jobs:
 
       # Each test runs in its own process under a per-test timeout (.config/nextest.toml), which cargo test has none of.
       - name: Install cargo-nextest
+        # --retry-max-time bounds the retries, not one transfer. Without --max-time a mirror that accepts the connection and then stalls holds the step open until the job's ceiling.
+        timeout-minutes: 15
         run: |
           mkdir -p "${{ runner.temp }}/nextest-bin"
-          curl -fsSL --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors -o "${{ runner.temp }}/nextest.tar.gz" \
+          curl -fsSL --max-time 600 --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors -o "${{ runner.temp }}/nextest.tar.gz" \
             -H "Authorization: Bearer $BUILDHOST_READ_TOKEN" \
             "$GROK_RELEASE_MIRROR/github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.143/cargo-nextest-0.9.143-x86_64-unknown-linux-gnu.tar.gz"
           tar -xzf "${{ runner.temp }}/nextest.tar.gz" -C "${{ runner.temp }}/nextest-bin"
@@ -199,7 +202,7 @@ jobs:
       - name: Install cargo-nextest
         run: |
           mkdir -p "${{ runner.temp }}/nextest-bin"
-          curl -fsSL --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors -o "${{ runner.temp }}/nextest.tar.gz" \
+          curl -fsSL --max-time 600 --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors -o "${{ runner.temp }}/nextest.tar.gz" \
             -H "Authorization: Bearer $BUILDHOST_READ_TOKEN" \
             "$GROK_RELEASE_MIRROR/github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.143/cargo-nextest-0.9.143-x86_64-unknown-linux-gnu.tar.gz"
           tar -xzf "${{ runner.temp }}/nextest.tar.gz" -C "${{ runner.temp }}/nextest-bin"
