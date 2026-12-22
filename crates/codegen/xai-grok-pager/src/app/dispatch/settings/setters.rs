@@ -441,7 +441,7 @@ pub(in crate::app::dispatch) fn set_memory_setting(
     }]
 }
 
-const SUBAGENT_MODEL_INHERITANCE_LABEL: &str = "Subagent model inheritance";
+const SUBAGENT_MODEL_INHERITANCE_LABEL: &str = "Stop Grok picking subagent models";
 const TWO_PASS_COMPACTION_LABEL: &str = "Two-pass compaction";
 const COMPACT_ON_MODEL_SWITCH_LABEL: &str = "Compact on model switch";
 const SESSION_RECAP_LABEL: &str = "Session recaps";

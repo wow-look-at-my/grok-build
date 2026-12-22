@@ -343,7 +343,7 @@ impl AgentRebuildSpec {
         };
         let task_model_policy = &task_model_policy.get();
         let tool_params_json = tool_params_json.get();
-        let presentation = latch_task_model_presentation(models_manager, task_model_policy).await;
+        let presentation = latch_task_model_presentation(models_manager, task_model_policy);
         let mut builder = AgentBuilder::new(
             working_directory.clone(),
             terminal_backend.clone(),

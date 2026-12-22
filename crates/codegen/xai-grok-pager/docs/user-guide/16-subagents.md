@@ -341,17 +341,16 @@ Per-type model overrides apply for any parent. Without an override, a subagent i
 
 ### Model Selection by the Agent
 
-The `spawn_subagent` tool offers the agent a `model` argument. Its description lists the models you can pick, for when you explicitly ask for a subagent on a different model. With `features.subagent_model_inheritance` set to `true` (or `GROK_SUBAGENT_MODEL_INHERITANCE=1`), both are hidden when every model in your picker is an xAI model. Subagents then always inherit the parent's model, and a spawn that still names one fails with a message asking the agent to retry without it. Catalogs with a third-party model, a model with no declared family, or a catalog still loading keep the argument. `[subagents.models]` pins, roles, and personas are unaffected.
+The `spawn_subagent` tool offers the agent a `model` argument. Its description lists the models you can pick, for when you explicitly ask for a subagent on a different model. With `features.subagent_model_inheritance` set to `true` (or `GROK_SUBAGENT_MODEL_INHERITANCE=1`), both are hidden, whatever models your catalog holds. A subagent then uses the model you set for its type, else the parent's model. A spawn that still names a model fails with a message asking the agent to retry without it. The same applies to a workflow step that names a model.
 
-Read when a session starts. Changing it requires a start. Precedence: a `requirements.toml`/MDM pin, then the environment variable, then `config.json`, then remote settings, then the default (off).
+A change applies to a running session after its current turn. Precedence: a `requirements.toml`/MDM pin, then the environment variable, then `config.json`, then remote settings, then the default (off).
 
-You can also toggle it from `/settings` → Models → **Subagent model inheritance**:
+You can also toggle it from `/settings` → Models → **Stop Grok picking subagent models**:
 
-- On: Grok cannot set models for subagents
-- Off: Grok may choose a different model for a subagent. Takes effect after restart.
-- NOTE: This setting only applies when all models are xAI "model_family". You likely do not need to configure this setting.
+- On: Grok cannot name a model when it starts a subagent.
+- Off: Grok can name any model in your picker. It is told to do so only when you ask for one.
 
-The row shows the value that applies after start. Toggling writes `features.subagent_model_inheritance` as `true` or `false` (an explicit `false` overrides a remote `true`). `d` (reset) deletes the key so `managed_config.toml`, remote settings, or the default apply again. Agents already running keep the mode they started with. When a layer your `config.json` cannot override decides the value — a `requirements.toml`/MDM pin, the environment variable, the `GROK_CONFIG` overlay, or an active campaign. This is both the toggle and the reset are refused with a toast that names that layer.
+Toggling writes `features.subagent_model_inheritance` as `true` or `false` (an explicit `false` overrides a remote `true`). `d` (reset) deletes the key so `managed_config.toml`, remote settings, or the default apply again. When a layer your `config.json` cannot override decides the value — a `requirements.toml`/MDM pin, the environment variable, the `GROK_CONFIG` overlay, or an active campaign. This is both the toggle and the reset are refused with a toast that names that layer.
 
 ### Custom Roles and Personas
 
