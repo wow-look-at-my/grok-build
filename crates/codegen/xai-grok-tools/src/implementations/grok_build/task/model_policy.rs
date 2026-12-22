@@ -168,7 +168,7 @@ fn subagent_type_line(t: &SubagentDescriptor) -> String {
 /// `param_name` is the client-facing spelling; the catalog is never enumerated.
 pub fn hidden_selection_message(param_name: &str) -> String {
     format!(
-        "Explicit subagent model selection is unavailable for this catalog. Retry without the \
+        "The settings do not let you choose a subagent's model. Retry without the \
          {param_name} argument; configured defaults will apply."
     )
 }

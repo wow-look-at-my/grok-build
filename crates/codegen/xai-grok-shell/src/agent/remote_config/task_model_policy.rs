@@ -98,13 +98,13 @@ pub(crate) fn resolve_presentation(
     inheritance_enabled: bool,
     snapshot: TaskModelCatalogSnapshot,
 ) -> TaskModelPresentation {
+    // Telemetry only: the catalog never overrides the user's setting.
     let classification = classify(&snapshot);
-    let selection =
-        if inheritance_enabled && classification == TaskCatalogClassification::FirstPartyOnly {
-            TaskModelSelection::Inherited
-        } else {
-            TaskModelSelection::Selectable
-        };
+    let selection = if inheritance_enabled {
+        TaskModelSelection::Inherited
+    } else {
+        TaskModelSelection::Selectable
+    };
     TaskModelPresentation {
         selection,
         model_slugs: snapshot
@@ -116,16 +116,10 @@ pub(crate) fn resolve_presentation(
     }
 }
 
-/// Only an enabled, unpinned construction waits for the first remote catalog.
-pub(crate) async fn latch_task_model_presentation(
+pub(crate) fn latch_task_model_presentation(
     models_manager: &ModelsManager,
     inputs: &TaskModelPolicyInputs,
 ) -> TaskModelPresentation {
-    if inputs.inheritance.value && inputs.forked_selection.is_none() {
-        models_manager
-            .wait_for_first_catalog(inputs.remote_fetch_enabled)
-            .await;
-    }
     let snapshot = models_manager.task_model_catalog_snapshot(inputs.remote_fetch_enabled);
     let mut presentation = resolve_presentation(inputs.inheritance.value, snapshot);
     if let Some(selection) = inputs.forked_selection {
