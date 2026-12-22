@@ -22,6 +22,7 @@ pub mod model_groups;
 pub mod registry;
 pub mod subagent_models;
 
+pub(crate) use registry::request_speed_of;
 pub use registry::{
     CodingDataSharingLock, DynamicEnumSource, EnumChoice, FeatureOverrideState, OwnedEnumChoice,
     PagerLocalSnapshot, PendingWrite, SettingCategory, SettingKey, SettingKind, SettingMeta,

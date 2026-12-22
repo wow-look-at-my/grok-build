@@ -51,6 +51,8 @@ const ALL_SETTINGS_EXERCISED: &[&str] = &[
     "output_rate_window_secs",
     "output_rate_max_retries",
     "ttft_timeout_secs",
+    "request_speed",
+    "background_request_speed",
     "thinking_summary_history_window_secs",
     "thinking_summary_history_min_count",
     "model_input_display",
@@ -2350,6 +2352,7 @@ fn registry_kind_membership_through_pr_14() {
         vec![
             "auto_dark_theme",
             "auto_light_theme",
+            "background_request_speed",
             "default_selected_permission",
             "follow_up_behavior",
             "hunk_tracker_mode",
@@ -2358,6 +2361,7 @@ fn registry_kind_membership_through_pr_14() {
             "model_input_display",
             "permission_mode",
             "render_mermaid",
+            "request_speed",
             "scroll_mode",
             "theme",
             "voice_capture_mode",
@@ -2449,6 +2453,7 @@ fn enum_settings_membership_through_pr_14() {
         vec![
             "auto_dark_theme",
             "auto_light_theme",
+            "background_request_speed",
             "default_selected_permission",
             "follow_up_behavior",
             "hunk_tracker_mode",
@@ -2457,6 +2462,7 @@ fn enum_settings_membership_through_pr_14() {
             "model_input_display",
             "permission_mode",
             "render_mermaid",
+            "request_speed",
             "scroll_mode",
             "theme",
             "voice_capture_mode",
@@ -2533,6 +2539,7 @@ fn defaults_round_trip_through_registry() {
             "output_rate_window_secs" => SettingValue::Int(10),
             "output_rate_max_retries" => SettingValue::Int(2),
             "ttft_timeout_secs" => SettingValue::Int(120),
+            "request_speed" | "background_request_speed" => SettingValue::Enum("auto"),
             // The thinking-summary history ships with a two-minute lookback and a five-summary floor.
             "thinking_summary_history_window_secs" => SettingValue::Int(120),
             "thinking_summary_history_min_count" => SettingValue::Int(5),

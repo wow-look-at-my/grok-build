@@ -1118,6 +1118,10 @@ pub(super) fn action_for_enum_commit(key: SettingKey, choice: &'static str) -> O
         "theme" => Some(Action::SetTheme(choice.to_string())),
         "auto_dark_theme" => Some(Action::SetAutoDarkTheme(choice.to_string())),
         "auto_light_theme" => Some(Action::SetAutoLightTheme(choice.to_string())),
+        "request_speed" | "background_request_speed" => Some(Action::SetRequestSpeed(
+            xai_grok_sampling_types::RequestLane::from_setting_key(key)?,
+            xai_grok_sampling_types::RequestSpeed::from_canonical(choice)?,
+        )),
         // Canonical strings from settings/defs.rs are the source of truth.
         "permission_mode" => match choice {
             "always-approve" => Some(Action::SetDefaultPermissionMode(

@@ -1294,6 +1294,10 @@ impl SamplingClient {
         self
     }
 
+    pub fn request_lane(&self) -> Option<RequestLane> {
+        self.request_lane
+    }
+
     /// The speed to ask for. A tier that `extra_body` names wins over the setting.
     fn asked_speed(&self) -> RequestSpeed {
         let in_extra_body = ["service_tier", "speed"]

@@ -91,11 +91,11 @@ use super::settings::setters::{
     set_memory_setting, set_min_output_tokens_per_sec, set_model_group_model,
     set_model_input_display, set_multiline_mode, set_output_rate_max_retries,
     set_output_rate_sustained_secs, set_output_rate_window_secs, set_page_flip_on_send,
-    set_prompt_suggestions, set_remember_tool_approvals, set_render_mermaid, set_required_answer,
-    set_respect_manual_folds, set_scroll_lines, set_scroll_mode, set_scroll_speed,
-    set_session_recap, set_show_thinking_blocks, set_show_tips, set_split_and_tee_commands,
-    set_stop_gate_ci_failing, set_stop_gate_unfinished_todos, set_subagent_model,
-    set_subagent_model_inheritance, set_theme, set_thinking_summaries,
+    set_prompt_suggestions, set_remember_tool_approvals, set_render_mermaid, set_request_speed,
+    set_required_answer, set_respect_manual_folds, set_scroll_lines, set_scroll_mode,
+    set_scroll_speed, set_session_recap, set_show_thinking_blocks, set_show_tips,
+    set_split_and_tee_commands, set_stop_gate_ci_failing, set_stop_gate_unfinished_todos,
+    set_subagent_model, set_subagent_model_inheritance, set_theme, set_thinking_summaries,
     set_thinking_summary_history_min_count, set_thinking_summary_history_window_secs, set_timeline,
     set_timestamps, set_ttft_timeout_secs, set_two_pass_compaction, set_voice_capture_mode,
     set_voice_keybind_enabled, set_voice_stt_language,
@@ -1239,6 +1239,7 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
         Action::SetOutputRateWindowSecs(v) => set_output_rate_window_secs(app, v),
         Action::SetOutputRateMaxRetries(v) => set_output_rate_max_retries(app, v),
         Action::SetTtftTimeoutSecs(v) => set_ttft_timeout_secs(app, v),
+        Action::SetRequestSpeed(lane, speed) => set_request_speed(app, lane, speed),
         Action::SetThinkingSummaryHistoryWindowSecs(v) => {
             set_thinking_summary_history_window_secs(app, v)
         }

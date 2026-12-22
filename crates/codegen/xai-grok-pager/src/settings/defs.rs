@@ -181,6 +181,35 @@ const FOLLOW_UP_BEHAVIOR_CHOICES: &[EnumChoice] = &[
     },
 ];
 
+// Canonicals match `RequestSpeed::as_canonical`.
+const REQUEST_SPEED_CHOICES: &[EnumChoice] = &[
+    EnumChoice {
+        canonical: "auto",
+        display: "Auto",
+        description: "Ask for nothing. The provider's or project's own default applies.",
+    },
+    EnumChoice {
+        canonical: "flex",
+        display: "Flex",
+        description: "Cheaper and slower. The provider may be out of flex capacity.",
+    },
+    EnumChoice {
+        canonical: "standard",
+        display: "Standard",
+        description: "The normal tier, also where the project default is another one.",
+    },
+    EnumChoice {
+        canonical: "priority",
+        display: "Priority",
+        description: "Faster, at a higher price. Claude calls it fast mode.",
+    },
+    EnumChoice {
+        canonical: "ultrafast",
+        display: "Ultrafast",
+        description: "The fastest OpenRouter tier. Priority where a provider refuses it.",
+    },
+];
+
 // Mermaid-rendering catalog. SHELL-owned: persisted to `[ui].render_mermaid`. A pager-side process-wide cache
 // mirror (`appearance::cache::*_render_mermaid`) serves the render hot path. Canonicals match
 // `RenderMermaid::as_canonical`.
@@ -908,6 +937,60 @@ pub(crate) fn default_settings_with_subagent_rows(
             ],
             kind: SettingKind::Group {
                 children: OUTPUT_RATE_FLOOR_CHILDREN,
+            },
+        },
+        // SHARED. `[ui].request_speed` and `[ui].background_request_speed`.
+        SettingMeta {
+            key: "request_speed",
+            category: SettingCategory::Agent,
+            owner: SettingOwner::Shared,
+            label: "Request speed: main session",
+            description: "The service tier your session asks the provider for. A provider \
+                          that refuses it serves its default instead; /hops shows what was \
+                          sent. A faster tier costs more, and a cost the provider does \
+                          not report is estimated at standard rates.",
+            keywords: &[
+                "speed",
+                "priority",
+                "fast",
+                "flex",
+                "tier",
+                "service_tier",
+                "openrouter",
+                "latency",
+                "cheap",
+                "nitro",
+            ],
+            kind: SettingKind::Enum {
+                default: "auto",
+                choices: REQUEST_SPEED_CHOICES,
+                supports_preview: false,
+            },
+        },
+        SettingMeta {
+            key: "background_request_speed",
+            category: SettingCategory::Agent,
+            owner: SettingOwner::Shared,
+            label: "Request speed: background",
+            description: "The service tier for subagents, and for calls no turn waits for: \
+                          titles, summaries, suggestions and memory. It does not follow the \
+                          main session's row.",
+            keywords: &[
+                "speed",
+                "priority",
+                "fast",
+                "flex",
+                "tier",
+                "service_tier",
+                "openrouter",
+                "background",
+                "subagent",
+                "cheap",
+            ],
+            kind: SettingKind::Enum {
+                default: "auto",
+                choices: REQUEST_SPEED_CHOICES,
+                supports_preview: false,
             },
         },
         SettingMeta {

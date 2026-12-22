@@ -393,6 +393,10 @@ Every one of those is the test doing its job. Making them pass there means weake
 
 [docs/model-request-parallelism-cap.md](docs/model-request-parallelism-cap.md) holds this section.
 
+## Request-speed notes
+
+[docs/request-speed-notes.md](docs/request-speed-notes.md) holds this section: the service tier of the main session and of background work.
+
 ## Workflow agent-concurrency notes
 
 - `WorkflowHostParams.agent_slots` is a semaphore owned by `WorkflowManager` and shared by every run it launches (`session/workflow/manager.rs`), not one fresh semaphore per run. Up to `WORKFLOW_MAX_ACTIVE_RUNS_PER_SESSION` runs can be active at once. A per-run semaphore will let total live agent-spawned LLM requests scale with active run count instead of staying under the configured cap (`GROK_WORKFLOW_MAX_CONCURRENT_AGENTS` / `workflow_max_concurrent_agents`). The knob operators lower to stay under a hard per-host concurrent-request limit.

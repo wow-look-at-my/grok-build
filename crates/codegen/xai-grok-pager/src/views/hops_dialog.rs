@@ -8,7 +8,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-use xai_grok_sampling_types::{BodyEncoding, RequestTransport};
+use xai_grok_sampling_types::{BodyEncoding, RequestSpeed, RequestTransport, SentSpeed};
 use xai_grok_shell::agent::model_route::{RouteLink, RouteView};
 
 use crate::render::SafeBuf;
@@ -137,6 +137,19 @@ pub fn transport_summary(transport: &RequestTransport) -> String {
     summary
 }
 
+/// The service tier the last request carried, and what the provider refused.
+fn speed_summary(speed: SentSpeed) -> String {
+    let asked = speed.asked.as_canonical();
+    if speed.sent == speed.asked {
+        return asked.to_owned();
+    }
+    let sent = match speed.sent {
+        RequestSpeed::Auto => "provider default",
+        sent => sent.as_canonical(),
+    };
+    format!("{sent} (the provider refused {asked})")
+}
+
 /// What each hop said about its own time, from `Server-Timing`.
 pub fn server_timing_summary(transport: &RequestTransport) -> Option<String> {
     // A relay reports its own share. The rest of the wait is the link to it.
@@ -232,6 +245,12 @@ fn detail_lines(
             label("Last request"),
             value(transport_summary(transport), plain),
         ]));
+        if let Some(speed) = transport.speed {
+            lines.push(Line::from(vec![
+                label("Speed"),
+                value(speed_summary(speed), plain),
+            ]));
+        }
         if let Some(timing) = server_timing_summary(transport) {
             lines.push(Line::from(vec![label("Hop timing"), value(timing, plain)]));
         }
@@ -581,6 +600,10 @@ mod tests {
                 dur_ms: Some(640.4),
                 desc: Some("upstream".to_owned()),
             }],
+            speed: Some(SentSpeed {
+                asked: RequestSpeed::Ultrafast,
+                sent: RequestSpeed::Priority,
+            }),
         };
         let live = HopsDialogLive {
             transport: Some(&transport),
@@ -594,6 +617,10 @@ mod tests {
         );
         assert!(
             row_with(&rows, "Hop timing").contains("ai-proxy 640 ms (upstream)"),
+            "{rows:?}"
+        );
+        assert!(
+            row_with(&rows, "Speed").contains("priority (the provider refused ultrafast)"),
             "{rows:?}"
         );
     }

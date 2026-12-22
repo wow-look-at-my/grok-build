@@ -1707,6 +1707,11 @@ fn move_setting_away_from_default(app: &mut AppView, key: crate::settings::Setti
         "ttft_timeout_secs" => {
             let _ = dispatch(Action::SetTtftTimeoutSecs(45), app);
         }
+        "request_speed" | "background_request_speed" => {
+            use xai_grok_sampling_types::{RequestLane, RequestSpeed};
+            let lane = RequestLane::from_setting_key(key).expect("a speed row names its lane");
+            let _ = dispatch(Action::SetRequestSpeed(lane, RequestSpeed::Flex), app);
+        }
         "thinking_summary_history_window_secs" => {
             let _ = dispatch(Action::SetThinkingSummaryHistoryWindowSecs(240), app);
         }

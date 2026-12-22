@@ -17,6 +17,7 @@ mod endpoints;
 mod prewarm;
 mod request_query_and_headers;
 mod request_slots;
+mod request_speed;
 mod shared_http_kill_switch;
 mod shared_http_wire;
 mod stream_cut;

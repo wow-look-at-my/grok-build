@@ -24,6 +24,10 @@ impl RequestLane {
             Self::Background => "background_request_speed",
         }
     }
+
+    pub fn from_setting_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|lane| lane.setting_key() == key)
+    }
 }
 
 /// How fast, and at what price, the provider is asked to serve a request.

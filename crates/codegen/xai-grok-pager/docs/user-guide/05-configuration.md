@@ -181,6 +181,25 @@ The `N tok/s` counter beside the timers appears as soon as the measured rate set
 
 The older `agents.output_rate_floor` object (`window_secs`, `max_retries`) still works. A `ui` key wins where both are set.
 
+#### Request speed
+
+Some providers sell the same model at more than one speed. Pick the speed in `/settings` → **Agent**, or in `ui`. The main session and background work each have their own setting. Neither follows the other. A change applies to the next request of every running session.
+
+```json
+{
+  "ui": {
+    "request_speed": "priority",
+    "background_request_speed": "flex"
+  }
+}
+```
+
+- **Background** covers subagents, session titles, summaries, prompt suggestions and memory. Work that your turn waits for follows the main setting. Compaction, `/btw` and the permission check are examples.
+- A provider can refuse a speed. Grok then sends the request again without it, and remembers the refusal until you change a speed. A refused `ultrafast` tries `priority` first. `/hops` shows what the last request carried.
+- A faster tier costs more. When the provider reports no price, the cost indicator uses the standard rates. It reads low on `priority` and high on `flex`.
+- To set the speed of one model, write the provider's own field in `models.definitions.<id>.extra_body`. It wins over both settings.
+- Ollama's native API and the web search tool send no speed.
+
 ### Tool configuration
 
 ```json
