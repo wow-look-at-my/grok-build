@@ -1239,6 +1239,7 @@ pub(super) fn dispatch_dashboard_dispatch_slash(app: &mut AppView, text: String)
                 keep_awake: keep_awake_from_app,
                 memory_settings: app.memory_settings.clone(),
                 embedding: app.models.embedding.clone(),
+                model_tree: Some(app.models.tree()),
             },
         };
         command.run_with_token(&mut ctx, invocation.token, invocation.args)
@@ -1348,13 +1349,10 @@ fn stage_dashboard_model(
     model_id: acp::ModelId,
     effort: Option<xai_grok_shell::sampling::types::ReasoningEffort>,
 ) {
-    let display = app
-        .models
-        .available
-        .get(&model_id)
-        .map(|info| info.name.clone())
-        .unwrap_or_else(|| model_id.0.to_string());
+    app.models.adopt_pinned(&model_id);
+    let display = app.models.display_name_for(&model_id);
     if let Some(d) = app.dashboard.as_mut() {
+        d.models.adopt_pinned(&model_id);
         d.dispatch.set_text("");
         d.error_toast = None;
         d.models.set_current(model_id.clone(), effort);

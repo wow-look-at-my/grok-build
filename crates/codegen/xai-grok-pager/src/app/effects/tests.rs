@@ -238,6 +238,18 @@ fn parse_kill_outcome_reads_result_envelope() {
     let resp = r#"{"result":{"taskId":"t-1","outcome":"already_exited"}}"#;
     assert_eq!(parse_kill_outcome(resp), Some(KillOutcome::AlreadyExited));
 }
+/// The endpoint catalog reads the same with and without the result envelope. A refusal is an error, not an empty catalog.
+#[test]
+fn parse_model_endpoints_reads_both_shapes() {
+    let catalog = r#"{"endpoints":{"or/x":[{"tag":"fireworks/ultrafast","upstream":"Fireworks"}]},"complete":true}"#;
+    for reply in [catalog.to_owned(), format!(r#"{{"result":{catalog}}}"#)] {
+        let parsed = parse_model_endpoints(&reply).expect(&reply);
+        assert!(parsed.complete, "{reply}");
+        assert_eq!(parsed.endpoints.get("or/x").map(Vec::len), Some(1), "{reply}");
+    }
+    assert!(parse_model_endpoints(r#"{"result":null,"error":{"code":"x"}}"#).is_err());
+    assert!(parse_model_endpoints("{}").is_err());
+}
 /// Round-trip through the agent's own serializer: what `extensions::task::respond()` produces must parse back to the same typed outcome.
 /// This guards against the two sides drifting apart.
 #[test]

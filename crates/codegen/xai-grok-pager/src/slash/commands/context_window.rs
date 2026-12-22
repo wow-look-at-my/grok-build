@@ -153,6 +153,7 @@ pub(crate) fn window_arg_items(
                 description: format!("{default_prefix}{window} tokens"),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             }
         })
         .collect()

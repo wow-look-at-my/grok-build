@@ -149,6 +149,7 @@ impl DashboardState {
 
         if let Some(panel) = self.peek.as_mut() {
             panel.model_name = badge.model;
+            panel.model_id = badge.model_id;
             panel.auto_approve = badge.yolo;
             panel.auto = badge.auto;
             panel.mode_label = badge.mode_label;

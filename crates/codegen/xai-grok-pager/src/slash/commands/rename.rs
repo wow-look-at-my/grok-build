@@ -39,6 +39,7 @@ impl SlashCommand for RenameCommand {
             description: "current title".to_string(),
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         }])
     }
 

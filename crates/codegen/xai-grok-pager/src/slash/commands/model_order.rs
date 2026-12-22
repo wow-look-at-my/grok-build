@@ -3,13 +3,13 @@
 use std::cmp::Ordering;
 
 /// A batch route takes queued jobs, so it cannot answer an interactive turn.
-pub(super) fn is_batch_model(id: &str) -> bool {
+pub(crate) fn is_batch_model(id: &str) -> bool {
     id.ends_with(":batch")
 }
 
 /// Orders model names so a family's newest version comes first. Text compares
 /// ascending and each run of digits compares numerically, descending.
-pub(super) fn newest_first(a: &str, b: &str) -> Ordering {
+pub(crate) fn newest_first(a: &str, b: &str) -> Ordering {
     let (a, b) = (a.to_ascii_lowercase(), b.to_ascii_lowercase());
     a.as_bytes()
         .chunk_by(same_kind)

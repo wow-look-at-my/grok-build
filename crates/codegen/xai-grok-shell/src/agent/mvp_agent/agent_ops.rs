@@ -2166,6 +2166,7 @@ impl MvpAgent {
         requested: &acp::ModelId,
     ) -> Result<ModelEntry, acp::Error> {
         let requested_str = requested.0.as_ref();
+        self.models_manager.ensure_pinned(requested_str);
         let models = self.models_manager.models();
         let Some(catalog_key) = resolve_catalog_key(&models, requested) else {
             tracing::debug!(
@@ -2173,7 +2174,11 @@ impl MvpAgent {
                 model_count = models.len(),
                 "resolve_model_id: unknown model id (not in models() by key or .model field)"
             );
-            return Err(acp::Error::invalid_params().data("unknown model id"));
+            let reason = self
+                .models_manager
+                .pin_error(requested_str)
+                .unwrap_or_else(|| "unknown model id".to_owned());
+            return Err(acp::Error::invalid_params().data(reason));
         };
         let entry = models
             .get(catalog_key.0.as_ref())

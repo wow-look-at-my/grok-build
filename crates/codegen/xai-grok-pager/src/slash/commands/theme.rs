@@ -74,6 +74,7 @@ impl SlashCommand for ThemeCommand {
             description: format!("auto (follow system){auto_active}"),
             loaded_in_vram: None,
             favorite: false,
+            model_id: None,
         }];
 
         // Concrete themes: only show "(active)" when not in auto mode
@@ -90,6 +91,7 @@ impl SlashCommand for ThemeCommand {
                 description: format!("{}{active}", kind.display_name()),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             }
         }));
 

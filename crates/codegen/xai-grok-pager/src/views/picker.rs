@@ -690,6 +690,7 @@ pub fn render_popup_frame(
     // Safe to render: dim background, clear, and draw bordered popup.
     crate::views::file_search::line_viewer::dim_area(buf, area, theme.bg_base, 0.5);
     Clear.render(popup_area, buf);
+    crate::views::tooltip::cover(area);
     buf.set_style(popup_area, base_style);
     border.render(popup_area, buf);
     Some(inner)
@@ -1145,6 +1146,11 @@ pub fn render_picker_row(
                     Span::styled(first_val, field_value_style),
                 ]);
                 buf.set_line(x + indent, fy, &line, width.saturating_sub(indent));
+                if field.label == crate::views::session_picker::MODEL_FIELD_LABEL {
+                    use crate::views::tooltip::{TooltipSource, register_text};
+                    let row = Rect::new(x + indent, fy, width.saturating_sub(indent), 1);
+                    register_text(buf, row, val, TooltipSource::ModelNamed(val.to_owned()));
+                }
                 // Continuation lines (indented to align with value column).
                 while !remaining.is_empty() {
                     rows += 1;
@@ -1299,6 +1305,7 @@ pub fn render_floating_frame(
 
     // Clear and draw bordered popup.
     Clear.render(popup_area, buf);
+    crate::views::tooltip::cover(area);
     let base_style = Style::default().fg(theme.text_primary).bg(theme.bg_base);
     buf.set_style(popup_area, base_style);
     let border = Block::default()

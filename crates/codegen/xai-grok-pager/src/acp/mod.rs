@@ -7,6 +7,7 @@ pub mod leader_bridge;
 mod leader_notice;
 pub mod meta;
 pub mod model_state;
+pub mod model_tree;
 pub(crate) mod skills_listing;
 pub mod spawn;
 pub mod streaming_args;

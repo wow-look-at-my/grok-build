@@ -372,6 +372,12 @@ impl acp::Agent for MvpAgent {
                     models_manager.notify_models_updated();
                 }
                 drop(discovery_guard);
+                let endpoints = models_manager.clone();
+                xai_spawn::spawn_local(async move {
+                    endpoints
+                        .load_model_endpoints(&crate::agent::model_endpoints::cache_path())
+                        .await;
+                });
                 // A local runtime loads a model on its first request.
                 if !discovery::has_local_runtime(&cfg) {
                     return;
@@ -1117,6 +1123,7 @@ impl acp::Agent for MvpAgent {
             .filter(|_| needs_model);
         let had_latched_model = latched_model.is_some();
         if let Some(unavailable_model) = latched_model {
+            self.models_manager.ensure_pinned(unavailable_model.0.as_ref());
             let models = self.models_manager.models();
             let available = self.models_manager.available();
             let restore_model_id = selectable_catalog_key_for_persisted(
@@ -2064,6 +2071,9 @@ impl acp::Agent for MvpAgent {
             }
             "example.invalid/models/list" => {
                 crate::agent::handlers::models::handle(self, &args).await
+            }
+            xai_grok_sampling_types::model_endpoint::MODEL_ENDPOINTS_METHOD => {
+                crate::extensions::to_raw_response(&self.models_manager.endpoint_catalog())
             }
             "example.invalid/session/updates" => {
                 crate::extensions::session_updates::handle(&args, &self.gateway).await

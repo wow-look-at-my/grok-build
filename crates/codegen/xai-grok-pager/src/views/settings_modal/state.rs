@@ -4,13 +4,14 @@ use std::sync::Arc;
 
 use ratatui::layout::Rect;
 
+use crate::acp::model_tree::TreePath;
 use crate::app::actions::Action;
 use crate::input::line_editor::LineEditor;
 use crate::settings::context_limits::{self, ContextLimitTarget};
 use crate::settings::{
-    EnumChoice, OwnedEnumChoice, PagerLocalSnapshot, SettingCategory, SettingKey, SettingKind,
-    SettingMeta, SettingValue, SettingsRegistry, StringValidator, current_value_for,
-    dynamic_enum_choices,
+    DynamicEnumSource, EnumChoice, OwnedEnumChoice, PagerLocalSnapshot, SettingCategory,
+    SettingKey, SettingKind, SettingMeta, SettingValue, SettingsRegistry, StringValidator,
+    current_value_for, dynamic_enum_choices, model_choices,
 };
 use crate::views::modal_window::ModalWindowState;
 
@@ -239,6 +240,8 @@ pub struct SettingsModalState {
     pub(super) picker_last_click: Option<(usize, std::time::Instant)>,
     /// Type-to-filter query for the open enum picker. Empty shows every choice.
     pub(super) picker_query: String,
+    /// The level of the model tree an open model picker shows. `None` is the model list.
+    pub(super) picker_path: Option<TreePath>,
     /// True after `/` in an open picker. Keys then go to `picker_query`, in a static picker too.
     pub(super) picker_search_active: bool,
     /// The model the context limit editor writes to, while that editor is open.
@@ -283,6 +286,7 @@ impl SettingsModalState {
             group_return: None,
             picker_last_click: None,
             picker_query: String::new(),
+            picker_path: None,
             picker_search_active: false,
             context_limit_target: None,
         }
@@ -559,6 +563,7 @@ impl SettingsModalState {
         self.breadcrumb_hovered = false;
         self.picker_last_click = None;
         self.picker_query.clear();
+        self.picker_path = None;
         self.picker_search_active = false;
         self.context_limit_target = None;
     }
@@ -648,6 +653,7 @@ impl SettingsModalState {
     /// Enum/DynamicEnum.
     pub(super) fn try_enter_picking_enum_for(&mut self, key: SettingKey) -> bool {
         self.picker_query.clear();
+        self.picker_path = None;
         self.picker_search_active = false;
         if matches!(
             self.registry.find(key).map(|m| &m.kind),
@@ -675,6 +681,8 @@ impl SettingsModalState {
                             display: c.display.to_string(),
                             description: c.description.to_string(),
                             search_extra: String::new(),
+                            model_id: None,
+                            opens: None,
                         })
                         .collect(),
                 ),
@@ -727,7 +735,7 @@ impl SettingsModalState {
                 .unwrap_or(0),
             Some(SettingValue::String(cur)) if !cur.is_empty() => resolved_choices
                 .iter()
-                .position(|c| c.canonical == *cur)
+                .position(|c| self.choice_holds(c, cur))
                 .unwrap_or(unknown_dynamic_fallback_idx),
             Some(SettingValue::String(_)) => 0,
             _ => 0,
@@ -762,9 +770,17 @@ impl SettingsModalState {
         true
     }
 
+    /// Whether `choice` is `value`, or opens a level that `value` sits below.
+    pub(super) fn choice_holds(&self, choice: &OwnedEnumChoice, value: &str) -> bool {
+        match &choice.opens {
+            Some(path) => self.pager_snapshot.tree().is_below(path, value),
+            None => choice.canonical == value,
+        }
+    }
+
     /// Open the model chooser of the context limit row on the current model.
     pub(super) fn enter_context_limit_chooser(&mut self, key: SettingKey) {
-        let choices = context_limits::choices(&self.pager_snapshot);
+        let choices = context_limits::choices(&self.pager_snapshot, None, "");
         let current_id = self
             .pager_snapshot
             .current_model_id
@@ -779,7 +795,7 @@ impl SettingsModalState {
             .unwrap_or_default();
         let choices_idx = choices
             .iter()
-            .position(|c| c.canonical == current_id)
+            .position(|c| self.choice_holds(c, &current_id))
             .unwrap_or(0);
         self.context_limit_target = None;
         self.transition_to_picking_enum(key, choices_idx, SettingValue::String(current_id), false);
@@ -799,6 +815,7 @@ impl SettingsModalState {
         let mut editor = LineEditor::default();
         editor.set_text_replace_on_type(context_limits::editor_text(limit));
         self.picker_query.clear();
+        self.picker_path = None;
         self.picker_search_active = false;
         self.context_limit_target = Some(target);
         self.transition_to_editing_string(key, editor, StringValidator::TokenAmount, None);
@@ -1351,8 +1368,22 @@ pub(super) fn enum_choice_gated_off(
             && !gates.terminal_theme)
 }
 
-/// Every choice an open picker offers, before the type-to-filter query is
-/// applied. Static Enums pass through their runtime gates; catalog-backed
+/// Whether the choices of this picker are levels of the model tree. Such a
+/// picker ranks its own search.
+pub(super) fn picker_is_model_tree(state: &SettingsModalState, key: SettingKey) -> bool {
+    matches!(
+        state.registry.find(key).map(|meta| &meta.kind),
+        Some(
+            SettingKind::DynamicEnum {
+                source: DynamicEnumSource::ActiveModelCatalog,
+                ..
+            } | SettingKind::ModelContextLimits
+        )
+    )
+}
+
+/// Every choice an open picker offers. A model picker applies its query here,
+/// and every other picker offers its choices before the query. Static Enums pass through their runtime gates; catalog-backed
 /// rows are rebuilt from the live model list.
 pub(super) fn picker_choices(state: &SettingsModalState, key: SettingKey) -> Vec<OwnedEnumChoice> {
     let Some(meta) = state.registry.find(key) else {
@@ -1367,13 +1398,27 @@ pub(super) fn picker_choices(state: &SettingsModalState, key: SettingKey) -> Vec
                     display: choice.display.to_string(),
                     description: choice.description.to_string(),
                     search_extra: String::new(),
+                    model_id: None,
+                    opens: None,
                 })
                 .collect()
         }
+        SettingKind::DynamicEnum {
+            source: DynamicEnumSource::ActiveModelCatalog,
+            ..
+        } => model_choices(
+            &state.pager_snapshot,
+            state.picker_path.as_ref(),
+            &state.picker_query,
+        ),
         SettingKind::DynamicEnum { source, .. } => {
             dynamic_enum_choices(*source, &state.pager_snapshot)
         }
-        SettingKind::ModelContextLimits => context_limits::choices(&state.pager_snapshot),
+        SettingKind::ModelContextLimits => context_limits::choices(
+            &state.pager_snapshot,
+            state.picker_path.as_ref(),
+            &state.picker_query,
+        ),
         _ => Vec::new(),
     }
 }
@@ -1406,6 +1451,9 @@ pub(super) fn picker_choices_for_query(
     state: &SettingsModalState,
     key: SettingKey,
 ) -> Vec<OwnedEnumChoice> {
+    if picker_is_model_tree(state, key) {
+        return picker_choices(state, key);
+    }
     let mut choices: Vec<OwnedEnumChoice> = picker_choices(state, key)
         .into_iter()
         .filter(|choice| {

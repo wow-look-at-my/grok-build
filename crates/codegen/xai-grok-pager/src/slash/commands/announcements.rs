@@ -26,6 +26,7 @@ impl SlashCommand for AnnouncementsCommand {
                 description: "Hide the announcement banner".to_string(),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             },
             ArgItem {
                 display: "show".to_string(),
@@ -34,6 +35,7 @@ impl SlashCommand for AnnouncementsCommand {
                 description: "Show the announcement banner".to_string(),
                 loaded_in_vram: None,
                 favorite: false,
+                model_id: None,
             },
         ])
     }

@@ -8,9 +8,10 @@ use super::state::{
     effective_enum_choices, group_children, picker_choices_for_query, picker_takes_text,
     query_keeps_choice, validate_string,
 };
+use crate::acp::model_tree::TreePath;
 use crate::app::actions::Action;
 use crate::input::line_editor::LineEditOutcome;
-use crate::settings::{SettingKey, SettingKind, SettingValue, StringValidator};
+use crate::settings::{OwnedEnumChoice, SettingKey, SettingKind, SettingValue, StringValidator};
 
 /// F2/Ctrl+,/Cmd+, always close regardless of mode. Space/Enter Repeat events are suppressed to
 /// avoid per-tick disk writes.
@@ -85,6 +86,34 @@ fn handle_picking_enum(state: &mut SettingsModalState, key: &KeyEvent) -> Settin
 
     let dynamic_picker = picker_takes_text(state, setting_key);
     let searching = state.picker_search_active || !state.picker_query.is_empty();
+
+    // Esc and Backspace with nothing typed go up one level of the model tree.
+    if !searching
+        && matches!(key.code, KeyCode::Esc | KeyCode::Backspace)
+        && let Some(left) = state.picker_path.take()
+    {
+        let parent = left.provider.is_some().then(|| TreePath {
+            model: left.model.clone(),
+            provider: None,
+        });
+        return open_picker_level(state, setting_key, parent, original_value, |choice| {
+            choice.opens.as_ref() == Some(&left)
+        });
+    }
+    if key.code == KeyCode::Enter
+        && let Some(path) = picker_choices_for_query(state, setting_key)
+            .into_iter()
+            .nth(choices_idx)
+            .and_then(|choice| choice.opens)
+    {
+        let stored = match &original_value {
+            SettingValue::String(stored) => stored.clone(),
+            _ => String::new(),
+        };
+        return open_picker_level(state, setting_key, Some(path), original_value, |choice| {
+            choice.canonical == stored
+        });
+    }
 
     match key.code {
         // `/` starts a search, as it does in the settings list. Inside a query it is a literal character, because model ids contain it.
@@ -235,6 +264,27 @@ fn handle_picking_enum(state: &mut SettingsModalState, key: &KeyEvent) -> Settin
         }
         _ => SettingsKeyOutcome::Unchanged,
     }
+}
+
+/// Show one level of the model tree, with the focus on the first choice that `focus` accepts.
+fn open_picker_level(
+    state: &mut SettingsModalState,
+    setting_key: SettingKey,
+    path: Option<TreePath>,
+    original_value: SettingValue,
+    focus: impl Fn(&OwnedEnumChoice) -> bool,
+) -> SettingsKeyOutcome {
+    state.picker_path = path;
+    state.picker_query.clear();
+    state.picker_search_active = false;
+    state.picker_last_click = None;
+    state.hover_row = None;
+    let at = picker_choices_for_query(state, setting_key)
+        .iter()
+        .position(focus)
+        .unwrap_or(0);
+    state.transition_to_picking_enum(setting_key, at, original_value, false);
+    SettingsKeyOutcome::Changed
 }
 
 /// Key routing for the group sub-sheet.

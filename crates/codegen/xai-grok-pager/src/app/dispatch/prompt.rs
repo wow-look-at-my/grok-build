@@ -866,6 +866,7 @@ pub(super) fn dispatch_send_prompt_submission(
                     keep_awake: keep_awake_from_app,
                     memory_settings: memory_settings_from_app,
                     embedding: agent.session.models.embedding.clone(),
+                    model_tree: Some(agent.session.models.tree()),
                 },
             };
 
