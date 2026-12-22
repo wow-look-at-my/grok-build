@@ -1123,6 +1123,7 @@ impl acp::Agent for MvpAgent {
             .filter(|_| needs_model);
         let had_latched_model = latched_model.is_some();
         if let Some(unavailable_model) = latched_model {
+            self.models_manager.ensure_pinned(unavailable_model.0.as_ref());
             let models = self.models_manager.models();
             let available = self.models_manager.available();
             let restore_model_id = selectable_catalog_key_for_persisted(

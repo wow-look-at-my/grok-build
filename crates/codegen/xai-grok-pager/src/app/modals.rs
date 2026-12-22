@@ -24,75 +24,134 @@ impl AgentView {
         !items.is_empty() && items.iter().all(|item| item.insert_text != query)
     }
 
-    /// Step the model ArgPicker from effort phase back to the model list.
-    /// Returns `true` if the modal was updated (caller should not fully close).
-    fn try_arg_picker_step_back_from_effort(&mut self) -> bool {
-        Self::try_arg_picker_step_back_from_effort_modal(
-            &mut self.active_modal,
-            &self.prompt.slash_controller,
-            &self.session.models,
-            &self.session.cwd,
-        )
-    }
-
-    fn try_arg_picker_step_back_from_effort_modal(
-        active_modal: &mut Option<ActiveModal>,
-        slash_controller: &crate::slash::SlashController,
-        models: &crate::acp::model_state::ModelState,
-        cwd: &std::path::Path,
-    ) -> bool {
+    /// Step the model picker back one phase: effort, tier, provider, model.
+    /// False on the model list, where the caller closes the picker.
+    fn try_model_picker_step_back(&mut self) -> bool {
         let Some(ActiveModal::ArgPicker {
             command,
             args_query,
             ..
-        }) = active_modal.as_ref()
+        }) = self.active_modal.as_ref()
         else {
             return false;
         };
         if args_query.is_empty() || !matches!(command.as_str(), "model" | "m") {
             return false;
         }
-        let command = command.clone();
-        let Some(cmd) = slash_controller.registry().get(&command) else {
+        let parent = crate::slash::commands::model::parent_query(&self.session.models, args_query);
+        self.open_model_picker_level(parent, crate::views::picker::PickerState::input_active())
+    }
+
+    /// Show the rows that `query` opens, and keep the filter of `next`.
+    fn open_model_picker_level(
+        &mut self,
+        query: String,
+        next: crate::views::picker::PickerState,
+    ) -> bool {
+        let Some(ActiveModal::ArgPicker { command, .. }) = self.active_modal.as_ref() else {
             return false;
         };
-        let ctx = crate::slash::command::AppCtx {
-            models,
-            cwd,
-            has_session_announcements: slash_controller.has_session_announcements(),
-            billing_surface_visible: slash_controller.billing_surface_visible(),
-            usage_command_visible: slash_controller.usage_command_visible(),
-            workflows_available: slash_controller.workflows_available(),
-            saved_workflows: slash_controller.registry().saved_workflows(),
-            workflow_runs: slash_controller.workflow_runs(),
-            current_title: slash_controller.current_title(),
-        };
-        let Some(model_items) = cmd.suggest_args(&ctx, "") else {
+        let Some(cmd) = self.prompt.slash_controller.registry().get(command) else {
             return false;
         };
-        if model_items.is_empty() {
+        let ctx = self.prompt.slash_controller.app_ctx(&self.session.models);
+        let Some(rows) = cmd.suggest_args(&ctx, &query).filter(|r| !r.is_empty()) else {
             return false;
-        }
-        // The opening rows and the searchable rows are not the same set: the
-        // model list opens on the favorites and searches the whole catalog.
+        };
+        // The opening rows and the searchable rows are not the same set.
         let searchable = cmd
-            .search_args(&ctx, "")
-            .unwrap_or_else(|| model_items.clone());
-        if let Some(ActiveModal::ArgPicker {
+            .search_args(&ctx, &query)
+            .unwrap_or_else(|| rows.clone());
+        let Some(ActiveModal::ArgPicker {
             args_query,
             items,
             original_items,
             state,
             ..
-        }) = active_modal.as_mut()
-        {
-            args_query.clear();
-            *items = model_items;
-            *original_items = searchable;
-            // Model list is type-to-find: reopen input-default like the initial /model open.
-            *state = crate::views::picker::PickerState::input_active();
-        }
+        }) = self.active_modal.as_mut()
+        else {
+            return false;
+        };
+        *args_query = query;
+        *items = rows;
+        *original_items = searchable;
+        *state = next;
         true
+    }
+
+    /// Build an open model picker again from the current catalog. The query and the selected row stay.
+    pub(crate) fn refresh_model_picker(&mut self) {
+        let Some(ActiveModal::ArgPicker {
+            command,
+            args_query,
+            items,
+            state,
+            ..
+        }) = self.active_modal.as_ref()
+        else {
+            return;
+        };
+        if !matches!(command.as_str(), "model" | "m") {
+            return;
+        }
+        let selected = items
+            .get(state.selected)
+            .map(|item| item.insert_text.clone());
+        let (query, next) = (args_query.clone(), state.clone());
+        if !self.open_model_picker_level(query, next) {
+            return;
+        }
+        self.filter_arg_picker();
+        if let Some(ActiveModal::ArgPicker { items, state, .. }) = self.active_modal.as_mut()
+            && let Some(at) = items
+                .iter()
+                .position(|item| Some(&item.insert_text) == selected.as_ref())
+        {
+            state.selected = at;
+        }
+    }
+
+    /// Show the rows that the typed filter keeps. The model list ranks its own search.
+    fn filter_arg_picker(&mut self) {
+        let Some(ActiveModal::ArgPicker {
+            command,
+            args_query,
+            state,
+            ..
+        }) = self.active_modal.as_ref()
+        else {
+            return;
+        };
+        let typed = state.query().to_owned();
+        let ranked = Some(command)
+            .filter(|_| args_query.is_empty() && !typed.trim().is_empty())
+            .and_then(|command| self.prompt.slash_controller.registry().get(command))
+            .and_then(|cmd| {
+                let ctx = self.prompt.slash_controller.app_ctx(&self.session.models);
+                cmd.search_query(&ctx, typed.trim())
+            });
+        if let Some(ActiveModal::ArgPicker {
+            items,
+            original_items,
+            state,
+            ..
+        }) = self.active_modal.as_mut()
+        {
+            let q = typed.to_lowercase();
+            *items = ranked.unwrap_or_else(|| {
+                original_items
+                    .iter()
+                    .filter(|item| {
+                        q.is_empty()
+                            || item.match_text.to_lowercase().contains(&q)
+                            || item.display.to_lowercase().contains(&q)
+                            || item.description.to_lowercase().contains(&q)
+                    })
+                    .cloned()
+                    .collect()
+            });
+            state.selected = state.selected.min(items.len().saturating_sub(1));
+        }
     }
 
     /// Handle a key press while a modal dialog is active.
@@ -552,7 +611,7 @@ impl AgentView {
             FilterChanged,
         }
 
-        let (command_clone, in_effort_phase, entry_count) = match self.active_modal.as_ref() {
+        let (command_clone, in_sub_phase, entry_count) = match self.active_modal.as_ref() {
             Some(ActiveModal::ArgPicker {
                 command,
                 args_query,
@@ -561,6 +620,18 @@ impl AgentView {
             }) => (command.clone(), !args_query.is_empty(), items.len()),
             _ => return InputOutcome::Changed,
         };
+
+        // Backspace with nothing typed leaves the level, as Esc does.
+        if in_sub_phase
+            && let crossterm::event::Event::Key(key) = ev
+            && key.code == crossterm::event::KeyCode::Backspace
+            && key.kind != crossterm::event::KeyEventKind::Release
+            && let Some(ActiveModal::ArgPicker { state, .. }) = self.active_modal.as_ref()
+            && state.query().is_empty()
+            && self.try_model_picker_step_back()
+        {
+            return InputOutcome::Changed;
+        }
 
         let config = PickerConfig {
             title: None,
@@ -604,30 +675,11 @@ impl AgentView {
 
         match step {
             ArgPickerStep::FilterChanged => {
-                if let Some(ActiveModal::ArgPicker {
-                    items,
-                    original_items,
-                    state,
-                    ..
-                }) = self.active_modal.as_mut()
-                {
-                    let q = state.query().to_lowercase();
-                    *items = original_items
-                        .iter()
-                        .filter(|item| {
-                            q.is_empty()
-                                || item.match_text.to_lowercase().contains(&q)
-                                || item.display.to_lowercase().contains(&q)
-                                || item.description.to_lowercase().contains(&q)
-                        })
-                        .cloned()
-                        .collect();
-                    state.selected = state.selected.min(items.len().saturating_sub(1));
-                }
+                self.filter_arg_picker();
                 InputOutcome::Changed
             }
             ArgPickerStep::Closed => {
-                if in_effort_phase && self.try_arg_picker_step_back_from_effort() {
+                if in_sub_phase && self.try_model_picker_step_back() {
                     return InputOutcome::Changed;
                 }
                 let snapshot = match self.active_modal.as_mut() {
@@ -1384,8 +1436,8 @@ impl AgentView {
             let outcome = mw::handle_modal_mouse(window, mouse.kind, mouse.column, mouse.row);
             match outcome {
                 ModalWindowOutcome::CloseRequested => {
-                    // Match keyboard Esc: step back from model effort phase before fully dismissing the ArgPicker
-                    if self.try_arg_picker_step_back_from_effort() {
+                    // Match keyboard Esc: step back one model phase before fully dismissing the ArgPicker
+                    if self.try_model_picker_step_back() {
                         return InputOutcome::Changed;
                     }
                     // Match keyboard Esc: a closed SessionPicker may still have a list/search fetch in flight

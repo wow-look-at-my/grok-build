@@ -1047,7 +1047,8 @@ mod tests {
     #[test]
     fn the_peeked_model_has_a_tooltip() {
         use crate::views::tooltip::{TooltipSource, take_targets_for_test};
-        let mut panel = panel_with_status("Response");
+        let mut panel =
+            PeekPanelState::new(DashboardRowId::TopLevel(AgentId(0)), fields("Response"));
         panel.model_name = Some("Opus".into());
         panel.model_id = Some("gw/opus".into());
         let area = ratatui::layout::Rect::new(0, 0, 60, 6);

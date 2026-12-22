@@ -1251,9 +1251,19 @@ impl SlashController {
         }
         // `ctx` borrows `&self` and `self.matcher.rank` below needs `&mut self`, so ask before ranking
         let target = command.preselected_arg(&ctx, query);
+        let ranked = command.search_query(&ctx, query);
         let trimmed = query.trim();
         let rows: Vec<SuggestionRow> = if trimmed.is_empty() {
             items.iter().map(SuggestionRow::from_arg).collect()
+        } else if let Some(ranked) = ranked {
+            ranked
+                .iter()
+                .map(|item| {
+                    let mut row = SuggestionRow::from_arg(item);
+                    row.indices = self.argument_highlight_indices(trimmed, &row.display);
+                    row
+                })
+                .collect()
         } else {
             let fallbacks: Vec<String> = items.iter().map(label_match_haystack).collect();
             let cands: Vec<(&ArgItem, &str)> = items

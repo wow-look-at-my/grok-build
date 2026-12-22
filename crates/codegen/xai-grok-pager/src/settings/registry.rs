@@ -547,6 +547,8 @@ pub struct PagerLocalSnapshot {
     pub memory_settings: xai_grok_shell::util::config::MemorySettingsMirror,
     /// The embedding models of the configured providers, and those providers.
     pub embedding: xai_grok_shell::extensions::memory::EmbeddingCatalog,
+    /// The catalog as model, provider and tier. `None` with no active session.
+    pub model_tree: Option<std::sync::Arc<ModelTree>>,
 }
 
 impl Default for PagerLocalSnapshot {
@@ -579,6 +581,7 @@ impl Default for PagerLocalSnapshot {
             keep_awake: crate::notifications::KeepAwake::default(),
             memory_settings: Default::default(),
             embedding: Default::default(),
+            model_tree: None,
         }
     }
 }

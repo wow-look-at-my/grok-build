@@ -708,7 +708,10 @@ pub(super) fn render_rows(
                     let width = value_rect.width.saturating_sub(ROW_CHEVRON_COL_W);
                     crate::views::tooltip::register(
                         buf,
-                        Rect { width, ..value_rect },
+                        Rect {
+                            width,
+                            ..value_rect
+                        },
                         crate::views::tooltip::TooltipSource::ModelNamed(model.clone()),
                     );
                 }

@@ -2926,7 +2926,8 @@ fn a_rest_on_a_model_name_shows_its_card() {
     assert!(!app.tick_tooltip(), "the pointer did not rest long enough");
 
     let earlier = Instant::now() - TOOLTIP_DELAY;
-    app.tooltip.observe(&left_mouse(MouseEventKind::Moved, 9, 1), earlier);
+    app.tooltip
+        .observe(&left_mouse(MouseEventKind::Moved, 9, 1), earlier);
     app.tooltip.observe(&moved, earlier);
     assert!(app.tick_tooltip());
     assert_eq!(app.tooltip.card().map(|c| c.title.as_str()), Some("Opus"));

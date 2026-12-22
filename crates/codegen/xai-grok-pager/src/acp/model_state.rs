@@ -144,6 +144,8 @@ pub struct ModelState {
     pub embedding: xai_grok_shell::extensions::memory::EmbeddingCatalog,
     /// The upstream endpoints the shell listed, by the catalog key of the plain model.
     pub endpoints: Arc<ModelEndpointCatalog>,
+    /// The shell still reads endpoint listings.
+    pub endpoints_pending: bool,
     /// The last tree built, with a fingerprint of what it was built from.
     tree_cache: Arc<Mutex<Option<(u64, Arc<ModelTree>)>>>,
 }
@@ -267,7 +269,9 @@ impl ModelState {
     /// Take the shell's new state and keep the endpoint listing, which arrives on its own.
     pub fn replace(&mut self, state: Option<acp::SessionModelState>) {
         let endpoints = std::mem::take(&mut self.endpoints);
+        let endpoints_pending = self.endpoints_pending;
         *self = Self::from(state);
+        self.endpoints_pending = endpoints_pending;
         self.endpoints = endpoints;
     }
 
@@ -684,6 +688,7 @@ impl From<Option<acp::SessionModelState>> for ModelState {
                     served_model_name: None,
                     embedding,
                     endpoints: Default::default(),
+                    endpoints_pending: false,
                     tree_cache: Default::default(),
                 }
             })

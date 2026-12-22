@@ -264,6 +264,12 @@ pub trait SlashCommand: Send + Sync {
         self.suggest_args(ctx, args_query)
     }
 
+    /// The rows for a typed `query`, best first, for a command that ranks its own
+    /// rows. `None` leaves the match to the caller.
+    fn search_query(&self, _ctx: &AppCtx, _query: &str) -> Option<Vec<ArgItem>> {
+        None
+    }
+
     /// `insert_text` of the row the args menu (dropdown or modal picker) opens on when no selection carries over.
     /// Resolved by exact equality against the rows built from `suggest_args(ctx, args_query)`; `None` or an
     /// unmatched value keeps the first row.
