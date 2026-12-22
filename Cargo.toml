@@ -182,7 +182,7 @@ fastrace-tonic = { version = "0.1" }
 fastrand = "2"
 filetime = "0.2.25"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-fontdb = "0.23"
+fontdb = "0.24"
 fs2 = "0.4"
 futures = "0.3"
 futures-util = "0.3"
