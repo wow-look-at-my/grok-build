@@ -285,21 +285,21 @@ async fn a_pin_with_no_known_endpoint_shows_no_price() {
 async fn a_pin_is_no_way_round_the_allowlist() {
     let server = aggregator().await;
     let home = tempfile::tempdir().unwrap();
-    for (models, selectable) in [
-        // The glob matches the tag of the pin and not the plain model.
-        (
-            "[models]\nallowed_models = [\"*ultrafast\", \"*vendor/plain\"]",
-            false,
-        ),
-        (
-            "[models]\nallowed_models = [\"openrouter/deepseek/*1017\"]",
-            true,
-        ),
+    for (allowed, selectable) in [
+        // This glob matches the tag of the pin and not the plain model.
+        ("*ultrafast", false),
+        ("openrouter/deepseek/*1017", true),
+        (PINNED, true),
     ] {
-        let manager = manager(&config(&server.base, models), home.path(), true).await;
+        // Startup refuses a list that matches no model, and the listing comes later.
+        let models = format!(
+            "[models]\nallowed_models = [\"local\", \"{allowed}\"]\n\
+             [model.local]\nbase_url = \"https://local.example/v1\"\n"
+        );
+        let manager = manager(&config(&server.base, &models), home.path(), true).await;
         manager.ensure_pinned(PINNED);
         let entry = &manager.models()[PINNED];
-        assert_eq!(entry.info.user_selectable, selectable, "{models}");
+        assert_eq!(entry.info.user_selectable, selectable, "{allowed}");
     }
     let disabled = "[models]\ndisabled_models = [\"openrouter/deepseek/*\"]";
     let manager = manager(&config(&server.base, disabled), home.path(), true).await;
