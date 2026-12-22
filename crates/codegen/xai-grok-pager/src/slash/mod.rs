@@ -484,6 +484,17 @@ impl SlashController {
         self.current_title.as_deref()
     }
 
+    /// Whether the command line `text` only opens another level of argument rows.
+    pub(crate) fn opens_a_level(&self, text: &str, models: &ModelState) -> bool {
+        parse_invocation(text).is_some_and(|invocation| {
+            self.registry
+                .get_for_dispatch(invocation.token)
+                .is_some_and(|command| {
+                    command.args_open_a_level(&self.app_ctx(models), invocation.args)
+                })
+        })
+    }
+
     pub(crate) fn app_ctx<'a>(&'a self, models: &'a ModelState) -> AppCtx<'a> {
         AppCtx {
             models,

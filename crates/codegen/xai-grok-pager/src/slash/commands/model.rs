@@ -70,6 +70,12 @@ impl SlashCommand for ModelCommand {
         (!items.is_empty()).then_some(items)
     }
 
+    fn args_open_a_level(&self, ctx: &AppCtx, args: &str) -> bool {
+        let args = format!("{} ", args.trim());
+        winning_route(ctx.models, &args)
+            .is_some_and(|path| path_text(&path).eq_ignore_ascii_case(&args))
+    }
+
     fn keeps_arg_order_on_ties(&self) -> bool {
         true
     }
@@ -690,7 +696,7 @@ fn effort_insert_text(prefix: &str, option: &ReasoningEffortOption) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::num::NonZeroU64;
     use std::sync::Arc;
@@ -1022,7 +1028,7 @@ mod tests {
     const ULTRAFAST: &str = "openrouter/deepseek/deepseek-v4.1-flash-1017#fireworks/ultrafast";
 
     /// A reasoning model on an aggregator, with the tiers of its upstreams.
-    fn state_with_tiers() -> ModelState {
+    pub(crate) fn state_with_tiers() -> ModelState {
         use xai_grok_sampling_types::model_endpoint::{ModelEndpoint, ModelEndpointCatalog};
         let plain = "openrouter/deepseek/deepseek-v4.1-flash-1017";
         let mut state = ModelState::default();

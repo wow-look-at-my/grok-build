@@ -277,6 +277,11 @@ pub trait SlashCommand: Send + Sync {
         None
     }
 
+    /// Whether `args` only open another level of rows, so Enter must not run them yet.
+    fn args_open_a_level(&self, _ctx: &AppCtx, _args: &str) -> bool {
+        false
+    }
+
     /// Whether rows with equal fuzzy scores keep the order `suggest_args` gave them.
     /// Otherwise they sort by match text.
     fn keeps_arg_order_on_ties(&self) -> bool {
