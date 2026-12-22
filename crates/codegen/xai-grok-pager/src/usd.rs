@@ -51,17 +51,19 @@ impl fmt::Display for Usd {
     }
 }
 
-/// A price in dollars for a million tokens. Cents, and up to four decimals for a
-/// price under ten cents, where a cent hides the difference between two tiers.
+/// A price in dollars for a tokens. Cents, and a bounded number of decimals for
+/// a price under cents, where a cent hides the difference between tiers.
 pub fn price_per_mtok(price: f64) -> String {
-    if price == 0.0 || price >= 0.1 {
-        return format!("${price:.2}");
+    if price > 0.0 && price < 0.0001 {
+        return "<$0.0001".to_owned();
     }
-    let text = format!("{price:.4}");
-    match text.trim_end_matches(['0', '.']) {
-        "" => "<$0.0001".to_owned(),
-        short => format!("${short}"),
+    let mut text = format!("{price:.4}");
+    for _ in 0..2 {
+        if text.ends_with('0') {
+            text.pop();
+        }
     }
+    format!("${text}")
 }
 
 #[cfg(test)]
@@ -77,6 +79,7 @@ mod tests {
         for (price, shown) in [
             (0.0, "$0.00"),
             (0.075, "$0.075"),
+            (0.375, "$0.375"),
             (0.00001, "<$0.0001"),
             (1.2, "$1.20"),
             (15.0, "$15.00"),
