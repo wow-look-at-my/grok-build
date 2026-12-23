@@ -1,12 +1,11 @@
 /// Known binary file extensions — skip content reading for these.
-/// PDF is intentionally excluded since it has dedicated handling.
 ///
 /// NOTE: opencode has its own local copy of this list.
 pub const BINARY_EXTENSIONS: &[&str] = &[
     "7z", "a", "avi", "avif", "bin", "bmp", "class", "dat", "dll", "doc", "docx", "dylib", "exe",
     "gif", "gz", "ico", "jar", "jpeg", "jpg", "lib", "mov", "mp3", "mp4", "o", "obj", "odp", "ods",
-    "odt", "png", "ppt", "pyc", "pyd", "pyo", "qoi", "rar", "so", "tar", "tif", "tiff", "war",
-    "wasm", "webp", "xls", "xlsx", "zip",
+    "odt", "pdf", "png", "ppt", "pptx", "pyc", "pyd", "pyo", "qoi", "rar", "so", "tar", "tif",
+    "tiff", "war", "wasm", "webp", "xls", "xlsx", "zip",
 ];
 
 const SAMPLE_SIZE: usize = 8192;
@@ -55,27 +54,9 @@ mod tests {
     }
 
     #[test]
-    fn pdf_not_in_binary_extensions() {
-        assert!(
-            !BINARY_EXTENSIONS.contains(&"pdf"),
-            "pdf must not be in BINARY_EXTENSIONS"
-        );
-        assert!(
-            !is_binary("pdf", &[]),
-            "pdf extension alone should not be binary"
-        );
-    }
-
-    #[test]
-    fn pptx_not_in_binary_extensions() {
-        assert!(
-            !BINARY_EXTENSIONS.contains(&"pptx"),
-            "pptx must not be in BINARY_EXTENSIONS — it has dedicated handling"
-        );
-        assert!(
-            !is_binary("pptx", &[]),
-            "pptx extension alone should not be binary"
-        );
+    fn pdf_and_pptx_in_binary_extensions() {
+        assert!(is_binary("pdf", &[]), "pdf extension should be binary");
+        assert!(is_binary("pptx", &[]), "pptx extension should be binary");
     }
 
     #[test]
