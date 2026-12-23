@@ -48,6 +48,30 @@ fn make_state() -> SettingsModalState {
     )
 }
 
+/// The priority pickers keep every level, and mark the ones the selected model lacks.
+#[test]
+fn a_priority_the_model_does_not_offer_is_marked() {
+    let mut s = make_state();
+    let marked = |s: &SettingsModalState, key| -> Vec<String> {
+        let choices = picker_choices(s, key);
+        assert_eq!(choices.len(), 5, "{key} keeps every level");
+        choices
+            .into_iter()
+            .filter(|choice| choice.description.starts_with("Not offered for Model A."))
+            .map(|choice| choice.canonical)
+            .collect()
+    };
+    assert!(marked(&s, "request_priority").is_empty(), "no listing");
+
+    s.pager_snapshot.model_tiers = Some(crate::settings::ModelTiers {
+        model: "Model A".into(),
+        tiers: ["priority".to_owned()].into(),
+    });
+    for key in ["request_priority", "background_request_priority"] {
+        assert_eq!(marked(&s, key), ["flex", "ultrafast"], "{key}");
+    }
+}
+
 /// The contextual-hints group renders as a single top-level row (children hidden).
 /// Enter opens the sub-sheet, Space there toggles the focused child via the typed action, and Esc returns to Browse.
 #[test]
