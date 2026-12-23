@@ -155,6 +155,29 @@ impl ModelState {
         self.available.is_empty()
     }
 
+    /// The service tiers that the endpoints of the selected model offer.
+    /// `None` when no listing names its endpoints. A pinned model has the tier of its one endpoint.
+    pub fn current_tiers(&self) -> Option<crate::settings::ModelTiers> {
+        let id = self.current.as_ref()?.0.as_ref();
+        let (key, pin) = match split_pinned_model(id) {
+            Some((key, tag)) => (key, Some(tag)),
+            None => (id, None),
+        };
+        let endpoints = self.endpoints.endpoints.get(key)?;
+        let mut listed = endpoints
+            .iter()
+            .filter(|endpoint| pin.is_none_or(|tag| endpoint.tag == tag))
+            .peekable();
+        listed.peek()?;
+        Some(crate::settings::ModelTiers {
+            model: self.current_model_name().unwrap_or_else(|| key.to_owned()),
+            tiers: listed
+                .filter_map(|endpoint| endpoint.service_tier.as_deref())
+                .map(|tier| if tier == "fast" { "priority" } else { tier }.to_owned())
+                .collect(),
+        })
+    }
+
     /// The catalog as model, provider and tier. It is built again only when its input changed.
     pub fn tree(&self) -> Arc<ModelTree> {
         let mut hasher = DefaultHasher::new();
@@ -729,6 +752,39 @@ mod tests {
         state.replace(None);
         assert!(state.available.is_empty());
         assert!(state.endpoints.endpoints.contains_key("model-a"));
+    }
+
+    #[test]
+    fn the_tiers_of_the_selected_model_come_from_its_endpoints() {
+        let endpoint = |tag: &str, tier: Option<&str>| ModelEndpoint {
+            tag: tag.to_owned(),
+            service_tier: tier.map(str::to_owned),
+            ..Default::default()
+        };
+        let mut state = sample_models();
+        assert_eq!(state.current_tiers(), None, "no listing says nothing");
+
+        let mut catalog = ModelEndpointCatalog::default();
+        catalog.endpoints.insert(
+            "model-a".into(),
+            vec![endpoint("up", None), endpoint("up/flex", Some("flex"))],
+        );
+        state.endpoints = Arc::new(catalog);
+        let tiers = state.current_tiers().unwrap();
+        assert_eq!(tiers.missing_note("flex"), None);
+        assert_eq!(tiers.missing_note("auto"), None);
+        assert_eq!(tiers.missing_note("standard"), None);
+        assert_eq!(
+            tiers.missing_note("priority").as_deref(),
+            Some("Not offered for Model A.")
+        );
+
+        state.current = Some(acp::ModelId::new(Arc::from("model-a#up")));
+        let pinned = state.current_tiers().unwrap();
+        assert!(
+            pinned.missing_note("flex").is_some(),
+            "a pin has one endpoint"
+        );
     }
 
     #[test]
