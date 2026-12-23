@@ -8,9 +8,10 @@
 use std::sync::Arc;
 use std::sync::OnceLock;
 
-// `usvg` comes from `resvg`'s re-export so its version matches `resvg::render` exactly (the workspace `usvg` pin is an older, incompatible line)
-// `tiny_skia` is the workspace dep, which resolves to the same version `resvg` links, so the types unify
+// `usvg` and `fontdb` come from `resvg`'s re-exports so their versions match
+// what `resvg::render` draws.
 use resvg::usvg;
+use resvg::usvg::fontdb;
 
 use crate::{MermaidError, RenderParams, RenderedDiagram, Rgba};
 
