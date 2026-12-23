@@ -570,6 +570,8 @@ pub struct DashboardState {
     /// Surface-local compose mode for dispatch and peek (not persisted; not shared with agent sessions).
     /// `/multiline` or Ctrl+M.
     pub multiline_mode: bool,
+    /// The main session priority setting. Each draw refreshes it.
+    pub request_priority: xai_grok_sampling_types::RequestPriority,
     pub(crate) preview_enabled: bool,
     /// `/usage` modal, hosted here because the dashboard has no agent to hang it on (session-less: no session id).
     /// Owns input while open; cleared on dashboard-open and on every overlay exit back to the list.
@@ -1203,6 +1205,7 @@ impl DashboardState {
             voice_listening: false,
             voice_interim: None,
             multiline_mode: false,
+            request_priority: Default::default(),
             preview_enabled: xai_grok_shell::agent::config::UiConfig::default()
                 .dashboard_preview_enabled(),
             usage_modal: None,
