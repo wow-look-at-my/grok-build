@@ -22,9 +22,10 @@ tempfile = { workspace = true }
 mermaid-to-svg = { workspace = true }
 # `resvg` depends on `fontdb` with default features off, which drops
 # `load_system_fonts`. The system-font fallback in raster.rs needs this edge to
-# turn that feature back on. The types still come from `resvg::usvg::fontdb`,
-# which is this same crate.
-fontdb = "0.23"
+# turn the font-loading features back on without `fontconfig`, which the
+# renderer never consults. It resolves families through the generic mapping
+# below. The types still come from `resvg::usvg::fontdb`, this same crate.
+fontdb = { version = "0.23", default-features = false, features = ["fs", "memmap"] }
 
 # Subprocess process-group reaping (killpg) for the sync subprocess path, since
 # xai-tty-utils' ProcessGroup only wraps tokio children.
