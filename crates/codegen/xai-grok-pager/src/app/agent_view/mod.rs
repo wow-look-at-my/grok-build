@@ -115,7 +115,7 @@ pub use prompt_stash::{PromptStashEntry, StashCause};
 mod queue;
 mod render;
 pub(crate) use render::with_priority;
-pub use render::{AppRenderParams, OverlayHeader, RequestPriorities};
+pub use render::{AppRenderParams, OverlayHeader};
 #[cfg(test)]
 mod dock_input_tests;
 #[cfg(test)]

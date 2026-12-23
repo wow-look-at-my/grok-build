@@ -1,5 +1,5 @@
 //! The priority on the line under the prompt, after the model, its effort and its provider.
-use super::{AgentView, AppRenderParams, BannerSlotParams, RequestPriorities, test_fixtures};
+use super::{AgentView, AppRenderParams, BannerSlotParams, test_fixtures};
 use crate::actions::ActionRegistry;
 use crate::scrollback::render::ScratchBuffer;
 use agent_client_protocol as acp;
@@ -20,7 +20,7 @@ fn agent() -> AgentView {
 }
 
 /// The row that names the model.
-fn model_row(agent: &mut AgentView, main: RequestPriority, background: RequestPriority) -> String {
+fn model_row(agent: &mut AgentView, request_priority: RequestPriority) -> String {
     let area = Rect::new(0, 0, 120, 30);
     let mut buf = Buffer::empty(area);
     agent.draw(
@@ -34,7 +34,7 @@ fn model_row(agent: &mut AgentView, main: RequestPriority, background: RequestPr
         false,
         &mut Vec::new(),
         AppRenderParams {
-            request_priorities: RequestPriorities { main, background },
+            request_priority,
             ..AppRenderParams::default()
         },
     );
@@ -52,29 +52,11 @@ fn model_row(agent: &mut AgentView, main: RequestPriority, background: RequestPr
 fn the_priority_follows_the_model_effort_and_provider() {
     let _theme = crate::theme::cache::pin_theme();
     let mut agent = agent();
-    let row = model_row(&mut agent, RequestPriority::Priority, RequestPriority::Flex);
+    let row = model_row(&mut agent, RequestPriority::Priority);
     assert!(
         row.contains("Opus (high) [openrouter] \u{b7} priority tier"),
         "{row:?}"
     );
-    let row = model_row(&mut agent, RequestPriority::Auto, RequestPriority::Flex);
+    let row = model_row(&mut agent, RequestPriority::Auto);
     assert!(!row.contains("tier"), "auto asks for nothing: {row:?}");
-}
-
-#[test]
-fn a_subagent_view_shows_the_background_priority() {
-    let _theme = crate::theme::cache::pin_theme();
-    let mut parent = agent();
-    let child = "child-sid".to_owned();
-    parent.insert_test_child(child.clone(), Box::new(agent()));
-    parent.active_subagent = Some(child);
-    let row = model_row(
-        &mut parent,
-        RequestPriority::Priority,
-        RequestPriority::Flex,
-    );
-    assert!(
-        row.contains("[openrouter] \u{b7} flex tier"),
-        "a subagent sends at the background priority: {row:?}"
-    );
 }
