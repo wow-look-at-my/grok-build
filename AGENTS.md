@@ -51,9 +51,8 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Dependabot cargo updates
 
-- `.github/dependabot.yml` keeps its cargo entry on the root workspace with a single `directory: "/"`. This is because the root manifest is the only cargo project here that resolves alone. Every member crate inherits its edition and its versions from it.
-- Keep that single-directory shape. A `directories` entry with `exclude-paths` fails Dependabot's own config check with `Your .github/dependabot.yml contained invalid details`, on `master` and on any branch that changes the file.
-- Any commit that changes `.github/dependabot.yml` gets a check run named `.github/dependabot.yml` from Dependabot itself. That check run, not the workflow in `ci.yml`, is what says whether an edit to this file is valid.
+- `.github/dependabot.yml` has one cargo entry on the root workspace. The root manifest is the only cargo project here that resolves alone, because every member crate inherits its edition and its versions from it. The config check rejected the version that listed `directories` with `exclude-paths` for the nested projects. It answered `Your .github/dependabot.yml contained invalid details` for that version. The entry therefore keeps `directory: "/"`.
+- Security updates still treat `crates/codegen/xai-grok-tools` and `crates/codegen/xai-grok-markdown/fuzz` as cargo projects of their own. Each of those updates dies with `No Cargo.toml!`, because neither resolves alone. `xai-grok-tools` is a member of the root workspace, so Dependabot loads it at `/` and finds nothing at the member path. The fuzz crate depends by path on `xai-grok-markdown`, which inherits its edition from that same workspace. Those runs land on the default branch's update jobs, not on a pull request branch's CI.
 
 ## CI-status feature notes
 
