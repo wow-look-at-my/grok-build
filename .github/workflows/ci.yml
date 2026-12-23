@@ -250,7 +250,7 @@ jobs:
         run: |
           cargo nextest run --archive-file dist/nextest/nextest-archive.tar.zst --workspace-remap . \
             --extract-to . --extract-overwrite --profile ci --no-tests=pass \
-            -E 'binary_id(xai-grok-pager-pty-harness::nonexistent)'
+            -E 'test(^__startup_bench_extract_only__$)'
 
       # Keeps the hyperfine startup benchmark runnable. A boot that fails or never exits fails the step.
       - name: Startup benchmark (hyperfine)
