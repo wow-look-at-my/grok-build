@@ -599,6 +599,26 @@ pub struct PagerLocalSnapshot {
     pub embedding: xai_grok_shell::extensions::memory::EmbeddingCatalog,
     /// The catalog as model, provider and tier. `None` with no active session.
     pub model_tree: Option<Arc<ModelTree>>,
+    /// The service tiers of the selected model. `None` when no listing names its endpoints.
+    pub model_tiers: Option<ModelTiers>,
+}
+
+/// The service tiers that the endpoints of one model offer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelTiers {
+    pub model: String,
+    pub tiers: std::collections::BTreeSet<String>,
+}
+
+impl ModelTiers {
+    /// What to say of a priority choice that no endpoint of the model offers.
+    pub fn missing_note(&self, canonical: &str) -> Option<String> {
+        // Every endpoint takes a request that asks for no special tier.
+        if matches!(canonical, "auto" | "standard") || self.tiers.contains(canonical) {
+            return None;
+        }
+        Some(format!("Not offered for {}.", self.model))
+    }
 }
 
 impl Default for PagerLocalSnapshot {
@@ -632,6 +652,7 @@ impl Default for PagerLocalSnapshot {
             memory_settings: Default::default(),
             embedding: Default::default(),
             model_tree: None,
+            model_tiers: None,
         }
     }
 }
