@@ -307,7 +307,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.60.2",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -2813,7 +2813,7 @@ dependencies = [
  "libc",
  "log",
  "rustversion",
- "windows-link 0.1.3",
+ "windows-link 0.2.1",
  "windows-result 0.4.1",
 ]
 
@@ -2923,15 +2923,15 @@ dependencies = [
  "gix-discover",
  "gix-error",
  "gix-features",
- "gix-filter 0.31.0",
+ "gix-filter",
  "gix-fs",
  "gix-glob",
  "gix-hash",
  "gix-hashtable",
  "gix-ignore",
- "gix-index 0.52.0",
+ "gix-index",
  "gix-lock",
- "gix-object 0.61.0",
+ "gix-object",
  "gix-odb",
  "gix-pack",
  "gix-path",
@@ -2940,18 +2940,18 @@ dependencies = [
  "gix-ref",
  "gix-refspec",
  "gix-revision",
- "gix-revwalk 0.32.0",
+ "gix-revwalk",
  "gix-sec",
  "gix-shallow",
- "gix-status 0.31.0",
+ "gix-status",
  "gix-submodule",
  "gix-tempfile",
  "gix-trace",
- "gix-traverse 0.58.0",
+ "gix-traverse",
  "gix-url",
  "gix-utils",
  "gix-validate",
- "gix-worktree 0.53.0",
+ "gix-worktree",
  "gix-worktree-stream",
  "nonempty",
  "smallvec",
@@ -3083,18 +3083,18 @@ dependencies = [
  "bstr",
  "gix-attributes",
  "gix-command",
- "gix-filter 0.31.0",
+ "gix-filter",
  "gix-fs",
  "gix-hash",
  "gix-imara-diff",
- "gix-index 0.52.0",
- "gix-object 0.61.0",
+ "gix-index",
+ "gix-object",
  "gix-path",
  "gix-pathspec",
  "gix-tempfile",
  "gix-trace",
- "gix-traverse 0.58.0",
- "gix-worktree 0.53.0",
+ "gix-traverse",
+ "gix-worktree",
  "thiserror 2.0.18",
 ]
 
@@ -3108,13 +3108,13 @@ dependencies = [
  "gix-discover",
  "gix-fs",
  "gix-ignore",
- "gix-index 0.52.0",
- "gix-object 0.61.0",
+ "gix-index",
+ "gix-object",
  "gix-path",
  "gix-pathspec",
  "gix-trace",
  "gix-utils",
- "gix-worktree 0.53.0",
+ "gix-worktree",
  "thiserror 2.0.18",
 ]
 
@@ -3174,7 +3174,7 @@ dependencies = [
  "gix-attributes",
  "gix-command",
  "gix-hash",
- "gix-object 0.61.0",
+ "gix-object",
  "gix-packetline",
  "gix-path",
  "gix-quote",
@@ -3271,8 +3271,8 @@ dependencies = [
  "gix-fs",
  "gix-hash",
  "gix-lock",
- "gix-object 0.61.0",
- "gix-traverse 0.58.0",
+ "gix-object",
+ "gix-traverse",
  "gix-utils",
  "gix-validate",
  "hashbrown 0.17.0",
@@ -3325,7 +3325,7 @@ dependencies = [
  "gix-fs",
  "gix-hash",
  "gix-hashtable",
- "gix-object 0.61.0",
+ "gix-object",
  "gix-pack",
  "gix-path",
  "gix-quote",
@@ -3347,7 +3347,7 @@ dependencies = [
  "gix-features",
  "gix-hash",
  "gix-hashtable",
- "gix-object 0.61.0",
+ "gix-object",
  "gix-path",
  "memmap2",
  "smallvec",
@@ -3434,7 +3434,7 @@ dependencies = [
  "gix-fs",
  "gix-hash",
  "gix-lock",
- "gix-object 0.61.0",
+ "gix-object",
  "gix-path",
  "gix-tempfile",
  "gix-utils",
@@ -3472,8 +3472,8 @@ dependencies = [
  "gix-error",
  "gix-hash",
  "gix-hashtable",
- "gix-object 0.61.0",
- "gix-revwalk 0.32.0",
+ "gix-object",
+ "gix-revwalk",
  "gix-trace",
  "nonempty",
 ]
@@ -3489,7 +3489,7 @@ dependencies = [
  "gix-error",
  "gix-hash",
  "gix-hashtable",
- "gix-object 0.61.0",
+ "gix-object",
  "smallvec",
  "thiserror 2.0.18",
 ]
@@ -3530,14 +3530,14 @@ dependencies = [
  "gix-diff",
  "gix-dir",
  "gix-features",
- "gix-filter 0.31.0",
+ "gix-filter",
  "gix-fs",
  "gix-hash",
- "gix-index 0.52.0",
- "gix-object 0.61.0",
+ "gix-index",
+ "gix-object",
  "gix-path",
  "gix-pathspec",
- "gix-worktree 0.53.0",
+ "gix-worktree",
  "portable-atomic",
  "thiserror 2.0.18",
 ]
@@ -3603,8 +3603,8 @@ dependencies = [
  "gix-date",
  "gix-hash",
  "gix-hashtable",
- "gix-object 0.61.0",
- "gix-revwalk 0.32.0",
+ "gix-object",
+ "gix-revwalk",
  "smallvec",
  "thiserror 2.0.18",
 ]
@@ -3653,8 +3653,8 @@ dependencies = [
  "gix-glob",
  "gix-hash",
  "gix-ignore",
- "gix-index 0.52.0",
- "gix-object 0.61.0",
+ "gix-index",
+ "gix-object",
  "gix-path",
  "gix-validate",
 ]
@@ -3668,12 +3668,12 @@ dependencies = [
  "gix-attributes",
  "gix-error",
  "gix-features",
- "gix-filter 0.31.0",
+ "gix-filter",
  "gix-fs",
  "gix-hash",
- "gix-object 0.61.0",
+ "gix-object",
  "gix-path",
- "gix-traverse 0.58.0",
+ "gix-traverse",
  "parking_lot",
 ]
 
@@ -4757,12 +4757,11 @@ checksum = "f9fbbcab51052fe104eb5e5d351cf728d30a5be1fe14d9be8a3b097481fb97de"
 
 [[package]]
 name = "libmimalloc-sys"
-version = "0.1.44"
+version = "0.1.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "667f4fec20f29dfc6bc7357c582d91796c169ad7e2fce709468aefeb2c099870"
+checksum = "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9"
 dependencies = [
  "cc",
- "libc",
 ]
 
 [[package]]
@@ -5040,9 +5039,9 @@ dependencies = [
 
 [[package]]
 name = "mimalloc"
-version = "0.1.48"
+version = "0.1.52"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1ee66a4b64c74f4ef288bcbb9192ad9c3feaad75193129ac8509af543894fd8"
+checksum = "2d4139bb28d14ad1facf21d5eb8825051b326e172d216b39f6d31df53cc97862"
 dependencies = [
  "libmimalloc-sys",
 ]
@@ -6765,7 +6764,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -10943,7 +10942,7 @@ dependencies = [
  "dashmap",
  "dunce",
  "gix",
- "gix-status 0.31.0",
+ "gix-status",
  "globset",
  "ignore",
  "libc",
@@ -12772,7 +12771,7 @@ dependencies = [
  "xai-tool-types",
  "xai-tracing",
  "xai-tty-utils",
- "zip 9.0.5",
+ "zip",
  "zstd 0.13.3",
 ]
 
