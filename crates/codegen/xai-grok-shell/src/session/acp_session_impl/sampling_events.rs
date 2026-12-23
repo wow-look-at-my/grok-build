@@ -459,6 +459,9 @@ impl SessionActor {
                     provider,
                 });
             }
+            SamplingEvent::ServiceTier { tier, .. } => {
+                self.send_xai_notification_transient(XaiSessionUpdate::ServiceTier { tier });
+            }
             SamplingEvent::OutputRate {
                 tokens_per_sec,
                 window_secs,

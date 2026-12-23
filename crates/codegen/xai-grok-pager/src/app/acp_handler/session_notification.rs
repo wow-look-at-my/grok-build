@@ -1510,6 +1510,12 @@ pub(super) fn handle_session_notification_with_origin(
             }
             agent.session.tracker.set_upstream_provider(provider)
         }
+        XaiSessionUpdate::ServiceTier { tier } => {
+            if meta.is_replay {
+                return false;
+            }
+            agent.session.tracker.set_served_tier(tier)
+        }
         // A queue wait is happening now, so a replayed one is dropped.
         XaiSessionUpdate::RequestQueued { ahead, limit } => {
             if meta.is_replay {
@@ -1850,6 +1856,15 @@ pub(super) fn handle_child_session_notification(
                 return false;
             }
             child_view.session.tracker.set_upstream_provider(provider)
+        }
+        XaiSessionUpdate::ServiceTier { tier } => {
+            let Some(child_view) = agent.subagent_views.get_mut(child_sid) else {
+                return false;
+            };
+            if child_view.session.loading_replay {
+                return false;
+            }
+            child_view.session.tracker.set_served_tier(tier)
         }
         XaiSessionUpdate::RequestQueued { ahead, limit } => {
             let Some(child_view) = agent.subagent_views.get_mut(child_sid) else {
