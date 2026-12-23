@@ -811,6 +811,9 @@ pub struct ChatCompletionChunk {
         deserialize_with = "crate::serde_helpers::empty_string_as_none"
     )]
     pub system_fingerprint: Option<String>,
+    /// Read it with [`crate::served_tier`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<serde_json::Value>,
     /// OpenRouter's name of the upstream that served the request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<serde_json::Value>,

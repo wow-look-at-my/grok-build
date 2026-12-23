@@ -867,6 +867,7 @@ pub(super) fn dispatch_send_prompt_submission(
                     memory_settings: memory_settings_from_app,
                     embedding: agent.session.models.embedding.clone(),
                     model_tree: Some(agent.session.models.tree()),
+                    model_tiers: agent.session.models.current_tiers(),
                 },
             };
 
