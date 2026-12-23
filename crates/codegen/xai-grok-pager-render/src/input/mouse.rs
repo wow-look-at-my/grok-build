@@ -542,6 +542,8 @@ pub struct MouseScrollState {
     recorder: Option<ScrollLogRecorder>,
     /// Wheel/trackpad flush cadence (default 16ms; the event loop may override it from the environment).
     redraw_cadence: Duration,
+    /// Latest instant observed by this state.
+    last_now: Instant,
 }
 
 impl MouseScrollState {
@@ -557,6 +559,7 @@ impl MouseScrollState {
             last_finalized: None,
             recorder: None,
             redraw_cadence: REDRAW_CADENCE,
+            last_now: now,
         }
     }
 
@@ -581,6 +584,8 @@ impl MouseScrollState {
         direction: ScrollDirection,
         config: ScrollConfig,
     ) -> ScrollUpdate {
+        let now = now.max(self.last_now);
+        self.last_now = now;
         let direction = config.apply_direction(direction);
         let mut lines = 0;
 
@@ -655,6 +660,8 @@ impl MouseScrollState {
 
     /// Check whether an active stream has ended at a specific time (for tests).
     pub fn on_tick_at(&mut self, now: Instant) -> ScrollUpdate {
+        let now = now.max(self.last_now);
+        self.last_now = now;
         let mut lines = 0;
         if let Some(mut stream) = self.stream.take() {
             let gap = now.duration_since(stream.last);
@@ -916,6 +923,7 @@ impl Default for MouseScrollState {
             last_finalized: None,
             recorder: ScrollLogRecorder::from_env_at(now),
             redraw_cadence: REDRAW_CADENCE,
+            last_now: now,
         }
     }
 }
