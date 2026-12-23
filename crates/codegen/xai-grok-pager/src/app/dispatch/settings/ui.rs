@@ -120,6 +120,7 @@ pub(crate) fn refresh_open_settings_modals(app: &mut AppView) {
                 memory_settings: memory_settings_from_app.clone(),
                 embedding: agent.session.models.embedding.clone(),
                 model_tree: Some(agent.session.models.tree()),
+                model_tiers: agent.session.models.current_tiers(),
             };
         }
     }
@@ -274,6 +275,7 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(app: &mut AppView) -> Vec
         memory_settings: memory_settings_from_app,
         embedding: agent.session.models.embedding.clone(),
         model_tree: Some(agent.session.models.tree()),
+        model_tiers: agent.session.models.current_tiers(),
     };
     let state = Box::new(SettingsModalState::new(
         registry,
