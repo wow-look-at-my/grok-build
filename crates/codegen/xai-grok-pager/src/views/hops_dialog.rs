@@ -80,6 +80,8 @@ pub struct HopsDialogOutput {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HopsDialogLive<'a> {
     pub transport: Option<&'a RequestTransport>,
+    /// The tier the last response says it was served at.
+    pub served_tier: Option<&'a str>,
     pub provider: Option<&'a ProviderBrand>,
     pub tokens_per_sec: Option<f64>,
 }
@@ -137,17 +139,22 @@ pub fn transport_summary(transport: &RequestTransport) -> String {
     summary
 }
 
-/// The service tier the last request carried, and what the provider refused.
-fn priority_summary(priority: SentPriority) -> String {
-    let asked = priority.asked.as_canonical();
-    if priority.sent == priority.asked {
-        return asked.to_owned();
-    }
-    let sent = match priority.sent {
-        RequestPriority::Auto => "provider default",
-        sent => sent.as_canonical(),
-    };
-    format!("{sent} (the provider refused {asked})")
+/// The tier the last request asked for, what the provider refused, and the tier it says it served.
+fn priority_summary(priority: Option<SentPriority>, served: Option<&str>) -> Option<String> {
+    let asked = priority.map(|priority| {
+        let asked = priority.asked.as_canonical();
+        if priority.sent == priority.asked {
+            return format!("asked for {asked}");
+        }
+        let sent = match priority.sent {
+            RequestPriority::Auto => "the provider's default",
+            sent => sent.as_canonical(),
+        };
+        format!("asked for {sent} (the provider refused {asked})")
+    });
+    let served = served.map(|tier| format!("served at {tier}"));
+    let parts: Vec<String> = asked.into_iter().chain(served).collect();
+    (!parts.is_empty()).then(|| parts.join(" \u{b7} "))
 }
 
 /// What each hop said about its own time, from `Server-Timing`.
@@ -245,11 +252,8 @@ fn detail_lines(
             label("Last request"),
             value(transport_summary(transport), plain),
         ]));
-        if let Some(priority) = transport.priority {
-            lines.push(Line::from(vec![
-                label("Priority"),
-                value(priority_summary(priority), plain),
-            ]));
+        if let Some(priority) = priority_summary(transport.priority, live.served_tier) {
+            lines.push(Line::from(vec![label("Priority"), value(priority, plain)]));
         }
         if let Some(timing) = server_timing_summary(transport) {
             lines.push(Line::from(vec![label("Hop timing"), value(timing, plain)]));
@@ -620,9 +624,27 @@ mod tests {
             "{rows:?}"
         );
         assert!(
-            row_with(&rows, "Priority").contains("priority (the provider refused ultrafast)"),
+            row_with(&rows, "Priority")
+                .contains("asked for priority (the provider refused ultrafast)"),
             "{rows:?}"
         );
+    }
+
+    #[test]
+    fn a_tier_the_provider_lowered_shows_beside_the_one_asked_for() {
+        let priority = Some(SentPriority {
+            asked: RequestPriority::Priority,
+            sent: RequestPriority::Priority,
+        });
+        assert_eq!(
+            priority_summary(priority, Some("standard")).as_deref(),
+            Some("asked for priority \u{b7} served at standard")
+        );
+        assert_eq!(
+            priority_summary(None, Some("standard")).as_deref(),
+            Some("served at standard")
+        );
+        assert_eq!(priority_summary(None, None), None);
     }
 
     #[test]
