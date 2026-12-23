@@ -11923,7 +11923,6 @@ dependencies = [
 name = "xai-grok-mermaid"
 version = "0.1.0"
 dependencies = [
- "fontdb",
  "image",
  "libc",
  "mermaid-to-svg",
