@@ -164,12 +164,12 @@ fn extract_binary_from_tar_gz(
         let _ = fs::remove_dir_all(&unpack);
         return Err(format!("Failed to unpack {tool} archive with tar ({status})").into());
     }
-    let found = find_file(&unpack, want);
+    // Read the binary out before the unpack directory goes: `path` points inside it.
+    let found = find_file(&unpack, want)
+        .ok_or_else(|| format!("Could not find '{want}' in {tool} archive"))?;
+    let data = fs::read(&found)?;
     let _ = fs::remove_dir_all(&unpack);
-    let Some(path) = found else {
-        return Err(format!("Could not find '{want}' in {tool} archive").into());
-    };
-    Ok(fs::read(path)?)
+    Ok(data)
 }
 
 fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
