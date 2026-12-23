@@ -561,8 +561,9 @@ pub(crate) mod tests {
         );
         // Land the resize inside the first stability window.
         tokio::time::sleep(Duration::from_millis(200)).await;
-        session.resize(100, 30).await.unwrap();
+        // Read the clock first: the window restarts inside `resize`, before it returns.
         let resized_at = Instant::now();
+        session.resize(100, 30).await.unwrap();
 
         let outcome = wait.await.unwrap().unwrap();
         assert!(outcome.matched, "screen never stabilized: {outcome:?}");

@@ -2104,6 +2104,36 @@ fn render_dispatch_placeholder_stays_new_session_when_row_selected() {
     );
 }
 
+/// The dispatch box names the priority after the model, and nothing when the setting is `auto`.
+#[test]
+fn the_dispatch_box_shows_the_request_priority_after_the_model() {
+    use xai_grok_sampling_types::RequestPriority;
+    let theme = Theme::current();
+    let bottom_row = |priority, with_model: bool| -> String {
+        let mut state = DashboardState::new();
+        state.request_priority = priority;
+        if with_model {
+            let id = agent_client_protocol::ModelId::new("opus");
+            state.models.available.insert(
+                id.clone(),
+                agent_client_protocol::ModelInfo::new(id.clone(), "Opus".to_owned()),
+            );
+            state.models.current = Some(id);
+        }
+        let mut buf = Buffer::empty(Rect::new(0, 0, 80, 3));
+        let _ = render_dispatch(&mut buf, Rect::new(0, 0, 80, 3), &theme, &mut state, None);
+        (0..80)
+            .map(|x| buf_cell(&buf, x, 2).symbol().to_string())
+            .collect()
+    };
+    let row = bottom_row(RequestPriority::Flex, true);
+    assert!(row.contains("Opus \u{b7} flex tier"), "{row:?}");
+    let row = bottom_row(RequestPriority::Auto, true);
+    assert!(row.contains("Opus") && !row.contains("tier"), "{row:?}");
+    let row = bottom_row(RequestPriority::Flex, false);
+    assert!(!row.contains("tier"), "no model, no priority: {row:?}");
+}
+
 /// A pending dispatch-validation toast (e.g. Enter on a too-short prompt) paints as a badge on the box's TOP BORDER row.
 /// The badge is visible even while the rejected text is still in the input, unlike an empty-input placeholder.
 /// The placeholder itself stays the plain new-session text.
