@@ -118,9 +118,52 @@ pub struct SentPriority {
     pub sent: RequestPriority,
 }
 
+/// The tier a response says it was served at, in this client's words. `None` when it names none.
+/// The fields are plain JSON, so a value of another shape never fails the response.
+pub fn served_tier(
+    service_tier: Option<&serde_json::Value>,
+    speed: Option<&serde_json::Value>,
+) -> Option<String> {
+    let word = |value: Option<&serde_json::Value>| {
+        let word = value?.as_str()?.trim().to_ascii_lowercase();
+        match word.as_str() {
+            "" | "auto" => None,
+            "default" => Some("standard".to_owned()),
+            "fast" => Some("priority".to_owned()),
+            _ => Some(word),
+        }
+    };
+    let (tier, speed) = (word(service_tier), word(speed));
+    // Claude reports fast mode in `speed` and leaves `service_tier` at `standard`.
+    match tier {
+        Some(tier) if tier != "standard" => Some(tier),
+        standard => speed.or(standard),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_served_tier_reads_each_api_s_spelling() {
+        let read = |tier: serde_json::Value, speed: serde_json::Value| {
+            served_tier(Some(&tier), Some(&speed))
+        };
+        use serde_json::{Value::Null, json};
+        for (tier, speed, served) in [
+            (json!("default"), Null, Some("standard")),
+            (json!("fast"), Null, Some("priority")),
+            (json!("ultrafast"), json!("fast"), Some("ultrafast")),
+            (json!("standard"), json!("fast"), Some("priority")),
+            (json!("standard"), json!("standard"), Some("standard")),
+            (Null, Null, None),
+            (json!("auto"), Null, None),
+            (json!({ "name": "flex" }), Null, None),
+        ] {
+            assert_eq!(read(tier.clone(), speed).as_deref(), served, "{tier}");
+        }
+    }
 
     #[test]
     fn every_priority_round_trips_through_its_config_spelling() {

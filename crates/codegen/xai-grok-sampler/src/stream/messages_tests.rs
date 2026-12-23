@@ -177,6 +177,34 @@ fn providers(events: &[SamplingEvent]) -> Vec<&str> {
         .collect()
 }
 
+/// Claude reports fast mode in `usage.speed`, beside a `service_tier` of `standard`.
+#[tokio::test]
+async fn fast_mode_is_reported_as_the_priority_tier() {
+    let MessageStreamEvent::MessageStart { mut message } = message_start() else {
+        panic!("message_start builds a MessageStart");
+    };
+    message.usage = serde_json::from_value(serde_json::json!({
+        "input_tokens": 1, "output_tokens": 0, "service_tier": "standard", "speed": "fast"
+    }))
+    .unwrap();
+    let raw = stream::iter(vec![
+        Ok(MessageStreamEvent::MessageStart { message }),
+        Ok(text_block_start(0)),
+        Ok(text_delta(0, "hi")),
+        Ok(block_stop(0)),
+    ])
+    .boxed();
+    let events = collect(stream_messages(raw, None, rid(), Duration::from_secs(60))).await;
+    let tiers: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            SamplingEvent::ServiceTier { tier, .. } => Some(tier.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tiers, ["priority"]);
+}
+
 /// A gateway that speaks Messages names the upstream on `message_start`.
 #[tokio::test]
 async fn the_upstream_on_message_start_is_reported_before_the_response_starts() {
@@ -1105,6 +1133,7 @@ fn message_delta_with_cost(ticks: Option<i64>, cost: Option<f64>) -> MessageStre
             cache_creation_input_tokens: None,
             cost_in_usd_ticks: ticks,
             cost: cost.map(xai_grok_sampling_types::UsageCost::from),
+            ..Default::default()
         },
     }
 }

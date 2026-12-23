@@ -167,6 +167,9 @@ pub enum SamplingEvent {
         provider: String,
     },
 
+    /// The response named the service tier that served it. Sent again only when the name changes.
+    ServiceTier { request_id: RequestId, tier: String },
+
     /// A backend-hosted tool call has started execution on the server (e.g., web search is in progress).
     /// The client does NOT execute these; the backend's agentic sampler handles them.
     BackendToolCallStarted {
@@ -206,6 +209,7 @@ impl SamplingEvent {
             | Self::Failed { request_id, .. }
             | Self::ModelMetadata { request_id, .. }
             | Self::UpstreamProvider { request_id, .. }
+            | Self::ServiceTier { request_id, .. }
             | Self::BackendToolCallStarted { request_id, .. }
             | Self::BackendToolCallCompleted { request_id, .. } => request_id,
         }

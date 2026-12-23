@@ -1367,6 +1367,8 @@ pub enum SessionUpdate {
     },
     /// The upstream a gateway named for the response in flight. Fire-and-forget, **never persisted**.
     UpstreamProvider { provider: String },
+    /// The service tier the response in flight says it is served at. **Never persisted**.
+    ServiceTier { tier: String },
     /// A model request waits for a slot under `[ui].max_parallel_requests`.
     RequestQueued { ahead: u64, limit: u32 },
     /// The queued request got its slot and is on its way to the model.
