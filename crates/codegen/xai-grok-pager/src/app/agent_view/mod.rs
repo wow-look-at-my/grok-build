@@ -114,13 +114,16 @@ pub(in crate::app) use prompt_stash::prompt_history_text;
 pub use prompt_stash::{PromptStashEntry, StashCause};
 mod queue;
 mod render;
-pub use render::{AppRenderParams, OverlayHeader};
+pub(crate) use render::with_priority;
+pub use render::{AppRenderParams, OverlayHeader, RequestPriorities};
 #[cfg(test)]
 mod dock_input_tests;
 #[cfg(test)]
 mod header_tests;
 #[cfg(test)]
 mod model_notice_tests;
+#[cfg(test)]
+mod priority_line_tests;
 mod rewind;
 mod role;
 pub(crate) use role::{AgentRole, ChildLink, ComposerRoute, ViewSurface};

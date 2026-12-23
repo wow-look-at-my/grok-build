@@ -53,6 +53,21 @@ pub struct AppRenderParams<'a> {
     /// The footer's `Ctrl+X` label when this view stands in for another agent (a subagent's fullscreen takeover): the
     /// parent's resolved stop/archive/close action, which the child cannot compute from its own state.
     pub overlay_stop_label: Option<&'static str>,
+    /// The priority settings. A child view sends at the background one, so its parent passes that as `main`.
+    pub request_priorities: RequestPriorities,
+}
+/// Append the priority to a label that names a model.
+pub(crate) fn with_priority(label: String, priority: Option<String>) -> String {
+    match priority {
+        Some(priority) if !label.is_empty() => format!("{label} \u{b7} {priority}"),
+        _ => label,
+    }
+}
+/// The priority each kind of model request asks for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RequestPriorities {
+    pub main: xai_grok_sampling_types::RequestPriority,
+    pub background: xai_grok_sampling_types::RequestPriority,
 }
 /// What the dashboard overlay contributes to the header row (see [`AppRenderParams::overlay_header`]).
 #[derive(Debug, Clone, Copy, Default)]
@@ -606,6 +621,7 @@ impl AgentView {
             workspace_dashboard_enabled,
             overlay_header,
             overlay_stop_label,
+            request_priorities,
         } = app_params;
         self.scrollback.begin_frame();
         self.in_dashboard_overlay = in_dashboard_overlay;
@@ -694,6 +710,7 @@ impl AgentView {
                     header: overlay_header,
                     stop_label: self.overlay_stop_label(),
                 }),
+                request_priorities.background,
             );
         }
         if let Some(esc) = self.take_subagent_inline_media_clear_escapes() {
@@ -717,6 +734,12 @@ impl AgentView {
             Some(provider) if !model_label.is_empty() => format!("{model_label} [{provider}]"),
             _ => model_label,
         };
+        let priority = crate::views::hops_dialog::priority_label(
+            request_priorities.main,
+            self.session.tracker.request_transport(),
+            self.session.tracker.served_tier(),
+        );
+        let model_label = with_priority(model_label, priority);
         let effective_plan = self.plan_mode_pending.unwrap_or(self.plan_mode_active);
         let casual_commenting = self.is_casual_commenting();
         let mode_accent = if effective_plan || casual_commenting {

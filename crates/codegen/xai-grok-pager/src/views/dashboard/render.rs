@@ -2089,6 +2089,10 @@ fn paint_dispatch_config_badge(
         })
         .or_else(|| state.models.current_model_name())
         .unwrap_or_default();
+    let model_label = crate::app::agent_view::with_priority(
+        model_label,
+        crate::views::hops_dialog::priority_label(state.request_priority, None, None),
+    );
 
     // Mode flag, styled exactly like the chat prompt's mode flags.
     let mut flags: Vec<PromptFlag> = Vec::new();

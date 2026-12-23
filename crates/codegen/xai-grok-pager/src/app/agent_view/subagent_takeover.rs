@@ -101,6 +101,7 @@ impl AgentView {
         pending_hint: Option<PendingHint>,
         theme: &Theme,
         overlay: Option<InheritedOverlay<'_>>,
+        background_priority: xai_grok_sampling_types::RequestPriority,
     ) -> (
         Option<(u16, u16)>,
         Option<crate::terminal::overlay::PostFlush>,
@@ -331,6 +332,10 @@ impl AgentView {
                 AppRenderParams {
                     overlay_header: overlay.map(|o| o.header).unwrap_or_default(),
                     overlay_stop_label: overlay.map(|o| o.stop_label),
+                    request_priorities: crate::app::agent_view::RequestPriorities {
+                        main: background_priority,
+                        background: background_priority,
+                    },
                     ..AppRenderParams::default()
                 },
             );
