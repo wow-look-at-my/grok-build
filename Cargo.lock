@@ -307,7 +307,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.60.2",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -2448,8 +2448,8 @@ checksum = "67d87b05a82ea59d6d2a11066f4e0cc1e169ce50bc8c276279249ba374936d91"
 dependencies = [
  "fastrace",
  "log",
- "opentelemetry",
- "opentelemetry_sdk",
+ "opentelemetry 0.32.0",
+ "opentelemetry_sdk 0.32.1",
  "pollster",
 ]
 
@@ -2813,7 +2813,7 @@ dependencies = [
  "libc",
  "log",
  "rustversion",
- "windows-link 0.1.3",
+ "windows-link 0.2.1",
  "windows-result 0.4.1",
 ]
 
@@ -2923,15 +2923,15 @@ dependencies = [
  "gix-discover",
  "gix-error",
  "gix-features",
- "gix-filter 0.31.0",
+ "gix-filter",
  "gix-fs",
  "gix-glob",
  "gix-hash",
  "gix-hashtable",
  "gix-ignore",
- "gix-index 0.52.0",
+ "gix-index",
  "gix-lock",
- "gix-object 0.61.0",
+ "gix-object",
  "gix-odb",
  "gix-pack",
  "gix-path",
@@ -2940,18 +2940,18 @@ dependencies = [
  "gix-ref",
  "gix-refspec",
  "gix-revision",
- "gix-revwalk 0.32.0",
+ "gix-revwalk",
  "gix-sec",
  "gix-shallow",
- "gix-status 0.31.0",
+ "gix-status",
  "gix-submodule",
  "gix-tempfile",
  "gix-trace",
- "gix-traverse 0.58.0",
+ "gix-traverse",
  "gix-url",
  "gix-utils",
  "gix-validate",
- "gix-worktree 0.53.0",
+ "gix-worktree",
  "gix-worktree-stream",
  "nonempty",
  "smallvec",
@@ -3083,18 +3083,18 @@ dependencies = [
  "bstr",
  "gix-attributes",
  "gix-command",
- "gix-filter 0.31.0",
+ "gix-filter",
  "gix-fs",
  "gix-hash",
  "gix-imara-diff",
- "gix-index 0.52.0",
- "gix-object 0.61.0",
+ "gix-index",
+ "gix-object",
  "gix-path",
  "gix-pathspec",
  "gix-tempfile",
  "gix-trace",
- "gix-traverse 0.58.0",
- "gix-worktree 0.53.0",
+ "gix-traverse",
+ "gix-worktree",
  "thiserror 2.0.18",
 ]
 
@@ -3108,13 +3108,13 @@ dependencies = [
  "gix-discover",
  "gix-fs",
  "gix-ignore",
- "gix-index 0.52.0",
- "gix-object 0.61.0",
+ "gix-index",
+ "gix-object",
  "gix-path",
  "gix-pathspec",
  "gix-trace",
  "gix-utils",
- "gix-worktree 0.53.0",
+ "gix-worktree",
  "thiserror 2.0.18",
 ]
 
@@ -3174,7 +3174,7 @@ dependencies = [
  "gix-attributes",
  "gix-command",
  "gix-hash",
- "gix-object 0.61.0",
+ "gix-object",
  "gix-packetline",
  "gix-path",
  "gix-quote",
@@ -3271,8 +3271,8 @@ dependencies = [
  "gix-fs",
  "gix-hash",
  "gix-lock",
- "gix-object 0.61.0",
- "gix-traverse 0.58.0",
+ "gix-object",
+ "gix-traverse",
  "gix-utils",
  "gix-validate",
  "hashbrown 0.17.0",
@@ -3325,7 +3325,7 @@ dependencies = [
  "gix-fs",
  "gix-hash",
  "gix-hashtable",
- "gix-object 0.61.0",
+ "gix-object",
  "gix-pack",
  "gix-path",
  "gix-quote",
@@ -3347,7 +3347,7 @@ dependencies = [
  "gix-features",
  "gix-hash",
  "gix-hashtable",
- "gix-object 0.61.0",
+ "gix-object",
  "gix-path",
  "memmap2",
  "smallvec",
@@ -3434,7 +3434,7 @@ dependencies = [
  "gix-fs",
  "gix-hash",
  "gix-lock",
- "gix-object 0.61.0",
+ "gix-object",
  "gix-path",
  "gix-tempfile",
  "gix-utils",
@@ -3472,8 +3472,8 @@ dependencies = [
  "gix-error",
  "gix-hash",
  "gix-hashtable",
- "gix-object 0.61.0",
- "gix-revwalk 0.32.0",
+ "gix-object",
+ "gix-revwalk",
  "gix-trace",
  "nonempty",
 ]
@@ -3489,7 +3489,7 @@ dependencies = [
  "gix-error",
  "gix-hash",
  "gix-hashtable",
- "gix-object 0.61.0",
+ "gix-object",
  "smallvec",
  "thiserror 2.0.18",
 ]
@@ -3530,14 +3530,14 @@ dependencies = [
  "gix-diff",
  "gix-dir",
  "gix-features",
- "gix-filter 0.31.0",
+ "gix-filter",
  "gix-fs",
  "gix-hash",
- "gix-index 0.52.0",
- "gix-object 0.61.0",
+ "gix-index",
+ "gix-object",
  "gix-path",
  "gix-pathspec",
- "gix-worktree 0.53.0",
+ "gix-worktree",
  "portable-atomic",
  "thiserror 2.0.18",
 ]
@@ -3603,8 +3603,8 @@ dependencies = [
  "gix-date",
  "gix-hash",
  "gix-hashtable",
- "gix-object 0.61.0",
- "gix-revwalk 0.32.0",
+ "gix-object",
+ "gix-revwalk",
  "smallvec",
  "thiserror 2.0.18",
 ]
@@ -3653,8 +3653,8 @@ dependencies = [
  "gix-glob",
  "gix-hash",
  "gix-ignore",
- "gix-index 0.52.0",
- "gix-object 0.61.0",
+ "gix-index",
+ "gix-object",
  "gix-path",
  "gix-validate",
 ]
@@ -3668,12 +3668,12 @@ dependencies = [
  "gix-attributes",
  "gix-error",
  "gix-features",
- "gix-filter 0.31.0",
+ "gix-filter",
  "gix-fs",
  "gix-hash",
- "gix-object 0.61.0",
+ "gix-object",
  "gix-path",
- "gix-traverse 0.58.0",
+ "gix-traverse",
  "parking_lot",
 ]
 
@@ -5856,6 +5856,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "opentelemetry"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c1f1a6ac9c875a4941e4c7c085b61e8f4daa326de03b4701768c3491a6ad9ee"
+dependencies = [
+ "futures-core",
+ "futures-sink",
+ "js-sys",
+ "pin-project-lite",
+ "thiserror 2.0.18",
+ "tracing",
+]
+
+[[package]]
 name = "opentelemetry-http"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5864,7 +5878,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "http",
- "opentelemetry",
+ "opentelemetry 0.32.0",
  "reqwest 0.13.4",
 ]
 
@@ -5875,10 +5889,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9966929966d17620d7c316c643ba62631826e10021409357772d5eea84f62c35"
 dependencies = [
  "http",
- "opentelemetry",
+ "opentelemetry 0.32.0",
  "opentelemetry-http",
- "opentelemetry-proto",
- "opentelemetry_sdk",
+ "opentelemetry-proto 0.32.0",
+ "opentelemetry_sdk 0.32.1",
  "prost",
  "reqwest 0.13.4",
  "thiserror 2.0.18",
@@ -5893,10 +5907,23 @@ version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "56d658ba1faf63f7b9c492cfbe6e0ec365440a16132d3270c1065f7b33f1b638"
 dependencies = [
+ "opentelemetry 0.32.0",
+ "opentelemetry_sdk 0.32.1",
+ "prost",
+ "tonic",
+ "tonic-prost",
+]
+
+[[package]]
+name = "opentelemetry-proto"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d576f5dddc3299341bcd85a04be17b2564844c0c9563214f02d85f2524d1afae"
+dependencies = [
  "base64 0.22.1",
  "const-hex",
- "opentelemetry",
- "opentelemetry_sdk",
+ "opentelemetry 0.33.1",
+ "opentelemetry_sdk 0.33.1",
  "prost",
  "serde",
  "tonic",
@@ -5912,13 +5939,29 @@ dependencies = [
  "futures-channel",
  "futures-executor",
  "futures-util",
- "opentelemetry",
+ "opentelemetry 0.32.0",
  "percent-encoding",
  "portable-atomic",
  "rand 0.9.5",
  "thiserror 2.0.18",
  "tokio",
  "tokio-stream",
+]
+
+[[package]]
+name = "opentelemetry_sdk"
+version = "0.33.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "372a912db2974d1990207006fd0e3aa0ef3fd4ad3be43c65cfaadf2206866061"
+dependencies = [
+ "futures-channel",
+ "futures-executor",
+ "futures-util",
+ "opentelemetry 0.33.1",
+ "percent-encoding",
+ "portable-atomic",
+ "rand 0.9.5",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -6765,7 +6808,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -9079,7 +9122,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adbc64cba7137545b8044cb1fe9814f7aacf3c6b5f9b45be8bb5db538befdb26"
 dependencies = [
  "js-sys",
- "opentelemetry",
+ "opentelemetry 0.32.0",
  "smallvec",
  "tracing",
  "tracing-core",
@@ -10879,9 +10922,9 @@ dependencies = [
  "futures",
  "http",
  "indexmap",
- "opentelemetry",
- "opentelemetry-proto",
- "opentelemetry_sdk",
+ "opentelemetry 0.32.0",
+ "opentelemetry-proto 0.33.1",
+ "opentelemetry_sdk 0.32.1",
  "parking_lot",
  "prometheus",
  "prometheus-parse",
@@ -10943,7 +10986,7 @@ dependencies = [
  "dashmap",
  "dunce",
  "gix",
- "gix-status 0.31.0",
+ "gix-status",
  "globset",
  "ignore",
  "libc",
@@ -11680,10 +11723,10 @@ dependencies = [
  "async-trait",
  "bytes",
  "http",
- "opentelemetry",
+ "opentelemetry 0.32.0",
  "opentelemetry-http",
  "opentelemetry-otlp",
- "opentelemetry_sdk",
+ "opentelemetry_sdk 0.32.1",
  "parking_lot",
  "rcgen",
  "rustls",
@@ -12461,10 +12504,10 @@ dependencies = [
  "http",
  "mid",
  "obfstr",
- "opentelemetry",
+ "opentelemetry 0.32.0",
  "opentelemetry-otlp",
- "opentelemetry-proto",
- "opentelemetry_sdk",
+ "opentelemetry-proto 0.33.1",
+ "opentelemetry_sdk 0.32.1",
  "parking_lot",
  "prost",
  "rcgen",
@@ -12518,7 +12561,7 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "libc",
- "opentelemetry-proto",
+ "opentelemetry-proto 0.33.1",
  "portable-pty",
  "pretty_assertions",
  "prost",
@@ -12772,7 +12815,7 @@ dependencies = [
  "xai-tool-types",
  "xai-tracing",
  "xai-tty-utils",
- "zip 9.0.5",
+ "zip",
  "zstd 0.13.3",
 ]
 
@@ -13056,10 +13099,10 @@ dependencies = [
  "http",
  "http-body-util",
  "log",
- "opentelemetry",
+ "opentelemetry 0.32.0",
  "opentelemetry-http",
  "opentelemetry-otlp",
- "opentelemetry_sdk",
+ "opentelemetry_sdk 0.32.1",
  "serde",
  "tokio",
  "tonic",
