@@ -20,6 +20,11 @@ tempfile = { workspace = true }
 # Vendored dagre-based Mermaid -> SVG engine (third_party/mermaid-to-svg, MIT).
 # Always compiled — the default engine, no feature gate.
 mermaid-to-svg = { workspace = true }
+# `resvg` depends on `fontdb` with default features off, which drops
+# `load_system_fonts`. The system-font fallback in raster.rs needs this edge to
+# turn that feature back on. The types still come from `resvg::usvg::fontdb`,
+# which is this same crate.
+fontdb = "0.23"
 
 # Subprocess process-group reaping (killpg) for the sync subprocess path, since
 # xai-tty-utils' ProcessGroup only wraps tokio children.
