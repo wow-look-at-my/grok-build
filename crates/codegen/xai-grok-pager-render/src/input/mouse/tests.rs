@@ -1669,6 +1669,46 @@ fn scroll_log_wire_format_matches_harness_required_field_set() {
     }
 }
 
+/// An event that arrived before a later tick still processed after it keeps the recorder's
+/// clock non-decreasing, so the scroll log stays ordered.
+#[test]
+fn event_after_later_tick_keeps_recorder_clock_monotonic() {
+    let base = Instant::now();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("scroll-log.jsonl");
+    let mut state = MouseScrollState::new_at(base);
+    state.recorder = Some(ScrollLogRecorder::new(path.clone(), base));
+    let config = make_config(3, ScrollInputMode::Auto).with_viewport_height(41);
+
+    state.on_scroll_event_at(
+        base + Duration::from_millis(100),
+        ScrollDirection::Down,
+        config,
+    );
+    state.on_tick_at(base + Duration::from_millis(200));
+    state.on_scroll_event_at(
+        base + Duration::from_millis(150),
+        ScrollDirection::Down,
+        config,
+    );
+    drop(state);
+
+    let raw = std::fs::read_to_string(&path).expect("read scroll log");
+    let mut prev = f64::NEG_INFINITY;
+    let mut count = 0usize;
+    for line in raw.lines() {
+        let record: serde_json::Value = serde_json::from_str(line).expect("record json");
+        let ts = record["ts_ms"].as_f64().expect("ts_ms");
+        assert!(ts >= prev, "ts_ms went backwards: {ts} after {prev}");
+        prev = ts;
+        count += 1;
+    }
+    assert!(
+        count >= 2,
+        "expected recorded scroll transitions, got {count}"
+    );
+}
+
 /// `/debug log` runtime toggle: enable builds a recorder (lazy-open, no file yet) targeting the default timestamped path; disable drops it.
 #[test]
 fn toggle_scroll_log_round_trips_without_env() {

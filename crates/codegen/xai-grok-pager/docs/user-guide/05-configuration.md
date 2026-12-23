@@ -196,6 +196,7 @@ Some providers serve the same model at more than one priority. Pick one in `/set
 
 - **Background** covers subagents, session titles, summaries, prompt suggestions and memory. Work that your turn waits for follows the main setting. Compaction, `/btw` and the permission check are examples.
 - A provider can refuse a priority. Grok then sends the request again without it, and remembers the refusal until you change a setting. A refused `ultrafast` tries `priority` first. `/hops` shows what the last request asked for, and the tier the provider says it served.
+- The line under the prompt shows the priority after the model, its effort and its provider. `priority → standard tier` means that the provider served another tier than you asked for. `auto` shows nothing there, unless the provider names a special tier.
 - Settings marks a priority that the selected model does not offer. The mark needs a provider that lists its endpoints, such as OpenRouter.
 - A higher tier costs more, and does not guarantee a faster answer. When the provider reports no price, the cost indicator uses the standard rates. It reads low on `priority` and high on `flex`.
 - To set the priority of one model, write the provider's own field in `models.definitions.<id>.extra_body`. It wins over both settings.

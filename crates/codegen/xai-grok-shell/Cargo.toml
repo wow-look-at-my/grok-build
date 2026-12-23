@@ -277,12 +277,6 @@ harness = false
 
 [lints]
 workspace = true
-[build-dependencies]
-# build.rs only downloads ripgrep — no rmcp involvement. Workspace request
-# (0.12) is plenty.
-request = { workspace = true, features = ["blocking"] }
-flate2 = { workspace = true }
-tar = { workspace = true }
 
 [[bin]]
 name = "chat-history-downgrade"

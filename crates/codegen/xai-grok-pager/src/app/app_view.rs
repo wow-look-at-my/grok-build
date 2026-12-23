@@ -4213,6 +4213,10 @@ impl AppView {
         let voice_available = self.voice_available();
         let voice_on_surface = self.voice_target_on_active_surface();
         let voice_listening = voice_on_surface && self.voice_listening();
+        let request_priority = crate::settings::request_priority_of(
+            &self.current_ui,
+            xai_grok_sampling_types::RequestLane::Main,
+        );
         let voice_interim = voice_on_surface
             .then(|| self.voice_interim().map(str::to_owned))
             .flatten();
@@ -4349,6 +4353,14 @@ impl AppView {
                                 Some(eff) => format!("{model_name_base} ({eff})"),
                                 None => model_name_base,
                             };
+                            let model_name = crate::app::agent_view::with_priority(
+                                model_name,
+                                crate::views::hops_dialog::priority_label(
+                                    request_priority,
+                                    None,
+                                    None,
+                                ),
+                            );
                             let model_notice = self.models.current_notice();
                             let hero_cta = crate::views::announcements::promo_cta(
                                 &self.active_announcements,
@@ -4682,6 +4694,7 @@ impl AppView {
                                             .workspace_dashboard_enabled,
                                         overlay_header,
                                         overlay_stop_label: None,
+                                        request_priority,
                                     },
                                 );
                                 if let Some(modal) = self.import_claude_modal.as_mut() {
@@ -4730,6 +4743,7 @@ impl AppView {
                         ActiveView::AgentDashboard => {
                             if let Some(dashboard) = self.dashboard.as_mut() {
                                 dashboard.voice_listening = voice_listening;
+                                dashboard.request_priority = request_priority;
                                 dashboard.voice_interim = voice_interim.clone();
                                 if let Some(id) = dashboard.attached_agent
                                     && !agents.contains_key(&id)
@@ -4815,6 +4829,7 @@ impl AppView {
                                                         AppRenderParams {
                                                             workspace_dashboard_enabled: self
                                                                 .workspace_dashboard_enabled,
+                                                            request_priority,
                                                             ..Default::default()
                                                         },
                                                     )
