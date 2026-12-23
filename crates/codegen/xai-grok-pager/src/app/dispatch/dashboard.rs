@@ -1240,6 +1240,7 @@ pub(super) fn dispatch_dashboard_dispatch_slash(app: &mut AppView, text: String)
                 memory_settings: app.memory_settings.clone(),
                 embedding: app.models.embedding.clone(),
                 model_tree: Some(app.models.tree()),
+                model_tiers: app.models.current_tiers(),
             },
         };
         command.run_with_token(&mut ctx, invocation.token, invocation.args)

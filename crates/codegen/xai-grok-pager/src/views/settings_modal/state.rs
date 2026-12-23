@@ -1400,7 +1400,18 @@ pub(super) fn picker_choices(state: &SettingsModalState, key: SettingKey) -> Vec
                 .map(|choice| OwnedEnumChoice {
                     canonical: choice.canonical.to_string(),
                     display: choice.display.to_string(),
-                    description: choice.description.to_string(),
+                    description: match state
+                        .pager_snapshot
+                        .model_tiers
+                        .as_ref()
+                        .filter(|_| {
+                            xai_grok_sampling_types::RequestLane::from_setting_key(key).is_some()
+                        })
+                        .and_then(|tiers| tiers.missing_note(choice.canonical))
+                    {
+                        Some(note) => format!("{note} {}", choice.description),
+                        None => choice.description.to_string(),
+                    },
                     search_extra: String::new(),
                     model_id: None,
                     opens: None,

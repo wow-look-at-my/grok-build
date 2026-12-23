@@ -262,6 +262,8 @@ jobs:
 
   build-release:
     name: Build release (${{ matrix.name }})
+    # The Actions cache is one 10 GB pool shared by every run of this repository, and it evicts the least recently read entry. grok-linux-amd64 was uploaded here 38 minutes before publish read it, and that wait was enough for the cache to drop it. Waiting for the test suite keeps every hand-off this job writes a few minutes old.
+    needs: [build-test, test]
     runs-on: ${{ (github.event.repository.visibility == 'public' || !contains(fromJSON('["ubuntu-22.04"]'), matrix.runs-on)) && matrix.runs-on || vars.CI_RUNNER || matrix.runs-on }}
     permissions:
       id-token: write

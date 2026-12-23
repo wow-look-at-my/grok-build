@@ -44,7 +44,9 @@ pub use self::output_rate::{
     OutputRateFloorPolicy, OutputRateGate, OutputRateHealth, OutputRateMeter, RateTick,
     ToolCallFragment, classify_rate,
 };
-pub use self::request_priority::{PriorityFields, RequestLane, RequestPriority, SentPriority};
+pub use self::request_priority::{
+    PriorityFields, RequestLane, RequestPriority, SentPriority, served_tier,
+};
 pub use self::tool_overrides::{
     ClearableField, MAX_WEB_SEARCH_DOMAINS, SearchDateBound, SearchDateBoundError, ToolOverrides,
     ToolOverridesUpdate, WebSearchOptions, WebSearchOptionsError, XSearchOptions,
