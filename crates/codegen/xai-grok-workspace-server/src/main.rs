@@ -244,7 +244,6 @@ fn main() -> anyhow::Result<()> {
     if !cfg!(debug_assertions) {
         xai_spawn::panic_isolation::abort_on_unisolated_panic();
     }
-    xai_grok_pdf::install();
     let mut args = Args::parse();
     if args.capabilities {
         println!("{}", serde_json::to_string(&CAPABILITIES)?);

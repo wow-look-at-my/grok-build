@@ -40,12 +40,6 @@ ignore = { workspace = true }
 infer = { workspace = true }
 globset = { workspace = true }
 image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico"] }
-# PPTX text extraction (implementations/read_file/pptx.rs). Deliberately NOT
-# `workspace = true`: the workspace `zip` pin has default features on, which
-# drag aes/bzip2/lzma/zstd into the shipped pager binary. PPTX entries are
-# only ever stored or deflated.
-zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
-quick-xml = { workspace = true }
 indexmap = { workspace = true, features = ["serde"] }
 minijinja = { version = "2", features = ["custom_syntax"] }
 parking_lot = { workspace = true }
@@ -114,7 +108,6 @@ windows = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 [dev-dependencies]
 ctor = { workspace = true }
 pretty_assertions = { workspace = true }
-xai-grok-pdf = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true, features = ["fmt"] }
 wiremock = { workspace = true }
@@ -131,11 +124,7 @@ name = "test_subagent_soak"
 path = "tests/test_subagent_soak.rs"
 
 [build-dependencies]
-request = { workspace = true, features = ["blocking", "rustls-tls"] }
-flate2 = { workspace = true }
 sha2 = { workspace = true }
-tar = { workspace = true }
-zstd = { workspace = true }
 
 [lints]
 workspace = true
