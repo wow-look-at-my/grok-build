@@ -37,8 +37,6 @@ fn input(path: &std::path::Path) -> ReadFileInput {
         path: path.to_string_lossy().into_owned(),
         offset: None,
         limit: None,
-        pages: None,
-        format: None,
     }
 }
 
