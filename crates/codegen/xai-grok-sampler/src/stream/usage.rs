@@ -42,11 +42,12 @@ impl CallUsage {
     }
 
     /// Usage and cost of the terminal `response` of a Responses stream.
-    /// This removes the cost ticks that the client keeps in the response metadata.
+    /// This removes the cost ticks and the served tier that the client keeps in the response metadata.
     pub fn from_responses(response: &mut rs::Response) -> Self {
         let call = Self::of_responses(response);
         if let Some(metadata) = response.metadata.as_mut() {
             metadata.remove(crate::client::COST_USD_TICKS_METADATA_KEY);
+            metadata.remove(crate::client::SERVED_TIER_METADATA_KEY);
         }
         call
     }
