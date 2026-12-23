@@ -1,9 +1,8 @@
 version: 2
 updates:
   - package-ecosystem: "cargo"
-    # The root manifest is the only cargo project here that resolves alone, because every member crate inherits its edition and its versions from it. One root directory, not a directories list: Dependabot's config check rejected the directories form. The root entry already covers every member crate through Cargo.lock.
+    # The root manifest is the only cargo project here that resolves alone, because every member crate inherits its edition and its versions from it. The config check rejected the version of this file that listed `directories` with `exclude-paths`, so the cargo entry names one directory.
     directory: "/"
-    # No exclude-paths list: Dependabot's config check rejects that key on this entry. The exclusion for the nested projects is gone rather than moved. Security updates still discover crates/codegen/xai-grok-tools and crates/codegen/xai-grok-markdown/fuzz as projects of their own, and neither resolves alone. The root entry covers xai-grok-tools through Cargo.lock. The fuzz crate keeps its own lockfile and gets no updates.
     schedule:
       interval: "daily"
     open-pull-requests-limit: 10

@@ -51,8 +51,8 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Dependabot cargo updates
 
-- `.github/dependabot.yml` keeps its cargo entry on the root workspace, because the root manifest is the only cargo project here that resolves alone. The entry names that root with a single `directory`, not a `directories` list, because Dependabot's config check rejects the `directories` form. It carries no `exclude-paths` either, because the same check rejects that key on this entry. The nested projects are therefore not excluded in Dependabot itself. `crates/codegen/xai-grok-tools` is a member of the root workspace. Dependabot loads the workspace at `/` and finds nothing at the member path. The root entry covers that member through `Cargo.lock`. `crates/codegen/xai-grok-markdown/fuzz` depends by path on `xai-grok-markdown`, which inherits its edition from the same workspace. The fuzz crate keeps its own lockfile and gets no updates.
-- Dependabot runs its updates against `master`, so its check runs never appear on a pull request branch. The update runs on `master` are the only place a change to this file shows up.
+- `.github/dependabot.yml` has one cargo entry on the root workspace. The root manifest is the only cargo project here that resolves alone, because every member crate inherits its edition and its versions from it. The config check rejected the version that listed `directories` with `exclude-paths` for the nested projects. It answered `Your .github/dependabot.yml contained invalid details` for that version. The entry therefore keeps `directory: "/"`.
+- Security updates still treat `crates/codegen/xai-grok-tools` and `crates/codegen/xai-grok-markdown/fuzz` as cargo projects of their own. Each of those updates dies with `No Cargo.toml!`, because neither resolves alone. `xai-grok-tools` is a member of the root workspace, so Dependabot loads it at `/` and finds nothing at the member path. The fuzz crate depends by path on `xai-grok-markdown`, which inherits its edition from that same workspace. Those runs land on the default branch's update jobs, not on a pull request branch's CI.
 
 ## CI-status feature notes
 
