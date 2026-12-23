@@ -1793,7 +1793,6 @@ fn main() {
     if !cfg!(debug_assertions) {
         xai_spawn::panic_isolation::abort_on_unisolated_panic();
     }
-    xai_grok_pdf::install();
     // A `--sandbox` session starts on the host (outside the jail), where we
     // spawn an unsandboxed `gh` CI-status worker and hand its stream fd into
     // the jail.

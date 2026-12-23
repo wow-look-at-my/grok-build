@@ -6,9 +6,6 @@
 //! - Notifications emitted via `NotificationHandle` from Resources.
 //!
 //! Reminders are NOT implemented here (Phase 5).
-use crate::implementations::read_file::{
-    handle_pdf, is_pdf_file, raw_text_to_file_content, run_document_extraction,
-};
 use crate::types::compat::INSTRUCTION_FILENAMES;
 use crate::types::context::TruncationConfig;
 use crate::types::output::{FileContent, ReadFileOutput};
@@ -72,9 +69,7 @@ pub const MAX_LINES_READ: usize = 1_000;
 pub fn exceeds_read_cap(text: &str) -> bool {
     xai_token_estimation::estimate_tokens(text) > READ_FILE_MAX_TOKENS as u64
 }
-pub use crate::implementations::read_file::{
-    FileMetadata, PDF_MAX_PAGES_PER_READ, bytes_to_metadata, parse_page_range,
-};
+pub use crate::implementations::read_file::{FileMetadata, bytes_to_metadata};
 /// Max size of one streamed delta: strictly below `stream_chunk`'s 16 KiB
 /// cap (so a delta is never capped/gapped) and char-aligned (so concatenated
 /// deltas reproduce the terminal `content` byte-for-byte).
@@ -92,29 +87,6 @@ static READ_FILE_CAPABILITIES: LazyLock<xai_tool_protocol::ToolCapabilities> =
         }),
         ..Default::default()
     });
-const MAX_PPTX_BYTES: usize = 50 * 1024 * 1024;
-const PPTX_PROCESS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
-async fn handle_pptx(
-    file_bytes: Vec<u8>,
-    path: &std::path::Path,
-) -> Result<ReadFileOutput, xai_tool_runtime::ToolError> {
-    run_document_extraction(
-        file_bytes,
-        path,
-        "PPTX",
-        MAX_PPTX_BYTES,
-        PPTX_PROCESS_TIMEOUT,
-        extract_pptx_text,
-    )
-    .await
-}
-/// Extract text from a PPTX file (zip + DrawingML text runs). Returns line-numbered text via the
-/// shared `raw_text_to_file_content` helper.
-fn extract_pptx_text(file_bytes: Vec<u8>) -> Result<ReadFileOutput, String> {
-    let text = crate::implementations::read_file::pptx::extract_pptx_text_from_bytes(&file_bytes)
-        .map_err(|e| format!("Failed to extract text from PPTX: {e}"))?;
-    Ok(raw_text_to_file_content(text))
-}
 /// Description for default toolset (full/non-concise)
 pub(crate) const DESCRIPTION_FULL: &str = r#"Read a file.
 
@@ -123,7 +95,7 @@ Usage:
 - By default, it reads up to {max_lines_read} lines starting from the beginning of the file${%- if whole_read.skill_markdown and whole_read.instruction_files %} (SKILL.md and AGENTS.md/CLAUDE.md files are always returned whole; ${{ params.read.offset }} and ${{ params.read.limit }} are ignored for them)${%- elif whole_read.skill_markdown %} (SKILL.md files are always returned whole; ${{ params.read.offset }} and ${{ params.read.limit }} are ignored for them)${%- elif whole_read.instruction_files %} (AGENTS.md/CLAUDE.md files are always returned whole; ${{ params.read.offset }} and ${{ params.read.limit }} are ignored for them)${%- endif %}
 - A read that stops before the last line ends with a note that gives the file's line count and the ${{ params.read.offset }} of the next line. No note means the read reached the end. Read the rest in one call, not in small slices
 - Line numbers (1-based) appear as anchors in the format LINE_NUMBER→LINE_CONTENT on the first returned line and on every 10th line of the file; the lines in between show content only. Count from the nearest anchor when referring to a specific line
-- This tool can read PDF files (.pdf), PowerPoint files (.pptx), Jupyter notebooks (.ipynb files), and image files (e.g. PNG, JPG, etc).
+- This tool can read Jupyter notebooks (.ipynb files) and image files (e.g. PNG, JPG, etc). For binary and document formats such as PDF, PPTX, DOCX, or XLSX, use or install a CLI tool via bash instead.
 - When reading an image file the contents are presented visually as this tool uses multimodal LLMs."#;
 /// Schema-only advertised default (runtime still treats omit as line 1 via unwrap_or).
 fn schema_default_offset() -> Option<i64> {
@@ -150,16 +122,6 @@ pub struct ReadFileInput {
         description = "The number of lines to read. Only provide if the file is too large to read at once."
     )]
     pub limit: Option<usize>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(
-        description = "Page range for PDF files (e.g. '1-5', '3', '10-'). Required for PDFs with more than 10 pages. Max 20 pages per call. Ignored for non-PDF files."
-    )]
-    pub pages: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(
-        description = "Output format for PDF files. 'image' (default) renders pages as images. 'text' extracts text content. Ignored for non-PDF files."
-    )]
-    pub format: Option<String>,
 }
 impl ReadFileInput {
     /// The keys [`path`](Self::path) is read under.
@@ -181,10 +143,6 @@ struct ReadFileInputWire {
     offset: Option<i64>,
     #[serde(default)]
     limit: Option<usize>,
-    #[serde(default)]
-    pages: Option<String>,
-    #[serde(default)]
-    format: Option<String>,
 }
 impl<'de> serde::Deserialize<'de> for ReadFileInput {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -201,8 +159,6 @@ impl<'de> serde::Deserialize<'de> for ReadFileInput {
             path,
             offset: wire.offset,
             limit: wire.limit,
-            pages: wire.pages,
-            format: wire.format,
         })
     }
 }
@@ -619,28 +575,6 @@ pub(crate) async fn run_read_file(
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_lowercase();
-    if is_pdf_file(&file_bytes, &extension) {
-        let mut output =
-            handle_pdf(file_bytes, &path, input.pages, input.format.as_deref()).await?;
-        if let ReadFileOutput::FileContent(ref mut fc) = output {
-            crate::implementations::cursor_rules_on_read::append_cursor_rules_for_read(
-                cursor_rules_on_read_enabled(&resources).await,
-                resources.clone(),
-                &cwd,
-                &path,
-                &mut fc.content,
-                &mut fc.content_concise,
-            )
-            .await;
-        }
-        observed.note_typed_output(&output);
-        return Ok(output);
-    }
-    if extension == "pptx" {
-        let output = handle_pptx(file_bytes, &path).await?;
-        observed.note_typed_output(&output);
-        return Ok(output);
-    }
     if crate::util::binary::is_binary(&extension, &file_bytes) {
         tracing::info!(
             path = %path.display(),
@@ -960,7 +894,6 @@ impl ReadFileTool {
 mod tests {
     use super::*;
     use crate::computer::local::LocalFs;
-    use crate::implementations::read_file::MAX_PDF_BYTES;
     use crate::implementations::read_file::compress_image_for_conversation;
     use crate::implementations::skills::types::SkillInfo;
     use crate::notification::types::ToolNotificationHandle;
@@ -1026,8 +959,6 @@ mod tests {
             path: "big.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let out = xai_tool_runtime::Tool::run(&ReadFileTool, test_ctx(shared), input)
             .await
@@ -1073,8 +1004,6 @@ mod tests {
             path: "big.txt".to_string(),
             offset: Some(50),
             limit: None,
-            pages: None,
-            format: None,
         };
         let out = xai_tool_runtime::Tool::run(&ReadFileTool, ctx, input)
             .await
@@ -1099,8 +1028,6 @@ mod tests {
             path: "small.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let out = xai_tool_runtime::Tool::run(&ReadFileTool, test_ctx(shared), input)
             .await
@@ -1123,8 +1050,6 @@ mod tests {
             path: "f.txt".to_string(),
             offset,
             limit,
-            pages: None,
-            format: None,
         };
         let out = xai_tool_runtime::Tool::run(&ReadFileTool, ctx, input)
             .await
@@ -1181,8 +1106,6 @@ mod tests {
             path: "SKILL.md".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let out = xai_tool_runtime::Tool::run(&ReadFileTool, test_ctx(shared), input)
             .await
@@ -1212,8 +1135,6 @@ mod tests {
             path: "test.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let shared = resources.into_shared();
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(shared.clone()), input)
@@ -1239,8 +1160,6 @@ mod tests {
             path: "nonexistent.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let mut ctx = test_ctx(resources.into_shared());
         ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
@@ -1269,8 +1188,6 @@ mod tests {
             path: "nonexistent.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -1292,8 +1209,6 @@ mod tests {
             path: path.to_owned(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result =
             xai_tool_runtime::Tool::run(&ReadFileTool, test_ctx(resources.into_shared()), input)
@@ -1424,8 +1339,6 @@ mod tests {
             path: "subdir".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let mut ctx = test_ctx(resources.into_shared());
         ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
@@ -1454,8 +1367,6 @@ mod tests {
             path: "subdir".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -1477,8 +1388,6 @@ mod tests {
             path: "empty.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -1503,8 +1412,6 @@ mod tests {
             path: "multi.txt".to_string(),
             offset: Some(2),
             limit: Some(2),
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -1529,8 +1436,6 @@ mod tests {
             path: file_path.to_string_lossy().to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -1552,8 +1457,6 @@ mod tests {
             path: "hello.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -1576,8 +1479,6 @@ mod tests {
             path: "test.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -1608,8 +1509,6 @@ mod tests {
             path: "big.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -1644,8 +1543,6 @@ mod tests {
             path: "big.txt".to_string(),
             offset: Some(1),
             limit: Some(800),
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -1694,8 +1591,6 @@ mod tests {
             path: "big.txt".to_string(),
             offset: Some(1),
             limit: Some(800),
-            pages: None,
-            format: None,
         };
         let mut ctx = test_ctx(resources.into_shared());
         ctx.extensions
@@ -1879,8 +1774,6 @@ mod tests {
             path: "baidu.svg".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -1914,8 +1807,6 @@ mod tests {
             path: "preview.svg".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -1961,8 +1852,6 @@ mod tests {
             path: "build/output.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -1997,8 +1886,6 @@ mod tests {
             path: "build/output.o".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -2032,8 +1919,6 @@ mod tests {
             path: "build/output.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let mut ctx = test_ctx(resources.into_shared());
         ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
@@ -2067,8 +1952,6 @@ mod tests {
             path: "src/main.rs".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -2095,8 +1978,6 @@ mod tests {
             path: "debug.log".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -2125,8 +2006,6 @@ mod tests {
             path: "build/output.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -2414,8 +2293,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             path: ".grok/skills/commit/SKILL.md".to_string(),
             offset: Some(3),
             limit: Some(1),
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -2461,8 +2338,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             path: "skills/SKILL.md".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -2483,8 +2358,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             path: "skills/SKILL.md".to_string(),
             offset: Some(3),
             limit: Some(2),
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -2515,8 +2388,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             path: ".grok/skills/my-skill/reference.md".to_string(),
             offset: Some(3),
             limit: Some(1),
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -2555,8 +2426,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             path: "sub/AGENTS.md".to_string(),
             offset: Some(3),
             limit: Some(1),
-            pages: None,
-            format: None,
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -2616,8 +2485,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
                 path: rel_path.to_string(),
                 offset: Some(3),
                 limit: Some(1),
-                pages: None,
-                format: None,
             };
             let result = xai_tool_runtime::Tool::run(
                 &ReadFileTool,
@@ -2653,90 +2520,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             );
         }
     }
-    #[test]
-    fn parse_single_page() {
-        assert_eq!(parse_page_range("3", 10).unwrap(), vec![2]);
-    }
-    #[test]
-    fn parse_page_range_inclusive() {
-        assert_eq!(parse_page_range("2-5", 10).unwrap(), vec![1, 2, 3, 4]);
-    }
-    #[test]
-    fn parse_open_ended_range() {
-        assert_eq!(parse_page_range("8-", 10).unwrap(), vec![7, 8, 9]);
-    }
-    #[test]
-    fn parse_comma_separated_mixed() {
-        assert_eq!(
-            parse_page_range("1,3,7-9", 10).unwrap(),
-            vec![0, 2, 6, 7, 8]
-        );
-    }
-    #[test]
-    fn parse_deduplicates_and_sorts() {
-        assert_eq!(parse_page_range("5,3,1,3,5", 10).unwrap(), vec![0, 2, 4]);
-    }
-    #[test]
-    fn parse_page_range_clamps_open_end() {
-        assert_eq!(parse_page_range("8-", 9).unwrap(), vec![7, 8]);
-    }
-    #[test]
-    fn parse_page_range_rejects_zero() {
-        let err = parse_page_range("0", 10).unwrap_err();
-        assert!(err.contains("out of range"), "got: {err}");
-    }
-    #[test]
-    fn parse_page_range_rejects_beyond_count() {
-        let err = parse_page_range("11", 10).unwrap_err();
-        assert!(err.contains("out of range"), "got: {err}");
-    }
-    #[test]
-    fn parse_page_range_rejects_start_gt_end() {
-        let err = parse_page_range("5-3", 10).unwrap_err();
-        assert!(err.contains("start must be"), "got: {err}");
-    }
-    #[test]
-    fn parse_page_range_rejects_invalid_number() {
-        let err = parse_page_range("abc", 10).unwrap_err();
-        assert!(err.contains("invalid page number"), "got: {err}");
-    }
-    #[test]
-    fn parse_page_range_rejects_empty() {
-        let err = parse_page_range("", 10).unwrap_err();
-        assert!(err.contains("no pages specified"), "got: {err}");
-    }
-    #[test]
-    fn parse_page_range_rejects_only_commas() {
-        let err = parse_page_range(",,,", 10).unwrap_err();
-        assert!(err.contains("no pages specified"), "got: {err}");
-    }
-    #[test]
-    fn parse_page_range_rejects_too_many_pages() {
-        let err = parse_page_range("1-21", 30).unwrap_err();
-        assert!(err.contains("maximum is"), "got: {err}");
-    }
-    #[test]
-    fn parse_page_range_max_pages_ok() {
-        let result = parse_page_range("1-20", 30).unwrap();
-        assert_eq!(result.len(), 20);
-    }
-    #[test]
-    fn parse_page_range_whitespace_tolerance() {
-        assert_eq!(parse_page_range(" 1 , 3 , 5 ", 10).unwrap(), vec![0, 2, 4]);
-    }
-    #[test]
-    fn parse_page_range_single_page_doc() {
-        assert_eq!(parse_page_range("1", 1).unwrap(), vec![0]);
-    }
-    #[test]
-    fn parse_page_range_range_clamped_to_doc_end() {
-        assert_eq!(parse_page_range("1-100", 5).unwrap(), vec![0, 1, 2, 3, 4]);
-    }
-    #[test]
-    fn parse_page_range_zero_page_doc() {
-        let err = parse_page_range("1", 0).unwrap_err();
-        assert!(err.contains("out of range"), "got: {err}");
-    }
     async fn run_read_file_on(filename: &str, content: &[u8]) -> ReadFileOutput {
         let tmp = TempDir::new().unwrap();
         std::fs::write(tmp.path().join(filename), content).unwrap();
@@ -2745,8 +2528,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             path: filename.to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         xai_tool_runtime::Tool::run(&ReadFileTool, test_ctx(resources.into_shared()), input)
             .await
@@ -2781,56 +2562,23 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
         }
     }
     #[tokio::test]
-    async fn pdf_detection_by_extension() {
-        let result = run_read_file_on("bad.pdf", b"not really a pdf").await;
-        match result {
-            ReadFileOutput::FileReadError(msg) => {
-                assert!(
-                    msg.contains("PDF") || msg.contains("pdf"),
-                    "expected PDF-related error, got: {msg}"
-                );
-            }
-            other => panic!("Expected FileReadError for invalid PDF, got {:?}", other),
+    async fn read_file_pdf_and_pptx_rejected_as_binary() {
+        let pdf = run_read_file_on("doc.pdf", b"%PDF-1.4\n").await;
+        match pdf {
+            ReadFileOutput::FileReadError(msg) => assert!(
+                msg.contains("Cannot read binary file"),
+                "expected binary rejection for PDF, got: {msg}"
+            ),
+            other => panic!("Expected FileReadError for PDF, got {:?}", other),
         }
-    }
-    #[tokio::test]
-    async fn pdf_detection_by_magic_bytes() {
-        let result = run_read_file_on("mystery.bin", b"%PDF-1.4 invalid rest").await;
-        match result {
-            ReadFileOutput::FileReadError(msg) => {
-                assert!(
-                    msg.contains("PDF") || msg.contains("pdf"),
-                    "expected PDF-related error from magic byte detection, got: {msg}"
-                );
-            }
-            other => panic!("Expected FileReadError for corrupt PDF, got {:?}", other),
+        let pptx = run_read_file_on("slides.pptx", b"PK\x03\x04").await;
+        match pptx {
+            ReadFileOutput::FileReadError(msg) => assert!(
+                msg.contains("Cannot read binary file"),
+                "expected binary rejection for PPTX, got: {msg}"
+            ),
+            other => panic!("Expected FileReadError for PPTX, got {:?}", other),
         }
-    }
-    #[tokio::test]
-    async fn pdf_size_gate_rejects_oversized() {
-        let mut data = b"%PDF-1.4".to_vec();
-        data.resize(MAX_PDF_BYTES + 1, 0);
-        let result = run_read_file_on("huge.pdf", &data).await;
-        match result {
-            ReadFileOutput::FileReadError(msg) => {
-                assert!(
-                    msg.contains("exceeds") && msg.contains("MB"),
-                    "expected size limit error, got: {msg}"
-                );
-            }
-            other => panic!("Expected FileReadError for oversized PDF, got {:?}", other),
-        }
-    }
-    #[test]
-    fn pdf_not_caught_by_binary_guard() {
-        assert!(
-            !crate::util::binary::BINARY_EXTENSIONS.contains(&"pdf"),
-            "pdf must not be in BINARY_EXTENSIONS"
-        );
-        assert!(
-            !crate::util::binary::is_binary("pdf", b"%PDF-1.4"),
-            "PDF content should not be detected as binary"
-        );
     }
     /// Drive `execute` to completion; returns ordered deltas + terminal.
     /// Asserts `[Progress*, Terminal]` and the canonical envelope.
@@ -2875,8 +2623,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             path: "big.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let resources = test_resources(tmp.path());
         let (deltas, terminal) = execute_collect(test_ctx(resources.into_shared()), input).await;
@@ -2913,8 +2659,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             path: "f.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let mut ctx = xai_tool_runtime::ToolCallContext::default();
         ctx.extensions
@@ -2926,104 +2670,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             deltas.len()
         );
         assert!(matches!(terminal, ReadFileOutput::FileContent(_)));
-    }
-    /// PDF `format="text"` returns `FileContent` yet must NOT stream (returns
-    /// before the text path; PPTX shares the same early-return shape).
-    #[tokio::test]
-    async fn read_file_pdf_text_path_is_terminal_only() {
-        let tmp = TempDir::new().unwrap();
-        let pdf_bytes = crate::implementations::read_file::pdf::make_test_pdf(&["Hello World"]);
-        std::fs::write(tmp.path().join("doc.pdf"), &pdf_bytes).unwrap();
-        let input = ReadFileInput {
-            path: "doc.pdf".to_string(),
-            offset: None,
-            limit: None,
-            pages: None,
-            format: Some("text".to_string()),
-        };
-        let resources = test_resources(tmp.path());
-        let (deltas, terminal) = execute_collect(test_ctx(resources.into_shared()), input).await;
-        assert!(
-            deltas.is_empty(),
-            "PDF text extraction must be terminal-only, got {} deltas",
-            deltas.len()
-        );
-        assert!(
-            matches!(terminal, ReadFileOutput::FileContent(_)),
-            "PDF format=text yields FileContent, got {terminal:?}"
-        );
-    }
-    /// PDF read with the default (image) format renders to `PdfPageImages` — a
-    /// single non-incremental result, so it must not stream.
-    #[tokio::test]
-    async fn read_file_pdf_image_path_is_terminal_only() {
-        let tmp = TempDir::new().unwrap();
-        let pdf_bytes = crate::implementations::read_file::pdf::make_test_pdf(&["Some Text"]);
-        std::fs::write(tmp.path().join("img.pdf"), &pdf_bytes).unwrap();
-        let input = ReadFileInput {
-            path: "img.pdf".to_string(),
-            offset: None,
-            limit: None,
-            pages: None,
-            format: None,
-        };
-        let resources = test_resources(tmp.path());
-        let (deltas, terminal) = execute_collect(test_ctx(resources.into_shared()), input).await;
-        assert!(
-            deltas.is_empty(),
-            "PDF image rendering must be terminal-only, got {} deltas",
-            deltas.len()
-        );
-        assert!(
-            matches!(terminal, ReadFileOutput::PdfPageImages(_)),
-            "PDF default format renders images, got {terminal:?}"
-        );
-    }
-    /// Regression: a concurrent text read must not make a PDF-text read on
-    /// the same `Resources` stream (streamability is call-local).
-    #[tokio::test]
-    async fn read_file_concurrent_text_and_pdf_text_do_not_cross_talk() {
-        let tmp = TempDir::new().unwrap();
-        let body: String = (1..=300).map(|i| format!("line number {i}\n")).collect();
-        std::fs::write(tmp.path().join("big.txt"), &body).unwrap();
-        let pdf_bytes = crate::implementations::read_file::pdf::make_test_pdf(&["Hello World"]);
-        std::fs::write(tmp.path().join("doc.pdf"), &pdf_bytes).unwrap();
-        let shared = test_resources(tmp.path()).into_shared();
-        let text_input = || ReadFileInput {
-            path: "big.txt".to_string(),
-            offset: None,
-            limit: None,
-            pages: None,
-            format: None,
-        };
-        let pdf_input = || ReadFileInput {
-            path: "doc.pdf".to_string(),
-            offset: None,
-            limit: None,
-            pages: None,
-            format: Some("text".to_string()),
-        };
-        for _ in 0..10 {
-            let (text, pdf) = tokio::join!(
-                execute_collect(test_ctx(shared.clone()), text_input()),
-                execute_collect(test_ctx(shared.clone()), pdf_input()),
-            );
-            let (text_deltas, text_terminal) = text;
-            let (pdf_deltas, pdf_terminal) = pdf;
-            assert!(
-                pdf_deltas.is_empty(),
-                "concurrent PDF-text read must stay terminal-only, got {} deltas",
-                pdf_deltas.len()
-            );
-            assert!(matches!(pdf_terminal, ReadFileOutput::FileContent(_)));
-            assert!(!text_deltas.is_empty(), "the text read should still stream");
-            match text_terminal {
-                ReadFileOutput::FileContent(fc) => {
-                    assert_eq!(text_deltas.concat(), fc.content)
-                }
-                other => panic!("expected FileContent for the text read, got {other:?}"),
-            }
-        }
     }
     /// Regression: a single formatted line above the 16 KiB cap still streams
     /// losslessly via fixed-size char-aligned windows.
@@ -3037,8 +2683,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             path: "long.txt".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let (deltas, terminal) = execute_collect(test_ctx(resources.into_shared()), input).await;
         assert!(
@@ -3081,8 +2725,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             path: "payload.json".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let (_deltas, terminal) = execute_collect(test_ctx(resources.into_shared()), input).await;
         match terminal {
@@ -3109,8 +2751,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             path: "huge.json".to_string(),
             offset: None,
             limit: None,
-            pages: None,
-            format: None,
         };
         let (_deltas, terminal) = execute_collect(test_ctx(resources.into_shared()), input).await;
         terminal
@@ -3167,8 +2807,6 @@ pub fn verify(req: &HttpRequest) -> Result<Claims, Error> {
             path: "huge.json".to_string(),
             offset: Some(2),
             limit: Some(1),
-            pages: None,
-            format: None,
         };
         let (_deltas, terminal) = execute_collect(test_ctx(resources.into_shared()), input).await;
         match terminal {
