@@ -788,7 +788,7 @@ impl xai_tool_runtime::Tool for ReadFileTool {
     }
     /// Streaming entry point. Only the line-oriented text path streams: the final `content` is
     /// replayed as char-aligned deltas whose concatenation reproduces the card byte-for-byte;
-    /// image/PDF/PPTX stay terminal-only. Gated by `WorkspaceViewerContext::stream_tool_progress`.
+    /// image results stay terminal-only. Gated by `WorkspaceViewerContext::stream_tool_progress`.
     async fn execute(
         &self,
         ctx: xai_tool_runtime::ToolCallContext,

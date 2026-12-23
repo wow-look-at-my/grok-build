@@ -4,8 +4,8 @@
 //! - Otherwise, only bundle in release builds
 use std::env;
 use std::fs;
-use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 const RG_VER: &str = "15.0.0";
 const BFS_VER: &str = "4.1";
@@ -100,72 +100,90 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Attempts per release download.
-const FETCH_ATTEMPTS: u32 = 21;
-
-/// The fixed wait between tries.
-const FETCH_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// Cap on one whole attempt, body included. reqwest's default cuts off a mirror that is slow but still sending.
-const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
-
-/// Total time one download may spend retrying, so a dead mirror fails the build with this error instead of the job's timeout.
-const FETCH_BUDGET: std::time::Duration = std::time::Duration::from_secs(15 * 60);
-
-/// Any other 4xx is the tree's answer: it returns at once. The last failure is
-/// the one the caller reports.
 fn fetch_release(
     url: &str,
     tool: &str,
     override_env: &str,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let (url, token) = release_source(url)?;
-    let client = request::blocking::Client::builder()
-        .timeout(FETCH_TIMEOUT)
-        .build()?;
-    let deadline = std::time::Instant::now() + FETCH_BUDGET;
-    let mut last = String::new();
-    for attempt in 0..FETCH_ATTEMPTS {
-        if attempt > 0 {
-            if deadline <= std::time::Instant::now() {
-                break;
+    let out = env::temp_dir().join(format!(
+        "grok-tools-fetch-{tool}-{}.tar.gz",
+        std::process::id()
+    ));
+    let mut cmd = Command::new("curl");
+    cmd.args([
+        "-fsSL",
+        "--retry",
+        "20",
+        "--retry-delay",
+        "30",
+        "--retry-max-time",
+        "600",
+        "--retry-all-errors",
+        "-o",
+    ])
+    .arg(&out);
+    if let Some(token) = &token {
+        cmd.args(["-H", &format!("Authorization: Bearer {token}")]);
+    }
+    cmd.arg(&url);
+    let status = cmd.status().map_err(|e| {
+        format!("Failed to run curl while downloading {tool}: {e}. Set {override_env} for offline builds.")
+    })?;
+    if !status.success() {
+        let _ = fs::remove_file(&out);
+        return Err(format!(
+            "Failed to download {tool} from {url} ({status}). Set {override_env} for offline builds."
+        )
+        .into());
+    }
+    let bytes = fs::read(&out)?;
+    let _ = fs::remove_file(&out);
+    Ok(bytes)
+}
+
+fn extract_binary_from_tar_gz(
+    archive_bytes: &[u8],
+    want: &str,
+    tool: &str,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let id = std::process::id();
+    let archive = env::temp_dir().join(format!("grok-tools-{tool}-{id}.tar.gz"));
+    let unpack = env::temp_dir().join(format!("grok-tools-{tool}-unpack-{id}"));
+    fs::write(&archive, archive_bytes)?;
+    let _ = fs::remove_dir_all(&unpack);
+    fs::create_dir_all(&unpack)?;
+    let status = Command::new("tar")
+        .arg("-xzf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&unpack)
+        .status()?;
+    let _ = fs::remove_file(&archive);
+    if !status.success() {
+        let _ = fs::remove_dir_all(&unpack);
+        return Err(format!("Failed to unpack {tool} archive with tar ({status})").into());
+    }
+    let found = find_file(&unpack, want);
+    let _ = fs::remove_dir_all(&unpack);
+    let Some(path) = found else {
+        return Err(format!("Could not find '{want}' in {tool} archive").into());
+    };
+    Ok(fs::read(path)?)
+}
+
+fn find_file(dir: &Path, name: &str) -> Option<PathBuf> {
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = find_file(&path, name) {
+                return Some(found);
             }
-            std::thread::sleep(FETCH_RETRY_DELAY);
-        }
-        let mut req = client.get(&url);
-        if let Some(token) = &token {
-            req = req.bearer_auth(token);
-        }
-        let resp = match req.send() {
-            Ok(resp) => resp,
-            Err(e) => {
-                last = format!(
-                    "Failed to download {tool}: {e:?}\nSet {override_env} for offline builds."
-                );
-                continue;
-            }
-        };
-        let status = resp.status();
-        if status.is_success() {
-            // Reading the body belongs to the attempt. A transfer that stalls
-            // part way through is retried like a failed send, not reported on
-            // the first try.
-            match resp.bytes() {
-                Ok(bytes) => return Ok(bytes.to_vec()),
-                Err(e) => {
-                    last = format!(
-                        "Failed to download {tool}: {e:?}\nSet {override_env} for offline builds."
-                    );
-                    continue;
-                }
-            }
-        }
-        last = format!("HTTP {status} downloading {tool}. Set {override_env} for offline builds.");
-        if !status.is_server_error() && status.as_u16() != 429 {
-            break;
+        } else if path.file_name().and_then(|n| n.to_str()) == Some(name) {
+            return Some(path);
         }
     }
-    Err(last.into())
+    None
 }
 
 /// With `GROK_RELEASE_MIRROR` set, a github.com release URL goes to the
@@ -266,30 +284,8 @@ fn bundle_fd() -> Result<(), Box<dyn std::error::Error>> {
 
     check_pinned_sha256(FD_TARBALL_SHA256, "fd", ver, asset_triple, &url, &bytes)?;
 
-    let gz = flate2::read::GzDecoder::new(bytes.as_slice());
-    let mut ar = tar::Archive::new(gz);
-    let mut found = false;
-    for entry in ar.entries()? {
-        let mut e = entry?;
-        let p = e.path()?;
-        if p.file_name().is_some_and(|n| n == "fd") {
-            let data: Vec<u8> = {
-                let mut v = Vec::new();
-                io::copy(&mut e, &mut v)?;
-                v
-            };
-            fs::write(&dest, &data)?;
-            found = true;
-            break;
-        }
-    }
-
-    if !found {
-        return Err(format!(
-            "Could not find 'fd' in fd archive {url}. Set GROK_TOOLS_BUNDLE_FD_PATH for offline builds."
-        )
-        .into());
-    }
+    let data = extract_binary_from_tar_gz(&bytes, "fd", "fd")?;
+    fs::write(&dest, &data)?;
 
     compress_and_pin(&dest, "FD")?;
     Ok(())
@@ -313,10 +309,17 @@ fn compress_and_pin(
         hex_encode(&sha2::Sha256::digest(&bytes))
     };
 
-    let compressed = zstd::encode_all(bytes.as_slice(), 19)?;
-    let mut zst = dest.to_path_buf().into_os_string();
-    zst.push(".zst");
-    fs::write(&zst, &compressed)?;
+    let mut zst_path = dest.to_path_buf().into_os_string();
+    zst_path.push(".zst");
+    let status = Command::new("zstd")
+        .args(["-19", "-q", "-f", "-o"])
+        .arg(&zst_path)
+        .arg(dest)
+        .status()
+        .map_err(|e| format!("Failed to run zstd CLI to compress {name_uc} (install zstd): {e}"))?;
+    if !status.success() {
+        return Err(format!("zstd CLI failed to compress {name_uc} ({status})").into());
+    }
 
     println!("cargo:rustc-env=GROK_TOOLS_{name_uc}_SHA256={sha}");
     Ok(())
@@ -438,31 +441,8 @@ fn bundle_rg() -> Result<(), Box<dyn std::error::Error>> {
         &bytes,
     )?;
 
-    let gz = flate2::read::GzDecoder::new(bytes.as_slice());
-    let mut ar = tar::Archive::new(gz);
-    let mut found = false;
-    for entry in ar.entries()? {
-        let mut e = entry?;
-        let p = e.path()?;
-        if p.file_name().is_some_and(|n| n == "rg") {
-            let data: Vec<u8> = {
-                let mut v = Vec::new();
-                io::copy(&mut e, &mut v)?;
-                v
-            };
-            fs::write(&dest, &data)?;
-            found = true;
-            break;
-        }
-    }
-
-    if !found {
-        return Err(format!(
-            "Could not find 'rg' in ripgrep archive {}. Set GROK_TOOLS_BUNDLE_RG_PATH for offline builds.",
-            url
-        )
-        .into());
-    }
+    let data = extract_binary_from_tar_gz(&bytes, "rg", "ripgrep")?;
+    fs::write(&dest, &data)?;
 
     compress_and_pin(&dest, "RG")?;
     Ok(())

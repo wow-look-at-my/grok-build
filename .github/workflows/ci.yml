@@ -106,11 +106,10 @@ jobs:
 
       - uses: ./.github/actions/setup-cargo-timings
 
-      # ripgrep: rg_path() ends at a bare "rg" on PATH, so without it the grep and glob tests fail on empty output. bubblewrap: jail_bwrap_e2e drives the `--sandbox` command builder against real bwrap, and reports a skip without it. mold: .cargo/config.toml links x86_64-unknown-linux-gnu with it.
-      - name: Install ripgrep, bubblewrap and mold
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ripgrep bubblewrap mold
+      # ripgrep: rg_path() ends at a bare "rg" on PATH, so without it the grep and glob tests fail on empty output. bubblewrap: jail_bwrap_e2e drives the `--sandbox` command builder against real bwrap, and reports a skip without it. mold: .cargo/config.toml links x86_64-unknown-linux-gnu with it. zstd: xai-grok-tools' build script compresses bundled search tools in release builds.
+      - uses: wow-look-at-my/actions@cached-apt#latest
+        with:
+          packages: ripgrep bubblewrap mold zstd
 
       # Consider the gh shim e2e tests. Those tests serve sandbox/gh.xml with the real api-cli, and workspace_gh_slopfix_e2e runs slopfix in the sandbox.
       - uses: ./.github/actions/setup-org-tools
@@ -127,6 +126,23 @@ jobs:
           tar -xzf "${{ runner.temp }}/nextest.tar.gz" -C "${{ runner.temp }}/nextest-bin"
           echo "${{ runner.temp }}/nextest-bin" >> "$GITHUB_PATH"
 
+      # Restores registry dependencies from buildhost's cache, builds the workspace targets once, and leaves only registry units in the saved entry.
+      - name: Build dependencies
+        uses: wow-look-at-my/actions@cached-run#latest
+        env:
+          CARGO_BUILD_JOBS: "4"
+        with:
+          key: rustdeps-dev
+          skip-on-hit: false
+          paths: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+          run: cargo test --locked --workspace --no-run --no-fail-fast --lib --bins --tests --examples
+
       # The archive holds every test binary plus the pager binary (.config/nextest.toml `[profile.ci.archive]`), so the test shards run without a compiler.
       - name: Build test harnesses into a nextest archive
         env:
@@ -134,19 +150,20 @@ jobs:
         run: |
           start=$(date +%s)
           # This also builds the pager binary: xai-grok-pager-bin has an integration test.
-          mkdir -p dist
+          mkdir -p dist/nextest
           # nextest runs cargo by its own path, past the ci/cargo timings wrapper, so the flag goes here.
-          cargo nextest archive --locked --workspace --profile ci --timings --archive-file dist/nextest-archive.tar.zst
+          cargo nextest archive --locked --workspace --profile ci --timings --archive-file dist/nextest/nextest-archive.tar.zst
           test -x "$PAGER_BINARY"
           "$PAGER_BINARY" --version
           echo "compile wall: $(( $(date +%s) - start )) s"
           echo "target: $(du -sh target 2>/dev/null | cut -f1)"
-          echo "archive: $(du -sh dist/nextest-archive.tar.zst | cut -f1)"
+          echo "archive: $(du -sh dist/nextest/nextest-archive.tar.zst | cut -f1)"
 
-      - uses: wow-look-at-my/actions@cache-upload#latest
+      - uses: wow-look-at-my/buildhost/.github/actions/buildhost-handoff@lkgb
         with:
+          mode: send
           name: nextest-archive
-          path: dist/nextest-archive.tar.zst
+          path: dist/nextest
 
       - uses: ./.github/actions/upload-cargo-timings
         with:
@@ -177,6 +194,7 @@ jobs:
           - { name: "PTY 1/3", partition: "hash:1/3", pty: true }
           - { name: "PTY 2/3", partition: "hash:2/3", pty: true }
           - { name: "PTY 3/3", partition: "hash:3/3", pty: true }
+          - { name: "startup bench", partition: "", pty: false, bench: true }
     env:
       PAGER_BINARY: ${{ github.workspace }}/target/debug/xai-grok-pager
     steps:
@@ -185,11 +203,10 @@ jobs:
       # xai-proto-build's tests compile .proto fixtures at run time.
       - uses: ./.github/actions/setup-protoc
 
-      # ripgrep: rg_path() ends at a bare "rg" on PATH, so without it the grep and glob tests fail on empty output. bubblewrap: jail_bwrap_e2e drives the `--sandbox` command builder against real bwrap, and reports a skip without it.
-      - name: Install ripgrep and bubblewrap
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ripgrep bubblewrap
+      # ripgrep: rg_path() ends at a bare "rg" on PATH, so without it the grep and glob tests fail on empty output. bubblewrap: jail_bwrap_e2e drives the `--sandbox` command builder against real bwrap, and reports a skip without it. hyperfine: startup benchmark shard.
+      - uses: wow-look-at-my/actions@cached-apt#latest
+        with:
+          packages: ripgrep bubblewrap hyperfine
 
       # Consider the gh shim e2e tests. Those tests serve sandbox/gh.xml with the real api-cli, and workspace_gh_slopfix_e2e runs slopfix in the sandbox. test_ai_proxy_delta_e2e puts the real ai-proxy between grok and the mock provider.
       - uses: ./.github/actions/setup-org-tools
@@ -205,33 +222,41 @@ jobs:
           tar -xzf "${{ runner.temp }}/nextest.tar.gz" -C "${{ runner.temp }}/nextest-bin"
           echo "${{ runner.temp }}/nextest-bin" >> "$GITHUB_PATH"
 
-      - uses: wow-look-at-my/actions@cache-download#latest
+      - uses: wow-look-at-my/buildhost/.github/actions/buildhost-handoff@lkgb
         with:
+          mode: receive
           name: nextest-archive
-          path: dist
+          path: dist/nextest
 
       # The archive unpacks its target/ into the checkout, at the same path the build runner used. Test binaries carry CARGO_BIN_EXE_* and CARGO_MANIFEST_DIR as compiled-in absolute paths, so any other location breaks them.
       - name: Run tests (workspace)
-        if: ${{ !matrix.pty }}
+        if: ${{ !matrix.pty && !matrix.bench }}
         run: |
-          cargo nextest run --archive-file dist/nextest-archive.tar.zst --workspace-remap . \
+          cargo nextest run --archive-file dist/nextest/nextest-archive.tar.zst --workspace-remap . \
             --extract-to . --extract-overwrite --profile ci --partition ${{ matrix.partition }}
 
       # The PTY cases are #[ignore]d, so the workspace shards skip every case; this is the only thing that executes them.
       - name: Test (PTY end-to-end)
         if: ${{ matrix.pty }}
         run: |
-          cargo nextest run --archive-file dist/nextest-archive.tar.zst --workspace-remap . \
+          cargo nextest run --archive-file dist/nextest/nextest-archive.tar.zst --workspace-remap . \
             --extract-to . --extract-overwrite --profile ci --partition ${{ matrix.partition }} \
             -E 'binary_id(xai-grok-pager-pty-harness::it) and (test(/^pty_e2e_smoke::/) or test(/^pty_e2e_config_ui::/) or test(/^pty_e2e_queue::/) or test(/^common::/))' \
             --run-ignored all --test-threads 4
 
+      # Extracts the archive's target/debug binaries without running any tests, so the startup benchmark can run in its own shard.
+      - name: Extract startup-benchmark binaries
+        if: ${{ matrix.bench }}
+        run: |
+          cargo nextest run --archive-file dist/nextest/nextest-archive.tar.zst --workspace-remap . \
+            --extract-to . --extract-overwrite --profile ci --no-tests=pass \
+            -E 'binary_id(xai-grok-pager-pty-harness::nonexistent)'
+
       # Keeps the hyperfine startup benchmark runnable. A boot that fails or never exits fails the step.
       - name: Startup benchmark (hyperfine)
-        if: ${{ matrix.name == 'PTY 1/3' && !cancelled() }}
+        if: ${{ matrix.bench && !cancelled() }}
         timeout-minutes: 10
         run: |
-          sudo apt-get install -y --no-install-recommends hyperfine
           scripts/bench-startup.sh pager --binary "$PAGER_BINARY" \
             --seed-binary "${{ github.workspace }}/target/debug/startup-resume-seed" --runs 3 --warmup 1
           scripts/bench-startup.sh watchers --examples-dir "${{ github.workspace }}/target/debug/examples" \
@@ -250,20 +275,28 @@ jobs:
 
       - uses: ./.github/actions/setup-protoc
 
-      # Build scripts and proc-macros still link, and .cargo/config.toml links x86_64-unknown-linux-gnu with mold.
-      - name: Install mold
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mold
+      # Build scripts and proc-macros still link, and .cargo/config.toml links x86_64-unknown-linux-gnu with mold. zstd backs xai-grok-tools' release build script.
+      - uses: wow-look-at-my/actions@cached-apt#latest
+        with:
+          packages: mold zstd
 
       # The check that turns a banned pattern into a red branch. An entry set to `deny` in `[workspace.lints.clippy]` is a compile error here. The lint names the file that reintroduced it. `clippy.toml`'s `disallowed-methods` list covers the calls no lint of clippy's covers, and is denied through the same table. A deny lands only with the per-crate exceptions for the hits that predate it. The tree is green the moment the entry is added. Warnings that are not denied stay warnings. `-D warnings` over a workspace this size buries the one line that matters, and this repo has never gated on clippy style before. `--lib --bins` rather than `--all-targets` because that is what makes `unwrap_used` and `expect_used` mean what they are for. Those two lints exist to stop a panic on data from outside the process. A test asserting on a value it just built is not that. Compiling the lib and the binaries leaves every `#[cfg(test)]` module out of the build. The deny covers exactly the shipped code and a test module can still use `unwrap` without an attribute on it. Integration tests under `tests/` are a separate target and are linted by nothing here. `--keep-going` because a denied lint stops the crate that hit it, and a crate behind it in the graph never gets compiled. The runner's clippy is not necessarily the clippy a developer has locally, and the lint tables differ between versions. One crate's failure must not hide the crates whose hits this runner also finds. Without the flag that becomes one CI cycle per crate.
       - name: Lint (workspace)
-        run: cargo clippy --locked --workspace --lib --bins --keep-going
+        uses: wow-look-at-my/actions@cached-run#latest
+        with:
+          key: rustdeps-clippy
+          skip-on-hit: false
+          paths: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+          run: cargo clippy --locked --workspace --lib --bins --keep-going
 
   build-release:
     name: Build release (${{ matrix.name }})
-    # The Actions cache is one 10 GB pool shared by every run of this repository, and it evicts the least recently read entry. grok-linux-amd64 was uploaded here 38 minutes before publish read it, and that wait was enough for the cache to drop it. Waiting for the test suite keeps every hand-off this job writes a few minutes old.
-    needs: [build-test, test]
     runs-on: ${{ (github.event.repository.visibility == 'public' || !contains(fromJSON('["ubuntu-22.04"]'), matrix.runs-on)) && matrix.runs-on || vars.CI_RUNNER || matrix.runs-on }}
     permissions:
       id-token: write
@@ -320,11 +353,10 @@ jobs:
           mkdir -p "$SDKROOT"
           tar -xJf "${{ runner.temp }}/sdk.tar.xz" -C "$SDKROOT" --strip-components=1
 
-      # .cargo/config.toml links x86_64-unknown-linux-gnu with mold.
-      - name: Install mold
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mold
+      # .cargo/config.toml links x86_64-unknown-linux-gnu with mold. zstd backs xai-grok-tools' release build script.
+      - uses: wow-look-at-my/actions@cached-apt#latest
+        with:
+          packages: mold zstd
 
       # cc-rs reads these per-target. ci/zig-cc replaces the target cc-rs chooses, which zig rejects; ar and ranlib take no target.
       - name: Point the C toolchain at zig
@@ -340,22 +372,37 @@ jobs:
             echo "RANLIB_aarch64_apple_darwin=${{ runner.temp }}/zig-ranlib"
           } >> "$GITHUB_ENV"
 
-      # The recorder is a host binary, so it takes no --target.
-      - name: Build the link recorder
-        if: matrix.darwin
-        run: |
-          cargo build --locked --release -p xai-darwin-link
-          echo "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=$PWD/target/release/xai-darwin-link" >> "$GITHUB_ENV"
-
-      # On the darwin row the link at the end of this records itself into GROK_DARWIN_LINK_BUNDLE rather than running.
+      # Restores registry dependencies and release artifacts from buildhost's cache, builds the darwin link recorder, then builds this row's release targets. On the darwin row the link at the end of this records itself into GROK_DARWIN_LINK_BUNDLE rather than running.
       - name: Build release binary
-        run: cargo build --locked --release --target ${{ matrix.target }} -p xai-grok-pager-bin
+        uses: wow-look-at-my/actions@cached-run#latest
+        with:
+          key: rustdeps-release-${{ matrix.target }}
+          skip-on-hit: false
+          paths: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/${{ matrix.target }}/release/deps
+            target/${{ matrix.target }}/release/build
+            target/${{ matrix.target }}/release/.fingerprint
+            target/release/deps
+            target/release/build
+            target/release/.fingerprint
+          run: |
+            if [ "${{ matrix.darwin }}" = "true" ]; then
+              cargo build --locked --release -p xai-darwin-link
+              echo "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=$PWD/target/release/xai-darwin-link" >> "$GITHUB_ENV"
+              export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$PWD/target/release/xai-darwin-link"
+              cargo build --locked --release --target ${{ matrix.target }} -p xai-grok-pager-bin
+            else
+              cargo build --locked --release --target ${{ matrix.target }} -p xai-grok-pager-bin
+              cargo build --locked --release -p xai-grok-stamp
+            fi
 
       # Proves the slot is reachable and that a stamp reaches `--version`, on a COPY so the uploaded artifact stays unstamped for the real number. Only a row whose output this runner can execute.
       - name: Probe the version stamp on a copy
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |
-          cargo build --locked --release -p xai-grok-stamp
           cp target/${{ matrix.target }}/release/xai-grok-pager "$RUNNER_TEMP/probe"
           target/release/xai-grok-stamp "$RUNNER_TEMP/probe" 0.0.0-slot-probe
           got="$("$RUNNER_TEMP/probe" --version)"
@@ -386,27 +433,32 @@ jobs:
           name: cargo-timings-build-release-${{ matrix.target }}
 
       # The darwin row hands over the recorded link instead of a binary, because the link has not run yet.
-      - name: Bundle the recorded link
+      - name: Verify the recorded link bundle
         if: matrix.darwin
-        run: ci/darwin-bundle.sh "$GROK_DARWIN_LINK_BUNDLE" dist/darwin-link.tar
+        run: |
+          test -f "$GROK_DARWIN_LINK_BUNDLE/args"
+          du -sh "$GROK_DARWIN_LINK_BUNDLE"
 
-      - uses: wow-look-at-my/actions@cache-upload#latest
+      - uses: wow-look-at-my/buildhost/.github/actions/buildhost-handoff@lkgb
         if: matrix.darwin
         with:
+          mode: send
           name: darwin-link-bundle
-          path: dist/darwin-link.tar
+          path: ${{ github.workspace }}/.darwin-link
 
       - name: Stage artifact
         if: '!matrix.darwin'
         run: |
-          mkdir -p dist
-          cp target/${{ matrix.target }}/release/xai-grok-pager dist/grok-linux-amd64
+          mkdir -p dist/linux
+          cp target/${{ matrix.target }}/release/xai-grok-pager dist/linux/grok-linux-amd64
+          cp target/release/xai-grok-stamp dist/linux/xai-grok-stamp
 
-      - uses: wow-look-at-my/actions@cache-upload#latest
+      - uses: wow-look-at-my/buildhost/.github/actions/buildhost-handoff@lkgb
         if: '!matrix.darwin'
         with:
+          mode: send
           name: grok-linux-amd64
-          path: dist/grok-linux-amd64
+          path: dist/linux
 
   # buildhost assigns the number here, after every build and test passed, so a number only ever names a tree that already built and passed.
   release:
@@ -444,21 +496,20 @@ jobs:
     steps:
       - uses: wow-look-at-my/actions@parallel-checkout#latest
 
-      - uses: wow-look-at-my/actions@cache-download#latest
+      - uses: wow-look-at-my/buildhost/.github/actions/buildhost-handoff@lkgb
         with:
+          mode: receive
           name: darwin-link-bundle
-          path: dist
+          path: ${{ runner.temp }}/darwin-link
 
       - name: Link the darwin binary
-        run: |
-          mkdir -p "${{ runner.temp }}/darwin-link"
-          tar -xf dist/darwin-link.tar -C "${{ runner.temp }}/darwin-link"
-          ci/darwin-relink.sh "${{ runner.temp }}/darwin-link" "$PWD/dist/grok-darwin-arm64"
+        run: ci/darwin-relink.sh "${{ runner.temp }}/darwin-link" "$PWD/dist/darwin/grok-darwin-arm64"
 
-      - uses: wow-look-at-my/actions@cache-upload#latest
+      - uses: wow-look-at-my/buildhost/.github/actions/buildhost-handoff@lkgb
         with:
+          mode: send
           name: grok-darwin-arm64
-          path: dist/grok-darwin-arm64
+          path: dist/darwin
 
   # The jail and the CI host worker have a macOS half (Seatbelt, sandbox-exec) that a Linux runner cannot execute. This crate is small enough to compile natively here.
   test-darwin-sandbox:
@@ -482,7 +533,18 @@ jobs:
           tools: api-cli slopfix
 
       - name: Test xai-grok-sandbox on macOS
-        run: cargo test --locked -p xai-grok-sandbox
+        uses: wow-look-at-my/actions@cached-run#latest
+        with:
+          key: rustdeps-darwin-sandbox
+          skip-on-hit: false
+          paths: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/debug/deps
+            target/debug/build
+            target/debug/.fingerprint
+          run: cargo test --locked -p xai-grok-sandbox
 
   publish:
     # Both binaries are stamped here. Patching bytes needs no Mac, and no signature is restored afterwards: a Homebrew install clears the quarantine that would otherwise make one matter.
@@ -494,46 +556,36 @@ jobs:
       contents: read
       id-token: write # GitHub OIDC -> buildhost
       artifact-metadata: write # buildhost-publish-release records what it stored on the org's linked artifacts page
-      actions: write # cache-cleanup deletes this run's binary hand-offs
     steps:
       - uses: wow-look-at-my/actions@parallel-checkout#latest
 
-      - uses: wow-look-at-my/actions@cache-download#latest
+      - uses: wow-look-at-my/buildhost/.github/actions/buildhost-handoff@lkgb
         with:
+          mode: receive
           name: grok-linux-amd64
-          path: dist
+          path: dist/linux
 
-      - uses: wow-look-at-my/actions@cache-download#latest
+      - uses: wow-look-at-my/buildhost/.github/actions/buildhost-handoff@lkgb
         with:
+          mode: receive
           name: grok-darwin-arm64
-          path: dist
-
-      - name: Install Rust toolchain (pinned by rust-toolchain.toml)
-        run: rustup show
-
-      # .cargo/config.toml links x86_64-unknown-linux-gnu with mold, and this job compiles the stamper. Without it `cc` answers "cannot find 'ld'".
-      - name: Install mold
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mold
-
-      - name: Build the stamper
-        run: cargo build --locked --release -p xai-grok-stamp
+          path: dist/darwin
 
       # The stamper reads each slot back off disk after writing it, so a binary that did not take the number fails here.
       - name: Write the release number into both binaries
         run: |
           set -euo pipefail
-          for binary in dist/grok-linux-amd64 dist/grok-darwin-arm64; do
+          chmod +x dist/linux/xai-grok-stamp
+          for binary in dist/linux/grok-linux-amd64 dist/darwin/grok-darwin-arm64; do
             chmod +x "$binary"
-            target/release/xai-grok-stamp "$binary" '${{ needs.release.outputs.version }}'
+            dist/linux/xai-grok-stamp "$binary" '${{ needs.release.outputs.version }}'
           done
 
       # This runner is the linux/amd64 box, so this is the binary itself answering. Nothing here can execute a Mach-O, so the darwin stamp rests on the stamper's own read-back.
       - name: Verify the linux binary reports the release number
         run: |
           set -euo pipefail
-          got="$(dist/grok-linux-amd64 --version)"
+          got="$(dist/linux/grok-linux-amd64 --version)"
           want="grok ${{ needs.release.outputs.version }}"
           echo "buildhost release: $want"
           echo "binary reports:    $got"
@@ -551,7 +603,7 @@ jobs:
           version: ${{ needs.release.outputs.version }}
           os: linux
           arch: amd64
-          path: dist/grok-linux-amd64
+          path: dist/linux/grok-linux-amd64
 
       - name: Upload the darwin binary
         uses: wow-look-at-my/buildhost/.github/actions/buildhost-upload-artifact@lkgb
@@ -561,7 +613,7 @@ jobs:
           version: ${{ needs.release.outputs.version }}
           os: darwin
           arch: arm64
-          path: dist/grok-darwin-arm64
+          path: dist/darwin/grok-darwin-arm64
 
       - name: Publish release
         uses: wow-look-at-my/buildhost/.github/actions/buildhost-publish-release@lkgb
@@ -569,8 +621,3 @@ jobs:
           server: ${{ env.BUILDHOST_SERVER }}
           project: ${{ env.BUILDHOST_PROJECT }}
           version: ${{ needs.release.outputs.version }}
-
-      # always(), so a failed publish still clears the run-scoped copies buildhost has now superseded.
-      - name: Clean up binary hand-offs
-        if: always()
-        uses: wow-look-at-my/actions@cache-cleanup#latest
