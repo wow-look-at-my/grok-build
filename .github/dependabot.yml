@@ -1,7 +1,7 @@
 version: 2
 updates:
   - package-ecosystem: "cargo"
-    # The root workspace is the only cargo project here that resolves alone: every member crate inherits its edition and its versions from the root manifest.
+    # The root manifest is the only cargo project here that resolves alone, because every member crate inherits its edition and its versions from it. The config check rejected the version of this file that listed `directories` with `exclude-paths`, so the cargo entry names one directory.
     directory: "/"
     schedule:
       interval: "daily"
