@@ -139,6 +139,35 @@ pub fn transport_summary(transport: &RequestTransport) -> String {
     summary
 }
 
+/// The priority for the line under the prompt: the setting, then the tier the provider gave instead.
+/// `None` when the setting asks for nothing and no special tier served the last response.
+pub fn priority_label(
+    setting: RequestPriority,
+    last: Option<&RequestTransport>,
+    served: Option<&str>,
+) -> Option<String> {
+    let last_sent = last.and_then(|transport| transport.priority);
+    let last_asked = last_sent.map_or(RequestPriority::Auto, |priority| priority.asked);
+    // A response to a request from before a change of the setting says nothing about the new one.
+    let served = served.filter(|_| last_asked == setting);
+    let asked = setting.as_canonical();
+    if setting == RequestPriority::Auto {
+        return served
+            .filter(|tier| *tier != "standard")
+            .map(|tier| format!("{tier} tier"));
+    }
+    let refused = last_sent
+        .filter(|priority| priority.asked == setting && priority.sent != setting)
+        .map(|priority| match priority.sent {
+            RequestPriority::Auto => "default",
+            sent => sent.as_canonical(),
+        });
+    Some(match served.or(refused).filter(|tier| *tier != asked) {
+        Some(got) => format!("{asked} \u{2192} {got} tier"),
+        None => format!("{asked} tier"),
+    })
+}
+
 /// The tier the last request asked for, what the provider refused, and the tier it says it served.
 fn priority_summary(priority: Option<SentPriority>, served: Option<&str>) -> Option<String> {
     let asked = priority.map(|priority| {
@@ -628,6 +657,69 @@ mod tests {
                 .contains("asked for priority (the provider refused ultrafast)"),
             "{rows:?}"
         );
+    }
+
+    #[test]
+    fn the_prompt_line_names_the_priority_and_what_replaced_it() {
+        use RequestPriority::{Auto, Flex, Priority, Ultrafast};
+        let label = |setting, sent: Option<(RequestPriority, RequestPriority)>, served| {
+            let last = RequestTransport {
+                encoding: BodyEncoding::Plain,
+                plain_bytes: 1,
+                wire_bytes: 1,
+                headers_ms: 1,
+                server_timing: Vec::new(),
+                priority: sent.map(|(asked, sent)| SentPriority { asked, sent }),
+            };
+            priority_label(setting, Some(&last), served)
+        };
+        assert_eq!(
+            priority_label(Priority, None, None).as_deref(),
+            Some("priority tier"),
+            "before the first request"
+        );
+        for (setting, sent, served, expected) in [
+            (Auto, None, None, None),
+            (Auto, None, Some("standard"), None),
+            (Auto, None, Some("flex"), Some("flex tier")),
+            (
+                Priority,
+                Some((Priority, Priority)),
+                Some("priority"),
+                Some("priority tier"),
+            ),
+            (
+                Priority,
+                Some((Priority, Priority)),
+                Some("standard"),
+                Some("priority \u{2192} standard tier"),
+            ),
+            (
+                Priority,
+                Some((Priority, Auto)),
+                None,
+                Some("priority \u{2192} default tier"),
+            ),
+            (
+                Ultrafast,
+                Some((Ultrafast, Priority)),
+                None,
+                Some("ultrafast \u{2192} priority tier"),
+            ),
+            // The setting changed after the last request.
+            (
+                Flex,
+                Some((Priority, Priority)),
+                Some("priority"),
+                Some("flex tier"),
+            ),
+        ] {
+            assert_eq!(
+                label(setting, sent, served).as_deref(),
+                expected,
+                "{setting:?} {served:?}"
+            );
+        }
     }
 
     #[test]
