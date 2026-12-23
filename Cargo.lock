@@ -5907,9 +5907,12 @@ version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "56d658ba1faf63f7b9c492cfbe6e0ec365440a16132d3270c1065f7b33f1b638"
 dependencies = [
+ "base64 0.22.1",
+ "const-hex",
  "opentelemetry 0.32.0",
  "opentelemetry_sdk 0.32.1",
  "prost",
+ "serde",
  "tonic",
  "tonic-prost",
 ]
@@ -10923,7 +10926,7 @@ dependencies = [
  "http",
  "indexmap",
  "opentelemetry 0.32.0",
- "opentelemetry-proto 0.33.1",
+ "opentelemetry-proto 0.32.0",
  "opentelemetry_sdk 0.32.1",
  "parking_lot",
  "prometheus",
