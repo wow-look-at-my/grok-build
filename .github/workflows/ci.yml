@@ -137,7 +137,6 @@ jobs:
         with:
           key: rustdeps-dev
           skip-on-hit: false
-          save-on: any
           paths: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
@@ -156,7 +155,7 @@ jobs:
           # This also builds the pager binary: xai-grok-pager-bin has an integration test.
           mkdir -p dist/nextest
           # nextest runs cargo by its own path, past the ci/cargo timings wrapper, so the flag goes here.
-          cargo nextest archive --locked --workspace --profile ci --timings --zstd-level 9 --archive-file dist/nextest/nextest-archive.tar.zst
+          cargo nextest archive --locked --workspace --profile ci --timings --archive-file dist/nextest/nextest-archive.tar.zst
           test -x "$PAGER_BINARY"
           "$PAGER_BINARY" --version
           echo "compile wall: $(( $(date +%s) - start )) s"
