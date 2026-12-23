@@ -4426,6 +4426,7 @@ impl AgentView {
             if let Some(dialog) = self.hops_dialog.as_ref() {
                 let live = hops_dialog::HopsDialogLive {
                     transport: self.session.tracker.request_transport(),
+                    served_tier: self.session.tracker.served_tier(),
                     provider: provider.as_ref(),
                     tokens_per_sec: self
                         .session

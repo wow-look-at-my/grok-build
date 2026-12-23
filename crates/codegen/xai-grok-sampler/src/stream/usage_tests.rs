@@ -88,15 +88,14 @@ fn messages_folds_start_and_delta_and_keeps_a_reported_cost() {
         cache_creation_input_tokens: 3,
         cache_read_input_tokens: 50,
         cost_in_usd_ticks: Some(1_000),
-        cost: None,
+        ..Default::default()
     });
     acc.observe_delta(&MessageDeltaUsage {
         output_tokens: 25,
         input_tokens: None,
         cache_read_input_tokens: None,
         cache_creation_input_tokens: None,
-        cost_in_usd_ticks: None,
-        cost: None,
+        ..Default::default()
     });
     let call = acc.finish();
     assert_eq!(
