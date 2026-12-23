@@ -187,7 +187,7 @@ futures = "0.3"
 futures-util = "0.3"
 fuzzy-matcher = "0.3.7"
 gethostname = "1"
-gix = { version = "0.83", default-features = false, features = ["sha1"] }
+gix = { version = "0.84", default-features = false, features = ["sha1"] }
 glob = "0.3"
 globset = "0.4"
 hmac = "0.12"
@@ -403,7 +403,7 @@ xai-tool-types = { path = "crates/common/xai-tool-types" }
 xai-tracing = { path = "crates/common/xai-tracing" }
 xai-tty-utils = { path = "crates/codegen/xai-tty-utils" }
 zbus = { version = "5" }
-zip = "8"
+zip = "9"
 zstd = "0.13"
 
 [profile.release]
