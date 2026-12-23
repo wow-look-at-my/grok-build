@@ -51,8 +51,9 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Dependabot cargo updates
 
-- `.github/dependabot.yml` keeps its cargo entry on the root workspace, because the root manifest is the only cargo project here that resolves alone. It excludes the nested projects that security updates pick up on their own. `crates/codegen/xai-grok-tools` is a member of the root workspace: Dependabot loads the workspace at `/` and finds nothing at the member path. `crates/codegen/xai-grok-markdown/fuzz` depends by path on `xai-grok-markdown`, which inherits its edition from that same workspace. A per-directory entry for either one fails the update with `No Cargo.toml!`.
-- Dependabot runs its updates against `master`, so its check runs never appear on a pull request branch. The update runs on `master` are the only place a change to this file shows up.
+- `.github/dependabot.yml` keeps its single cargo entry on the root workspace through `directory: "/"`. The root manifest is the only cargo project here that resolves alone: every member crate inherits its edition and its versions from it. `crates/codegen/xai-grok-tools` is a member of that workspace. `crates/codegen/xai-grok-markdown/fuzz` depends by path on `xai-grok-markdown`, so either one dies with `No Cargo.toml!` when Dependabot loads it as a project of its own.
+- Keep the entry on `directory`. A `directories` list plus `exclude-paths` made Dependabot reject the whole file with "Your .github/dependabot.yml contained invalid details". The failing check reddens `all-builds` on `master` and on every branch that merges it.
+- The config check also runs on a pull request head, so a change to this file shows up before it reaches `master`. The update runs themselves only happen against `master`.
 
 ## CI-status feature notes
 

@@ -1,13 +1,8 @@
 version: 2
 updates:
   - package-ecosystem: "cargo"
-    # The root manifest is the only cargo project here that resolves alone, because every member crate inherits its edition and its versions from it.
-    directories:
-      - "/"
-    # Security updates discover these directories as cargo projects of their own, and none of them resolves alone, so each update dies with "No Cargo.toml!". xai-grok-tools is a member of the root workspace, which Dependabot loads at "/" and then finds empty at the member path. The fuzz crate depends by path on xai-grok-markdown, which inherits its edition from that same workspace. The root entry above still covers xai-grok-tools through Cargo.lock. The fuzz crate, which keeps its own lockfile, gets no updates.
-    exclude-paths:
-      - "/crates/codegen/xai-grok-tools"
-      - "/crates/codegen/xai-grok-markdown/fuzz"
+    # The root workspace is the only cargo project here that resolves alone: every member crate inherits its edition and its versions from the root manifest.
+    directory: "/"
     schedule:
       interval: "daily"
     open-pull-requests-limit: 10
