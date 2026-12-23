@@ -26,6 +26,9 @@ env:
   # Debuginfo on every test binary needs >37 GB of target/ against a runner's ~14 GB, and ld then dies on a bus error.
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
+  # Symbols take about a third of each test binary, which is the whole nextest archive the test shards download.
+  CARGO_PROFILE_DEV_STRIP: "symbols"
+  CARGO_PROFILE_TEST_STRIP: "symbols"
   BUILDHOST_SERVER: https://pazer.build
   BUILDHOST_PROJECT: grok-build
   # Release targets that exist and are OFF. Move a row into build-release's matrix to turn it on. They are declared rather than commented out because a commented block is what this repo's own comment rule refuses.
@@ -134,6 +137,7 @@ jobs:
         with:
           key: rustdeps-dev
           skip-on-hit: false
+          save-on: any
           paths: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
@@ -141,7 +145,7 @@ jobs:
             target/debug/deps
             target/debug/build
             target/debug/.fingerprint
-          run: cargo test --locked --workspace --no-run --no-fail-fast --lib --bins --tests --examples
+          run: cargo test --locked --workspace --no-run --no-fail-fast --lib --bins --tests
 
       # The archive holds every test binary plus the pager binary (.config/nextest.toml `[profile.ci.archive]`), so the test shards run without a compiler.
       - name: Build test harnesses into a nextest archive
@@ -152,7 +156,7 @@ jobs:
           # This also builds the pager binary: xai-grok-pager-bin has an integration test.
           mkdir -p dist/nextest
           # nextest runs cargo by its own path, past the ci/cargo timings wrapper, so the flag goes here.
-          cargo nextest archive --locked --workspace --profile ci --timings --archive-file dist/nextest/nextest-archive.tar.zst
+          cargo nextest archive --locked --workspace --profile ci --timings --zstd-level 9 --archive-file dist/nextest/nextest-archive.tar.zst
           test -x "$PAGER_BINARY"
           "$PAGER_BINARY" --version
           echo "compile wall: $(( $(date +%s) - start )) s"
