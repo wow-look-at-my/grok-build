@@ -202,7 +202,7 @@ humantime-serde = "1"
 ignore = "0.4"
 image = { version = "0.25.10", default-features = false }
 indexmap = { version = "2", features = ["serde"] }
-infer = "0.19.0"
+infer = "0.22.0"
 insta = "1"
 itertools = "0.14"
 jsonschema = "0.30.0"
