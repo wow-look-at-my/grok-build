@@ -503,6 +503,8 @@ pub struct AcpUpdateTracker {
     request_transport: Option<xai_grok_sampling_types::RequestTransport>,
     /// The upstream a gateway named for the last live model call.
     upstream_provider: Option<String>,
+    /// The service tier the last live model call says it was served at.
+    served_tier: Option<String>,
     /// The model request waits for a slot under the agent's request cap.
     request_queued: Option<RequestQueued>,
     /// The total prompt tokens of the last live model call.
@@ -1569,17 +1571,30 @@ impl AcpUpdateTracker {
         self.output_rate
     }
 
-    /// Record how a new model request travelled. The provider of the call
-    /// before it is dropped: the gateway may pick another upstream this time.
+    /// Record how a new model request travelled. The provider and the tier of the call
+    /// before it are dropped: the gateway may pick another upstream this time.
     /// Returns whether the screen changed.
     pub fn set_request_transport(
         &mut self,
         transport: xai_grok_sampling_types::RequestTransport,
     ) -> bool {
         let provider_cleared = self.upstream_provider.take().is_some();
+        let tier_cleared = self.served_tier.take().is_some();
         let changed = self.request_transport.as_ref() != Some(&transport);
         self.request_transport = Some(transport);
-        changed || provider_cleared
+        changed || provider_cleared || tier_cleared
+    }
+
+    /// Record the tier a response named. Returns whether it changed.
+    pub fn set_served_tier(&mut self, tier: String) -> bool {
+        let changed = self.served_tier.as_ref() != Some(&tier);
+        self.served_tier = Some(tier);
+        changed
+    }
+
+    /// The service tier the last live model call says it was served at.
+    pub fn served_tier(&self) -> Option<&str> {
+        self.served_tier.as_deref()
     }
 
     /// How the last live model request travelled.

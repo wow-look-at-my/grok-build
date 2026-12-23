@@ -53,6 +53,7 @@ pub fn stream_chat_completions<'a>(
         // Per-response accumulators
         let mut first_chunk_seen = false;
         let mut provider_reported = false;
+        let mut served_tier: Option<String> = None;
         let mut first_choice_seen = false;
         let mut first_token_emitted = false;
         let mut model: String = String::new();
@@ -121,6 +122,15 @@ pub fn stream_chat_completions<'a>(
                 yield SamplingEvent::UpstreamProvider {
                     request_id: request_id.clone(),
                     provider: provider.to_owned(),
+                };
+            }
+
+            let tier = xai_grok_sampling_types::served_tier(chunk.service_tier.as_ref(), None);
+            if let Some(tier) = tier.filter(|tier| served_tier.as_ref() != Some(tier)) {
+                served_tier = Some(tier.clone());
+                yield SamplingEvent::ServiceTier {
+                    request_id: request_id.clone(),
+                    tier,
                 };
             }
 
@@ -365,6 +375,7 @@ mod tests {
                 .collect(),
             usage: None,
             system_fingerprint: None,
+            service_tier: None,
             provider: None,
             extra_fields: None,
         }
@@ -412,6 +423,34 @@ mod tests {
     /// A chunk as it comes off the wire, so the test reads what a gateway sends.
     fn wire_chunk(json: serde_json::Value) -> Result<ChatCompletionChunk, SamplingError> {
         Ok(serde_json::from_value(json).expect("the chunk parses"))
+    }
+
+    /// A provider names the tier on every chunk. The stream reports it one time.
+    #[tokio::test]
+    async fn the_served_tier_is_reported_one_time() {
+        let chunk = |text: &str| {
+            wire_chunk(serde_json::json!({
+                "id": "gen-1", "object": "chat.completion.chunk", "created": 1,
+                "model": "m", "service_tier": "default",
+                "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": null}]
+            }))
+        };
+        let raw = stream::iter(vec![chunk("a"), chunk("b")]).boxed();
+        let events = collect(stream_chat_completions(
+            raw,
+            None,
+            rid(),
+            Duration::from_secs(60),
+        ))
+        .await;
+        let tiers: Vec<&str> = events
+            .iter()
+            .filter_map(|event| match event {
+                SamplingEvent::ServiceTier { tier, .. } => Some(tier.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tiers, ["standard"]);
     }
 
     /// OpenRouter names the upstream on every chunk. The stream reports it one time.

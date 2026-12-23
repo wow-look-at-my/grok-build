@@ -84,6 +84,7 @@ mod tests {
             }],
             usage: None,
             system_fingerprint: None,
+            service_tier: None,
             provider: None,
             extra_fields: None,
         }
@@ -102,6 +103,7 @@ mod tests {
             }],
             usage: None,
             system_fingerprint: None,
+            service_tier: None,
             provider: None,
             extra_fields: None,
         }
