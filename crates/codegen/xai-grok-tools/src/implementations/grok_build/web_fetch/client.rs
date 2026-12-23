@@ -149,7 +149,6 @@ impl WebFetchClient {
                 final_url,
                 content_type,
                 status_code,
-                read_tool_name,
             )
             .await?;
             return Ok(output);
@@ -592,7 +591,6 @@ async fn save_pdf(
     final_url: String,
     content_type: String,
     status_code: u16,
-    read_tool_name: Option<&str>,
 ) -> Result<WebFetchOutput, WebFetchError> {
     let path = writer
         .save(session_folder, body, None)
@@ -605,14 +603,10 @@ async fn save_pdf(
         "PDF saved to disk"
     );
 
-    let read_hint = read_tool_name.map_or_else(String::new, |name| {
-        format!(" Use the {name} tool to view its contents.")
-    });
     let content = format!(
-        "PDF downloaded ({} bytes) and saved to {}.{}",
+        "PDF downloaded ({} bytes) and saved to {}. Use a CLI PDF tool (such as pdftotext or mutool) via bash if you need to inspect it.",
         body.len(),
         path.display(),
-        read_hint,
     );
     Ok(WebFetchOutput::Content(WebFetchContent {
         url: final_url,
