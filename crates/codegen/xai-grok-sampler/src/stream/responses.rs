@@ -187,6 +187,15 @@ fn observe_for_recovery(capture: &FailedResponseCapture, event: &rs::ResponseStr
     }
 }
 
+/// The tier that `deserialize_response_event` kept in the metadata of a terminal response.
+fn stashed_tier(response: &rs::Response) -> Option<String> {
+    response
+        .metadata
+        .as_ref()?
+        .get(crate::client::SERVED_TIER_METADATA_KEY)
+        .cloned()
+}
+
 /// Transform a raw Responses API event stream into a stream of [`SamplingEvent`]s.
 /// `None` (check disabled) leaves the response untouched.
 pub fn stream_responses<'a>(
@@ -443,10 +452,22 @@ pub(crate) fn stream_responses_tracked<'a>(
                 }
 
                 ResponseStreamEvent::ResponseCompleted(completed_event) => {
+                    if let Some(tier) = stashed_tier(&completed_event.response) {
+                        yield SamplingEvent::ServiceTier {
+                            request_id: request_id.clone(),
+                            tier,
+                        };
+                    }
                     final_response = Some(completed_event.response);
                 }
 
                 ResponseStreamEvent::ResponseIncomplete(incomplete_event) => {
+                    if let Some(tier) = stashed_tier(&incomplete_event.response) {
+                        yield SamplingEvent::ServiceTier {
+                            request_id: request_id.clone(),
+                            tier,
+                        };
+                    }
                     final_response = Some(incomplete_event.response);
                     should_break = true;
                 }
@@ -862,6 +883,50 @@ mod tests {
             out.push(ev);
         }
         out
+    }
+
+    /// `rs::ServiceTier` has no `ultrafast`. The name must neither fail the stream nor get lost.
+    #[tokio::test]
+    async fn the_served_tier_survives_a_name_the_typed_enum_lacks() {
+        for (wire, reported) in [("ultrafast", "ultrafast"), ("default", "standard")] {
+            let event = |kind: &str, status: &str| {
+                let data = serde_json::json!({
+                    "type": kind, "sequence_number": 0,
+                    "response": {
+                        "id": "resp_1", "object": "response", "created_at": 0, "model": "m",
+                        "status": status, "output": [], "service_tier": wire
+                    }
+                });
+                crate::client::deserialize_response_event(&data.to_string())
+            };
+            let raw = stream::iter(vec![
+                event("response.created", "in_progress"),
+                Ok(text_delta_event("hi")),
+                event("response.completed", "completed"),
+            ])
+            .boxed();
+            let events = collect(stream_responses(
+                raw,
+                None,
+                rid(),
+                Duration::from_secs(60),
+                None,
+            ))
+            .await;
+            let tiers: Vec<&str> = events
+                .iter()
+                .filter_map(|event| match event {
+                    SamplingEvent::ServiceTier { tier, .. } => Some(tier.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(tiers, [reported]);
+            assert!(
+                matches!(events.last(), Some(SamplingEvent::Completed { .. })),
+                "the stream completes: {:?}",
+                events.last()
+            );
+        }
     }
 
     /// A confident signal that aborts on a custom-tool input frame still vetoes the replay.

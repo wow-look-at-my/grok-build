@@ -254,6 +254,12 @@ pub(crate) fn deserialize_response_event(data: &str) -> Result<rs::ResponseStrea
                 {
                     tools.retain(|t| serde_json::from_value::<rs::Tool>(t.clone()).is_ok());
                 }
+                // `rs::ServiceTier` is a closed enum with no `fast` or `ultrafast`. The terminal event keeps the name in its metadata.
+                if let Some(tier) = value.pointer_mut("/response/service_tier")
+                    && serde_json::from_value::<Option<rs::ServiceTier>>(tier.clone()).is_err()
+                {
+                    *tier = serde_json::Value::Null;
+                }
                 if let Ok(mut event) = serde_json::from_value::<rs::ResponseStreamEvent>(value) {
                     apply_terminal_event_overrides(&mut event, data);
                     return Ok(event);
@@ -586,6 +592,14 @@ fn apply_terminal_event_overrides(event: &mut rs::ResponseStreamEvent, data: &st
     let Ok(value) = serde_json::from_str::<serde_json::Value>(data) else {
         return;
     };
+    if let Some(tier) =
+        xai_grok_sampling_types::served_tier(value.pointer("/response/service_tier"), None)
+    {
+        response
+            .metadata
+            .get_or_insert_with(Default::default)
+            .insert(SERVED_TIER_METADATA_KEY.to_owned(), tier);
+    }
     // Stash cost ticks in metadata for stream_responses. Wire forms are
     // supported: xAI `cost_in_usd_ticks` (integer, authoritative) and the
     // standard `usage.cost` USD float (OpenRouter, etc.) converted to ticks.
@@ -630,6 +644,9 @@ fn apply_terminal_event_overrides(event: &mut rs::ResponseStreamEvent, data: &st
 
 /// Metadata key that carries cost ticks through the typed Response events, which have no field for them.
 pub(crate) const COST_USD_TICKS_METADATA_KEY: &str = "xai.cost_usd_ticks";
+
+/// Metadata key that carries the served tier, because the typed field cannot hold every name.
+pub(crate) const SERVED_TIER_METADATA_KEY: &str = "xai.served_tier";
 
 /// Read `response.usage.context_details.{input_tokens, output_tokens}` from the parsed terminal-event JSON and return their sum.
 /// Returns `None` if either field is missing or out of `u32` range.

@@ -299,6 +299,11 @@ pub struct MessagesUsage {
     /// The same price as a USD float, the shape OpenRouter and Bifrost use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<crate::UsageCost>,
+    /// Read it and `speed` with [`crate::served_tier`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<serde_json::Value>,
 }
 
 impl MessagesUsage {
@@ -324,6 +329,10 @@ struct MessagesUsageWire {
     cost_usd_ticks: Option<i64>,
     #[serde(default)]
     cost: Option<crate::UsageCost>,
+    #[serde(default)]
+    service_tier: Option<serde_json::Value>,
+    #[serde(default)]
+    speed: Option<serde_json::Value>,
 }
 
 impl TryFrom<MessagesUsageWire> for MessagesUsage {
@@ -338,6 +347,8 @@ impl TryFrom<MessagesUsageWire> for MessagesUsage {
             cost_in_usd_ticks: MessagesUsage::COST_KEYS
                 .fold(vec![wire.cost_in_usd_ticks, wire.cost_usd_ticks])?,
             cost: wire.cost,
+            service_tier: wire.service_tier,
+            speed: wire.speed,
         })
     }
 }
@@ -416,6 +427,11 @@ pub struct MessageDeltaUsage {
     pub cost_in_usd_ticks: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<crate::UsageCost>,
+    /// Read it and `speed` with [`crate::served_tier`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<serde_json::Value>,
 }
 
 impl MessageDeltaUsage {
@@ -440,6 +456,10 @@ struct MessageDeltaUsageWire {
     cost_usd_ticks: Option<i64>,
     #[serde(default)]
     cost: Option<crate::UsageCost>,
+    #[serde(default)]
+    service_tier: Option<serde_json::Value>,
+    #[serde(default)]
+    speed: Option<serde_json::Value>,
 }
 
 impl TryFrom<MessageDeltaUsageWire> for MessageDeltaUsage {
@@ -454,6 +474,8 @@ impl TryFrom<MessageDeltaUsageWire> for MessageDeltaUsage {
             cost_in_usd_ticks: MessageDeltaUsage::COST_KEYS
                 .fold(vec![wire.cost_in_usd_ticks, wire.cost_usd_ticks])?,
             cost: wire.cost,
+            service_tier: wire.service_tier,
+            speed: wire.speed,
         })
     }
 }
