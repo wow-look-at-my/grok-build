@@ -466,6 +466,136 @@ mod tests {
         assert_eq!(split_bash_calls(&mut items, |_| true, &keys).len(), 1);
     }
 
+    fn nav() -> NavTool {
+        NavTool {
+            name: "code_nav".to_string(),
+            key: Box::new(|canonical| canonical.to_string()),
+        }
+    }
+
+    /// Each call as its tool name and its arguments.
+    fn calls(item: &ConversationItem) -> Vec<(String, serde_json::Value)> {
+        let ConversationItem::Assistant(a) = item else {
+            panic!()
+        };
+        a.tool_calls
+            .iter()
+            .map(|c| (c.name.clone(), serde_json::from_str(&c.arguments).unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn a_shell_search_becomes_a_code_index_call() {
+        let mut items = vec![assistant(vec![
+            call(
+                "b1",
+                "shell",
+                serde_json::json!({"command": "rg -n 'fn main' src | head -5"}),
+            ),
+            call("b2", "shell", serde_json::json!({"command": "cargo build"})),
+            call("b3", "read_file", serde_json::json!({"command": "rg x"})),
+        ])];
+        let is_bash = |name: &str| name == "shell";
+        let chains = split_bash_calls(&mut items, is_bash, &KEYS);
+        assert_eq!(
+            convert_search_calls(&mut items, is_bash, &KEYS, &chains, &nav()),
+            1
+        );
+        let calls = calls(&items[0]);
+        assert_eq!(calls[0].0, "code_nav");
+        assert_eq!(
+            calls[0].1,
+            serde_json::json!({
+                "action": "search",
+                "query": "fn main",
+                "scope": "src",
+                "limit": 5,
+                "from_command": "rg -n 'fn main' src | head -5",
+            })
+        );
+        // The call keeps its id, so the row the pager drew for it takes the result.
+        let ConversationItem::Assistant(a) = &items[0] else {
+            panic!()
+        };
+        assert_eq!(a.tool_calls[0].id.as_ref(), "b1");
+        assert_eq!(calls[1].0, "shell");
+        // A tool that is not the shell is never read, whatever its arguments hold.
+        assert_eq!(calls[2].0, "read_file");
+    }
+
+    #[test]
+    fn the_members_of_a_split_chain_convert_one_by_one() {
+        let mut items = vec![assistant(vec![call(
+            "b1",
+            "shell",
+            serde_json::json!({"command": "rg alpha; find . -name '*.rs'; cargo test"}),
+        )])];
+        let is_bash = |name: &str| name == "shell";
+        let chains = split_bash_calls(&mut items, is_bash, &KEYS);
+        assert_eq!(
+            convert_search_calls(&mut items, is_bash, &KEYS, &chains, &nav()),
+            2
+        );
+        let names: Vec<String> = calls(&items[0]).into_iter().map(|c| c.0).collect();
+        assert_eq!(names, ["code_nav", "code_nav", "shell"]);
+        assert_eq!(calls(&items[0])[1].1["action"], "files");
+    }
+
+    #[test]
+    fn a_search_whose_exit_status_the_next_command_waits_for_stays_in_the_shell() {
+        let mut items = vec![assistant(vec![call(
+            "b1",
+            "shell",
+            serde_json::json!({"command": "rg alpha src && cargo test; rg beta"}),
+        )])];
+        let is_bash = |name: &str| name == "shell";
+        let chains = split_bash_calls(&mut items, is_bash, &KEYS);
+        assert_eq!(
+            convert_search_calls(&mut items, is_bash, &KEYS, &chains, &nav()),
+            1
+        );
+        let names: Vec<String> = calls(&items[0]).into_iter().map(|c| c.0).collect();
+        // `&&` asks the shell whether the first search matched. The last search has no follower.
+        assert_eq!(names, ["shell", "shell", "code_nav"]);
+    }
+
+    #[test]
+    fn a_background_search_and_renamed_keys() {
+        let mut items = vec![assistant(vec![call(
+            "b1",
+            "shell",
+            serde_json::json!({"command": "rg alpha", "is_background": true}),
+        )])];
+        assert_eq!(
+            convert_search_calls(&mut items, |_| true, &KEYS, &[], &nav()),
+            0
+        );
+        let keys = BashKeys {
+            command: "cmd_x",
+            is_background: "bg_x",
+        };
+        let renamed = NavTool {
+            name: "nav_x".to_string(),
+            key: Box::new(|canonical| format!("{canonical}_x")),
+        };
+        let mut items = vec![assistant(vec![call(
+            "b1",
+            "shell",
+            serde_json::json!({"cmd_x": "fd -e rs"}),
+        )])];
+        assert_eq!(
+            convert_search_calls(&mut items, |_| true, &keys, &[], &renamed),
+            1
+        );
+        assert_eq!(
+            calls(&items[0])[0],
+            (
+                "nav_x".to_string(),
+                serde_json::json!({"action_x": "files", "query_x": "*.rs", "from_command_x": "fd -e rs"})
+            )
+        );
+    }
+
     #[test]
     fn chain_steps_follow_shell_semantics() {
         use CallOutcome::*;

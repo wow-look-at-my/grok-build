@@ -70,6 +70,8 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 [docs/tooltip-notes.md](docs/tooltip-notes.md) holds this section: how a renderer gives a control a tooltip, what hides it, and the model card.
 
+## Code index notes
+
 ## Git status reuse in `git_gate`
 
 - `git_gate` joins same status and diff walks and keeps the result for `SNAPSHOT_TTL`.

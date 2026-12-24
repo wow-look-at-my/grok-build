@@ -45,6 +45,25 @@ A last stage that is a bare `tail` over the pipe is taken out of the pipe. The c
 
 The result footer names the view and reports the real command's exit code.
 
+## 4. A search command becomes a code index call
+
+A bash call that is one search runs as a `code_nav` call over the code index, with no shell (`convert_search_calls`, `native_search` in `bash/command_plan/search_rewrite.rs`). The call keeps its id. The result starts with a line that names the command and tells the model to call `code_nav` itself the next time.
+
+| the model wrote | what runs |
+| --- | --- |
+| `rg -n 'fn main' src \| head -5` | `search`, query `fn main`, scope `src`, limit 5 |
+| `grep -rn needle --include='*.rs' .` | `search`, query `needle`, glob `*.rs` |
+| `find crates -name Cargo.toml` | `files`, query `Cargo.toml`, scope `crates` |
+| `fd -e proto` | `files`, query `*.proto` |
+| `cd crates && rg needle` | `search`, query `needle`, scope `crates` |
+
+- Only `cd DIR` may stand in front, and only a `head` stage may follow.
+- Every word must be plain text. A word the shell expands (`$VAR`, a glob, `~`, a redirect other than `2>/dev/null`) leaves the command in the shell.
+- A flag the rewrite does not know leaves the command in the shell. So does a flag that changes which files are read, such as `--hidden`.
+- There `+ ? | ( ) { }` are plain text. The index reads them as operators. A pattern with one of them stays in the shell.
+- A member of a chain whose exit status the next member waits for stays in the shell. `rg x && echo found` asks the shell whether `rg` matched.
+- The index leaves out ignored and hidden files, as `rg` does. `grep -r` and `find` do not. The converted call can list fewer files. The first result line says so.
+
 ## Reading it back
 
 The result footer (`bash/capture_report.rs`) lists every stage with its exit code and size, and names the exact call:

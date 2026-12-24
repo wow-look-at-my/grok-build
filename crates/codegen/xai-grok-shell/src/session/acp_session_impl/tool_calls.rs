@@ -2901,7 +2901,8 @@ impl SessionActor {
             ToolInput::SchedulerList(_) => (acp::ToolKind::Other, vec![], vec![]),
             ToolInput::Ci(_) => (acp::ToolKind::Other, vec![], vec![]),
             ToolInput::Git(_) => (acp::ToolKind::Read, vec![], vec![]),
-            ToolInput::CodeNav(_) => (acp::ToolKind::Search, vec![], vec![]),
+            // The generic row shows the title and the answer text. The search row reads grep output only.
+            ToolInput::CodeNav(_) => (acp::ToolKind::Other, vec![], vec![]),
             #[allow(unreachable_patterns)]
             _ => (acp::ToolKind::Other, vec![], vec![]),
         };
