@@ -1,6 +1,6 @@
 //! Shell searches that the code index answers.
 
-use super::{Op, Stage, Word, command_word, is_assignment, parse};
+use super::{Op, Segment, Stage, Word, command_word, is_assignment, parse};
 
 /// A shell search, as the arguments of a `code_nav` call.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -20,22 +20,8 @@ pub struct NativeSearch {
 /// The index search that answers `command`, when it is one search this module can read whole.
 pub fn native_search(command: &str) -> Option<NativeSearch> {
     let segments = parse(command)?;
-    let (search, setters) = segments.split_last()?;
-    // Only `cd DIR` may stand in front. Any other state belongs to the shell.
-    let mut base: Option<String> = None;
-    for setter in setters {
-        let [stage] = setter.stages.as_slice() else {
-            return None;
-        };
-        let words = literals(&stage.words)?;
-        let [cd, dir] = words.as_slice() else {
-            return None;
-        };
-        if cd != "cd" {
-            return None;
-        }
-        base = Some(join_dir(base.as_deref(), dir));
-    }
+    let (search, lead) = segments.split_last()?;
+    let base = lead_dir(lead)?;
     let (first, rest) = search.stages.split_first()?;
     // A head stage only limits the count. Any other stage reads the lines themselves.
     let limit = match rest {
@@ -65,6 +51,123 @@ pub fn native_search(command: &str) -> Option<NativeSearch> {
     }
     found.limit = limit;
     Some(found)
+}
+
+/// The directory that the commands in front of the last one change to.
+/// Only `cd DIR` and a label may stand there. Any other state belongs to the shell.
+/// The outer `None` refuses the command.
+fn lead_dir(lead: &[Segment]) -> Option<Option<String>> {
+    let mut base: Option<String> = None;
+    for segment in lead {
+        // The result of the call names the whole command, so the label text is not lost.
+        if segment.is_label() {
+            continue;
+        }
+        let [stage] = segment.stages.as_slice() else {
+            return None;
+        };
+        let words = literals(&stage.words)?;
+        let [cd, dir] = words.as_slice() else {
+            return None;
+        };
+        if cd != "cd" {
+            return None;
+        }
+        base = Some(join_dir(base.as_deref(), dir));
+    }
+    Some(base)
+}
+
+/// A shell command that only prints lines of one file, as the arguments of a read call.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NativeRead {
+    pub path: String,
+    pub offset: Option<u64>,
+    pub limit: Option<u64>,
+}
+
+pub fn native_read(command: &str) -> Option<NativeRead> {
+    let segments = parse(command)?;
+    let (read, lead) = segments.split_last()?;
+    let base = lead_dir(lead)?;
+    let [stage] = read.stages.as_slice() else {
+        return None;
+    };
+    if is_assignment(stage.words.first()?.text.as_str()) {
+        return None;
+    }
+    let mut words = literals(&stage.words)?;
+    words.retain(|w| w != "2>/dev/null");
+    let (program, args) = words.split_first()?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut found = match (program.as_str(), args.as_slice()) {
+        // `cat -n` numbers the lines, and so does the read tool.
+        ("cat", [file] | ["-n", file]) => NativeRead {
+            path: (*file).to_owned(),
+            ..Default::default()
+        },
+        ("sed", ["-n", script, file]) => {
+            let (offset, limit) = sed_print_range(script)?;
+            NativeRead {
+                path: (*file).to_owned(),
+                offset: Some(offset),
+                limit,
+            }
+        }
+        ("head", [file]) => NativeRead {
+            path: (*file).to_owned(),
+            offset: None,
+            limit: Some(10),
+        },
+        ("head", ["-n", count, file]) => NativeRead {
+            path: (*file).to_owned(),
+            offset: None,
+            limit: Some(digits(count)?),
+        },
+        ("head", [flag, file]) => NativeRead {
+            path: (*file).to_owned(),
+            offset: None,
+            limit: Some(digits(
+                flag.strip_prefix("-n").or_else(|| flag.strip_prefix('-'))?,
+            )?),
+        },
+        _ => return None,
+    };
+    // A file name that starts with `-` is a flag this module did not read.
+    if found.path.starts_with('-') || found.path.is_empty() || found.limit == Some(0) {
+        return None;
+    }
+    if let Some(base) = base {
+        found.path = join_dir(Some(&base), &found.path);
+    }
+    Some(found)
+}
+
+/// The first line and the line count of a sed script that only prints a range.
+fn sed_print_range(script: &str) -> Option<(u64, Option<u64>)> {
+    let range = script.strip_suffix('p')?;
+    let (first, last) = match range.split_once(',') {
+        Some((first, last)) => (first, Some(last)),
+        None => (range, None),
+    };
+    let first = digits(first).filter(|&n| n > 0)?;
+    let limit = match last {
+        None => Some(1),
+        Some("$") => None,
+        Some(last) => {
+            let last = digits(last)?;
+            Some(last.checked_sub(first)?.checked_add(1)?)
+        }
+    };
+    Some((first, limit))
+}
+
+/// A number of plain digits. `str::parse` also takes a sign, and `+5` means another thing to `sed`.
+fn digits(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 fn join_dir(base: Option<&str>, dir: &str) -> String {

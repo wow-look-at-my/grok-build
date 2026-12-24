@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 mod search_rewrite;
 
-pub use search_rewrite::{NativeSearch, native_search};
+pub use search_rewrite::{NativeRead, NativeSearch, native_read, native_search};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Op {
