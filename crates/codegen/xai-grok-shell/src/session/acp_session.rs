@@ -1096,8 +1096,7 @@ pub(crate) struct SessionActor {
     /// Disabled-hooks snapshot every dispatch filters on, so the actor never reads the file mid-turn.
     /// Loaded at spawn and refreshed by hook reload and enable/disable; another session's toggle lands here at the next reload.
     pub(crate) hook_disabled: std::cell::RefCell<Arc<xai_grok_hooks::trust::DisabledHooks>>,
-    /// PreToolUse results of the calls in one response, keyed by call id. They run
-    /// together before the first call is prepared, and each call's gate takes its own.
+    /// PreToolUse results of the calls in one response, keyed by call id.
     pub(crate) pre_tool_use_prefetch: std::cell::RefCell<
         std::collections::HashMap<String, pre_tool_use_prefetch::PrefetchedPreToolUse>,
     >,
