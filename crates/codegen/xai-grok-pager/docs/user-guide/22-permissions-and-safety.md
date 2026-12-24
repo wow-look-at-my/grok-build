@@ -135,7 +135,7 @@ Grok can still load Claude-style permission **rules** from managed settings; alw
 
 When the model requests a tool, the following checks happen in order:
 
-1. **`PreToolUse` hooks**. A hook can deny a tool call before any other check. A hook that allows a call does not skip the checks below; it only declines to deny. See [10-hooks.md](10-hooks.md).
+1. **`PreToolUse` hooks**, which all run at the same time. A hook can deny a tool call before any other check. A hook that allows a call does not skip the checks below; it only declines to deny. See [10-hooks.md](10-hooks.md).
 
 2. **Permission rules** (from configuration files or `--allow`/`--deny` flags)
    - A matching `deny` rule rejects the call. `deny` wins over every other rule.

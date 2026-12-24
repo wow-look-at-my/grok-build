@@ -1098,8 +1098,9 @@ pub(crate) struct SessionActor {
     pub(crate) hook_disabled: std::cell::RefCell<Arc<xai_grok_hooks::trust::DisabledHooks>>,
     /// PreToolUse results of the calls in one response, keyed by call id. They run
     /// together before the first call is prepared, and each call's gate takes its own.
-    pub(crate) pre_tool_use_prefetch:
-        std::cell::RefCell<std::collections::HashMap<String, pre_tool_use_prefetch::PrefetchedPreToolUse>>,
+    pub(crate) pre_tool_use_prefetch: std::cell::RefCell<
+        std::collections::HashMap<String, pre_tool_use_prefetch::PrefetchedPreToolUse>,
+    >,
     /// The turn's single end-of-turn hook report.
     /// Actor-scoped rather than turn-local because the gate runs on the turn task while a cancel runs on the command loop.
     pub(crate) turn_report: turn_report_slot::TurnReportSlot,
@@ -1529,6 +1530,9 @@ mod managed_hooks_tests;
 #[cfg(test)]
 #[path = "acp_session_tests/model_switch_label_tests.rs"]
 mod model_switch_label_tests;
+#[cfg(test)]
+#[path = "acp_session_tests/pre_tool_use_prefetch_tests.rs"]
+mod pre_tool_use_prefetch_tests;
 #[cfg(test)]
 #[path = "acp_session_tests/replace_system_prompt_tests.rs"]
 mod replace_system_prompt_tests;
