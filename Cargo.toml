@@ -365,7 +365,7 @@ xai-grok-mermaid = { path = "crates/codegen/xai-grok-mermaid" }
 xai-grok-models = { path = "crates/codegen/xai-grok-models" }
 xai-grok-otel = { path = "crates/codegen/xai-grok-otel" }
 xai-grok-peers = { path = "crates/codegen/xai-grok-peers" }
-xai-grok-permission-rules ={ path = "crates/codegen/xai-grok-permission-rules" }
+xai-grok-permission-rules = { path = "crates/codegen/xai-grok-permission-rules" }
 xai-grok-sampler = { path = "crates/codegen/xai-grok-sampler" }
 xai-grok-secrets = { path = "crates/codegen/xai-grok-secrets" }
 xai-grok-session-events = { path = "crates/codegen/xai-grok-session-events" }
