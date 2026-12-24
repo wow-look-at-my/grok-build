@@ -94,12 +94,13 @@ pub(crate) fn remove(path: &Path) -> io::Result<()> {
     }
 }
 
-/// A name that sorts by time: the milliseconds of `at`, then a random part.
+/// A name that sorts by time: the microseconds of `at`, then a random part. Writes of one
+/// process are more than a microsecond apart, so they keep their order.
 pub(crate) fn time_ordered_name(at: chrono::DateTime<chrono::Utc>) -> String {
     let random = uuid::Uuid::new_v4().simple().to_string();
     format!(
-        "{:013}-{}",
-        at.timestamp_millis().max(0),
+        "{:016}-{}",
+        at.timestamp_micros().max(0),
         random.get(..8).unwrap_or(&random)
     )
 }

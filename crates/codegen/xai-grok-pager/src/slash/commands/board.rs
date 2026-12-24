@@ -31,11 +31,19 @@ impl SlashCommand for BoardCommand {
     }
 }
 
-/// Split the text of a new post. A second line starts the body. On one line, ` | ` does.
+/// Split the text of a new post. A second line starts the body. On one line, a bar with a space on each side does.
+/// A bar at the start or the end of the line also splits, so a missing title or body stays empty.
 fn title_and_body(text: &str) -> (&str, &str) {
+    let one_line = || {
+        if let Some(body) = text.strip_prefix('|') {
+            return Some(("", body));
+        }
+        text.split_once(" | ")
+            .or_else(|| text.strip_suffix(" |").map(|title| (title, "")))
+    };
     let (title, body) = text
         .split_once('\n')
-        .or_else(|| text.split_once(" | "))
+        .or_else(one_line)
         .unwrap_or((text, ""));
     (title.trim(), body.trim())
 }
@@ -114,6 +122,15 @@ mod tests {
             )
         );
         assert_eq!(parse("post Just a title"), post("Just a title", ""));
+        assert_eq!(
+            parse("post A title and a bar |"),
+            post("A title and a bar", "")
+        );
+        assert_eq!(
+            parse("post a|b"),
+            post("a|b", ""),
+            "a bar with no space is text"
+        );
         assert_eq!(
             parse("post a | b | c"),
             post("a", "b | c"),

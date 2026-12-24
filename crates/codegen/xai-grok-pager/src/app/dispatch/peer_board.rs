@@ -53,6 +53,11 @@ pub(super) fn start(app: &mut AppView, op: PeerBoardOp) -> Vec<Effect> {
     effects
 }
 
+/// Put a line for the user in the transcript.
+fn say(agent: &mut AgentView, text: String) {
+    agent.scrollback.push_block(RenderBlock::system(text));
+}
+
 /// Close a view that never got a list and shows no post.
 fn close_if_empty(agent: &mut AgentView) {
     if agent
@@ -75,9 +80,6 @@ pub(super) fn handle_answer(
         return vec![];
     };
     let wrote = matches!(op, PeerBoardOp::Post { .. } | PeerBoardOp::Reply { .. });
-    let mut say = |agent: &mut AgentView, text: String| {
-        agent.scrollback.push_block(RenderBlock::system(text));
-    };
     match result {
         Err(error) => {
             close_if_empty(agent);

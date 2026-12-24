@@ -178,6 +178,7 @@ async fn the_seat_follows_the_setting_and_tells_the_pager_each_change() {
                     "handle": "api-ctor",
                     "peers": 1,
                     "unreadPosts": 0,
+                    "boardSize": [0, 0],
                     "directMessages": [],
                     "notices": [],
                 })]

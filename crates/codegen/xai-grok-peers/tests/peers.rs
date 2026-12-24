@@ -62,6 +62,40 @@ fn messages_arrive_in_the_order_they_were_sent() {
 }
 
 #[test]
+fn writes_a_microsecond_apart_keep_their_order() {
+    let dir = TempDir::new().unwrap();
+    let alice = join(&dir, "aaaa-1111", "/work/api", at(0));
+    let mut bob = join(&dir, "bbbb-2222", "/work/web", at(0));
+    let to = alice.resolve("web-2222", at(1)).unwrap().unwrap();
+    let post = alice.post("a title", "a body", at(1)).unwrap();
+    let wanted: Vec<String> = (0..20).map(|n| format!("text {n:02}")).collect();
+    for (n, text) in wanted.iter().enumerate() {
+        let when = at(2) + Duration::microseconds(n as i64);
+        alice.send(&to, text, when).unwrap();
+        alice.reply(&post.id, text, when).unwrap();
+    }
+
+    let messages: Vec<String> = bob
+        .poll()
+        .unwrap()
+        .messages
+        .into_iter()
+        .map(|message| message.text)
+        .collect();
+    assert_eq!(messages, wanted);
+    let replies: Vec<String> = alice
+        .store()
+        .read_post(&post.id)
+        .unwrap()
+        .unwrap()
+        .replies
+        .into_iter()
+        .map(|reply| reply.body)
+        .collect();
+    assert_eq!(replies, wanted);
+}
+
+#[test]
 fn a_session_with_no_heartbeat_leaves_the_roster() {
     let dir = TempDir::new().unwrap();
     let alice = join(&dir, "aaaa-1111", "/work/api", at(0));
