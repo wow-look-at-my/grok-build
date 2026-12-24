@@ -79,7 +79,8 @@ pub use list_dir::ListDirTool;
 pub use lsp::LspTool;
 pub use monitor::tool::MonitorTool;
 pub use peers::{
-    PEERS_TOOL_NAME, PeerNetwork, PeersTool, notice_text, notice_title, render_peer_message,
+    PEERS_TOOL_NAME, POST_TITLE_MAX_CHARS, PeerNetwork, PeersTool, author_name, notice_text,
+    notice_title, render_peer_message,
 };
 pub use read_file::ReadFileTool;
 pub use scheduler::create::{

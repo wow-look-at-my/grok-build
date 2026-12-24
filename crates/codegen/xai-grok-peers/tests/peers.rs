@@ -552,3 +552,114 @@ fn replies_of_two_posts_stay_apart() {
         .collect();
     assert_eq!(board, [("one".to_owned(), 2), ("two".to_owned(), 1)]);
 }
+
+/// How many posts hold something the user has not read, as `member` sees the board.
+fn unread_for_user(member: &Membership) -> usize {
+    member
+        .board_for_user()
+        .unwrap()
+        .into_iter()
+        .filter(|(_, unread)| unread.any())
+        .count()
+}
+
+#[test]
+fn the_user_has_read_marks_of_their_own_that_every_session_shows() {
+    let dir = TempDir::new().unwrap();
+    let alice = join(&dir, "aaaa-1111", "/work/api", at(0));
+    let mut bob = join(&dir, "bbbb-2222", "/work/web", at(0));
+    let post = alice.post("API freeze", "from Friday", at(1)).unwrap();
+    assert_eq!(unread_for_user(&alice), 1, "the user wrote none of it");
+    assert_eq!(unread_for_user(&bob), 1);
+
+    let opened = bob.read_post_as_user(&post.id).unwrap().unwrap();
+    assert!(opened.new_post);
+    assert_eq!(opened.post.body, "from Friday");
+    assert_eq!(unread_for_user(&bob), 0);
+    assert_eq!(
+        unread_for_user(&alice),
+        0,
+        "one person reads in every session"
+    );
+
+    assert_eq!(
+        bob.poll().unwrap().unread_posts,
+        1,
+        "what the user opened is still unread for the agent"
+    );
+    bob.read_post(&post.id).unwrap();
+    alice.reply(&post.id, "moved to Monday", at(2)).unwrap();
+    bob.read_post(&post.id).unwrap();
+    let opened = bob.read_post_as_user(&post.id).unwrap().unwrap();
+    assert!(!opened.new_post);
+    assert_eq!(
+        opened.new_replies,
+        [true],
+        "what the agent read is still new for the user"
+    );
+    assert_eq!(
+        bob.read_post_as_user(&post.id)
+            .unwrap()
+            .unwrap()
+            .new_replies,
+        [false]
+    );
+    assert!(bob.read_post_as_user("nope").unwrap().is_none());
+}
+
+#[test]
+fn what_the_user_writes_is_news_to_every_agent_and_not_to_the_user() {
+    let dir = TempDir::new().unwrap();
+    let mut alice = join(&dir, "aaaa-1111", "/work/api", at(0));
+    let mut bob = join(&dir, "bbbb-2222", "/work/web", at(0));
+    alice.poll().unwrap();
+    bob.poll().unwrap();
+
+    let post = alice
+        .post_as_user("Stop work on the parser", "it moves to another team", at(1))
+        .unwrap();
+    assert!(post.author.human);
+    assert_eq!(post.author.handle, "api-1111");
+    assert_eq!(unread_for_user(&bob), 0, "the user wrote it");
+
+    for member in [&mut alice, &mut bob] {
+        let notices = member.poll().unwrap().notices;
+        assert!(
+            matches!(
+                notices.as_slice(),
+                [BoardNotice::NewPost { author, .. }] if author.human
+            ),
+            "{} got {notices:?}",
+            member.me().handle
+        );
+    }
+
+    bob.reply(&post.id, "stopped", at(2)).unwrap();
+    alice
+        .reply_as_user(&post.id, "thanks", at(3))
+        .unwrap()
+        .expect("the post exists");
+    let board = alice.board_for_user().unwrap();
+    let (_, unread) = board.first().unwrap();
+    assert_eq!(unread.replies, 1, "only the reply of the agent is new");
+    assert!(
+        alice
+            .reply_as_user("nope", "text", at(4))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn the_sweep_drops_the_user_s_marks_of_posts_that_are_gone() {
+    let dir = TempDir::new().unwrap();
+    let alice = join(&dir, "aaaa-1111", "/work/api", at(0));
+    let old = alice.post("old", "body", at(1)).unwrap();
+    alice.read_post_as_user(&old.id).unwrap();
+    let marks = dir.path().join("user-read.json");
+    assert!(std::fs::read_to_string(&marks).unwrap().contains(&old.id));
+
+    let later = at(1) + RETENTION + Duration::seconds(1);
+    alice.store().sweep(later).unwrap();
+    assert!(!std::fs::read_to_string(&marks).unwrap().contains(&old.id));
+}
