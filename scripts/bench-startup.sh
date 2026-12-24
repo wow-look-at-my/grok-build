@@ -64,6 +64,14 @@ bench() {
 		--export-json "$out/$name.json" --export-markdown "$out/$name.md" "$@"
 }
 
+# Same as bench, plus each run's own output.
+bench_showing_output() {
+	local name=$1
+	shift
+	hyperfine --runs "$runs" --warmup "$warmup" --show-output --command-name "$name" \
+		--export-json "$out/$name.json" --export-markdown "$out/$name.md" "$@"
+}
+
 absolute() {
 	echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 }
@@ -87,7 +95,7 @@ pager_suite() {
 
 	local resume_home=$sandbox/resume-home
 	"$seed_binary" --binary "$binary" --cwd "$ws" --grok-home-out "$resume_home"
-	bench tui-resume "$(tui_boot "$resume_home" "$ws" --continue)"
+	bench_showing_output tui-resume "$(tui_boot "$resume_home" "$ws" --continue)"
 }
 
 # A fixed, offline environment: no inherited GROK_* or endpoint settings reach the boot.
