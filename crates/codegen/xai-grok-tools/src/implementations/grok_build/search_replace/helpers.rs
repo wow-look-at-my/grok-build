@@ -116,31 +116,51 @@ pub(crate) fn build_edit_details(
     new_positions: &[usize],
     context_lines: usize,
 ) -> Vec<SearchReplaceEditDetail> {
-    let mut details: Vec<SearchReplaceEditDetail> = Vec::with_capacity(new_positions.len());
-    for &start_pos in new_positions {
-        let (_snippet, context_before, context_after) =
-            render_snippet(new_text, new_string, start_pos, context_lines);
-        let line_range_new = compute_line_range(new_text, start_pos, new_string);
-        // Extract the leading text on the line before the match starts.
-        // This is the text between the last '\n' before start_pos and start_pos itself.
-        let line_start = new_text
-            .get(..start_pos)
-            .and_then(|prefix| prefix.rfind('\n'))
-            .map(|i| i + 1)
-            .unwrap_or(0);
-        let line_prefix = new_text.get(line_start..start_pos).unwrap_or("").to_owned();
+    new_positions
+        .iter()
+        .map(|&start_pos| {
+            let new_line = compute_line_range(new_text, start_pos, new_string).start_line + 1;
+            edit_detail(
+                new_text,
+                old_string,
+                new_line,
+                new_string,
+                start_pos,
+                context_lines,
+            )
+        })
+        .collect()
+}
 
-        details.push(SearchReplaceEditDetail {
-            old_string: old_string.to_owned(),
-            old_line: line_range_new.start_line + 1,
-            new_string: new_string.to_owned(),
-            new_line: line_range_new.start_line + 1,
-            context_before,
-            context_after,
-            line_prefix,
-        });
+/// The detail of one replacement. `start_pos` is where `new_string` starts in `new_text`.
+/// `old_line` is the 1-based line where `old_string` started in the file before the edit.
+pub(crate) fn edit_detail(
+    new_text: &str,
+    old_string: &str,
+    old_line: usize,
+    new_string: &str,
+    start_pos: usize,
+    context_lines: usize,
+) -> SearchReplaceEditDetail {
+    let (_snippet, context_before, context_after) =
+        render_snippet(new_text, new_string, start_pos, context_lines);
+    let line_range_new = compute_line_range(new_text, start_pos, new_string);
+    // The text between the last '\n' before start_pos and start_pos itself.
+    let line_start = new_text
+        .get(..start_pos)
+        .and_then(|prefix| prefix.rfind('\n'))
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    let line_prefix = new_text.get(line_start..start_pos).unwrap_or("").to_owned();
+    SearchReplaceEditDetail {
+        old_string: old_string.to_owned(),
+        old_line,
+        new_string: new_string.to_owned(),
+        new_line: line_range_new.start_line + 1,
+        context_before,
+        context_after,
+        line_prefix,
     }
-    details
 }
 
 // ============================================================================
@@ -249,35 +269,6 @@ pub(crate) fn find_normalized_match_positions(text: &str, pattern: &str) -> Norm
     }
 
     NormalizedMatchResult::Matches(validated)
-}
-
-/// Replace text at normalized-match positions and return the new text with new byte offsets of each
-/// replacement. Each `NormalizedMatch` specifies a region in the original text (which may contain
-/// Unicode confusables) to be replaced with `new_string`.
-pub(crate) fn replace_normalized_matches(
-    text: &str,
-    matches: &[NormalizedMatch],
-    new_string: &str,
-) -> (String, Vec<usize>) {
-    let mut result = String::new();
-    let mut new_positions: Vec<usize> = Vec::with_capacity(matches.len());
-    let mut last_end: usize = 0;
-
-    for m in matches {
-        let Some(chunk) = text.get(last_end..m.original_start) else {
-            return (text.to_owned(), Vec::new());
-        };
-        result.push_str(chunk);
-        new_positions.push(result.len());
-        result.push_str(new_string);
-        last_end = m.original_start + m.original_len;
-    }
-
-    match text.get(last_end..) {
-        Some(tail) => result.push_str(tail),
-        None => return (text.to_owned(), Vec::new()),
-    }
-    (result, new_positions)
 }
 
 #[cfg(test)]
@@ -514,42 +505,5 @@ mod tests {
         let text = "a\u{2026}b";
         let matches = unwrap_matches(find_normalized_match_positions(text, "..."));
         assert_eq!(matches.len(), 1);
-    }
-
-    // ── Replace with new return type ────────────────────────────────────
-
-    #[test]
-    fn replace_normalized_matches_basic() {
-        let text = "say \u{201C}hello\u{201D} world";
-        let matches = unwrap_matches(find_normalized_match_positions(text, "\"hello\""));
-        let (new_text, new_positions) = replace_normalized_matches(text, &matches, "\"goodbye\"");
-        assert_eq!(new_text, "say \"goodbye\" world");
-        assert_eq!(new_positions.len(), 1);
-    }
-
-    #[test]
-    fn replace_normalized_matches_preserves_surrounding() {
-        let text = "before \u{201C}target\u{201D} after";
-        let matches = unwrap_matches(find_normalized_match_positions(text, "\"target\""));
-        let (new_text, _) = replace_normalized_matches(text, &matches, "\"replaced\"");
-        assert!(new_text.starts_with("before "));
-        assert!(new_text.ends_with(" after"));
-        assert!(new_text.contains("\"replaced\""));
-    }
-
-    #[test]
-    fn replace_normalized_matches_at_end_of_string() {
-        let text = "prefix\u{2026}";
-        let matches = unwrap_matches(find_normalized_match_positions(text, "prefix..."));
-        let (new_text, _) = replace_normalized_matches(text, &matches, "done");
-        assert_eq!(new_text, "done");
-    }
-
-    #[test]
-    fn replace_normalized_result_is_valid_utf8() {
-        let text = "a\u{201C}b\u{2014}c\u{00A0}d";
-        let matches = unwrap_matches(find_normalized_match_positions(text, "\"b--c d"));
-        let (new_text, _) = replace_normalized_matches(text, &matches, "replaced");
-        assert_eq!(new_text, "areplaced");
     }
 }

@@ -233,7 +233,7 @@ mod tests {
             file_path: "lib.rs".into(),
             old_string: "old".into(),
             new_string: "new".into(),
-            replace_all: false,
+            ..Default::default()
         });
         let access = AccessKind::from(&input);
         assert!(

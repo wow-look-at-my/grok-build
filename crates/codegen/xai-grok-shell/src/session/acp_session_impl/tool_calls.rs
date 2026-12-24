@@ -2783,32 +2783,47 @@ impl SessionActor {
             ),
             ToolInput::SearchReplace(sr) => {
                 let display_path = self.tool_context.cwd.join(&sr.file_path).to_path_buf();
-                let meta = if !sr.old_string.is_empty() {
+                let file_content = if sr.old_string.is_empty() {
+                    None
+                } else {
                     let _span = tracing::info_span!("tool.sr_line_lookup").entered();
                     self.tool_context
                         .fs
                         .read_to_string(&display_path)
                         .await
                         .ok()
-                        .and_then(|file_content| {
+                };
+                // A block edit and a call of several edits change more than
+                // their top-level strings show.
+                let preview = file_content
+                    .as_deref()
+                    .and_then(|file_content| sr.preview(file_content));
+                let diff = match preview {
+                    Some(preview) => acp::Diff::new(display_path, preview.new_text)
+                        .old_text(Some(preview.old_text))
+                        .meta(
+                            serde_json::to_value(&preview.edits)
+                                .ok()
+                                .and_then(|edits| edits.as_object().cloned()),
+                        ),
+                    None => {
+                        let meta = file_content.and_then(|file_content| {
                             let pos = file_content.find(&sr.old_string)?;
                             let line =
                                 file_content.get(..pos).unwrap_or("").matches('\n').count() + 1;
                             serde_json::json!({ "old_line" : line, "new_line" : line, })
                                 .as_object()
                                 .cloned()
-                        })
-                } else {
-                    None
+                        });
+                        acp::Diff::new(display_path, sr.new_string)
+                            .old_text(Some(sr.old_string))
+                            .meta(meta)
+                    }
                 };
                 (
                     acp::ToolKind::Edit,
                     vec![acp::ToolCallLocation::new(sr.file_path.clone())],
-                    vec![acp::ToolCallContent::from(
-                        acp::Diff::new(display_path, sr.new_string)
-                            .old_text(Some(sr.old_string))
-                            .meta(meta),
-                    )],
+                    vec![acp::ToolCallContent::from(diff)],
                 )
             }
             ToolInput::Bash(bash_tool) => {
@@ -3927,7 +3942,7 @@ mod plan_mode_edit_gate_tests {
             file_path: path.into(),
             old_string: "a".into(),
             new_string: "b".into(),
-            replace_all: false,
+            ..Default::default()
         })
     }
     fn write(path: &str) -> ToolInput {
