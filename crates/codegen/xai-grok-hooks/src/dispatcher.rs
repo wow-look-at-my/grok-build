@@ -314,12 +314,8 @@ async fn dispatch_gate(
             }
             GateOrder::UntilBlock => {
                 for spec in hooks {
-                    if !eligible_or_record_skip(
-                        spec,
-                        match_value,
-                        &mut out.results,
-                        ctx.disabled(),
-                    ) {
+                    if !eligible_or_record_skip(spec, match_value, &mut out.results, ctx.disabled())
+                    {
                         continue;
                     }
                     let run = run_gate_hook(spec, event, gate, envelope, ctx).await;
