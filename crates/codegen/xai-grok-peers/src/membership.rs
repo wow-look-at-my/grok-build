@@ -48,6 +48,8 @@ pub struct Poll {
     pub notices: Vec<BoardNotice>,
     /// Posts that hold something the session has not read.
     pub unread_posts: usize,
+    /// How many posts and how many replies the board holds. A view of the board reads it again when one changes.
+    pub board_size: (usize, usize),
 }
 
 /// A session on the peer network. The session's poll task and its tools share one.
@@ -308,11 +310,16 @@ impl Membership {
             self.read.retain_posts(&posts);
             self.save_read()?;
         }
+        let board_size = (
+            posts.len(),
+            posts.iter().map(|post| post.replies.len()).sum(),
+        );
         self.board_cache = Some((stamp, posts));
         Ok(Poll {
             messages,
             notices,
             unread_posts,
+            board_size,
         })
     }
 

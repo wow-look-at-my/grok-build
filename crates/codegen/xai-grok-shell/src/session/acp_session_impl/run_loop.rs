@@ -1401,6 +1401,9 @@ pub(super) async fn run_session(
                         SessionCommand::MemoryList { respond_to } => {
                             let _ = respond_to.send(session.memory_listing());
                         }
+                        SessionCommand::PeerBoard { op, respond_to } => {
+                            let _ = respond_to.send(session.peer_board(op));
+                        }
                         SessionCommand::MemoryForget {
                             path,
                             expected_content_hash,

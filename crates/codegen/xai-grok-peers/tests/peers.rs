@@ -1,3 +1,5 @@
+// peers.rs holds unread_for_user.
+
 use chrono::{DateTime, Duration, Utc};
 use tempfile::TempDir;
 use xai_grok_peers::{

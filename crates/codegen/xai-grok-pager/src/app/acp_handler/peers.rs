@@ -15,6 +15,9 @@ struct Payload {
     peers: usize,
     #[serde(default)]
     unread_posts: usize,
+    /// How many posts and how many replies the board holds.
+    #[serde(default)]
+    board_size: (usize, usize),
     /// The handle of the sender of each direct message this poll delivered.
     #[serde(default)]
     direct_messages: Vec<String>,
@@ -46,6 +49,7 @@ pub(super) fn handle_peers_status(notif: &acp::ExtNotification, app: &mut AppVie
         handle: payload.handle,
         peers: payload.peers,
         unread_posts: payload.unread_posts,
+        board_size: payload.board_size,
     });
     let changed = agent.peer_status != status;
     agent.peer_status = status;
@@ -53,7 +57,34 @@ pub(super) fn handle_peers_status(notif: &acp::ExtNotification, app: &mut AppVie
     if let Some(text) = &toast {
         agent.show_toast(text);
     }
-    is_active && (changed || toast.is_some())
+    let view_is_stale = changed && agent.peer_board.is_some();
+    let redraw = is_active && (changed || toast.is_some());
+    if view_is_stale {
+        queue_board_refresh(app, &payload.session_id);
+    }
+    redraw
+}
+
+/// Read the list of the open board view again. The seat or the board changed.
+fn queue_board_refresh(app: &mut AppView, session_id: &str) {
+    let agent_id = app
+        .agents
+        .iter()
+        .find(|(_, agent)| {
+            agent
+                .session
+                .session_id
+                .as_ref()
+                .is_some_and(|id| id.0.as_ref() == session_id)
+        })
+        .map(|(id, _)| *id);
+    if let Some(agent_id) = agent_id {
+        app.pending_effects.push(Effect::PeerBoard {
+            agent_id,
+            session_id: acp::SessionId::new(session_id),
+            op: xai_grok_shell::extensions::peers::PeerBoardOp::List,
+        });
+    }
 }
 
 #[cfg(test)]

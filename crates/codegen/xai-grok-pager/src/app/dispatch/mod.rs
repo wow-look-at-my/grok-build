@@ -21,6 +21,7 @@ mod interject;
 mod jump;
 mod modes;
 pub(crate) mod notes;
+mod peer_board;
 mod permissions;
 mod prompt;
 mod prompt_ack;

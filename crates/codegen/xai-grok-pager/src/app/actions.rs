@@ -1005,6 +1005,8 @@ pub enum Action {
     },
     /// Open the memory browser modal.
     OpenMemoryModal,
+    /// `/board`: do `op` on the peer board and show the answer in the board view.
+    PeerBoard(xai_grok_shell::extensions::peers::PeerBoardOp),
     /// Open the hidden `/gboom` easter egg (DOOM-style raycaster modal).
     OpenGboom,
     /// Suspend the TUI and open a configuration file in `$EDITOR`.
@@ -1756,6 +1758,12 @@ pub enum Effect {
     /// (see `AgentView::reset_wedged_mouse_reporting`). An effect so it rides the escape
     /// writer; `process_effects` re-checks capture so a toggle-off in the same batch wins.
     ResetMouseReporting,
+    /// Ask the session to do `op` on the peer board; completes as [`TaskResult::PeerBoardAnswered`].
+    PeerBoard {
+        agent_id: AgentId,
+        session_id: acp::SessionId,
+        op: xai_grok_shell::extensions::peers::PeerBoardOp,
+    },
     /// Read the chain of `provider_id` from config; completes as [`TaskResult::RouteLoaded`].
     LoadRoute {
         agent_id: AgentId,
@@ -3376,6 +3384,12 @@ pub enum TaskResult {
     ModelContextWindowPersisted {
         write: ModelContextWindowWrite,
         result: Result<(), String>,
+    },
+    /// The session answered an [`Effect::PeerBoard`]. `op` is what was asked.
+    PeerBoardAnswered {
+        agent_id: AgentId,
+        op: xai_grok_shell::extensions::peers::PeerBoardOp,
+        result: Result<xai_grok_shell::extensions::peers::PeerBoardResponse, String>,
     },
     /// One [`Effect::LoadRoute`] read finished. `Ok(None)` is a provider that declares no hop.
     RouteLoaded {

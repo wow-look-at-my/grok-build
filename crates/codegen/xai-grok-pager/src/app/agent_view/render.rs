@@ -4441,6 +4441,24 @@ impl AgentView {
             );
             self.frame_occluder_rects.push(rect);
         }
+        self.hit_peer_board_close.rect = None;
+        self.peer_board_rows.clear();
+        if let Some(view) = self.peer_board.as_mut() {
+            use crate::views::peer_board;
+            let now = chrono::Utc::now().timestamp();
+            let rect = peer_board::peer_board_area(area, view, now);
+            view.scroll = view.scroll.min(peer_board::max_scroll(rect, view, now));
+            let hits = peer_board::render_peer_board(
+                buf,
+                rect,
+                view,
+                now,
+                self.hit_peer_board_close.hovered,
+            );
+            self.hit_peer_board_close.rect = hits.close;
+            self.peer_board_rows = hits.rows;
+            self.frame_occluder_rects.push(rect);
+        }
         self.hit_hops_close.rect = None;
         self.hops_dialog_rows.clear();
         if self.hops_dialog.is_some() {

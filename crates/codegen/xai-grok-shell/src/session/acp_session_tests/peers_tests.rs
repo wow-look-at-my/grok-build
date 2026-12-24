@@ -3,6 +3,7 @@
 use super::peers::{PEERS_STATUS_METHOD, PeerTaskState, TEST_STORE_ROOT, seat_for_session};
 use super::support::create_test_actor;
 use super::*;
+use crate::extensions::peers::{PeerBoard, PeerBoardOp, PeerBoardResponse, PeerPost};
 use chrono::Utc;
 use std::path::Path;
 use xai_grok_peers::{Membership, Store};
@@ -285,6 +286,213 @@ async fn the_end_of_the_run_loop_takes_the_session_off_the_roster() {
 
             assert!(!network.is_joined());
             assert!(web.peers(Utc::now()).unwrap().is_empty());
+        })
+        .await;
+}
+
+/// The board of the user as the session of `actor` answers it.
+fn board_of(actor: &SessionActor) -> PeerBoard {
+    match actor.peer_board(PeerBoardOp::List) {
+        Ok(PeerBoardResponse::Board(board)) => board,
+        other => panic!("expected the board, got {other:?}"),
+    }
+}
+
+/// The post the session of `actor` answers `op` with.
+fn post_of(actor: &SessionActor, op: PeerBoardOp) -> PeerPost {
+    match actor.peer_board(op) {
+        Ok(PeerBoardResponse::Post(post)) => post,
+        other => panic!("expected a post, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn the_user_reads_the_board_with_marks_that_are_not_the_agent_s() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let store = TestStore::new();
+            let network = joined_seat(&store, "test-actor", "/work/api");
+            let (actor, _gateway, _commands) = actor_with_seat(Some(network.clone())).await;
+            let web = store.other("bbbb-2222", "/work/web");
+            let written = web
+                .post("API freeze on Friday", "No breaking changes.", Utc::now())
+                .expect("the post is written");
+
+            let board = board_of(&actor);
+            assert_eq!(board.handle, "api-ctor");
+            let handles: Vec<&str> = board.sessions.iter().map(|s| s.handle.as_str()).collect();
+            assert_eq!(handles, ["web-2222"], "the list names the other sessions");
+            let row = board.posts.first().expect("one post");
+            assert_eq!((row.id.as_str(), row.unread), (written.id.as_str(), true));
+            assert_eq!(row.author.handle, "web-2222");
+            assert!(!row.author.user);
+
+            let post = post_of(
+                &actor,
+                PeerBoardOp::Read {
+                    id: written.id.clone(),
+                },
+            );
+            assert_eq!(post.body, "No breaking changes.");
+            assert!(
+                !board_of(&actor).posts.first().expect("one post").unread,
+                "the user opened it"
+            );
+            let poll = network
+                .with_member(|member| member.poll())
+                .expect("joined")
+                .expect("the poll reads");
+            assert_eq!(
+                poll.unread_posts, 1,
+                "the agent has not read what the user opened"
+            );
+
+            assert_eq!(
+                actor.peer_board(PeerBoardOp::Read { id: "nope".into() }),
+                Ok(PeerBoardResponse::UnknownPost { id: "nope".into() })
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn the_user_writes_as_the_user_and_every_agent_is_told() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let store = TestStore::new();
+            let network = joined_seat(&store, "test-actor", "/work/api");
+            let (actor, _gateway, _commands) = actor_with_seat(Some(network.clone())).await;
+            let mut web = store.other("bbbb-2222", "/work/web");
+            network
+                .with_member(|member| member.poll())
+                .expect("joined")
+                .expect("the first poll reads");
+            web.poll().expect("the first poll reads");
+
+            let post = post_of(
+                &actor,
+                PeerBoardOp::Post {
+                    title: "  Stop work on the parser ".into(),
+                    body: "It moves to another team.\n".into(),
+                },
+            );
+            assert_eq!(post.title, "Stop work on the parser");
+            assert_eq!(post.body, "It moves to another team.");
+            assert!(post.author.user);
+            assert_eq!(post.author.handle, "api-ctor");
+            assert!(
+                !board_of(&actor).posts.first().expect("one post").unread,
+                "the user wrote it"
+            );
+
+            let told_web = web.poll().expect("the poll reads").notices;
+            assert!(
+                matches!(
+                    told_web.as_slice(),
+                    [xai_grok_peers::BoardNotice::NewPost { author, .. }] if author.human
+                ),
+                "the other agent is told: {told_web:?}"
+            );
+            let poll = network
+                .with_member(|member| member.poll())
+                .expect("joined")
+                .expect("the poll reads");
+            assert_eq!(
+                poll.notices.len(),
+                1,
+                "the agent of the same session is told"
+            );
+            let status = actor.peer_status(&network, &poll, 1);
+            assert_eq!(
+                status["notices"],
+                serde_json::json!([]),
+                "the user gets no toast for the user's own post"
+            );
+            assert_eq!(status["boardSize"], serde_json::json!([1, 0]));
+
+            web.reply(&post.id, "stopped", Utc::now())
+                .expect("the reply is written");
+            let after = post_of(
+                &actor,
+                PeerBoardOp::Reply {
+                    id: post.id.clone(),
+                    body: "thanks".into(),
+                },
+            );
+            let replies: Vec<(&str, bool, bool)> = after
+                .replies
+                .iter()
+                .map(|reply| (reply.body.as_str(), reply.author.user, reply.new))
+                .collect();
+            assert_eq!(
+                replies,
+                [("stopped", false, true), ("thanks", true, false)],
+                "the reply of the agent was new, and the user's own is not"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn the_board_refuses_a_text_that_does_not_fit_and_writes_nothing() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let store = TestStore::new();
+            let network = joined_seat(&store, "test-actor", "/work/api");
+            let (actor, _gateway, _commands) = actor_with_seat(Some(network)).await;
+            let rejected = |op: PeerBoardOp| match actor.peer_board(op) {
+                Ok(PeerBoardResponse::Rejected { reason }) => reason,
+                other => panic!("expected a refusal, got {other:?}"),
+            };
+
+            let reason = rejected(PeerBoardOp::Post {
+                title: "  ".into(),
+                body: "body".into(),
+            });
+            assert_eq!(reason, "A post needs a title.");
+            let reason = rejected(PeerBoardOp::Post {
+                title: "t".repeat(121),
+                body: String::new(),
+            });
+            assert!(reason.contains("121 characters"), "{reason}");
+            let reason = rejected(PeerBoardOp::Post {
+                title: "title".into(),
+                body: "b".repeat(16 * 1024 + 1),
+            });
+            assert!(reason.contains("The body is 16385 bytes"), "{reason}");
+            assert!(board_of(&actor).posts.is_empty(), "nothing was written");
+
+            let reason = rejected(PeerBoardOp::Reply {
+                id: "a1b2c3".into(),
+                body: " ".into(),
+            });
+            assert_eq!(reason, "A reply needs a text.");
+            assert_eq!(
+                actor.peer_board(PeerBoardOp::Reply {
+                    id: "a1b2c3".into(),
+                    body: "text".into(),
+                }),
+                Ok(PeerBoardResponse::UnknownPost {
+                    id: "a1b2c3".into()
+                })
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_session_that_is_off_the_network_says_so_and_shows_no_board() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let _store = TestStore::new();
+            for seat in [None, Some(PeerNetwork::default())] {
+                let (actor, _gateway, _commands) = actor_with_seat(seat).await;
+                let answer = actor.peer_board(PeerBoardOp::List);
+                assert!(
+                    matches!(&answer, Ok(PeerBoardResponse::Off { reason }) if !reason.is_empty()),
+                    "got {answer:?}"
+                );
+            }
         })
         .await;
 }

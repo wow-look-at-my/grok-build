@@ -1109,6 +1109,7 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
         Action::ShowQueue => dispatch_show_queue(app),
         Action::ShowTasks => dispatch_show_tasks(app),
         Action::OpenHopsDialog => super::hops::open_hops_dialog(app),
+        Action::PeerBoard(op) => super::peer_board::start(app, op),
         Action::ProbeRoute => super::hops::probe_route(app),
         Action::ToggleHop {
             provider_id,
