@@ -301,7 +301,7 @@ impl CopySource {
                 a = ls;
             }
         }
-        self.balance(source, a, b)
+        self.balance(source, a, b, false)
     }
 
     /// The selection is inside the content of one code span or code block.
@@ -313,8 +313,8 @@ impl CopySource {
         })
     }
 
-    /// Slice `a..b` of the source, with each marker that the slice cut off put back.
-    fn balance(&self, source: &str, mut a: usize, mut b: usize) -> Option<CopyText> {
+    /// Slice `a..b` of the source, with each marker that the slice cut off put back. A cell copy never takes the table header.
+    fn balance(&self, source: &str, mut a: usize, mut b: usize, in_cell: bool) -> Option<CopyText> {
         if a >= b {
             return None;
         }
@@ -323,7 +323,8 @@ impl CopySource {
         }
         // Move an end that is inside a marker to the edge of the marker.
         for s in &self.spans {
-            if s.range.end <= a || s.range.start >= b {
+            if s.range.end <= a || s.range.start >= b || (in_cell && s.kind == CopySpanKind::Table)
+            {
                 continue;
             }
             if s.range.start < a && a < s.open_end {
@@ -343,7 +344,8 @@ impl CopySource {
         let mut out = String::new();
         let mut closers: Vec<&CopySpan> = Vec::new();
         for s in &self.spans {
-            if s.range.end <= a || s.range.start >= b {
+            if s.range.end <= a || s.range.start >= b || (in_cell && s.kind == CopySpanKind::Table)
+            {
                 continue;
             }
             if s.range.start < a && a < s.close_start {
@@ -363,15 +365,19 @@ impl CopySource {
             if !out.ends_with('\n') {
                 out.push('\n');
             }
-            let closer = closer.trim();
-            if closer.is_empty() {
+            // Keep the indent of the fence: a fence in a list item closes at the indent of the item.
+            let closer = closer.trim_matches(['\n', '\r']).trim_end();
+            if closer.trim_start().is_empty() {
                 // An open fence has no closer yet: close it with its own fence.
-                let opener = source.get(s.range.start..s.open_end)?.trim_start();
-                let fence: String = opener
-                    .chars()
-                    .take_while(|c| matches!(c, '`' | '~'))
-                    .collect();
-                out.push_str(&fence);
+                let opener = source.get(s.range.start..s.open_end)?;
+                let indent = opener.len() - opener.trim_start().len();
+                let fence = opener
+                    .char_indices()
+                    .skip_while(|(at, _)| *at < indent)
+                    .take_while(|(_, c)| matches!(c, '`' | '~'))
+                    .last()
+                    .map_or(indent, |(at, c)| at + c.len_utf8());
+                out.push_str(opener.get(..fence)?);
             } else {
                 out.push_str(closer);
             }
@@ -443,7 +449,7 @@ impl CopySource {
         }
         let cell = t.cells.get(row * t.n_cols + col)?;
         let Some(plain) = plain else {
-            return self.balance(source, cell.src.start, cell.src.end);
+            return self.balance(source, cell.src.start, cell.src.end, true);
         };
         let mut a = None;
         let mut b = None;
@@ -462,7 +468,7 @@ impl CopySource {
             a.get_or_insert(from);
             b = Some(to);
         }
-        self.balance(source, a?, b?)
+        self.balance(source, a?, b?, true)
     }
 }
 
@@ -728,8 +734,13 @@ mod tests {
             "```mermaid\nflowchart TD\n  A --> B\n```\n\ntail\n",
             include_str!("../fuzz/seeds/render_all/bench.md"),
         ];
-        for md in docs {
-            let (out, index) = render_markdown_copy_source(md, STYLE, true, None, Some(60), true);
+        let highlighters = [None, Some(crate::syntax::test_syntect())];
+        for (md, syntect) in docs
+            .into_iter()
+            .flat_map(|md| highlighters.map(|syntect| (md, syntect)))
+        {
+            let (out, index) =
+                render_markdown_copy_source(md, STYLE, true, syntect, Some(60), true);
             assert_eq!(
                 index.lines().len(),
                 out.lines.len(),
@@ -811,6 +822,39 @@ mod tests {
         assert_eq!(
             copy(md, "fn b", "Outro"),
             src("```rust\nfn b() {}\n```\n\nOutro")
+        );
+    }
+
+    /// Highlighted code is drawn without the indent of its list item. The source keeps it, and the copy is the source.
+    #[test]
+    fn highlighted_code_in_a_list_item_copies_as_its_source_lines() {
+        let md = "- item\n  ```rust\n  let x = 1;\n  let y = 2;\n  ```\n- next\n";
+        let syntect = crate::syntax::test_syntect();
+        let (out, index) = render_markdown_copy_source(md, STYLE, true, Some(syntect), None, true);
+        let lines: Vec<String> = out
+            .lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        let start = find(&lines, "•", CopyPos { line: 0, col: 0 }, false);
+        let end = find(&lines, "next", start, true);
+        assert_eq!(
+            index.markdown_for(md, start, end, true),
+            Some(src(md.trim_end()))
+        );
+        // Inside the block, the drawn code is the answer.
+        let start = find(&lines, "let x", CopyPos { line: 0, col: 0 }, false);
+        let end = find(&lines, "y = 2;", start, true);
+        assert_eq!(
+            index.markdown_for(md, start, end, true),
+            Some(CopyText::Rendered)
+        );
+        // From the item text into the block: the closing fence keeps the indent of the item.
+        let start = find(&lines, "item", CopyPos { line: 0, col: 0 }, false);
+        let end = find(&lines, "x = 1;", start, true);
+        assert_eq!(
+            index.markdown_for(md, start, end, false),
+            Some(src("item\n  ```rust\n  let x = 1;\n  ```"))
         );
     }
 

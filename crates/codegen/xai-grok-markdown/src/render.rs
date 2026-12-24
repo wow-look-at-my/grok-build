@@ -142,11 +142,7 @@ impl<'a> std::fmt::Display for StyledStr<'a> {
 }
 
 impl<'a, 'b> ParsedMarkdown<'a, 'b> {
-    fn apply_transforms<'t>(&self, text: &'t str, start: usize, pretty: bool) -> Cow<'t, str> {
-        self.apply_transforms_mapped(text, start, pretty, None)
-    }
-
-    /// [`Self::apply_transforms`], and `pieces` gets the source range of each part of the result.
+    /// Apply the transforms that overlap `text` (at source byte `start`). `pieces` gets the source range of each part of the result.
     fn apply_transforms_mapped<'t>(
         &self,
         text: &'t str,
@@ -223,7 +219,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
             if pos < end
                 && let Some(rest) = text.get(pos - start..)
             {
-                if let Some(pieces) = pieces.as_deref_mut() {
+                if let Some(pieces) = pieces {
                     pieces.push(Piece {
                         out: result.len()..result.len() + rest.len(),
                         src: pos..end,

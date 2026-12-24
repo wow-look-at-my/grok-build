@@ -402,18 +402,19 @@ impl MarkdownContent {
         })
     }
 
-    /// Run `f` with the copy index of the rows that the last wrap drew.
-    /// `None` in raw mode, before a wrap, and when a fresh render of the source does not match the drawn lines.
+    /// Run `f` with the copy index of the rows that a wrap to `width` draws.
+    /// `None` in raw mode, and when a fresh render of the source does not match the drawn lines.
     /// `f` must not call back into this content.
-    pub fn with_copy_index<R>(&self, f: impl FnOnce(CopyIndex<'_>) -> R) -> Option<R> {
-        if self.current_raw {
+    pub fn with_copy_index<R>(
+        &self,
+        width: usize,
+        f: impl FnOnce(CopyIndex<'_>) -> R,
+    ) -> Option<R> {
+        if self.current_raw || width == 0 {
             return None;
         }
+        self.ensure_wrapped(width);
         let mut state = self.state.borrow_mut();
-        let width = state.cache_width;
-        if state.cache_generation != self.generation || width == 0 {
-            return None;
-        }
         let fresh = state
             .copy
             .as_ref()
