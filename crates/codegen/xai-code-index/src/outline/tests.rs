@@ -97,9 +97,15 @@ fn rust_doc_comment_and_attributes_start_the_symbol() {
     assert!(area.has_body);
     // The signature in the trait has no body.
     assert!(!symbol(Lang::Rust, RUST, "Area::area").has_body);
+    // The enum and its impl block share one qualified name.
+    let block = outline(Lang::Rust, RUST.as_bytes())
+        .symbols
+        .into_iter()
+        .find(|s| s.kind == SymbolKind::Impl)
+        .expect("an impl block");
     assert_eq!(
-        symbol(Lang::Rust, RUST, "Shape").signature,
-        "impl Area for Shape"
+        (block.qualified.as_str(), block.signature.as_str()),
+        ("Shape", "impl Area for Shape")
     );
 }
 

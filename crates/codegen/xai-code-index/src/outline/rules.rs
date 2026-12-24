@@ -230,7 +230,10 @@ fn visit_go<'t>(cx: &mut Cx<'_>, node: Node<'t>, scope: &Scope, _outer: Option<N
         "type_declaration" => {
             let specs = named_children(node);
             // `type X struct {…}` starts at `type`. A member of a `type ( … )` group starts at its own name.
-            let alone = specs.len() == 1;
+            let alone = specs.len() == 1
+                && specs
+                    .first()
+                    .is_some_and(|s| s.start_position().row == node.start_position().row);
             for spec in specs {
                 if !matches!(spec.kind(), "type_spec" | "type_alias") {
                     continue;
@@ -287,7 +290,10 @@ fn visit_go<'t>(cx: &mut Cx<'_>, node: Node<'t>, scope: &Scope, _outer: Option<N
                 K::Var
             };
             let specs = go_specs(node);
-            let alone = specs.len() == 1;
+            let alone = specs.len() == 1
+                && specs
+                    .first()
+                    .is_some_and(|s| s.start_position().row == node.start_position().row);
             for spec in specs {
                 for name in children_by_field(spec, "name") {
                     if name.kind() != "identifier" {

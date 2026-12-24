@@ -130,14 +130,19 @@ fn files_and_count_modes_report_no_lines() {
 #[test]
 fn a_binary_file_and_a_large_file_are_skipped() {
     let big = "needle\n".repeat(2000);
+    // The searcher looks for a NUL in each block it reads. This sits far past the first block.
+    let late = format!("needle\n{}\0\n", "filler line\n".repeat(40_000));
     let (_dir, paths) = tree(&[
         ("a.bin", b"\0\0needle\n"),
         ("b.txt", b"needle\n"),
         ("big.txt", big.as_bytes()),
-        ("late.bin", b"needle\nmore\n\0\n"),
+        ("late.bin", late.as_bytes()),
     ]);
     let mut spec = SearchSpec::new("needle");
     spec.max_file_bytes = Some(1000);
+    let small = search_files(&paths, true, &spec).expect("search");
+    assert_eq!(small.files.len(), 1, "only b.txt is under the size limit");
+    spec.max_file_bytes = Some(1_000_000);
     let output = search_files(&paths, true, &spec).expect("search");
     let names: Vec<_> = output
         .files
@@ -156,9 +161,14 @@ fn a_binary_file_and_a_large_file_are_skipped() {
     // A NUL after a match is reported, so a caller can tell the file was read in part.
     assert_eq!(
         names,
-        [("b.txt".to_owned(), false), ("late.bin".to_owned(), true)]
+        [
+            ("b.txt".to_owned(), false),
+            ("big.txt".to_owned(), false),
+            ("late.bin".to_owned(), true)
+        ]
     );
     // A file the caller named itself is read whatever its size.
+    spec.max_file_bytes = Some(1000);
     let output = search_files(&paths, false, &spec).expect("search");
     assert!(output.files.iter().any(|f| f.path.ends_with("big.txt")));
 }
