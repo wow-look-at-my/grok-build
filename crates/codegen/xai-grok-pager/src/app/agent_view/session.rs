@@ -405,6 +405,7 @@ impl AgentView {
             overlay_stop_label: None,
             overlay_can_cycle: false,
             mcp_init_progress: None,
+            peer_status: None,
             session_starting_since: None,
             session_new_phase: None,
             pending_session_id: None,

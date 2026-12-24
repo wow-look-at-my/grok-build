@@ -1360,6 +1360,13 @@ impl AgentView {
         }) {
             status.push("mcp", mcp_line);
         }
+        if let Some(line) = self
+            .peer_status
+            .as_ref()
+            .and_then(|status| crate::views::agent_status::peers_status_line(status, &theme))
+        {
+            status.push("peers", line);
+        }
         #[cfg(feature = "local-workspace")]
         if self.chat_kind || self.app_chat_mode {
             let label = self

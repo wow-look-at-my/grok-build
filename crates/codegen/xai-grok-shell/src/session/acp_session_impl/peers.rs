@@ -52,43 +52,83 @@ pub(crate) fn seat_for_session(
         return None;
     }
     let network = PeerNetwork::default();
-    if crate::util::config::peer_messaging_enabled() {
-        join(&network, session_id, cwd, None);
+    if crate::util::config::peer_messaging_enabled()
+        && let Err(error) = join(&network, session_id, cwd, None)
+    {
+        // The poll task tries again each second and logs when the join succeeds.
+        tracing::error!(session_id, %error, "{}", step_failed(JOIN));
     }
     Some(network)
 }
 
-/// Put the session on the roster. A failure is logged and the next poll tries again.
+const JOIN: &str = "join";
+const HEARTBEAT: &str = "heartbeat";
+const POLL: &str = "poll";
+
+/// What a failed step costs the session, for the log.
+fn step_failed(step: &str) -> &'static str {
+    match step {
+        JOIN => {
+            "peer messaging: this session could not join; it gets no message and no board notice until a join succeeds"
+        }
+        HEARTBEAT => {
+            "peer messaging: the heartbeat was not written; the other sessions see this one as stopped until one is"
+        }
+        _ => "peer messaging: the inbox and the board could not be read; the next poll tries again",
+    }
+}
+
+/// Put the session on the roster. `Ok(false)` means this process has no store.
 fn join(
     network: &PeerNetwork,
     session_id: &str,
     cwd: &std::path::Path,
     title: Option<String>,
-) -> bool {
+) -> std::io::Result<bool> {
     let Some(store) = store() else {
-        return false;
+        return Ok(false);
     };
     let cwd = cwd.to_string_lossy();
-    match Membership::join(
+    let member = Membership::join(
         store,
         session_id,
         std::process::id(),
         &cwd,
         title,
         Utc::now(),
-    ) {
-        Ok(member) => {
-            tracing::info!(session_id, handle = %member.me().handle, "peer messaging: joined");
-            network.set_member(Some(member));
-            true
-        }
-        Err(error) => {
-            tracing::error!(
-                session_id,
-                %error,
-                "peer messaging: this session could not join; it gets no message and no board notice until a join succeeds"
-            );
-            false
+    )?;
+    tracing::info!(session_id, handle = %member.me().handle, "peer messaging: joined");
+    network.set_member(Some(member));
+    Ok(true)
+}
+
+/// What the poll task keeps between polls.
+#[derive(Default)]
+pub(super) struct PeerTaskState {
+    /// The last status the pager got. `None` while the session is off the network.
+    pub(super) last_status: Option<serde_json::Value>,
+    /// The error text of each step that fails now. A failure that repeats is logged one time.
+    failing: std::collections::HashMap<&'static str, String>,
+}
+
+impl PeerTaskState {
+    /// Log the first failure of `step` and its recovery. Returns the value of a step that worked.
+    fn report<T>(&mut self, step: &'static str, result: std::io::Result<T>) -> Option<T> {
+        match result {
+            Ok(value) => {
+                if self.failing.remove(step).is_some() {
+                    tracing::info!(step, "peer messaging: the step works again");
+                }
+                Some(value)
+            }
+            Err(error) => {
+                let text = error.to_string();
+                if self.failing.get(step) != Some(&text) {
+                    tracing::error!(%error, "{}", step_failed(step));
+                    self.failing.insert(step, text);
+                }
+                None
+            }
         }
     }
 }
@@ -121,13 +161,12 @@ impl PeerSeat {
         let task_network = network.clone();
         let task = xai_spawn::spawn_local(async move {
             let mut polls: u32 = 0;
-            let mut last_status = None;
+            let mut state = PeerTaskState::default();
             loop {
                 let Some(session) = weak.upgrade() else {
                     return;
                 };
-                let status = session.peer_tick(&task_network, polls).await;
-                session.send_peer_status(status, &mut last_status);
+                session.peer_tick(&task_network, polls, &mut state).await;
                 drop(session);
                 polls = polls.wrapping_add(1);
                 tokio::time::sleep(POLL_EVERY).await;
@@ -149,13 +188,13 @@ impl Drop for PeerSeat {
 }
 
 impl SessionActor {
-    /// One poll: follow the setting, write the heartbeat, deliver what arrived.
-    /// Returns the status for the pager, or `None` when the poll learned nothing.
+    /// One poll: follow the setting, write the heartbeat, deliver what arrived, tell the pager.
     pub(super) async fn peer_tick(
         self: &Arc<Self>,
         network: &PeerNetwork,
         polls: u32,
-    ) -> Option<serde_json::Value> {
+        state: &mut PeerTaskState,
+    ) {
         let enabled = crate::util::config::peer_messaging_enabled();
         if enabled != network.is_joined() {
             if enabled {
@@ -165,8 +204,8 @@ impl SessionActor {
                     self.tool_context.cwd.as_path(),
                     self.peer_title(),
                 );
-                if !joined {
-                    return None;
+                if state.report(JOIN, joined) != Some(true) {
+                    return;
                 }
             } else {
                 leave(network);
@@ -176,30 +215,37 @@ impl SessionActor {
             self.apply_pending_settings_rebuild().await;
         }
         if !enabled {
-            return Some(serde_json::json!({
-                "sessionId": self.session_info.id.0.as_ref(),
-                "joined": false,
-            }));
+            // Only a session that showed a seat has one to clear.
+            if state.last_status.take().is_some() {
+                self.send_peer_status(serde_json::json!({
+                    "sessionId": self.session_info.id.0.as_ref(),
+                    "joined": false,
+                }));
+            }
+            return;
         }
         if polls % HEARTBEAT_EVERY_POLLS == 0 {
             let busy = self.turn_is_running();
             let title = self.peer_title();
-            if let Some(Err(error)) =
+            if let Some(written) =
                 network.with_member(|member| member.heartbeat(busy, title, Utc::now()))
             {
-                tracing::error!(%error, "peer messaging: the heartbeat was not written; the other sessions see this one as stopped until one is");
+                state.report(HEARTBEAT, written);
             }
         }
-        let poll = match network.with_member(|member| member.poll()) {
-            Some(Ok(poll)) => poll,
-            Some(Err(error)) => {
-                tracing::error!(%error, "peer messaging: the inbox and the board could not be read; the next poll tries again");
-                return None;
-            }
-            None => return None,
+        let Some(polled) = network.with_member(|member| member.poll()) else {
+            return;
+        };
+        let Some(poll) = state.report(POLL, polled) else {
+            return;
         };
         self.deliver_peer_poll(&poll);
-        Some(self.peer_status(network, &poll))
+        let status = self.peer_status(network, &poll);
+        // The pager keeps the last status, so an unchanged one is not sent again.
+        if state.last_status.as_ref() != Some(&status) {
+            self.send_peer_status(status.clone());
+            state.last_status = Some(status);
+        }
     }
 
     /// Hand a poll to the model. A direct message goes the way a subagent's
@@ -259,20 +305,9 @@ impl SessionActor {
         })
     }
 
-    /// Send `status` to the pager. The pager keeps the last one, so an unchanged status is not sent again.
-    pub(super) fn send_peer_status(
-        &self,
-        status: Option<serde_json::Value>,
-        last: &mut Option<serde_json::Value>,
-    ) {
-        let Some(payload) = status else {
-            return;
-        };
-        if last.as_ref() == Some(&payload) {
-            return;
-        }
-        *last = Some(payload.clone());
-        if let Ok(params) = serde_json::value::to_raw_value(&payload) {
+    /// Send `status` to the pager.
+    fn send_peer_status(&self, status: serde_json::Value) {
+        if let Ok(params) = serde_json::value::to_raw_value(&status) {
             self.notifications
                 .gateway
                 .forward_fire_and_forget(acp::ExtNotification::new(

@@ -1965,6 +1965,44 @@ mod tests {
         .expect("agent should build for every pager-reachable flag combination")
     }
     #[tokio::test]
+    async fn the_peers_tool_is_offered_to_a_top_level_session_on_the_network_and_to_no_other() {
+        use crate::config::AgentDefinition;
+        use xai_grok_tools::computer::local::LocalTerminalBackend;
+        use xai_grok_tools::notification::ToolNotificationHandle;
+        let has_peers = |peers_enabled: bool, audience: PromptAudience| async move {
+            let agent = AgentBuilder::new(
+                std::env::temp_dir(),
+                Arc::new(LocalTerminalBackend::new()),
+                ToolNotificationHandle::noop(),
+            )
+            .from_definition(AgentDefinition::default_grok_build())
+            .with_peers_enabled(peers_enabled)
+            .with_prompt_audience(audience)
+            .build()
+            .await
+            .expect("the agent builds");
+            let names: Vec<String> = agent
+                .tool_definitions()
+                .await
+                .into_iter()
+                .map(|definition| definition.function.name)
+                .collect();
+            assert_eq!(
+                names.iter().filter(|name| *name == "peers").count()
+                    + names.iter().filter(|name| *name == "send_message").count(),
+                usize::from(names.contains(&"peers".to_owned())) + 1,
+                "each messaging tool is listed one time: {names:?}"
+            );
+            names.contains(&"peers".to_owned())
+        };
+        assert!(has_peers(true, PromptAudience::Primary).await);
+        assert!(!has_peers(false, PromptAudience::Primary).await);
+        assert!(
+            !has_peers(true, PromptAudience::Subagent).await,
+            "a subagent has no seat, so it gets no peers tool"
+        );
+    }
+    #[tokio::test]
     async fn pager_flag_combinations_satisfy_tool_invariants() {
         use crate::config::AgentDefinition;
         struct PagerFlagCase {

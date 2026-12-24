@@ -12361,6 +12361,7 @@ dependencies = [
  "xai-grok-net",
  "xai-grok-otel",
  "xai-grok-paths",
+ "xai-grok-peers",
  "xai-grok-plugin-marketplace",
  "xai-grok-sampler",
  "xai-grok-sampling-types",

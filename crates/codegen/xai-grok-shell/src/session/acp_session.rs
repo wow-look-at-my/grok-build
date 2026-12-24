@@ -2100,6 +2100,9 @@ mod memory_config_tests;
 #[path = "acp_session_tests/parallel_dispatch_tests.rs"]
 mod parallel_dispatch_tests;
 #[cfg(test)]
+#[path = "acp_session_tests/peers_tests.rs"]
+mod peers_tests;
+#[cfg(test)]
 #[path = "acp_session_tests/prompt_context_persistence_tests.rs"]
 mod prompt_context_persistence_tests;
 #[cfg(test)]
