@@ -121,9 +121,11 @@ jobs:
 
       # Each test runs in its own process under a per-test timeout (.config/nextest.toml), which cargo test has none of.
       - name: Install cargo-nextest
+        # --retry-max-time bounds the retries, not one transfer. Without --max-time a mirror that accepts the connection and then stalls holds the step open until the job's ceiling.
+        timeout-minutes: 15
         run: |
           mkdir -p "${{ runner.temp }}/nextest-bin"
-          curl -fsSL --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors -o "${{ runner.temp }}/nextest.tar.gz" \
+          curl -fsSL --max-time 600 --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors -o "${{ runner.temp }}/nextest.tar.gz" \
             -H "Authorization: Bearer $BUILDHOST_READ_TOKEN" \
             "$GROK_RELEASE_MIRROR/github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.143/cargo-nextest-0.9.143-x86_64-unknown-linux-gnu.tar.gz"
           tar -xzf "${{ runner.temp }}/nextest.tar.gz" -C "${{ runner.temp }}/nextest-bin"
@@ -219,7 +221,7 @@ jobs:
       - name: Install cargo-nextest
         run: |
           mkdir -p "${{ runner.temp }}/nextest-bin"
-          curl -fsSL --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors -o "${{ runner.temp }}/nextest.tar.gz" \
+          curl -fsSL --max-time 600 --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors -o "${{ runner.temp }}/nextest.tar.gz" \
             -H "Authorization: Bearer $BUILDHOST_READ_TOKEN" \
             "$GROK_RELEASE_MIRROR/github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.143/cargo-nextest-0.9.143-x86_64-unknown-linux-gnu.tar.gz"
           tar -xzf "${{ runner.temp }}/nextest.tar.gz" -C "${{ runner.temp }}/nextest-bin"
@@ -338,7 +340,7 @@ jobs:
       - name: Install zig (pinned 0.14.1)
         if: matrix.darwin
         run: |
-          curl -fsSL --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors -o "${{ runner.temp }}/zig.tar.xz" https://ziglang.org/download/0.14.1/zig-x86_64-linux-0.14.1.tar.xz
+          curl -fsSL --max-time 600 --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors -o "${{ runner.temp }}/zig.tar.xz" https://ziglang.org/download/0.14.1/zig-x86_64-linux-0.14.1.tar.xz
           echo "24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c  ${{ runner.temp }}/zig.tar.xz" | sha256sum -c -
           mkdir -p "${{ runner.temp }}/zig"
           tar -xJf "${{ runner.temp }}/zig.tar.xz" -C "${{ runner.temp }}/zig" --strip-components=1
@@ -349,7 +351,7 @@ jobs:
       - name: Install the macOS SDK (pinned 14.5)
         if: matrix.darwin
         run: |
-          curl -fsSL --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors -o "${{ runner.temp }}/sdk.tar.xz" \
+          curl -fsSL --max-time 600 --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors -o "${{ runner.temp }}/sdk.tar.xz" \
             -H "Authorization: Bearer $BUILDHOST_READ_TOKEN" \
             "$GROK_RELEASE_MIRROR/github.com/joseluisq/macosx-sdks/releases/download/14.5/MacOSX14.5.sdk.tar.xz"
           echo "6e146275d19f027faa2e8354da5e0267513abf013b8f16ad65a231653a2b1c5d  ${{ runner.temp }}/sdk.tar.xz" | sha256sum -c -

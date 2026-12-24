@@ -9,7 +9,7 @@ runs:
       run: |
         # bin/protoc is the source of truth for this artifact and its sha256.
         # The mirror serves a stored copy after its first fetch, so a GitHub release CDN outage does not reach this job.
-        curl -fsSL --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors -o "$RUNNER_TEMP/protoc.zip" \
+        curl -fsSL --max-time 600 --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors -o "$RUNNER_TEMP/protoc.zip" \
           -H "Authorization: Bearer $BUILDHOST_READ_TOKEN" \
           "$GROK_RELEASE_MIRROR/github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-linux-x86_64.zip"
         echo "3e866620c5be27664f3d2fa2d656b5f3e09b5152b42f1bedbf427b333e90021a  $RUNNER_TEMP/protoc.zip" | sha256sum -c -
