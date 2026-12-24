@@ -6,6 +6,8 @@ use anstyle::Style as AnsiStyle;
 use ratatui::text::{Line, Span};
 use syntect::highlighting::Style as SyntectStyle;
 
+use crate::copy_source::{CopyCell, CopySpan, CopyTableSource};
+
 /// A range of text with optional styling.
 #[derive(Debug, Clone)]
 pub struct Highlight {
@@ -73,26 +75,10 @@ pub struct CellSpan {
     /// Hyperlink (url, id) when this span is inside a `[label](url)` link or autolink inside a table cell.
     /// `None` for plain text.
     pub link: Option<(String, u32)>,
-}
-
-impl CellSpan {
-    pub fn new(
-        text: String,
-        bold: bool,
-        italic: bool,
-        code: bool,
-        strike: bool,
-        link: Option<(String, u32)>,
-    ) -> Self {
-        Self {
-            text,
-            bold,
-            italic,
-            code,
-            strike,
-            link,
-        }
-    }
+    /// Source bytes that this text shows.
+    pub src: Range<usize>,
+    /// The text equals the source bytes.
+    pub exact: bool,
 }
 
 /// A table cell with styled content.
@@ -141,6 +127,10 @@ pub struct TableState {
     pub in_header: bool,
     /// Source byte range of the entire table.
     pub range: Range<usize>,
+    /// Copy source of the rows, header first. Filled only when the parser records copy sources.
+    pub copy_rows: Vec<Vec<CopyCell>>,
+    /// Copy source of the cells of the current row.
+    pub copy_row: Vec<CopyCell>,
 }
 
 impl TableState {
@@ -158,19 +148,23 @@ impl TableState {
             cell_link: None,
             in_header: false,
             range: start..start,
+            copy_rows: Vec::new(),
+            copy_row: Vec::new(),
         }
     }
 
-    /// Push text with current styling to the cell.
-    pub fn push_text(&mut self, text: &str) {
-        self.current_cell.spans.push(CellSpan::new(
-            text.to_string(),
-            self.cell_bold,
-            self.cell_italic,
-            self.cell_code,
-            self.cell_strike,
-            self.cell_link.clone(),
-        ));
+    /// Push text with current styling to the cell. The text shows the source bytes `src`; `exact` says that it equals them.
+    pub fn push_text(&mut self, text: &str, src: Range<usize>, exact: bool) {
+        self.current_cell.spans.push(CellSpan {
+            text: text.to_string(),
+            bold: self.cell_bold,
+            italic: self.cell_italic,
+            code: self.cell_code,
+            strike: self.cell_strike,
+            link: self.cell_link.clone(),
+            src,
+            exact,
+        });
     }
 }
 
@@ -228,6 +222,8 @@ pub struct TableReplace {
     pub hyperlinks: Vec<TableHyperlink>,
     pub cell_copies: Vec<TableCellCopy>,
     pub n_cols: usize,
+    /// Copy source of the cells. `None` when the parser does not record copy sources.
+    pub copy: Option<CopyTableSource>,
 }
 
 /// Rendered Mermaid diagram replacement for pretty mode rendering.
@@ -293,6 +289,8 @@ pub struct MarkdownBuffers {
     pub link_targets: Vec<LinkTarget>,
     /// Closed fenced code blocks, in document order (see [`CodeBlockMeta`]).
     pub code_blocks: Vec<CodeBlockMeta>,
+    /// Elements with markers, for copy as Markdown. Filled only when the parser records copy sources.
+    pub copy_spans: Vec<CopySpan>,
 
     // Render scratch buffers (used only during render())
     pub render_events: Vec<RenderEvent>,
@@ -311,6 +309,7 @@ impl MarkdownBuffers {
             mermaid_replaces: Vec::new(),
             link_targets: Vec::new(),
             code_blocks: Vec::new(),
+            copy_spans: Vec::new(),
             render_events: Vec::new(),
             current_spans: Vec::new(),
             active_highlights: Vec::new(),
@@ -327,6 +326,7 @@ impl MarkdownBuffers {
         self.mermaid_replaces.clear();
         self.link_targets.clear();
         self.code_blocks.clear();
+        self.copy_spans.clear();
         self.render_events.clear();
         self.current_spans.clear();
         self.active_highlights.clear();

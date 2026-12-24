@@ -914,6 +914,12 @@ pub async fn set_model_input_display(value: String) -> Result<()> {
     update_config(|cfg| cfg.ui.model_input_display = Some(value)).await
 }
 
+/// Persist `[ui].copy_format` via `update_config`.
+/// Value is one of the canonical strings `markdown` | `text`.
+pub async fn set_copy_format(value: String) -> Result<()> {
+    update_config(|cfg| cfg.ui.copy_format = Some(value)).await
+}
+
 /// Persist the request priority of `lane` in `[ui]`.
 pub async fn set_request_priority(
     lane: xai_grok_sampling_types::RequestLane,

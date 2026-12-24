@@ -13,6 +13,7 @@ use std::cell::Cell;
 
 use xai_grok_shared::ui_config::UiConfig;
 
+use super::copy_format::CopyFormat;
 use super::follow_up_behavior::FollowUpBehavior;
 use super::model_input_display::ModelInputDisplay;
 use super::render_mermaid::RenderMermaid;
@@ -574,6 +575,38 @@ pub fn set_model_input_display(value: ModelInputDisplay) {
     MODEL_INPUT_DISPLAY_LOADED.with(|l| l.set(true));
 }
 
+thread_local! {
+    static COPY_FORMAT_CURRENT: Cell<CopyFormat> = const { Cell::new(CopyFormat::Markdown) };
+    static COPY_FORMAT_LOADED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// What a mouse selection copies. Must stay on the main thread, like `load_render_mermaid`.
+pub fn load_copy_format() -> CopyFormat {
+    COPY_FORMAT_LOADED.with(|loaded| {
+        if !loaded.get() {
+            let value = copy_format_from_config_str(
+                load_str_from_effective_config("copy_format").as_deref(),
+            );
+            COPY_FORMAT_CURRENT.with(|c| c.set(value));
+            loaded.set(true);
+        }
+    });
+    COPY_FORMAT_CURRENT.with(|c| c.get())
+}
+
+/// An absent or unrecognized config value falls back to `Markdown`.
+fn copy_format_from_config_str(value: Option<&str>) -> CopyFormat {
+    value
+        .and_then(CopyFormat::from_canonical)
+        .unwrap_or_default()
+}
+
+/// Replace cached `copy_format` (optimistic update from the settings modal).
+pub fn set_copy_format(value: CopyFormat) {
+    COPY_FORMAT_CURRENT.with(|c| c.set(value));
+    COPY_FORMAT_LOADED.with(|l| l.set(true));
+}
+
 /// Seed all caches from the live `UiConfig` at startup so subsequent `load*()` calls never hit disk on the render hot path.
 pub fn prime(ui: &UiConfig) {
     set(ui.compact_mode);
@@ -598,6 +631,7 @@ pub fn prime(ui: &UiConfig) {
     let _ = load_scroll_lines();
     let _ = load_render_mermaid();
     let _ = load_model_input_display();
+    let _ = load_copy_format();
     let _ = load_show_thinking_blocks();
     let _ = load_group_tool_verbs();
     let _ = load_collapsed_edit_blocks();
@@ -963,6 +997,28 @@ mod tests {
             model_input_display_from_config_str(None),
             ModelInputDisplay::Collapsed
         );
+    }
+
+    #[test]
+    fn copy_format_round_trips_and_seeds() {
+        std::thread::spawn(|| {
+            for kind in [CopyFormat::Markdown, CopyFormat::Text] {
+                set_copy_format(kind);
+                assert_eq!(load_copy_format(), kind);
+            }
+        })
+        .join()
+        .unwrap();
+        assert_eq!(
+            copy_format_from_config_str(Some("markdown")),
+            CopyFormat::Markdown
+        );
+        assert_eq!(copy_format_from_config_str(Some("text")), CopyFormat::Text);
+        assert_eq!(
+            copy_format_from_config_str(Some("garbage")),
+            CopyFormat::Markdown
+        );
+        assert_eq!(copy_format_from_config_str(None), CopyFormat::Markdown);
     }
 
     /// `set_scroll_speed` clamps to `[1, 100]` to match the registry bounds.
