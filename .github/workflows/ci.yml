@@ -139,6 +139,7 @@ jobs:
         with:
           key: rustdeps-dev
           skip-on-hit: false
+          save-on: any
           paths: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
@@ -291,6 +292,7 @@ jobs:
         with:
           key: rustdeps-clippy
           skip-on-hit: false
+          save-on: any
           paths: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
@@ -383,6 +385,7 @@ jobs:
         with:
           key: rustdeps-release-${{ matrix.target }}
           skip-on-hit: false
+          save-on: any
           paths: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
@@ -542,6 +545,7 @@ jobs:
         with:
           key: rustdeps-darwin-sandbox
           skip-on-hit: false
+          save-on: any
           paths: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
