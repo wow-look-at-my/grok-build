@@ -1724,6 +1724,10 @@ impl AgentView {
 }
 
 #[cfg(test)]
+#[path = "selection_copy_markdown_tests.rs"]
+mod copy_markdown_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::actions::ActionRegistry;
