@@ -4,7 +4,7 @@ use super::command_split::{ChainMember, SplitChain};
 use super::support::*;
 use super::*;
 
-fn todo_call(id: &str) -> crate::sampling::types::ToolCallResponse {
+pub(super) fn todo_call(id: &str) -> crate::sampling::types::ToolCallResponse {
     crate::sampling::types::ToolCallResponse {
         id: id.to_string(),
         kind: "function".to_string(),
@@ -28,7 +28,7 @@ fn chain(members: &[(&str, bool)]) -> SplitChain {
     }
 }
 
-async fn tool_results(actor: &SessionActor) -> Vec<(String, String)> {
+pub(super) async fn tool_results(actor: &SessionActor) -> Vec<(String, String)> {
     actor
         .chat_state_handle
         .get_conversation()

@@ -209,12 +209,13 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 - The pager sends `example.invalid/model_agent`. The shell picks the newest eligible catalog model whose id names the family (`resolve_family_model` in `acp_session_impl/model_mention.rs`). It spawns a background `general-purpose` child with that model and effort and no owning prompt. A Stop does not cancel it. Its completion reaches the main agent like a background `task` child's.
 - No model of the family in the catalog is an error that lists the available ids. It never falls back to the parent model.
 
+## PreToolUse hooks run in parallel
+
+[docs/pre-tool-use-hooks-notes.md](docs/pre-tool-use-hooks-notes.md) holds this section: the handlers of one call. The calls of one response, and the order the outcome is read in.
+
 ## Subagent start-up cost
 
-- A child starts with none of the parent's conversation unless the spawn sets `fork_context`. The spawn tool's description says so, and asks the parent to name the files, the known facts and the form of the answer. `subagent_prompt.md` tells the child to start from the named files and to read a file in one call.
-- `fork_context` starts the child from the parent's live conversation, byte for byte (`verbatim_or_normalize_fork` in `agent/subagent/mod.rs`). A spawn runs inside a turn, so `complete_mid_turn_tail` first answers the tool calls that have no result. The child keeps the parent's system prompt. It keeps the parent's model and effort unless the spawn names another. It advertises the parent's tool list, less the tools it cannot run (`child_safe_tool_specs`). `FORK_NOTICE` opens its task. A parent over the fork guard, or one with an incoherent tail, falls back to the summarized fork.
-- A windowed read that stops before the last line ends with a note (`window_remainder_marker` in `read_file/mod.rs`): the file's line count and the next offset. Without it a model cannot tell a cut file from one that ended, and pages on in small slices.
-- The spawn tool takes an optional `reasoning_effort`. It is the per-spawn override that `resolve_effective_overrides` ranks above the role and the persona. An omitted value inherits.
+[docs/subagent-start-up-cost.md](docs/subagent-start-up-cost.md) holds this section: what a child starts with, `fork_context`, and the effort of a spawn.
 
 ## `/todo` capture feature notes
 

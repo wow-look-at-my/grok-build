@@ -22,7 +22,7 @@ It does things: it splits a `;`/`&&` chain into one tool call per command. It ke
 - Each call runs in a new shell, and the terminal keeps no shell state between calls. The split keeps each state setter in front of the later commands of its chain. The effect ends with the chain, as it does for the unsplit command.
 - A setter that a later call cannot repeat stops the split. That is a setter with a command substitution, which runs again. It is also a setter joined with `&&` to the command before it, because a later call cannot know whether it ran.
 - `split_command_list` (`bash/command_plan.rs`) refuses any other list that needs one shell. That covers an unexported assignment, `$?`/`$!` after the first command, and a stateful builtin. It also covers `||`, `&`, a heredoc, a subshell, a group and every compound command. A refused command runs unchanged.
-- The PreToolUse hooks of every chain member run at the same time, before the chain starts (`prefetch_chain_pre_tool_use`). Each call's gate then takes its own result. A member that is skipped has still had its hooks run.
+- The PreToolUse hooks of every call in a response run at the same time, before the first call is prepared (`prefetch_pre_tool_use`). That includes every chain member. Each call's gate then takes its own result. A member that is skipped has still had its hooks run.
 
 ## 2. Every stage of a pipe keeps its output
 
