@@ -226,7 +226,7 @@ impl SessionActor {
             }
             return;
         }
-        if polls % HEARTBEAT_EVERY_POLLS == 0 {
+        if polls.is_multiple_of(HEARTBEAT_EVERY_POLLS) {
             let busy = self.turn_is_running();
             let title = self.peer_title();
             let beat = network.with_member(|member| {

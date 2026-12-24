@@ -42,7 +42,7 @@ pub(super) fn handle_peers_status(notif: &acp::ExtNotification, app: &mut AppVie
     let Some((is_active, agent)) = mcp_target_agent(app, Some(&payload.session_id)) else {
         return false;
     };
-    let status = payload.joined.then(|| PeerStatus {
+    let status = payload.joined.then_some(PeerStatus {
         handle: payload.handle,
         peers: payload.peers,
         unread_posts: payload.unread_posts,
