@@ -173,25 +173,79 @@ fn split_call(
     Some((calls, SplitChain { members }))
 }
 
-/// The code index tool of this session: its name and its argument keys, as the model sees them.
-pub(super) struct NavTool {
+/// A native tool of this session: its name and its argument keys, as the model sees them.
+pub(super) struct NativeTool {
     pub(super) name: String,
     /// The client-facing name of a canonical argument.
     pub(super) key: Box<dyn Fn(&'static str) -> String>,
 }
 
-/// Turn each bash call that is one search the code index answers into a call of `nav`.
+/// The native tools a shell command can become. `None` when the session has no such tool.
+pub(super) struct NativeTools {
+    /// The code index, for a search command.
+    pub(super) nav: Option<NativeTool>,
+    /// The file read tool, for a command that only prints a file.
+    pub(super) read: Option<NativeTool>,
+}
+
+/// The call that answers `command` with no shell: the tool name and its arguments.
+fn native_call(command: &str, tools: &NativeTools) -> Option<(String, serde_json::Value)> {
+    use xai_grok_tools::implementations::grok_build::bash::command_plan::{
+        native_read, native_search,
+    };
+    let mut args = serde_json::Map::new();
+    if let (Some(nav), Some(search)) = (&tools.nav, native_search(command)) {
+        let mut set = |key: &'static str, value: serde_json::Value| {
+            args.insert((nav.key)(key), value);
+        };
+        set("action", search.action.into());
+        set("query", search.query.into());
+        if let Some(scope) = search.scope {
+            set("scope", scope.into());
+        }
+        if let Some(glob) = search.glob {
+            set("glob", glob.into());
+        }
+        if search.ignore_case {
+            set("ignore_case", true.into());
+        }
+        if let Some(context) = search.context {
+            set("context", context.into());
+        }
+        if let Some(output) = search.output {
+            set("output", output.into());
+        }
+        if let Some(limit) = search.limit {
+            set("limit", limit.into());
+        }
+        set("from_command", command.into());
+        return Some((nav.name.clone(), args.into()));
+    }
+    let (read_tool, read) = (tools.read.as_ref()?, native_read(command)?);
+    let mut set = |key: &'static str, value: serde_json::Value| {
+        args.insert((read_tool.key)(key), value);
+    };
+    set("target_file", read.path.into());
+    if let Some(offset) = read.offset {
+        set("offset", offset.into());
+    }
+    if let Some(limit) = read.limit {
+        set("limit", limit.into());
+    }
+    Some((read_tool.name.clone(), args.into()))
+}
+
+/// Turn each bash call that a native tool answers into a call of that tool.
 /// A member of a chain whose exit status the next member waits for stays a shell command:
 /// `rg x && echo found` asks the shell whether `rg` matched.
 /// Returns how many calls changed.
-pub(super) fn convert_search_calls(
+pub(super) fn convert_native_calls(
     items: &mut [ConversationItem],
     is_bash: impl Fn(&str) -> bool,
     keys: &BashKeys<'_>,
     chains: &[SplitChain],
-    nav: &NavTool,
+    tools: &NativeTools,
 ) -> usize {
-    use xai_grok_tools::implementations::grok_build::bash::command_plan::native_search;
     let gates_next = |id: &str| {
         chains.iter().any(|chain| {
             chain
@@ -224,36 +278,11 @@ pub(super) fn convert_search_calls(
             if background {
                 continue;
             }
-            let Some(search) = native_search(command) else {
+            let Some((name, native_args)) = native_call(command, tools) else {
                 continue;
             };
-            let mut nav_args = serde_json::Map::new();
-            let mut set = |key: &'static str, value: serde_json::Value| {
-                nav_args.insert((nav.key)(key), value);
-            };
-            set("action", search.action.into());
-            set("query", search.query.into());
-            if let Some(scope) = search.scope {
-                set("scope", scope.into());
-            }
-            if let Some(glob) = search.glob {
-                set("glob", glob.into());
-            }
-            if search.ignore_case {
-                set("ignore_case", true.into());
-            }
-            if let Some(context) = search.context {
-                set("context", context.into());
-            }
-            if let Some(output) = search.output {
-                set("output", output.into());
-            }
-            if let Some(limit) = search.limit {
-                set("limit", limit.into());
-            }
-            set("from_command", command.into());
-            call.name = nav.name.clone();
-            call.arguments = Arc::from(serde_json::Value::Object(nav_args).to_string());
+            call.name = name;
+            call.arguments = Arc::from(native_args.to_string());
             converted += 1;
         }
     }
@@ -294,27 +323,32 @@ impl SessionActor {
                 && bridge.tool_namespace(name) == Some(ToolNamespace::GrokBuild)
         };
         let chains = split_bash_calls(items, is_bash, &keys);
-        // A search command becomes a call of the code index, when this session has that tool.
-        let nav_name = renderer
-            .as_ref()
-            .and_then(|r| r.tool_for_kind(ToolKind::CodeNav))
-            .map(str::to_owned);
-        if let Some(name) = nav_name {
-            let nav_renderer = renderer.clone();
-            let nav = NavTool {
+        // A search or a plain file print becomes a call of the native tool, when this
+        // session has that tool. Only a grok_build tool: the arguments are its own.
+        let native = |kind: ToolKind| {
+            let name = renderer.as_ref()?.tool_for_kind(kind)?.to_owned();
+            if bridge.tool_namespace(&name) != Some(ToolNamespace::GrokBuild) {
+                return None;
+            }
+            let renderer = renderer.clone();
+            Some(NativeTool {
                 name,
                 key: Box::new(move |canonical| {
-                    nav_renderer
+                    renderer
                         .as_ref()
-                        .and_then(|r| r.param_for_kind(ToolKind::CodeNav, canonical))
+                        .and_then(|r| r.param_for_kind(kind, canonical))
                         .unwrap_or(canonical)
                         .to_string()
                 }),
-            };
-            let converted = convert_search_calls(items, is_bash, &keys, &chains, &nav);
-            if converted > 0 {
-                tracing::debug!(converted, "shell searches ran as code index calls");
-            }
+            })
+        };
+        let tools = NativeTools {
+            nav: native(ToolKind::CodeNav),
+            read: native(ToolKind::Read),
+        };
+        let converted = convert_native_calls(items, is_bash, &keys, &chains, &tools);
+        if converted > 0 {
+            tracing::debug!(converted, "shell commands ran as native tool calls");
         }
         chains
     }
@@ -502,11 +536,64 @@ mod tests {
         assert_eq!(split_bash_calls(&mut items, |_| true, &keys).len(), 1);
     }
 
-    fn nav() -> NavTool {
-        NavTool {
-            name: "code_nav".to_string(),
+    fn tool(name: &str) -> Option<NativeTool> {
+        Some(NativeTool {
+            name: name.to_string(),
             key: Box::new(|canonical| canonical.to_string()),
+        })
+    }
+
+    fn tools() -> NativeTools {
+        NativeTools {
+            nav: tool("code_nav"),
+            read: tool("read_file"),
         }
+    }
+
+    #[test]
+    fn a_shell_command_that_only_prints_a_file_becomes_a_read() {
+        let mut items = vec![assistant(vec![call(
+            "b1",
+            "shell",
+            serde_json::json!({"command": "cd crates; sed -n '590,820p' a/mod.rs; echo ----; cat b.rs; wc -l b.rs"}),
+        )])];
+        let is_bash = |name: &str| name == "shell";
+        let chains = split_bash_calls(&mut items, is_bash, &KEYS);
+        assert_eq!(
+            convert_native_calls(&mut items, is_bash, &KEYS, &chains, &tools()),
+            2
+        );
+        assert_eq!(
+            calls(&items[0]),
+            vec![
+                (
+                    "read_file".to_string(),
+                    serde_json::json!({"target_file": "crates/a/mod.rs", "offset": 590, "limit": 231})
+                ),
+                (
+                    "read_file".to_string(),
+                    serde_json::json!({"target_file": "crates/b.rs"})
+                ),
+                (
+                    "shell".to_string(),
+                    serde_json::json!({"command": "cd crates; wc -l b.rs"})
+                ),
+            ]
+        );
+        // A session with no read tool of its own leaves the command in the shell.
+        let mut items = vec![assistant(vec![call(
+            "b1",
+            "shell",
+            serde_json::json!({"command": "cat b.rs"}),
+        )])];
+        let no_read = NativeTools {
+            nav: tool("code_nav"),
+            read: None,
+        };
+        assert_eq!(
+            convert_native_calls(&mut items, is_bash, &KEYS, &[], &no_read),
+            0
+        );
     }
 
     /// Each call as its tool name and its arguments.
@@ -534,7 +621,7 @@ mod tests {
         let is_bash = |name: &str| name == "shell";
         let chains = split_bash_calls(&mut items, is_bash, &KEYS);
         assert_eq!(
-            convert_search_calls(&mut items, is_bash, &KEYS, &chains, &nav()),
+            convert_native_calls(&mut items, is_bash, &KEYS, &chains, &tools()),
             1
         );
         let calls = calls(&items[0]);
@@ -569,7 +656,7 @@ mod tests {
         let is_bash = |name: &str| name == "shell";
         let chains = split_bash_calls(&mut items, is_bash, &KEYS);
         assert_eq!(
-            convert_search_calls(&mut items, is_bash, &KEYS, &chains, &nav()),
+            convert_native_calls(&mut items, is_bash, &KEYS, &chains, &tools()),
             2
         );
         let names: Vec<String> = calls(&items[0]).into_iter().map(|c| c.0).collect();
@@ -587,7 +674,7 @@ mod tests {
         let is_bash = |name: &str| name == "shell";
         let chains = split_bash_calls(&mut items, is_bash, &KEYS);
         assert_eq!(
-            convert_search_calls(&mut items, is_bash, &KEYS, &chains, &nav()),
+            convert_native_calls(&mut items, is_bash, &KEYS, &chains, &tools()),
             1
         );
         let names: Vec<String> = calls(&items[0]).into_iter().map(|c| c.0).collect();
@@ -603,16 +690,19 @@ mod tests {
             serde_json::json!({"command": "rg alpha", "is_background": true}),
         )])];
         assert_eq!(
-            convert_search_calls(&mut items, |_| true, &KEYS, &[], &nav()),
+            convert_native_calls(&mut items, |_| true, &KEYS, &[], &tools()),
             0
         );
         let keys = BashKeys {
             command: "cmd_x",
             is_background: "bg_x",
         };
-        let renamed = NavTool {
-            name: "nav_x".to_string(),
-            key: Box::new(|canonical| format!("{canonical}_x")),
+        let renamed = NativeTools {
+            nav: Some(NativeTool {
+                name: "nav_x".to_string(),
+                key: Box::new(|canonical| format!("{canonical}_x")),
+            }),
+            read: None,
         };
         let mut items = vec![assistant(vec![call(
             "b1",
@@ -620,7 +710,7 @@ mod tests {
             serde_json::json!({"cmd_x": "fd -e rs"}),
         )])];
         assert_eq!(
-            convert_search_calls(&mut items, |_| true, &keys, &[], &renamed),
+            convert_native_calls(&mut items, |_| true, &keys, &[], &renamed),
             1
         );
         assert_eq!(

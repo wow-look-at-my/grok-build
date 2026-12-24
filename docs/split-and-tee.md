@@ -49,9 +49,9 @@ A last stage that is a bare `tail` over the pipe is taken out of the pipe. The c
 
 The result footer names the view and reports the real command's exit code.
 
-## 4. A search command becomes a code index call
+## 4. A search or a file print becomes a native tool call
 
-A bash call that is one search runs as a `code_nav` call over the code index, with no shell (`convert_search_calls`, `native_search` in `bash/command_plan/search_rewrite.rs`). The call keeps its id. The result starts with a line that names the command and tells the model to call `code_nav` itself the next time.
+A bash call that is one search runs as a `code_nav` call over the code index, with no shell (`native_search` in `bash/command_plan/search_rewrite.rs`). The call keeps its id. The result starts with a line that names the command and tells the model to call `code_nav` itself the next time.
 
 | the model wrote | what runs |
 | --- | --- |
@@ -61,7 +61,16 @@ A bash call that is one search runs as a `code_nav` call over the code index, wi
 | `fd -e proto` | `files`, query `*.proto` |
 | `cd crates && rg needle` | `search`, query `needle`, scope `crates` |
 
-- Only `cd DIR` may stand in front, and only a `head` stage may follow.
+A command that only prints lines of one file runs as a `read_file` call (`native_read`), with that tool's line numbers and limits.
+
+| the model wrote | what runs |
+| --- | --- |
+| `cat src/lib.rs` | `read_file` of `src/lib.rs` |
+| `sed -n '590,820p' a/mod.rs` | `read_file`, offset 590, limit 231 |
+| `head -n 50 a.rs` | `read_file`, limit 50 |
+
+- `convert_native_calls` makes both conversions. A session whose search or read tool is not the grok_build one keeps the command in the shell.
+- Only `cd DIR` and a label may stand in front, and only a `head` stage may follow a search. A read takes no pipe.
 - Every word must be plain text. A word the shell expands (`$VAR`, a glob, `~`, a redirect other than `2>/dev/null`) leaves the command in the shell.
 - A flag the rewrite does not know leaves the command in the shell. So does a flag that changes which files are read, such as `--hidden`.
 - Plain `grep` reads `+ ? | ( ) { }` as text. The index reads them as operators. A plain `grep` pattern with one of them stays in the shell.

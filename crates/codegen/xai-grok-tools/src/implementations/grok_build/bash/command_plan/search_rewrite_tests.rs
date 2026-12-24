@@ -116,6 +116,96 @@ fn a_head_stage_a_cd_and_a_dropped_error_stream_are_read() {
 }
 
 #[test]
+fn a_label_in_front_of_a_search_is_skipped() {
+    assert_eq!(
+        native_search("cd crates; echo '--- uses ---'; rg needle src"),
+        Some(NativeSearch {
+            scope: Some("crates/src".to_owned()),
+            ..search("needle")
+        })
+    );
+    // An `echo` that can do work is not a label.
+    assert_eq!(native_search("echo \"$(date)\"; rg needle"), None);
+}
+
+fn read(path: &str, offset: Option<u64>, limit: Option<u64>) -> Option<NativeRead> {
+    Some(NativeRead {
+        path: path.to_owned(),
+        offset,
+        limit,
+    })
+}
+
+#[test]
+fn a_command_that_only_prints_a_file_becomes_a_read() {
+    assert_eq!(
+        native_read("cat src/lib.rs"),
+        read("src/lib.rs", None, None)
+    );
+    assert_eq!(
+        native_read("cat -n src/lib.rs"),
+        read("src/lib.rs", None, None)
+    );
+    assert_eq!(
+        native_read("sed -n '590,820p' crates/a/mod.rs"),
+        read("crates/a/mod.rs", Some(590), Some(231))
+    );
+    assert_eq!(
+        native_read("sed -n 40,120p a.rs"),
+        read("a.rs", Some(40), Some(81))
+    );
+    assert_eq!(
+        native_read("sed -n '7p' a.rs"),
+        read("a.rs", Some(7), Some(1))
+    );
+    assert_eq!(
+        native_read("sed -n '300,$p' a.rs"),
+        read("a.rs", Some(300), None)
+    );
+    assert_eq!(native_read("head -n 50 a.rs"), read("a.rs", None, Some(50)));
+    assert_eq!(native_read("head -50 a.rs"), read("a.rs", None, Some(50)));
+    assert_eq!(native_read("head -n50 a.rs"), read("a.rs", None, Some(50)));
+    assert_eq!(native_read("head a.rs"), read("a.rs", None, Some(10)));
+    assert_eq!(
+        native_read("cd /repo/crates && sed -n 1,20p core/search.rs 2>/dev/null"),
+        read("/repo/crates/core/search.rs", Some(1), Some(20))
+    );
+    assert_eq!(
+        native_read("cd crates; echo ----; sed -n 180,260p src/line_buffer.rs"),
+        read("crates/src/line_buffer.rs", Some(180), Some(81))
+    );
+}
+
+#[test]
+fn a_read_the_shell_must_do_stays_in_the_shell() {
+    for command in [
+        "cat a.rs b.rs",
+        "cat -A a.rs",
+        "cat a.rs | wc -l",
+        "cat *.rs",
+        "cat $FILE",
+        "cat a.rs > b.rs",
+        "cat",
+        "sed -n '10,5p' a.rs",
+        "sed -n '0,5p' a.rs",
+        "sed -n '1,+5p' a.rs",
+        "sed -n '/fn main/,/^}/p' a.rs",
+        "sed -n 10,$p a.rs",
+        "sed 's/a/b/' a.rs",
+        "sed -i -n '1,5p' a.rs",
+        "sed -n '1,5p' a.rs b.rs",
+        "head -c 100 a.rs",
+        "head -n -5 a.rs",
+        "head -n 0 a.rs",
+        "head -n 5 a.rs b.rs",
+        "tail -n 5 a.rs",
+        "export X=1; cat a.rs",
+    ] {
+        assert_eq!(native_read(command), None, "{command}");
+    }
+}
+
+#[test]
 fn grep_is_read_only_where_its_pattern_means_the_same() {
     assert_eq!(
         native_search(r#"grep -rn "needle" --include="*.rs" ."#),
