@@ -1527,8 +1527,8 @@ ${%- endif %}
 ${%- if not has_unix_utilities %}
   - The Unix utilities `grep`, `head`, `tail`, `sed`, `awk`, and `find` are NOT available in this shell. Use the dedicated tools instead.
 ${%- endif %}
-${%- if tools.by_kind.edit %}
-  - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content with ${{ tools.by_kind.edit }}. A command may still send its own output to a log file.
+${%- if tools.by_kind.edit or tools.by_kind.write %}
+  - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content with${%- if tools.by_kind.edit %} ${{ tools.by_kind.edit }}${%- endif %}${%- if tools.by_kind.edit and tools.by_kind.write %} or${%- endif %}${%- if tools.by_kind.write %} ${{ tools.by_kind.write }}${%- endif %}. A command may still send its own output to a log file.
 ${%- endif %}"#
     }
 
@@ -1549,8 +1549,8 @@ ${%- if not has_unix_utilities %}
 ${%- endif %}
   - Never `rm` a non-ignored file in a git repo (tracked or untracked). Commit first, then `git rm`. Do not hide a deletion with `git commit --amend` after `git rm`, `git reset --hard`, `git filter-branch`, or a force-push of rewritten history.
   - Relocating an existing file is `git mv`/`cp` (or copy_file/move_file), never rewriting it with a write/edit tool.
-${%- if tools.by_kind.edit %}
-  - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content with ${{ tools.by_kind.edit }}. A command may still send its own output to a log file.
+${%- if tools.by_kind.edit or tools.by_kind.write %}
+  - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content with${%- if tools.by_kind.edit %} ${{ tools.by_kind.edit }}${%- endif %}${%- if tools.by_kind.edit and tools.by_kind.write %} or${%- endif %}${%- if tools.by_kind.write %} ${{ tools.by_kind.write }}${%- endif %}. A command may still send its own output to a log file.
 ${%- endif %}"#
     }
 
@@ -1568,8 +1568,8 @@ ${%- if not has_unix_utilities %}
   - The Unix utilities `grep`, `head`, `tail`, `sed`, `awk`, and `find` are NOT available in this shell. Use the dedicated tools instead.
 ${%- endif %}
   - Never `rm` a non-ignored file in a git repo (tracked or untracked). Commit first, then `git rm`. Do not hide a deletion with `git commit --amend` after `git rm`, `git reset --hard`, `git filter-branch`, or a force-push of rewritten history.
-${%- if tools.by_kind.edit %}
-  - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content with ${{ tools.by_kind.edit }}. A command may still send its own output to a log file.
+${%- if tools.by_kind.edit or tools.by_kind.write %}
+  - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content with${%- if tools.by_kind.edit %} ${{ tools.by_kind.edit }}${%- endif %}${%- if tools.by_kind.edit and tools.by_kind.write %} or${%- endif %}${%- if tools.by_kind.write %} ${{ tools.by_kind.write }}${%- endif %}. A command may still send its own output to a log file.
 ${%- endif %}"#
     }
 
@@ -6292,6 +6292,63 @@ mod tests {
                 "has_unix_utilities": has_unix_utilities,
             });
             renderer.render_with_extra(template, &extras).unwrap()
+        }
+
+        const EVERY_TEMPLATE: [fn() -> &'static str; 3] = [
+            BashTool::single_knob_description_template_enabled,
+            BashTool::two_knob_description_template_enabled,
+            BashTool::two_knob_description_template_disabled,
+        ];
+
+        #[test]
+        fn every_description_forbids_a_file_write_through_the_shell() {
+            for template in EVERY_TEMPLATE {
+                let out = render(template(), true);
+                assert!(
+                    out.contains(
+                        "\n  - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content with search_replace or write. A command may still send its own output to a log file."
+                    ),
+                    "{out}"
+                );
+            }
+        }
+
+        #[test]
+        fn the_file_write_rule_names_only_the_file_tools_that_exist() {
+            let render_with = |tools: &[(ToolKind, &str)], template: &str| {
+                let tools = tools
+                    .iter()
+                    .map(|(kind, name)| (*kind, name.to_string()))
+                    .collect();
+                let extras = serde_json::json!({
+                    "background_cap_hours": background_cap_hours(),
+                    "is_windows": false,
+                    "shell_uses_semicolon": false,
+                    "has_unix_utilities": true,
+                });
+                let execute_params = ["timeout", "is_background", "block_until_ms"]
+                    .map(|param| (param.to_string(), param.to_string()));
+                TemplateRenderer::new(
+                    tools,
+                    HashMap::from([(ToolKind::Execute, HashMap::from(execute_params))]),
+                )
+                .render_with_extra(template, &extras)
+                .unwrap()
+            };
+            for template in EVERY_TEMPLATE {
+                let only_edit = render_with(&[(ToolKind::Edit, "search_replace")], template());
+                assert!(
+                    only_edit.contains("Write file content with search_replace. A command"),
+                    "{only_edit}"
+                );
+                let only_write = render_with(&[(ToolKind::Write, "write")], template());
+                assert!(
+                    only_write.contains("Write file content with write. A command"),
+                    "{only_write}"
+                );
+                let neither = render_with(&[], template());
+                assert!(!neither.contains("heredoc"), "{neither}");
+            }
         }
 
         #[test]

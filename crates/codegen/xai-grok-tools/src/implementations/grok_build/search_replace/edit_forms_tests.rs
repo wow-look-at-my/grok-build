@@ -500,6 +500,52 @@ fn only_the_current_contract_advertises_the_new_parameters() {
     );
 }
 
+#[test]
+fn the_new_parameters_have_plain_types_that_every_provider_takes() {
+    let schema = input_schema();
+    let property = |name: &str| {
+        schema
+            .get("properties")
+            .and_then(|properties| properties.get(name))
+            .cloned()
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        property("old_string_end").get("type"),
+        Some(&serde_json::json!("string"))
+    );
+    for line in ["start_line", "end_line"] {
+        assert_eq!(
+            property(line).get("type"),
+            Some(&serde_json::json!("number")),
+            "{line}"
+        );
+    }
+    let more_edits = property("more_edits");
+    assert_eq!(more_edits.get("type"), Some(&serde_json::json!("array")));
+    let item = more_edits.get("items").cloned().unwrap_or_default();
+    assert_eq!(
+        property_names(&item),
+        [
+            "end_line",
+            "new_string",
+            "old_string",
+            "old_string_end",
+            "replace_all",
+            "start_line"
+        ]
+    );
+    assert_eq!(
+        item.get("required"),
+        Some(&serde_json::json!(["old_string", "new_string"]))
+    );
+    let text = schema.to_string();
+    assert!(
+        !text.contains("$ref") && !text.contains("anyOf") && !text.contains("null"),
+        "{text}"
+    );
+}
+
 fn definition(version: Option<&str>, renderer: &TemplateRenderer) -> (String, serde_json::Value) {
     let definition = SearchReplaceTool.versioned_definition(
         version,

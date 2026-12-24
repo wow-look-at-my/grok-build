@@ -238,15 +238,18 @@ fn occurrences(
     }
 }
 
-/// The member of `lines` that is near `hint`.
+/// The position in `lines` of the line that `hint` names. That is the only line near `hint`.
+/// When more lines are near, it is the only line equal to `hint`.
 fn only_near(lines: &[usize], hint: usize) -> Option<usize> {
-    let mut near = (0..lines.len()).filter(|&at| {
-        lines
-            .get(at)
-            .is_some_and(|line| line.abs_diff(hint) <= LINE_HINT_TOLERANCE)
-    });
-    let first = near.next()?;
-    near.next().is_none().then_some(first)
+    let only = |distance: usize| {
+        let mut within = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.abs_diff(hint) <= distance);
+        let (first, _) = within.next()?;
+        within.next().is_none().then_some(first)
+    };
+    only(LINE_HINT_TOLERANCE).or_else(|| only(0))
 }
 
 fn pick_start(
@@ -503,6 +506,17 @@ mod tests {
                 lines: vec![1, 3]
             })
         );
+    }
+
+    #[test]
+    fn a_line_hint_equal_to_one_of_two_near_occurrences_chooses_it() {
+        let text = "x = 1\ny\nx = 1\n";
+        let on_second = EditSpec {
+            start_line: Some(3),
+            ..spec("x = 1", "x = 3")
+        };
+        let resolved = resolve(text, &on_second).unwrap();
+        assert_eq!(resolved.spans, vec![8..13]);
     }
 
     #[test]

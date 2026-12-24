@@ -58,8 +58,15 @@ fn listed(items: &[String]) -> String {
     }
 }
 
-pub(crate) fn listed_lines(lines: &[usize]) -> String {
+/// The lines in file order, each time.
+fn listed_lines(lines: &[usize]) -> String {
+    let mut lines = lines.to_vec();
+    lines.dedup();
     listed(&lines.iter().map(usize::to_string).collect::<Vec<_>>())
+}
+
+fn on_several_lines(lines: &[usize]) -> bool {
+    lines.first() != lines.last()
 }
 
 /// Says where the file changed. `Updated` lines are in the file after the call.
@@ -176,12 +183,13 @@ pub(crate) fn failure_text(failure: &Failure, names: &EditParamNames) -> String 
                 MatchKind::UnicodeNormalized => " (via Unicode normalization)",
                 MatchKind::Exact | MatchKind::TrailingWhitespace => "",
             };
+            // A line hint cannot choose between occurrences on one line.
             match names.start_line.as_deref() {
-                Some(start_line) => format!(
+                Some(start_line) if on_several_lines(lines) => format!(
                     "The string to replace was found multiple times in the file{via}, at lines {}. Use {replace_all} to replace all occurrences, set {start_line} to the line of the one you want, or include more context to only edit one occurrence.",
                     listed_lines(lines)
                 ),
-                None => format!(
+                _ => format!(
                     "The string to replace was found multiple times in the file{via}. Use {replace_all} to replace all occurrences, or include more context to only edit one occurrence."
                 ),
             }
@@ -189,9 +197,12 @@ pub(crate) fn failure_text(failure: &Failure, names: &EditParamNames) -> String 
         Failure::NormalizedAmbiguous => format!(
             "The string to replace was found via Unicode normalization but the match is ambiguous (partial or overlapping). Use a more specific {old_string} that avoids lines with Unicode typography characters."
         ),
-        Failure::NotNearHint { hint, lines } => format!(
+        Failure::NotNearHint { hint, lines } if on_several_lines(lines) => format!(
             "{old_string} starts at lines {}. Not exactly one of them is within {LINE_HINT_TOLERANCE} lines of {start_line} {hint}. Set {start_line} to the line of the one you want, or include more context.",
             listed_lines(lines)
+        ),
+        Failure::NotNearHint { .. } => format!(
+            "{old_string} is on one line more than once. Include more context to only edit one occurrence, or use {replace_all} to replace all occurrences."
         ),
         Failure::EndNotFound { start_line } => format!(
             "{old_string_end} was not found after the block start at line {start_line}. It must be the whole last line of the block, with its exact indentation."

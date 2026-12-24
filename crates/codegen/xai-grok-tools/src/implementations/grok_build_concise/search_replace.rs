@@ -185,10 +185,7 @@ mod tests {
             SearchReplaceOutput::EditsApplied(applied) => {
                 let content = std::fs::read_to_string(tmp.path().join("test.txt")).unwrap();
                 assert_eq!(content, "goodbye world\n");
-                assert_eq!(
-                    applied.tool_output_for_prompt,
-                    "The file test.txt has been updated."
-                );
+                assert_eq!(applied.tool_output_for_prompt, "Updated line 1.");
             }
             other => panic!("Expected EditsApplied, got {:?}", other),
         }
@@ -219,7 +216,7 @@ mod tests {
                 assert_eq!(content, "ccc bbb ccc bbb ccc\n");
                 assert_eq!(
                     applied.tool_output_for_prompt,
-                    "The file test.txt has been updated. All occurrences were replaced."
+                    "Replaced all 3 occurrences."
                 );
             }
             other => panic!("Expected EditsApplied, got {:?}", other),

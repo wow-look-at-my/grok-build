@@ -990,16 +990,17 @@ impl SearchReplaceInput {
         })
     }
 }
-/// The client-facing names of the edit parameters.
+/// The client-facing names of the edit parameters. With no renderer, every parameter has its own name.
 async fn edit_param_names(
     resources: &SharedResources,
 ) -> Result<EditParamNames, xai_tool_runtime::ToolError> {
     let res = resources.lock().await;
-    let renderer = res.require::<TemplateRenderer>()?;
-    let name = |canonical: &str| {
-        renderer
+    let renderer = res.get::<TemplateRenderer>();
+    let name = |canonical: &str| match renderer {
+        Some(renderer) => renderer
             .param_for_kind(ToolKind::Edit, canonical)
-            .map(str::to_owned)
+            .map(str::to_owned),
+        None => Some(canonical.to_owned()),
     };
     Ok(EditParamNames {
         old_string: name("old_string").unwrap_or_else(|| "old_string".to_owned()),
@@ -1359,7 +1360,7 @@ mod tests {
             SearchReplaceOutput::EditsApplied(applied) => {
                 assert_eq!(applied.old_string, "hello");
                 assert_eq!(applied.new_string, "goodbye");
-                assert!(applied.tool_output_for_prompt.contains("has been updated"));
+                assert_eq!(applied.tool_output_for_prompt, "Updated line 1.");
                 let content = std::fs::read_to_string(tmp.path().join("test.txt")).unwrap();
                 assert_eq!(content, "goodbye world\n");
             }
@@ -1600,11 +1601,7 @@ mod tests {
             SearchReplaceOutput::EditsApplied(applied) => {
                 let content = std::fs::read_to_string(tmp.path().join("test.txt")).unwrap();
                 assert_eq!(content, "ccc bbb ccc bbb ccc\n");
-                assert!(
-                    applied
-                        .tool_output_for_prompt
-                        .contains("successfully replaced")
-                );
+                assert!(applied.tool_output_for_prompt.starts_with("Replaced all "));
             }
             other => panic!("Expected EditsApplied, got {:?}", other),
         }

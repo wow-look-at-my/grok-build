@@ -2793,36 +2793,11 @@ impl SessionActor {
                         .await
                         .ok()
                 };
-                // A block edit and a call of several edits change more than
-                // their top-level strings show.
-                let preview = file_content
-                    .as_deref()
-                    .and_then(|file_content| sr.preview(file_content));
-                let diff = match preview {
-                    Some(preview) => acp::Diff::new(display_path, preview.new_text)
-                        .old_text(Some(preview.old_text))
-                        .meta(
-                            serde_json::to_value(&preview.edits)
-                                .ok()
-                                .and_then(|edits| edits.as_object().cloned()),
-                        ),
-                    None => {
-                        let meta = file_content.and_then(|file_content| {
-                            let pos = file_content.find(&sr.old_string)?;
-                            let line =
-                                file_content.get(..pos).unwrap_or("").matches('\n').count() + 1;
-                            serde_json::json!({ "old_line" : line, "new_line" : line, })
-                                .as_object()
-                                .cloned()
-                        });
-                        acp::Diff::new(display_path, sr.new_string)
-                            .old_text(Some(sr.old_string))
-                            .meta(meta)
-                    }
-                };
+                let location = acp::ToolCallLocation::new(sr.file_path.clone());
+                let diff = edit_card_diff(display_path, sr, file_content);
                 (
                     acp::ToolKind::Edit,
-                    vec![acp::ToolCallLocation::new(sr.file_path.clone())],
+                    vec![location],
                     vec![acp::ToolCallContent::from(diff)],
                 )
             }
@@ -3643,8 +3618,40 @@ pub(crate) fn ci_tool_title(
     }
 }
 
-/// Execute tool-call display parts. The title peels a redundant leading
-/// `cd <cwd>` for chrome only; `raw_input` is serialized separately and stays full.
+/// Execute tool-call display parts. The title peels a redundant leading `cd <cwd>` for chrome
+/// only; `raw_input` is serialized separately and stays full. The diff on the card of a
+/// `search_replace` call that has not run. `file_content` is the file as it is now. A block
+/// edit and a call of several edits change more than `old_string` and `new_string` show. Their
+/// card comes from the edits resolved against the file.
+fn edit_card_diff(
+    display_path: std::path::PathBuf,
+    sr: xai_grok_tools::implementations::grok_build::search_replace::SearchReplaceInput,
+    file_content: Option<String>,
+) -> acp::Diff {
+    let preview = file_content
+        .as_deref()
+        .and_then(|file_content| sr.preview(file_content));
+    if let Some(preview) = preview {
+        return acp::Diff::new(display_path, preview.new_text)
+            .old_text(Some(preview.old_text))
+            .meta(
+                serde_json::to_value(&preview.edits)
+                    .ok()
+                    .and_then(|edits| edits.as_object().cloned()),
+            );
+    }
+    let meta = file_content.and_then(|file_content| {
+        let pos = file_content.find(&sr.old_string)?;
+        let line = file_content.get(..pos).unwrap_or("").matches('\n').count() + 1;
+        serde_json::json!({ "old_line" : line, "new_line" : line, })
+            .as_object()
+            .cloned()
+    });
+    acp::Diff::new(display_path, sr.new_string)
+        .old_text(Some(sr.old_string))
+        .meta(meta)
+}
+
 pub(crate) fn execute_tool_call_parts(
     command: &str,
     description: Option<&str>,
@@ -3724,6 +3731,98 @@ mod ci_tool_title_tests {
     }
 }
 
+#[cfg(test)]
+mod edit_card_diff_tests {
+    use super::edit_card_diff;
+    use std::path::PathBuf;
+    use xai_grok_tools::implementations::grok_build::search_replace::{
+        SearchReplaceEdit, SearchReplaceInput,
+    };
+
+    const FILE: &str = "fn a() {\n    one();\n    two();\n}\n\nfn b() {\n    three();\n}\n";
+
+    fn edit(old_string: &str, new_string: &str) -> SearchReplaceInput {
+        SearchReplaceInput {
+            file_path: "a.rs".into(),
+            old_string: old_string.into(),
+            new_string: new_string.into(),
+            ..Default::default()
+        }
+    }
+
+    fn card(input: SearchReplaceInput) -> agent_client_protocol::Diff {
+        edit_card_diff(PathBuf::from("/w/a.rs"), input, Some(FILE.to_string()))
+    }
+
+    fn detail_lines(diff: &agent_client_protocol::Diff) -> Vec<u64> {
+        diff.meta
+            .as_ref()
+            .and_then(|meta| meta.get("details"))
+            .and_then(|details| details.as_array())
+            .map(|details| {
+                details
+                    .iter()
+                    .filter_map(|detail| detail.get("old_line")?.as_u64())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_card_of_a_plain_edit_shows_its_two_strings_and_its_line() {
+        let diff = card(edit("three();", "tres();"));
+        assert_eq!(diff.old_text.as_deref(), Some("three();"));
+        assert_eq!(diff.new_text, "tres();");
+        assert_eq!(
+            serde_json::Value::Object(diff.meta.unwrap()),
+            serde_json::json!({ "old_line": 7, "new_line": 7 })
+        );
+    }
+
+    /// The user approves a block edit from this card, so it must show every line that goes.
+    #[test]
+    fn the_card_of_a_block_edit_shows_every_line_the_edit_replaces() {
+        let diff = card(SearchReplaceInput {
+            old_string_end: Some("}".into()),
+            ..edit("fn a() {", "fn a() {}")
+        });
+        assert_eq!(
+            diff.old_text.as_deref(),
+            Some("fn a() {\n    one();\n    two();\n}")
+        );
+        assert_eq!(diff.new_text, "fn a() {}");
+        assert_eq!(detail_lines(&diff), [1]);
+    }
+
+    #[test]
+    fn the_card_of_a_call_of_several_edits_shows_each_edit() {
+        let diff = card(SearchReplaceInput {
+            more_edits: vec![SearchReplaceEdit {
+                old_string: "three();".into(),
+                new_string: "tres();".into(),
+                ..Default::default()
+            }],
+            ..edit("one();", "uno();")
+        });
+        assert_eq!(detail_lines(&diff), [2, 7]);
+        assert!(
+            diff.new_text.starts_with("uno();") && diff.new_text.ends_with("tres();"),
+            "{:?}",
+            diff.new_text
+        );
+    }
+
+    #[test]
+    fn the_card_falls_back_to_the_two_strings_when_no_edit_finds_its_text() {
+        let diff = card(SearchReplaceInput {
+            old_string_end: Some("}".into()),
+            ..edit("fn missing() {", "x")
+        });
+        assert_eq!(diff.old_text.as_deref(), Some("fn missing() {"));
+        assert_eq!(diff.new_text, "x");
+        assert!(diff.meta.is_none());
+    }
+}
 #[cfg(test)]
 mod execute_tool_call_parts_tests {
     use super::execute_tool_call_parts;

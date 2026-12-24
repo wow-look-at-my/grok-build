@@ -8,7 +8,7 @@
 - A block edit sets `old_string_end`. `old_string` is then the first line of the block, and `old_string_end` is its whole last line. The edit replaces everything from the first line through the last line. The model sends the ends and not the block.
 - The end of a block is the first later line that equals `old_string_end`. The indentation must be equal. The match cannot end on the line where the start match ends.
 - `start_line` and `end_line` are hints. A read shows a number on every tenth line only. The model counts the others. A hint is good when it is within `LINE_HINT_TOLERANCE` lines of the real line.
-- `start_line` chooses one occurrence of a string that is in the file more than once. When not exactly one occurrence is near the hint, the edit fails and lists the lines.
+- `start_line` chooses one occurrence of a string that is in the file more than once. When more than one occurrence is near the hint, the occurrence on the hinted line is chosen. When the hint still chooses none, the edit fails and lists the lines.
 - With both hints, the tool takes their difference as the length of the block. That length stays true when lines above the block moved it. A block end that does not fit the length fails the edit. Nothing is written.
 
 ## Several edits in one call
