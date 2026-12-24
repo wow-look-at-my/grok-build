@@ -3199,6 +3199,120 @@ mod tests {
             other => panic!("Expected SearchReplace(NoMatchesFound), got: {other:?}"),
         }
     }
+    /// The block edit and the several-edit call through the whole path: the advertised
+    /// definition, the JSON arguments, the dispatch and the result text.
+    #[tokio::test]
+    async fn search_replace_block_edit_and_more_edits_through_the_registry() {
+        use crate::types::output::{SearchReplaceOutput, ToolOutput};
+        let tool = |id: &str, behavior_version: Option<&str>| ToolConfig {
+            id: id.to_string(),
+            params: None,
+            name_override: None,
+            params_name_overrides: None,
+            description_override: None,
+            behavior_version: behavior_version.map(str::to_string),
+            kind: None,
+        };
+        let finalize = |tmp: &TempDir, behavior_version: Option<&str>| {
+            let config = ToolServerConfig {
+                tools: vec![
+                    tool("GrokBuild:read_file", None),
+                    tool("GrokBuild:search_replace", behavior_version),
+                ],
+                behavior_preset: None,
+            };
+            Arc::new(
+                ToolRegistryBuilder::new()
+                    .finalize(config, test_session_context(tmp))
+                    .expect("finalize should succeed with read_file + search_replace"),
+            )
+        };
+        let definition = |toolset: &FinalizedToolset| {
+            let definition = toolset
+                .tool_definitions()
+                .into_iter()
+                .find(|d| d.function.name == "search_replace")
+                .expect("search_replace tool definition not found");
+            let properties: Vec<String> = definition
+                .function
+                .parameters
+                .get("properties")
+                .and_then(|p| p.as_object())
+                .map(|p| p.keys().cloned().collect())
+                .unwrap_or_default();
+            (
+                definition.function.description.unwrap_or_default(),
+                properties,
+                definition.function.parameters.to_string(),
+            )
+        };
+        let newer = ["old_string_end", "start_line", "end_line", "more_edits"];
+
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(
+            tmp.path().join("a.rs"),
+            "fn a() {\n    one();\n    two();\n}\n\nfn b() {\n    three();\n}\n",
+        )
+        .unwrap();
+        let toolset = finalize(&tmp, None);
+        let (description, properties, schema_text) = definition(&toolset);
+        for param in newer {
+            assert!(
+                properties.iter().any(|name| name == param),
+                "{param} must be advertised: {properties:?}"
+            );
+            assert!(
+                description.contains(&format!("`{param}`")),
+                "the description must name {param}: {description}"
+            );
+        }
+        assert!(
+            !schema_text.contains("${") && !description.contains("${"),
+            "no raw template placeholder: {description}\n{schema_text}"
+        );
+
+        let result = toolset
+            .call(
+                "search_replace",
+                serde_json::json!({
+                    "file_path": "a.rs",
+                    "old_string": "fn a() {",
+                    "old_string_end": "}",
+                    "start_line": 1,
+                    "end_line": "4",
+                    "new_string": "fn a() {}",
+                    "more_edits": [{ "old_string": "three();", "new_string": "tres();" }],
+                }),
+                "call-1",
+                None,
+            )
+            .await
+            .expect("call should not return ToolError");
+        match &result.output {
+            ToolOutput::SearchReplace(SearchReplaceOutput::EditsApplied(applied)) => {
+                assert_eq!(
+                    applied.tool_output_for_prompt,
+                    "Updated lines 1 (was 1-4), 4."
+                );
+            }
+            other => panic!("Expected SearchReplace(EditsApplied), got: {other:?}"),
+        }
+        assert_eq!(result.prompt_text, "Updated lines 1 (was 1-4), 4.");
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("a.rs")).unwrap(),
+            "fn a() {}\n\nfn b() {\n    tres();\n}\n"
+        );
+
+        let legacy_tmp = TempDir::new().unwrap();
+        let legacy = finalize(&legacy_tmp, Some("legacy-0.4.10"));
+        let (description, properties, _) = definition(&legacy);
+        for param in newer {
+            assert!(
+                !properties.iter().any(|name| name == param) && !description.contains(param),
+                "the legacy contract must not know {param}: {properties:?}\n{description}"
+            );
+        }
+    }
     /// Verify GrokBuildConcise tools can be finalized and produce concise output.
     #[tokio::test]
     async fn test_concise_namespace_tools() {

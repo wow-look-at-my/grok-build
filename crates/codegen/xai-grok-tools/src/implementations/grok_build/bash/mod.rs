@@ -50,6 +50,7 @@ use crate::types::tool::{ToolKind, ToolNamespace};
 pub(crate) mod capture_report;
 pub mod command_plan;
 pub(crate) mod git_safety;
+mod heredoc_write;
 mod memory_safety;
 
 #[derive(thiserror::Error, Debug)]
@@ -1995,6 +1996,20 @@ impl xai_tool_runtime::Tool for BashTool {
         // obvious cases at parse time. See `self_matching_pkill_pattern` for the precise detection rules.
         if let Some(msg) = git_safety::bash_command_violation(&input.command, &cwd) {
             return Err(xai_tool_runtime::ToolError::invalid_arguments(msg));
+        }
+
+        // A heredoc does not write a repository file when the toolset has a tool that can.
+        if let Some(path) = heredoc_write::heredoc_write_target(&input.command, &cwd) {
+            let file_tools = {
+                let res = resources.lock().await;
+                res.get::<TemplateRenderer>()
+                    .and_then(heredoc_write::file_tool_names)
+            };
+            if let Some(file_tools) = file_tools {
+                return Err(xai_tool_runtime::ToolError::invalid_arguments(
+                    heredoc_write::refusal(&path, &file_tools),
+                ));
+            }
         }
 
         // Only the host writes memory. A command that names the memory directory does not run.

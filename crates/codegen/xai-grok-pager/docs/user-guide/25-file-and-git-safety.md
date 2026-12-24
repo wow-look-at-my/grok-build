@@ -35,11 +35,20 @@ Do not hide a deletion with:
 
 `filter-branch` is not a feature we implement. It is refused.
 
+## File content goes through the file tools, never the shell
+
+The agent creates and changes files with `search_replace` and `write`. It must not write text it composed into a file from the shell. The system prompt and the descriptions of the edit and shell tools all carry this rule.
+
+The shell tool refuses the plainest form: a heredoc that `cat` or `tee` sends into a file. The refusal names the file tools. A gitignored file and a file outside a git repository can still be written this way. It so can a file whose path only the shell can resolve.
+
+A program that writes its own files (a build, a formatter, a generator) is not affected. A command can still send its own output to a log.
+
 ## Enforcement seams
 
 | Seam | What it does |
 | ---- | ------------ |
 | `session/git.rs` amend (`crates/codegen/xai-grok-workspace/src/session/git.rs`) | The workspace commit RPC refuses `--amend` when the index deletes files that HEAD just added |
 | auto_mode git rules (`crates/codegen/xai-grok-workspace/src/permission/auto_mode`) | `git rm` is routine; `git commit --amend`, `git reset --hard`, filter-branch, and force-push are never auto-allowed |
+| shell heredoc guard (`crates/codegen/xai-grok-tools/src/implementations/grok_build/bash/heredoc_write.rs`) | The shell tool refuses a heredoc that `cat` or `tee` sends into a repository file that git does not ignore |
 
 Related: [Permissions and Safety](22-permissions-and-safety.md).

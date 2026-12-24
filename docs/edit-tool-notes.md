@@ -44,4 +44,6 @@
 ## File writes through the shell
 
 - The edit description and the shell description both forbid a file write through the shell. That covers a heredoc, a redirect, and a script that writes a file.
+- The system prompt and the subagent prompt carry the same rule.
+- The shell tool refuses a heredoc that `cat` or `tee` sends into a file (`bash/heredoc_write.rs`). It refuses only when the toolset has a file tool, and only for a file inside a git repository that git does not ignore. A heredoc that feeds a program is not a file write.
 - No hint of the edit tool sends the model to the shell. The typography hint points at a block edit between a couple of ASCII-only lines.
