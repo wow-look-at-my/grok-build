@@ -112,6 +112,8 @@ pub(crate) use auth_retry::{
 };
 #[path = "acp_session_impl/command_split.rs"]
 mod command_split;
+#[path = "acp_session_impl/pre_tool_use_prefetch.rs"]
+mod pre_tool_use_prefetch;
 #[path = "acp_session_impl/rate_limit_waits.rs"]
 mod rate_limit_waits;
 pub(crate) use rate_limit_waits::{
@@ -1094,10 +1096,10 @@ pub(crate) struct SessionActor {
     /// Disabled-hooks snapshot every dispatch filters on, so the actor never reads the file mid-turn.
     /// Loaded at spawn and refreshed by hook reload and enable/disable; another session's toggle lands here at the next reload.
     pub(crate) hook_disabled: std::cell::RefCell<Arc<xai_grok_hooks::trust::DisabledHooks>>,
-    /// PreToolUse results of split chain members, keyed by call id. They run
-    /// together before the chain starts, and each call's gate takes its own.
+    /// PreToolUse results of the calls in one response, keyed by call id. They run
+    /// together before the first call is prepared, and each call's gate takes its own.
     pub(crate) pre_tool_use_prefetch:
-        std::cell::RefCell<std::collections::HashMap<String, command_split::PrefetchedPreToolUse>>,
+        std::cell::RefCell<std::collections::HashMap<String, pre_tool_use_prefetch::PrefetchedPreToolUse>>,
     /// The turn's single end-of-turn hook report.
     /// Actor-scoped rather than turn-local because the gate runs on the turn task while a cancel runs on the command loop.
     pub(crate) turn_report: turn_report_slot::TurnReportSlot,
