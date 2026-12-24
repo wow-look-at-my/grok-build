@@ -80,7 +80,17 @@ struct GateBlock {
     reason: String,
 }
 
-struct SequentialGateOutcome {
+/// How the handlers of one gate event run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GateOrder {
+    /// Every handler starts at once, and the gate waits for all of them.
+    Parallel,
+    /// One handler at a time. A block stops the handlers after it.
+    UntilBlock,
+}
+
+#[derive(Default)]
+struct GateOutcome {
     block: Option<GateBlock>,
     pending_ask: Option<PendingAsk>,
     deferring_hook: Option<String>,
@@ -89,187 +99,236 @@ struct SequentialGateOutcome {
     results: Vec<HookRunResult>,
 }
 
+struct GateHookRun {
+    result: HookRunnerResult,
+    elapsed: std::time::Duration,
+    http_info: Option<crate::result::HttpInfo>,
+    system_message: Option<String>,
+    span: tracing::Span,
+}
+
+async fn run_gate_hook(
+    spec: &HookSpec,
+    event: HookEventName,
+    gate: GateKind,
+    envelope: &HookEventEnvelope,
+    ctx: &RunContext<'_>,
+) -> GateHookRun {
+    let span = hook_run_span(spec, event);
+    let (result, elapsed, http_info, system_message) = runner::run_hook(spec, envelope, ctx, gate)
+        .instrument(span.clone())
+        .await;
+    GateHookRun {
+        result,
+        elapsed,
+        http_info,
+        system_message,
+        span,
+    }
+}
+
+impl GateOutcome {
+    /// Fold one finished handler in. Call it in config order: the first block wins, and so does the last rewrite.
+    fn absorb(&mut self, spec: &HookSpec, block_verb: &str, run: GateHookRun) {
+        let GateHookRun {
+            result,
+            elapsed,
+            http_info,
+            system_message,
+            span,
+        } = run;
+        let _in_hook = span.enter();
+
+        match result {
+            HookRunnerResult::Deny { reason, .. } | HookRunnerResult::Block { reason, .. } => {
+                tracing::info!(
+                    hook_name = %spec.name,
+                    elapsed_ms = elapsed.as_millis() as u64,
+                    reason = %reason,
+                    "gate hook blocked"
+                );
+                self.results.push(HookRunResult::Blocked {
+                    hook_name: spec.name.clone(),
+                    detail: format!("{block_verb}: {reason}"),
+                    elapsed,
+                    http_info,
+                    system_message,
+                });
+                self.block.get_or_insert_with(|| GateBlock {
+                    hook_name: spec.name.clone(),
+                    reason,
+                });
+            }
+            HookRunnerResult::Allow {
+                updated_input: hook_updated_input,
+                additional_context: hook_additional_context,
+            } => {
+                tracing::info!(
+                    hook_name = %spec.name,
+                    elapsed_ms = elapsed.as_millis() as u64,
+                    updated_input = hook_updated_input.is_some(),
+                    additional_context = hook_additional_context.is_some(),
+                    "hook allowed"
+                );
+                if let Some(rewrite) = hook_updated_input {
+                    record_rewrite(&mut self.updated_input, &spec.name, rewrite);
+                }
+                if let Some(text) = hook_additional_context {
+                    record_additional_context(&mut self.additional_context, &spec.name, text);
+                }
+                self.results.push(HookRunResult::Success {
+                    hook_name: spec.name.clone(),
+                    elapsed,
+                    http_info,
+                    system_message,
+                });
+            }
+            HookRunnerResult::Ask {
+                reason,
+                updated_input: hook_updated_input,
+                additional_context: hook_additional_context,
+            } => {
+                tracing::info!(
+                    hook_name = %spec.name,
+                    elapsed_ms = elapsed.as_millis() as u64,
+                    updated_input = hook_updated_input.is_some(),
+                    additional_context = hook_additional_context.is_some(),
+                    "hook asked"
+                );
+                if let Some(rewrite) = hook_updated_input {
+                    record_rewrite(&mut self.updated_input, &spec.name, rewrite);
+                }
+                if let Some(text) = hook_additional_context {
+                    record_additional_context(&mut self.additional_context, &spec.name, text);
+                }
+                record_ask(&mut self.pending_ask, &spec.name, reason);
+                self.results.push(HookRunResult::Success {
+                    hook_name: spec.name.clone(),
+                    elapsed,
+                    http_info,
+                    system_message,
+                });
+            }
+            HookRunnerResult::Defer => {
+                tracing::info!(
+                    hook_name = %spec.name,
+                    elapsed_ms = elapsed.as_millis() as u64,
+                    "hook deferred"
+                );
+                self.deferring_hook = Some(spec.name.clone());
+                self.results.push(HookRunResult::Success {
+                    hook_name: spec.name.clone(),
+                    elapsed,
+                    http_info,
+                    system_message,
+                });
+            }
+            HookRunnerResult::Failed(err) => {
+                tracing::warn!(
+                    hook_name = %spec.name,
+                    elapsed_ms = elapsed.as_millis() as u64,
+                    hook_failure = %err,
+                    "gate hook failed; ignoring (fail-open)"
+                );
+                self.results.push(HookRunResult::Failed {
+                    hook_name: spec.name.clone(),
+                    error: err,
+                    elapsed,
+                    http_info,
+                    system_message,
+                });
+            }
+            HookRunnerResult::Success
+            | HookRunnerResult::Stop(_)
+            | HookRunnerResult::PostToolUse { .. } => {
+                tracing::info!(
+                    hook_name = %spec.name,
+                    elapsed_ms = elapsed.as_millis() as u64,
+                    "hook completed"
+                );
+                self.results.push(HookRunResult::Success {
+                    hook_name: spec.name.clone(),
+                    elapsed,
+                    http_info,
+                    system_message,
+                });
+            }
+        }
+    }
+
+    /// A block keeps only its own reason and the run results.
+    fn settle(self) -> Self {
+        if self.block.is_none() {
+            return self;
+        }
+        Self {
+            block: self.block,
+            results: self.results,
+            ..Self::default()
+        }
+    }
+}
+
 // SECURITY: a hook that errors fails open (contributes nothing); only a healthy deny blocks.
-async fn dispatch_sequential_gate(
+async fn dispatch_gate(
     registry: &HookRegistry,
     event: HookEventName,
     gate: GateKind,
+    order: GateOrder,
     block_verb: &str,
     envelope: &HookEventEnvelope,
     ctx: &RunContext<'_>,
-) -> SequentialGateOutcome {
+) -> GateOutcome {
     let hooks = registry.hooks_for(event);
     if hooks.is_empty() {
-        return SequentialGateOutcome {
-            block: None,
-            pending_ask: None,
-            deferring_hook: None,
-            updated_input: None,
-            additional_context: Vec::new(),
-            results: Vec::new(),
-        };
+        return GateOutcome::default();
     }
 
     let span = dispatch_span(event, hooks.len());
     async {
-        let match_value = envelope.payload.match_value().map(str::to_string);
-        let mut run_results = Vec::new();
-        let mut updated_input: Option<InputRewrite> = None;
-        let mut additional_context: Vec<AdditionalContext> = Vec::new();
-        let mut pending_ask: Option<PendingAsk> = None;
-        let mut deferring_hook: Option<String> = None;
+        let match_value = envelope.payload.match_value();
+        let mut out = GateOutcome::default();
 
-        for spec in hooks {
-            if !eligible_or_record_skip(
-                spec,
-                match_value.as_deref(),
-                &mut run_results,
-                ctx.disabled(),
-            ) {
-                continue;
+        match order {
+            GateOrder::Parallel => {
+                let runs = hooks.iter().map(|spec| {
+                    let mut skipped = Vec::new();
+                    let eligible =
+                        eligible_or_record_skip(spec, match_value, &mut skipped, ctx.disabled());
+                    async move {
+                        let run = if eligible {
+                            Some(run_gate_hook(spec, event, gate, envelope, ctx).await)
+                        } else {
+                            None
+                        };
+                        (spec, skipped, run)
+                    }
+                });
+                // `join_all` returns the runs in config order, whatever order they finish in.
+                for (spec, skipped, run) in futures::future::join_all(runs).await {
+                    out.results.extend(skipped);
+                    if let Some(run) = run {
+                        out.absorb(spec, block_verb, run);
+                    }
+                }
             }
-
-            let hook_span = hook_run_span(spec, event);
-            let (result, elapsed, http_info, system_message) =
-                runner::run_hook(spec, envelope, ctx, gate)
-                    .instrument(hook_span.clone())
-                    .await;
-            let _in_hook = hook_span.enter();
-
-            match result {
-                HookRunnerResult::Deny { reason, .. } | HookRunnerResult::Block { reason, .. } => {
-                    tracing::info!(
-                        hook_name = %spec.name,
-                        elapsed_ms = elapsed.as_millis() as u64,
-                        reason = %reason,
-                        "gate hook blocked"
-                    );
-                    run_results.push(HookRunResult::Blocked {
-                        hook_name: spec.name.clone(),
-                        detail: format!("{block_verb}: {reason}"),
-                        elapsed,
-                        http_info,
-                        system_message,
-                    });
-                    record_dispatch_counts(&span, &run_results);
-                    return SequentialGateOutcome {
-                        block: Some(GateBlock {
-                            hook_name: spec.name.clone(),
-                            reason,
-                        }),
-                        pending_ask: None,
-                        deferring_hook: None,
-                        updated_input: None,
-                        additional_context: Vec::new(),
-                        results: run_results,
-                    };
-                }
-                HookRunnerResult::Allow {
-                    updated_input: hook_updated_input,
-                    additional_context: hook_additional_context,
-                } => {
-                    tracing::info!(
-                        hook_name = %spec.name,
-                        elapsed_ms = elapsed.as_millis() as u64,
-                        updated_input = hook_updated_input.is_some(),
-                        additional_context = hook_additional_context.is_some(),
-                        "hook allowed"
-                    );
-                    if let Some(rewrite) = hook_updated_input {
-                        record_rewrite(&mut updated_input, &spec.name, rewrite);
+            GateOrder::UntilBlock => {
+                for spec in hooks {
+                    if !eligible_or_record_skip(spec, match_value, &mut out.results, ctx.disabled())
+                    {
+                        continue;
                     }
-                    if let Some(text) = hook_additional_context {
-                        record_additional_context(&mut additional_context, &spec.name, text);
+                    let run = run_gate_hook(spec, event, gate, envelope, ctx).await;
+                    out.absorb(spec, block_verb, run);
+                    if out.block.is_some() {
+                        break;
                     }
-                    run_results.push(HookRunResult::Success {
-                        hook_name: spec.name.clone(),
-                        elapsed,
-                        http_info,
-                        system_message,
-                    });
-                }
-                HookRunnerResult::Ask {
-                    reason,
-                    updated_input: hook_updated_input,
-                    additional_context: hook_additional_context,
-                } => {
-                    tracing::info!(
-                        hook_name = %spec.name,
-                        elapsed_ms = elapsed.as_millis() as u64,
-                        updated_input = hook_updated_input.is_some(),
-                        additional_context = hook_additional_context.is_some(),
-                        "hook asked"
-                    );
-                    if let Some(rewrite) = hook_updated_input {
-                        record_rewrite(&mut updated_input, &spec.name, rewrite);
-                    }
-                    if let Some(text) = hook_additional_context {
-                        record_additional_context(&mut additional_context, &spec.name, text);
-                    }
-                    record_ask(&mut pending_ask, &spec.name, reason);
-                    run_results.push(HookRunResult::Success {
-                        hook_name: spec.name.clone(),
-                        elapsed,
-                        http_info,
-                        system_message,
-                    });
-                }
-                HookRunnerResult::Defer => {
-                    tracing::info!(
-                        hook_name = %spec.name,
-                        elapsed_ms = elapsed.as_millis() as u64,
-                        "hook deferred"
-                    );
-                    deferring_hook = Some(spec.name.clone());
-                    run_results.push(HookRunResult::Success {
-                        hook_name: spec.name.clone(),
-                        elapsed,
-                        http_info,
-                        system_message,
-                    });
-                }
-                HookRunnerResult::Failed(err) => {
-                    tracing::warn!(
-                        hook_name = %spec.name,
-                        elapsed_ms = elapsed.as_millis() as u64,
-                        hook_failure = %err,
-                        "gate hook failed; ignoring (fail-open)"
-                    );
-                    run_results.push(HookRunResult::Failed {
-                        hook_name: spec.name.clone(),
-                        error: err,
-                        elapsed,
-                        http_info,
-                        system_message,
-                    });
-                }
-                HookRunnerResult::Success
-                | HookRunnerResult::Stop(_)
-                | HookRunnerResult::PostToolUse { .. } => {
-                    tracing::info!(
-                        hook_name = %spec.name,
-                        elapsed_ms = elapsed.as_millis() as u64,
-                        "hook completed"
-                    );
-                    run_results.push(HookRunResult::Success {
-                        hook_name: spec.name.clone(),
-                        elapsed,
-                        http_info,
-                        system_message,
-                    });
                 }
             }
         }
 
-        record_dispatch_counts(&span, &run_results);
-        SequentialGateOutcome {
-            block: None,
-            pending_ask,
-            deferring_hook,
-            updated_input,
-            additional_context,
-            results: run_results,
-        }
+        record_dispatch_counts(&span, &out.results);
+        out.settle()
     }
     .instrument(span.clone())
     .await
@@ -317,15 +376,18 @@ fn record_rewrite(
     }
 }
 
+/// Runs every eligible handler at the same time and waits for all of them.
+/// The outcome reads them in config order: any deny blocks and the first one gives the reason.
 pub async fn dispatch_pre_tool_use(
     registry: &HookRegistry,
     envelope: &HookEventEnvelope,
     ctx: &RunContext<'_>,
 ) -> PreToolUseResult {
-    let outcome = dispatch_sequential_gate(
+    let outcome = dispatch_gate(
         registry,
         HookEventName::PreToolUse,
         GateKind::Tool,
+        GateOrder::Parallel,
         "denied",
         envelope,
         ctx,
@@ -360,10 +422,11 @@ pub async fn dispatch_prompt_gate(
     envelope: &HookEventEnvelope,
     ctx: &RunContext<'_>,
 ) -> PromptGateResult {
-    let outcome = dispatch_sequential_gate(
+    let outcome = dispatch_gate(
         registry,
         HookEventName::UserPromptSubmit,
         GateKind::Prompt,
+        GateOrder::UntilBlock,
         "blocked",
         envelope,
         ctx,
@@ -1681,7 +1744,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn first_deny_wins_short_circuits() {
+    async fn a_deny_wins_over_a_later_allow() {
         let deny_spec = make_command_spec(
             "first-deny",
             None,
@@ -1707,6 +1770,93 @@ mod tests {
             }
             ref other => panic!("expected Deny, got {other:?}"),
         }
+    }
+
+    /// Each hook waits for the other's file, so one after another the first would never find it.
+    #[tokio::test]
+    async fn pre_tool_use_hooks_run_at_the_same_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let meet = |name: &str, own: &str, other: &str| {
+            let (own, other) = (dir.path().join(own), dir.path().join(other));
+            make_command_spec(
+                name,
+                None,
+                true,
+                &format!(
+                    "touch '{own}'; i=0; while [ ! -e '{other}' ]; do i=$((i+1)); \
+                     [ $i -gt 100 ] && {{ echo 'the other hook never started' >&2; exit 2; }}; \
+                     sleep 0.02; done",
+                    own = own.display(),
+                    other = other.display(),
+                ),
+            )
+        };
+        let registry = registry_from_specs(vec![meet("first", "a", "b"), meet("second", "b", "a")]);
+        let result = dispatch_pre_tool_use(
+            &registry,
+            &pre_tool_use_envelope("run_terminal_cmd"),
+            &run_ctx(),
+        )
+        .await;
+        assert_eq!(result.decision, HookDecision::Allow, "{:?}", result.results);
+        assert_eq!(ran(&result.results), 2);
+    }
+
+    /// The slower hook comes first in the config, so an outcome read in finish order would differ on every field.
+    #[tokio::test]
+    async fn pre_tool_use_outcome_follows_config_order_not_finish_order() {
+        let names = |results: &[HookRunResult]| -> Vec<String> {
+            results
+                .iter()
+                .map(|r| match r {
+                    HookRunResult::Success { hook_name, .. }
+                    | HookRunResult::Blocked { hook_name, .. }
+                    | HookRunResult::Failed { hook_name, .. }
+                    | HookRunResult::Skipped { hook_name } => hook_name.clone(),
+                })
+                .collect()
+        };
+        let dispatch = |scripts: [String; 2]| {
+            let [slow, fast] = scripts;
+            let registry = registry_from_specs(vec![
+                make_command_spec("slow", None, true, &format!("sleep 0.3; {slow}")),
+                make_command_spec("off", None, false, "true"),
+                make_command_spec("fast", None, true, &fast),
+            ]);
+            async move {
+                dispatch_pre_tool_use(
+                    &registry,
+                    &pre_tool_use_envelope("run_terminal_cmd"),
+                    &run_ctx(),
+                )
+                .await
+            }
+        };
+
+        let rewrite = |text: &str| {
+            format!(
+                r#"echo '{{"hookSpecificOutput":{{"updatedInput":{{"command":"{text}"}},"additionalContext":"{text}"}}}}'"#
+            )
+        };
+        let allowed = dispatch([rewrite("slow"), rewrite("fast")]).await;
+        assert_eq!(names(&allowed.results), ["slow", "off", "fast"]);
+        assert_eq!(allowed.updated_input.expect("a rewrite").hook_name, "fast");
+        let context: Vec<&str> = allowed
+            .additional_context
+            .iter()
+            .map(|c| c.text.as_str())
+            .collect();
+        assert_eq!(context, ["slow", "fast"]);
+
+        let deny = |text: &str| format!("echo 'no from {text}' >&2; exit 2");
+        let denied = dispatch([deny("slow"), deny("fast")]).await;
+        assert!(
+            matches!(&denied.decision, HookDecision::Deny { hook_name, reason }
+                if hook_name == "slow" && reason == "no from slow"),
+            "{:?}",
+            denied.decision
+        );
+        assert_eq!(names(&denied.results), ["slow", "off", "fast"]);
     }
 
     #[tokio::test]

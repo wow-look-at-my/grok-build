@@ -9,14 +9,6 @@ use xai_grok_tools::implementations::grok_build::bash::command_plan::split_comma
 
 use super::SessionActor;
 
-/// A PreToolUse result that ran before its call's turn in a chain. The gate
-/// uses it only for the same tool name and input.
-pub(crate) struct PrefetchedPreToolUse {
-    pub(super) tool_name: String,
-    pub(super) input: serde_json::Value,
-    pub(super) result: xai_grok_hooks::dispatcher::PreToolUseResult,
-}
-
 /// One tool call of a split chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ChainMember {
@@ -196,51 +188,6 @@ impl SessionActor {
                 && bridge.tool_namespace(name) == Some(ToolNamespace::GrokBuild)
         };
         split_bash_calls(items, is_bash, &keys)
-    }
-
-    /// Run the PreToolUse hooks of every chain member at the same time, before
-    /// the chain starts. A member then waits for the command before it, and
-    /// not for its own hooks after that.
-    pub(super) async fn prefetch_chain_pre_tool_use(
-        &self,
-        calls: &[crate::sampling::types::ToolCallResponse],
-        chains: &[SplitChain],
-    ) {
-        self.pre_tool_use_prefetch.borrow_mut().clear();
-        let Some(registry) = self.hook_registry.borrow().clone() else {
-            return;
-        };
-        let members: std::collections::HashSet<&str> = chains
-            .iter()
-            .flat_map(|c| c.members.iter().map(|m| m.id.as_str()))
-            .collect();
-        let runs = calls
-            .iter()
-            .filter(|call| members.contains(call.id.as_str()))
-            .filter_map(|call| {
-                let input =
-                    serde_json::from_str::<serde_json::Value>(&call.function.arguments).ok()?;
-                let registry = &registry;
-                Some(async move {
-                    let tool_name = call.function.name.clone();
-                    let envelope = self.make_pre_tool_use_envelope(&tool_name, &call.id, &input);
-                    let ctx = self.hook_run_ctx();
-                    let result = xai_grok_hooks::dispatcher::dispatch_pre_tool_use(
-                        registry, &envelope, &ctx,
-                    )
-                    .await;
-                    (
-                        call.id.clone(),
-                        PrefetchedPreToolUse {
-                            tool_name,
-                            input,
-                            result,
-                        },
-                    )
-                })
-            });
-        let done = futures::future::join_all(runs).await;
-        self.pre_tool_use_prefetch.borrow_mut().extend(done);
     }
 
     /// Report a chain member that did not run, with its own row and result.
