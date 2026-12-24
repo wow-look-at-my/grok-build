@@ -557,6 +557,8 @@ pub enum Action {
     SetStopGateCiFailing(bool),
     /// Set `[ui].required_answer` (default ON). Persists via `Effect::PersistSetting`.
     SetRequiredAnswer(bool),
+    /// Set `[ui].peer_messaging` (default ON). Persists via `Effect::PersistSetting`.
+    SetPeerMessaging(bool),
     /// Set `[ui].split_and_tee_commands` (default OFF). Persists via `Effect::PersistSetting`.
     SetSplitAndTeeCommands(bool),
     /// Set whether the drain call site merges the run of leading queued `Prompt` entries into one turn instead of sending them one by one.

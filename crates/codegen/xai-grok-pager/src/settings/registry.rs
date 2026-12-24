@@ -897,6 +897,7 @@ pub fn current_value_for(
         }
         "stop_gate_ci_failing" => Some(SettingValue::Bool(ui.stop_gate_ci_failing_enabled())),
         "required_answer" => Some(SettingValue::Bool(ui.required_answer_enabled())),
+        "peer_messaging" => Some(SettingValue::Bool(ui.peer_messaging_enabled())),
         "split_and_tee_commands" => Some(SettingValue::Bool(ui.split_and_tee_commands_enabled())),
         // Resolved once per session in the shell.
         "thinking_summaries" => Some(SettingValue::Bool(ui.thinking_summaries_enabled())),
@@ -1285,6 +1286,13 @@ mod tests {
                         *default,
                         ui.required_answer_enabled(),
                         "required_answer default drifts from UiConfig::default()"
+                    );
+                }
+                ("peer_messaging", SettingKind::Bool { default }) => {
+                    assert_eq!(
+                        *default,
+                        ui.peer_messaging_enabled(),
+                        "peer_messaging default drifts from UiConfig::default()"
                     );
                 }
                 ("stop_gate_ci_failing", SettingKind::Bool { default }) => {

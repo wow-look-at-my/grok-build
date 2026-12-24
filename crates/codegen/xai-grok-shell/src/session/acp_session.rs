@@ -133,6 +133,8 @@ use post_tool_use_delivery::*;
 mod image_strip;
 #[path = "acp_session_impl/interjection.rs"]
 mod interjection;
+#[path = "acp_session_impl/peers.rs"]
+pub(crate) mod peers;
 #[path = "acp_session_impl/required_answer.rs"]
 pub(crate) mod required_answer;
 #[path = "acp_session_impl/sampling_events.rs"]

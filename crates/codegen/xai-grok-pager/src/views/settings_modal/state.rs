@@ -1101,6 +1101,7 @@ pub(super) fn action_for_bool(key: SettingKey, new: bool) -> Option<Action> {
         "stop_gate_unfinished_todos" => Some(Action::SetStopGateUnfinishedTodos(new)),
         "stop_gate_ci_failing" => Some(Action::SetStopGateCiFailing(new)),
         "required_answer" => Some(Action::SetRequiredAnswer(new)),
+        "peer_messaging" => Some(Action::SetPeerMessaging(new)),
         "split_and_tee_commands" => Some(Action::SetSplitAndTeeCommands(new)),
         "combine_queued_prompts" => Some(Action::SetCombineQueuedPrompts(new)),
 

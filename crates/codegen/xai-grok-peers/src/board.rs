@@ -87,7 +87,7 @@ impl Store {
         if self.read_post(post_id)?.is_none() {
             return Ok(None);
         }
-        let mut reply = Reply {
+        let reply = Reply {
             id: fsio::time_ordered_name(now),
             author: author.clone(),
             body: body.to_owned(),

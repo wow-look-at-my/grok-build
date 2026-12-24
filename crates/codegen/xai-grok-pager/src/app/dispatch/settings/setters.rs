@@ -1370,6 +1370,27 @@ pub(in crate::app::dispatch) fn set_required_answer(app: &mut AppView, new: bool
     }]
 }
 
+pub(in crate::app::dispatch) fn set_peer_messaging_inner(app: &mut AppView, new: bool) {
+    app.current_ui.peer_messaging = Some(new);
+}
+
+/// SHARED: `[ui].peer_messaging` via `Effect::PersistSetting`.
+pub(in crate::app::dispatch) fn set_peer_messaging(app: &mut AppView, new: bool) -> Vec<Effect> {
+    let prev = app.current_ui.peer_messaging_enabled();
+    if prev == new {
+        return vec![];
+    }
+    set_peer_messaging_inner(app, new);
+    refresh_open_settings_modals(app);
+    tracing::info!(target: "settings", key = "peer_messaging", value = new, "setting changed");
+    app.show_toast(&save_success_toast("Peer messaging", new));
+    vec![Effect::PersistSetting {
+        key: "peer_messaging",
+        value: crate::settings::SettingValue::Bool(new),
+        rollback_value: crate::settings::SettingValue::Bool(prev),
+    }]
+}
+
 pub(in crate::app::dispatch) fn set_split_and_tee_commands_inner(app: &mut AppView, new: bool) {
     app.current_ui.split_and_tee_commands = Some(new);
 }
