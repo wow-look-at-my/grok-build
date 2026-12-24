@@ -60,7 +60,7 @@ A bash call that is one search runs as a `code_nav` call over the code index, wi
 - Only `cd DIR` may stand in front, and only a `head` stage may follow.
 - Every word must be plain text. A word the shell expands (`$VAR`, a glob, `~`, a redirect other than `2>/dev/null`) leaves the command in the shell.
 - A flag the rewrite does not know leaves the command in the shell. So does a flag that changes which files are read, such as `--hidden`.
-- There `+ ? | ( ) { }` are plain text. The index reads them as operators. A pattern with one of them stays in the shell.
+- Plain `grep` reads `+ ? | ( ) { }` as text. The index reads them as operators. A plain `grep` pattern with one of them stays in the shell.
 - A member of a chain whose exit status the next member waits for stays in the shell. `rg x && echo found` asks the shell whether `rg` matched.
 - The index leaves out ignored and hidden files, as `rg` does. `grep -r` and `find` do not. The converted call can list fewer files. The first result line says so.
 

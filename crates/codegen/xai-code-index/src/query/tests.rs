@@ -333,7 +333,11 @@ fn a_renamed_copy_is_a_duplicate_and_other_code_is_not() {
     assert!(warning.contains("total at a.rs:2-12"), "{warning}");
     assert!(dups_of_file(&index, &root.join("none.rs"), 85, 30, &|_| true).is_empty());
     // A file the caller may not hear about is never named.
-    assert!(dups_of_file(&index, &root.join("b.rs"), 85, 30, &|p| !p.ends_with("a.rs")).is_empty());
+    assert!(
+        dups_of_file(&index, &root.join("b.rs"), 85, 30, &|p| !p
+            .ends_with("a.rs"))
+        .is_empty()
+    );
 }
 
 #[test]
