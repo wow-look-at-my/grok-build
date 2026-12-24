@@ -13,6 +13,8 @@
 //! - `NotificationHandle` — emit `FileWritten` notifications (optional, noop fallback)
 //! - `ToolCallId` — notification correlation (optional, defaults empty)
 //! - `TemplateRenderer` — resolve client-facing tool/param names in error messages (optional)
+#[cfg(test)]
+mod edit_forms_tests;
 pub(crate) mod helpers;
 mod report;
 mod resolve;
@@ -34,7 +36,7 @@ use crate::types::tool::{ToolKind, ToolNamespace};
 use crate::util::truncate_str_with_marker;
 use crate::{notification::types::ToolNotificationHandle, register_resource};
 use report::{AppliedSpan, EditParamNames};
-use resolve::{EditSpec, Failure, LineIndex, MatchKind, Resolved};
+use resolve::{EditSpec, Failure, Fallbacks, LineIndex, MatchKind, Resolved};
 use xai_tool_types::LenientNumberSchemaMin0;
 pub(crate) const CONTEXT_LINES: usize = 3;
 /// The parameters that only the `current` contract advertises.
@@ -77,7 +79,7 @@ ${% if params.edit.more_edits -%}
 ${% endif -%}
 - To create a new file, set `${{ params.edit.old_string }}` to an empty string. An empty `${{ params.edit.old_string }}` cannot overwrite an existing non-empty file.
 ${% if tools.by_kind.execute -%}
-- Never create or change a file through `${{ tools.by_kind.execute }}`. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. This tool is the only way to write file content.
+- Never create or change a file through `${{ tools.by_kind.execute }}`. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Use this tool.
 ${% endif -%}
 - Do not use this tool to duplicate or relocate an existing file. Relocating code is `cp`/`git mv` (or the copy_file/move_file tools) plus a minimal edit — never rewriting the destination from the source."#;
 /// The description of the `legacy-0.4.10` contract, which has none of [`CURRENT_ONLY_PARAMS`].
@@ -101,20 +103,21 @@ pub struct SearchReplaceEdit {
     )]
     pub replace_all: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
     pub old_string_end: Option<String>,
     #[serde(
         default,
         deserialize_with = "deserialize_lenient_u64",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Option<LenientNumberSchemaMin0>")]
+    #[schemars(with = "LenientNumberSchemaMin0")]
     pub start_line: Option<u64>,
     #[serde(
         default,
         deserialize_with = "deserialize_lenient_u64",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Option<LenientNumberSchemaMin0>")]
+    #[schemars(with = "LenientNumberSchemaMin0")]
     pub end_line: Option<u64>,
 }
 /// Input for the search_replace tool.
@@ -139,6 +142,7 @@ pub struct SearchReplaceInput {
     )]
     pub replace_all: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
     #[schemars(
         description = "The whole last line of a block. When set, ${{ params.edit.old_string }} is the first line of the block, and the block from its first line through its last line is replaced."
     )]
@@ -148,7 +152,7 @@ pub struct SearchReplaceInput {
         deserialize_with = "deserialize_lenient_u64",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Option<LenientNumberSchemaMin0>")]
+    #[schemars(with = "LenientNumberSchemaMin0")]
     #[schemars(
         description = "The line number where ${{ params.edit.old_string }} starts. It chooses one occurrence when there are several. A number that is a few lines off is good enough."
     )]
@@ -158,7 +162,7 @@ pub struct SearchReplaceInput {
         deserialize_with = "deserialize_lenient_u64",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schemars(with = "Option<LenientNumberSchemaMin0>")]
+    #[schemars(with = "LenientNumberSchemaMin0")]
     #[schemars(
         description = "The line number of the last line of the block. Used only with ${{ params.edit.old_string_end }}."
     )]
@@ -684,16 +688,20 @@ async fn handle_replacement(
     } else {
         std::borrow::Cow::Borrowed(&old_text)
     };
-    let unicode_fallback = {
+    let fallbacks = {
         let res = resources.lock().await;
-        res.get::<Params<SearchReplaceParams>>()
-            .is_some_and(|p| p.0.unicode_normalized_fallback)
+        Fallbacks {
+            line_end_spaces: !is_legacy,
+            typography: res
+                .get::<Params<SearchReplaceParams>>()
+                .is_some_and(|p| p.0.unicode_normalized_fallback),
+        }
     };
     let specs = input.specs();
     let index = LineIndex::new(&match_text);
     let mut outcomes: Vec<Result<Resolved, Failure>> = specs
         .iter()
-        .map(|spec| resolve::resolve_edit(&match_text, &index, spec, unicode_fallback))
+        .map(|spec| resolve::resolve_edit(&match_text, &index, spec, fallbacks))
         .collect();
     resolve::reject_overlaps(&mut outcomes);
     let names = edit_param_names(&resources).await?;
@@ -965,7 +973,7 @@ impl SearchReplaceInput {
         let index = LineIndex::new(&text);
         let mut outcomes: Vec<Result<Resolved, Failure>> = specs
             .iter()
-            .map(|spec| resolve::resolve_edit(&text, &index, spec, false))
+            .map(|spec| resolve::resolve_edit(&text, &index, spec, Fallbacks::LINE_END_SPACES))
             .collect();
         resolve::reject_overlaps(&mut outcomes);
         let replacements = replacements_in_file_order(&specs, &outcomes);

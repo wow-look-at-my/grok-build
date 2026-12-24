@@ -1528,7 +1528,7 @@ ${%- if not has_unix_utilities %}
   - The Unix utilities `grep`, `head`, `tail`, `sed`, `awk`, and `find` are NOT available in this shell. Use the dedicated tools instead.
 ${%- endif %}
 ${%- if tools.by_kind.edit %}
-  - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content only with ${{ tools.by_kind.edit }}. A command may still send its own output to a log file.
+  - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content with ${{ tools.by_kind.edit }}. A command may still send its own output to a log file.
 ${%- endif %}"#
     }
 
@@ -1550,7 +1550,7 @@ ${%- endif %}
   - Never `rm` a non-ignored file in a git repo (tracked or untracked). Commit first, then `git rm`. Do not hide a deletion with `git commit --amend` after `git rm`, `git reset --hard`, `git filter-branch`, or a force-push of rewritten history.
   - Relocating an existing file is `git mv`/`cp` (or copy_file/move_file), never rewriting it with a write/edit tool.
 ${%- if tools.by_kind.edit %}
-  - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content only with ${{ tools.by_kind.edit }}. A command may still send its own output to a log file.
+  - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content with ${{ tools.by_kind.edit }}. A command may still send its own output to a log file.
 ${%- endif %}"#
     }
 
@@ -1569,7 +1569,7 @@ ${%- if not has_unix_utilities %}
 ${%- endif %}
   - Never `rm` a non-ignored file in a git repo (tracked or untracked). Commit first, then `git rm`. Do not hide a deletion with `git commit --amend` after `git rm`, `git reset --hard`, `git filter-branch`, or a force-push of rewritten history.
 ${%- if tools.by_kind.edit %}
-  - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content only with ${{ tools.by_kind.edit }}. A command may still send its own output to a log file.
+  - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content with ${{ tools.by_kind.edit }}. A command may still send its own output to a log file.
 ${%- endif %}"#
     }
 

@@ -22,6 +22,9 @@ ${%- endif %}
 ${%- if tools.by_kind.edit or tools.by_kind.move %}
 - Relocate with git mv/cp, not a write rewrite.
 ${%- endif %}
+${%- if tools.by_kind.edit and tools.by_kind.execute %}
+- Write file content with `${{ tools.by_kind.edit }}`, NEVER through `${{ tools.by_kind.execute }}`: no heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file.
+${%- endif %}
 ${%- if tools.by_kind.execute %}
 - Never `rm` a non-ignored git file. Commit then `git rm`. No history-hiding change/reset/filter-branch.
 ${%- endif %}

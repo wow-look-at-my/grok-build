@@ -35,6 +35,20 @@ pub(crate) enum MatchKind {
     UnicodeNormalized,
 }
 
+/// The looser matches an edit can use when no exact match exists.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Fallbacks {
+    pub line_end_spaces: bool,
+    pub typography: bool,
+}
+
+impl Fallbacks {
+    pub(crate) const LINE_END_SPACES: Self = Self {
+        line_end_spaces: true,
+        typography: false,
+    };
+}
+
 /// The spans one edit replaces, in file order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Resolved {
@@ -193,7 +207,7 @@ fn occurrences(
     text: &str,
     index: &LineIndex,
     pattern: &str,
-    unicode_fallback: bool,
+    fallbacks: Fallbacks,
 ) -> Result<(Vec<Range<usize>>, MatchKind), Failure> {
     let exact: Vec<Range<usize>> = text
         .match_indices(pattern)
@@ -202,11 +216,13 @@ fn occurrences(
     if !exact.is_empty() {
         return Ok((exact, MatchKind::Exact));
     }
-    let loose = loose_matches(text, index, pattern);
-    if !loose.is_empty() {
-        return Ok((loose, MatchKind::TrailingWhitespace));
+    if fallbacks.line_end_spaces {
+        let loose = loose_matches(text, index, pattern);
+        if !loose.is_empty() {
+            return Ok((loose, MatchKind::TrailingWhitespace));
+        }
     }
-    if !unicode_fallback {
+    if !fallbacks.typography {
         return Err(Failure::NotFound);
     }
     match find_normalized_match_positions(text, pattern) {
@@ -298,12 +314,12 @@ fn resolve_block(
     index: &LineIndex,
     spec: &EditSpec<'_>,
     end_anchor: &str,
-    unicode_fallback: bool,
+    fallbacks: Fallbacks,
 ) -> Result<Resolved, Failure> {
     if spec.replace_all {
         return Err(Failure::BlockWithReplaceAll);
     }
-    let (starts, kind) = occurrences(text, index, spec.old_string, unicode_fallback)?;
+    let (starts, kind) = occurrences(text, index, spec.old_string, fallbacks)?;
     let start = pick_start(index, &starts, spec.start_line, kind)?;
     let start_line = index.line_of(start.start);
     // The end anchor starts on the first line that begins at or after the end of the start match.
@@ -348,13 +364,13 @@ pub(crate) fn resolve_edit(
     text: &str,
     index: &LineIndex,
     spec: &EditSpec<'_>,
-    unicode_fallback: bool,
+    fallbacks: Fallbacks,
 ) -> Result<Resolved, Failure> {
     if spec.old_string.is_empty() {
         return Err(Failure::EmptyOldString);
     }
     if let Some(end_anchor) = spec.block_end() {
-        let resolved = resolve_block(text, index, spec, end_anchor, unicode_fallback)?;
+        let resolved = resolve_block(text, index, spec, end_anchor, fallbacks)?;
         let unchanged = resolved
             .spans
             .first()
@@ -369,7 +385,7 @@ pub(crate) fn resolve_edit(
     if spec.old_string == spec.new_string {
         return Err(Failure::NoChange);
     }
-    let (found, kind) = occurrences(text, index, spec.old_string, unicode_fallback)?;
+    let (found, kind) = occurrences(text, index, spec.old_string, fallbacks)?;
     let spans = if spec.replace_all {
         found
     } else {
@@ -423,7 +439,12 @@ mod tests {
     }
 
     fn resolve(text: &str, spec: &EditSpec<'_>) -> Result<Resolved, Failure> {
-        resolve_edit(text, &LineIndex::new(text), spec, false)
+        resolve_edit(
+            text,
+            &LineIndex::new(text),
+            spec,
+            Fallbacks::LINE_END_SPACES,
+        )
     }
 
     fn replaced<'a>(text: &'a str, spec: &EditSpec<'_>) -> Vec<&'a str> {
@@ -685,10 +706,11 @@ mod tests {
     fn an_edit_that_overlaps_an_earlier_edit_fails_alone() {
         let text = "one two three\n";
         let index = LineIndex::new(text);
+        let loose = Fallbacks::LINE_END_SPACES;
         let mut outcomes = vec![
-            resolve_edit(text, &index, &spec("one two", "1 2"), false),
-            resolve_edit(text, &index, &spec("two three", "2 3"), false),
-            resolve_edit(text, &index, &spec("three", "3"), false),
+            resolve_edit(text, &index, &spec("one two", "1 2"), loose),
+            resolve_edit(text, &index, &spec("two three", "2 3"), loose),
+            resolve_edit(text, &index, &spec("three", "3"), loose),
         ];
         reject_overlaps(&mut outcomes);
         assert!(outcomes[0].is_ok());
