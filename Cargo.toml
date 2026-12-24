@@ -14,6 +14,7 @@ members = [
     "crates/codegen/xai-acp-lib",
     "crates/codegen/xai-agent-lifecycle",
     "crates/codegen/xai-chat-state",
+    "crates/codegen/xai-code-index",
     "crates/codegen/xai-codebase-graph",
     "crates/codegen/xai-compaction-transcript",
     "crates/codegen/xai-crash-handler",
