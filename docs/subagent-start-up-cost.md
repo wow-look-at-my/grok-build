@@ -1,0 +1,6 @@
+# Subagent start-up cost
+
+- A child starts with none of the parent's conversation unless the spawn sets `fork_context`. The spawn tool's description says so, and asks the parent to name the files, the known facts and the form of the answer. `subagent_prompt.md` tells the child to start from the named files and to read a file in one call.
+- `fork_context` starts the child from the parent's live conversation, byte for byte (`verbatim_or_normalize_fork` in `agent/subagent/mod.rs`). A spawn runs inside a turn, so `complete_mid_turn_tail` first answers the tool calls that have no result. The child keeps the parent's system prompt. It keeps the parent's model and effort unless the spawn names another. It advertises the parent's tool list, less the tools it cannot run (`child_safe_tool_specs`). `FORK_NOTICE` opens its task. A parent over the fork guard, or one with an incoherent tail, falls back to the summarized fork.
+- A windowed read that stops before the last line ends with a note (`window_remainder_marker` in `read_file/mod.rs`): the file's line count and the next offset. Without it a model cannot tell a cut file from one that ended, and pages on in small slices.
+- The spawn tool takes an optional `reasoning_effort`. It is the per-spawn override that `resolve_effective_overrides` ranks above the role and the persona. An omitted value inherits.
