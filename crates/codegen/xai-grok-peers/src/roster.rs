@@ -51,7 +51,7 @@ impl Peer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolveError {
     NotFound,
-    /// The handles of every session the name fits.
+    /// A name for each session the name fits: its handle, or its session id when the handles are the same.
     Ambiguous(Vec<String>),
 }
 
@@ -92,12 +92,6 @@ fn handle_with(session_id: &str, cwd: &str, id_chars: usize) -> String {
 impl Store {
     /// Write the roster file of `peer`. A session calls this at each heartbeat.
     pub fn announce(&self, peer: &Peer) -> io::Result<()> {
-        if !fsio::is_safe_name(&peer.session_id) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("`{}` is not a session id", peer.session_id),
-            ));
-        }
         fsio::write_json(&self.roster_file(&peer.session_id), peer)
     }
 
@@ -176,11 +170,25 @@ impl Store {
         if name.is_empty() {
             return Ok(Err(ResolveError::NotFound));
         }
-        let exact = |peer: &Peer| {
-            peer.handle.to_ascii_lowercase() == name || peer.session_id.to_ascii_lowercase() == name
-        };
-        if let Some(peer) = peers.iter().find(|peer| exact(peer)) {
+        if let Some(peer) = peers
+            .iter()
+            .find(|peer| peer.session_id.to_ascii_lowercase() == name)
+        {
             return Ok(Ok(peer.clone()));
+        }
+        // Sessions that joined at the same moment can hold one handle. Their ids tell them apart.
+        let by_handle: Vec<&Peer> = peers
+            .iter()
+            .filter(|peer| peer.handle.to_ascii_lowercase() == name)
+            .collect();
+        match by_handle.as_slice() {
+            [] => {}
+            [peer] => return Ok(Ok((*peer).clone())),
+            many => {
+                return Ok(Err(ResolveError::Ambiguous(
+                    many.iter().map(|peer| peer.session_id.clone()).collect(),
+                )));
+            }
         }
         let starts: Vec<&Peer> = peers
             .iter()

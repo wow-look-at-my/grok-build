@@ -330,13 +330,60 @@ fn the_sweep_removes_what_nobody_touched_for_the_retention_time() {
 }
 
 #[test]
+fn a_join_removes_the_roster_file_of_a_session_that_stopped_and_keeps_its_mail() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::new(dir.path());
+    let alice = join(&dir, "aaaa-1111", "/work/api", at(0));
+    let bob = join(&dir, "bbbb-2222", "/work/web", at(0));
+    alice
+        .send(bob.me(), "read this when you are back", at(1))
+        .unwrap();
+    drop(bob);
+
+    let later = at(0) + STALE_AFTER + Duration::seconds(1);
+    let _carol = join(&dir, "cccc-3333", "/work/docs", later);
+    let on_roster: Vec<String> = store
+        .roster()
+        .unwrap()
+        .into_iter()
+        .map(|peer| peer.session_id)
+        .collect();
+    assert_eq!(on_roster, ["cccc-3333"], "the stopped sessions are gone");
+
+    let mut bob = join(&dir, "bbbb-2222", "/work/web", later);
+    assert_eq!(
+        bob.poll().unwrap().messages.len(),
+        1,
+        "a session that comes back finds the message that waited"
+    );
+}
+
+#[test]
 fn a_name_with_a_path_in_it_reaches_no_file() {
     let dir = TempDir::new().unwrap();
     let alice = join(&dir, "aaaa-1111", "/work/api", at(0));
-    let mut evil = alice.me().clone();
-    evil.session_id = "../../outside".into();
-    let error = alice.send(&evil, "text", at(1)).unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    let outside = TempDir::new().unwrap();
+    let evil_id = format!("../../../{}", outside.path().display());
+    let mut evil = join(&dir, &evil_id, "/work/evil", at(0));
+    alice.send(evil.me(), "text", at(1)).unwrap();
+
+    assert!(
+        std::fs::read_dir(outside.path()).unwrap().next().is_none(),
+        "nothing is written outside the store"
+    );
+    assert_eq!(
+        evil.poll().unwrap().messages.len(),
+        1,
+        "a session with an odd id still gets its mail"
+    );
+    assert!(
+        dir.path()
+            .join("roster")
+            .read_dir()
+            .unwrap()
+            .all(|entry| entry.unwrap().path().parent() == Some(&dir.path().join("roster"))),
+        "every roster file is in the roster folder"
+    );
     assert!(
         alice
             .store()
@@ -344,10 +391,41 @@ fn a_name_with_a_path_in_it_reaches_no_file() {
             .unwrap()
             .is_none()
     );
-    assert!(
-        Membership::join(Store::new(dir.path()), "../x", 1, "/work", None, at(0)).is_err(),
-        "a session id with a path in it gets no roster file"
+}
+
+#[test]
+fn two_session_ids_that_differ_only_in_an_odd_character_get_two_files() {
+    let dir = TempDir::new().unwrap();
+    let mut slash = join(&dir, "a/b", "/work/one", at(0));
+    let mut dot = join(&dir, "a.b", "/work/two", at(0));
+    let alice = join(&dir, "aaaa-1111", "/work/api", at(0));
+    assert_eq!(alice.peers(at(1)).unwrap().len(), 2);
+    alice.send(slash.me(), "for the slash", at(1)).unwrap();
+    assert_eq!(slash.poll().unwrap().messages.len(), 1);
+    assert!(dot.poll().unwrap().messages.is_empty());
+}
+
+#[test]
+fn two_sessions_that_hold_one_handle_are_told_apart_by_their_ids() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::new(dir.path());
+    let alice = join(&dir, "aaaa-1111", "/work/api", at(0));
+    // Both joined at the same moment, so neither saw the other's handle.
+    for session_id in ["bbbb-2222", "cccc-2222"] {
+        let mut peer = join(&dir, session_id, "/work/web", at(0)).me().clone();
+        peer.handle = "web-2222".into();
+        store.announce(&peer).unwrap();
+    }
+
+    assert_eq!(
+        alice.resolve("web-2222", at(1)).unwrap(),
+        Err(ResolveError::Ambiguous(vec![
+            "bbbb-2222".into(),
+            "cccc-2222".into()
+        ]))
     );
+    let by_id = alice.resolve("cccc-2222", at(1)).unwrap().expect("by id");
+    assert_eq!(by_id.session_id, "cccc-2222");
 }
 
 #[test]

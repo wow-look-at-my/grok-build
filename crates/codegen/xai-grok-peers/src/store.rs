@@ -82,7 +82,7 @@ impl Store {
     pub(crate) fn roster_file(&self, session_id: &str) -> PathBuf {
         self.root
             .join(ROSTER_DIR)
-            .join(format!("{session_id}.json"))
+            .join(format!("{}.json", fsio::file_key(session_id)))
     }
 
     pub(crate) fn roster_dir(&self) -> PathBuf {
@@ -90,7 +90,7 @@ impl Store {
     }
 
     fn inbox_dir(&self, session_id: &str) -> PathBuf {
-        self.root.join(INBOX_DIR).join(session_id)
+        self.root.join(INBOX_DIR).join(fsio::file_key(session_id))
     }
 
     pub(crate) fn board_dir(&self) -> PathBuf {
@@ -112,17 +112,13 @@ impl Store {
     }
 
     pub(crate) fn read_file(&self, session_id: &str) -> PathBuf {
-        self.root.join(READ_DIR).join(format!("{session_id}.json"))
+        self.root
+            .join(READ_DIR)
+            .join(format!("{}.json", fsio::file_key(session_id)))
     }
 
     /// Put `message` in the inbox of `to_session_id`. The receiver takes it at its next poll.
     pub fn send(&self, to_session_id: &str, message: &DirectMessage) -> io::Result<()> {
-        if !fsio::is_safe_name(to_session_id) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("`{to_session_id}` is not a session id"),
-            ));
-        }
         let name = fsio::time_ordered_name(message.sent_at);
         let path = self.inbox_dir(to_session_id).join(format!("{name}.json"));
         fsio::write_json(&path, message)
@@ -141,8 +137,9 @@ impl Store {
         Ok(messages)
     }
 
-    /// Remove what is older than [`RETENTION`]: a post with no new reply, an
-    /// unread direct message, and the roster file of a session that stopped.
+    /// Remove what is older than [`RETENTION`]: a post with no new reply and an
+    /// unread direct message. Also remove the roster file of each session that
+    /// writes no heartbeat. A session that only paused writes its file again.
     /// Returns how many files it removed.
     pub fn sweep(&self, now: DateTime<Utc>) -> io::Result<usize> {
         let cutoff = now - RETENTION;
@@ -153,7 +150,7 @@ impl Store {
             }
         }
         for peer in self.roster()? {
-            if peer.seen_at < cutoff {
+            if !peer.is_live(now) {
                 fsio::remove(&self.roster_file(&peer.session_id))?;
                 removed += 1;
             }

@@ -104,6 +104,21 @@ pub(crate) fn time_ordered_name(at: chrono::DateTime<chrono::Utc>) -> String {
     )
 }
 
+/// A file name for any session id. Letters, digits, `-` and `_` stay. Every
+/// other byte becomes `~` and its hex value, so no id leaves its directory and
+/// no ids share a name.
+pub(crate) fn file_key(id: &str) -> String {
+    let mut key = String::with_capacity(id.len());
+    for byte in id.bytes() {
+        if byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' {
+            key.push(char::from(byte));
+        } else {
+            key.push_str(&format!("~{byte:02x}"));
+        }
+    }
+    key
+}
+
 /// Keep a name inside its directory: letters, digits, `-` and `_` only.
 pub(crate) fn is_safe_name(name: &str) -> bool {
     !name.is_empty()
