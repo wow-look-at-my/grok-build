@@ -735,7 +735,7 @@ fn group_duplicates(members: &[DupMember], min_similarity: u32) -> Vec<DupGroup>
         }
         i
     }
-    let mut join = |parent: &mut Vec<usize>, a: usize, b: usize| {
+    let join = |parent: &mut Vec<usize>, a: usize, b: usize| {
         let (ra, rb) = (root(parent, a), root(parent, b));
         if ra != rb
             && let Some(slot) = parent.get_mut(ra.max(rb))
