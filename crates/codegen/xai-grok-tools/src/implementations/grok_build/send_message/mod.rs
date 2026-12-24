@@ -651,3 +651,6 @@ mod tests {
         assert_eq!(*seen.lock().expect("lock"), vec!["the build is red"]);
     }
 }
+
+#[cfg(test)]
+mod routing_tests;

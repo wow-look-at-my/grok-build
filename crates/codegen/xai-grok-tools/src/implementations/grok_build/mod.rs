@@ -43,6 +43,7 @@ pub mod lsp;
 pub mod media_bearer;
 pub(crate) mod media_client;
 pub mod monitor;
+pub mod peers;
 pub mod read_file;
 pub mod scheduler;
 pub mod search_replace;
@@ -77,6 +78,9 @@ pub use kill_task::{KillTaskTool, KillTerminalCommandTool};
 pub use list_dir::ListDirTool;
 pub use lsp::LspTool;
 pub use monitor::tool::MonitorTool;
+pub use peers::{
+    PEERS_TOOL_NAME, PeerNetwork, PeersTool, notice_text, notice_title, render_peer_message,
+};
 pub use read_file::ReadFileTool;
 pub use scheduler::create::{
     SCHEDULER_CREATE_TOOL_NAME, SchedulerCreateTool, loop_schedule_instruction, loop_usage_message,

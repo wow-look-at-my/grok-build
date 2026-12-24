@@ -6,10 +6,8 @@ use chrono::{DateTime, Utc};
 use xai_grok_peers::{Author, BoardNotice, DirectMessage, Membership, Peer, Post, Unread};
 
 use crate::register_resource;
-use crate::types::output::ToolOutput;
 use crate::types::requirements::{Expr, ToolRequirement};
-use crate::types::resources::SharedResources;
-use crate::types::tool::{Reminder, ToolKind, ToolNamespace};
+use crate::types::tool::{ToolKind, ToolNamespace};
 
 pub const PEERS_TOOL_NAME: &str = "peers";
 
@@ -20,48 +18,27 @@ pub const PEER_TEXT_MAX_BYTES: usize = 16 * 1024;
 
 const PEERS_OFF: &str = "Peer messaging is off for this session. The user turns it on in Settings › Peer messaging. A sandboxed session and a subagent never join.";
 
-#[derive(Default)]
-struct Seat {
-    member: Option<Membership>,
-    /// Board notices that the model has not read yet.
-    notices: Vec<String>,
-}
-
-/// This session's seat on the peer network.
+/// This session's seat on the peer network. The session's poll task fills it while peer messaging is on.
 #[derive(Clone, Default)]
-pub struct PeerNetwork(Arc<Mutex<Seat>>);
+pub struct PeerNetwork(Arc<Mutex<Option<Membership>>>);
 
 impl PeerNetwork {
-    fn seat(&self) -> std::sync::MutexGuard<'_, Seat> {
+    fn seat(&self) -> std::sync::MutexGuard<'_, Option<Membership>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Put the session on the network, or take it off with `None`.
+    /// Put the session on the network, or take it off with `None`. Returns the membership that was there.
     pub fn set_member(&self, member: Option<Membership>) -> Option<Membership> {
-        let mut seat = self.seat();
-        if member.is_none() {
-            seat.notices.clear();
-        }
-        std::mem::replace(&mut seat.member, member)
+        std::mem::replace(&mut *self.seat(), member)
     }
 
     pub fn is_joined(&self) -> bool {
-        self.seat().member.is_some()
+        self.seat().is_some()
     }
 
     /// Run `f` on the membership. `None` means the session is not on the network.
     pub fn with_member<R>(&self, f: impl FnOnce(&mut Membership) -> R) -> Option<R> {
-        self.seat().member.as_mut().map(f)
-    }
-
-    /// Hold a board notice until the model reads it.
-    pub fn push_notice(&self, text: String) {
-        self.seat().notices.push(text);
-    }
-
-    /// The board notices the model has not read, oldest first. They are gone after this call.
-    pub fn take_notices(&self) -> Vec<String> {
-        std::mem::take(&mut self.seat().notices)
+        self.seat().as_mut().map(f)
     }
 }
 
@@ -139,23 +116,6 @@ fn age(then: DateTime<Utc>, now: DateTime<Utc>) -> String {
 
 fn author_line(author: &Author) -> String {
     format!("{} ({})", author.handle, author.cwd)
-}
-
-/// The cross-cutting reminder that hands the held board notices to the model after a tool call.
-pub struct PeerBoardReminder;
-
-#[async_trait::async_trait]
-impl Reminder for PeerBoardReminder {
-    async fn collect_reminders(
-        &self,
-        resources: SharedResources,
-        _tool_output: &ToolOutput,
-    ) -> Vec<String> {
-        let network = resources.lock().await.get::<PeerNetwork>().cloned();
-        network
-            .map(|network| network.take_notices())
-            .unwrap_or_default()
-    }
 }
 
 // Input / output
