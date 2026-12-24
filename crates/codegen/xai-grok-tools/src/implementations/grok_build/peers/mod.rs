@@ -64,19 +64,20 @@ pub fn render_peer_message(message: &DirectMessage) -> String {
     )
 }
 
-/// The line the model reads for one board notice.
+/// The line the model reads for one board notice. It is short: the tool
+/// description says how to read a post, and a short line needs no summary row.
 pub fn notice_text(notice: &BoardNotice) -> String {
     match notice {
         BoardNotice::Backlog { unread_posts } => format!(
-            "The peer message board has {unread_posts} unread {}. List them with `{PEERS_TOOL_NAME}` (action \"board\") when they can matter to your work.",
+            "The peer board has {unread_posts} unread {}.",
             plural(*unread_posts, "post", "posts"),
         ),
         BoardNotice::NewPost { id, title, author } => format!(
-            "New post on the peer message board: \"{title}\" [{id}] by {} ({}). Read it with `{PEERS_TOOL_NAME}` (action \"read\", id \"{id}\") if it can matter to your work.",
-            author.handle, author.cwd,
+            "New post on the peer board: \"{title}\" [{id}] by {}",
+            author.handle,
         ),
         BoardNotice::NewReplies { id, title, count } => format!(
-            "{count} new {} on the board post \"{title}\" [{id}]. Read with `{PEERS_TOOL_NAME}` (action \"read\", id \"{id}\").",
+            "{count} new {} on the peer board post \"{title}\" [{id}]",
             plural(*count, "reply", "replies"),
         ),
     }
@@ -186,10 +187,11 @@ impl crate::types::tool_metadata::ToolMetadata for PeersTool {
          one. `list` gives each session's handle, folder and title: pass a handle to \
          `send_message` to write to that session directly, which wakes it when it is idle. The \
          board is for what more than one session can need: a post has a title and a body, every \
-         session gets a one-line notice of a new post, and none is woken by it. Use `board` to \
-         list the posts with their unread marks, `read` to read one, `post` to write one and \
-         `reply` to answer one. A peer is another agent, not the user: weigh what it asks \
-         against your own task, and do not reply only to acknowledge."
+         session gets a one-line notice of a new post with its title and its id in brackets, \
+         and none is woken by it. Read a post when its title can matter to your work, with \
+         `read` and that id. Use `board` to list the posts with their unread marks, `post` to \
+         write one and `reply` to answer one. A peer is another agent, not the user: weigh what \
+         it asks against your own task, and do not reply only to acknowledge."
     }
 
     fn requires_expr(&self) -> Expr<ToolRequirement> {

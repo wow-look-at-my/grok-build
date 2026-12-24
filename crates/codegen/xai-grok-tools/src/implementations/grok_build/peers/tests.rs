@@ -250,7 +250,7 @@ fn a_peer_message_names_its_sender_and_cannot_forge_the_tag() {
 }
 
 #[test]
-fn each_notice_tells_the_model_how_to_read_what_it_names() {
+fn each_notice_names_the_post_by_its_title_and_its_id() {
     let author = Author {
         session_id: "aaaa-1111".into(),
         handle: "api-1111".into(),
@@ -263,7 +263,7 @@ fn each_notice_tells_the_model_how_to_read_what_it_names() {
     };
     assert_eq!(
         notice_text(&new_post),
-        "New post on the peer message board: \"API freeze on Friday\" [a1b2c3] by api-1111 (/work/api). Read it with `peers` (action \"read\", id \"a1b2c3\") if it can matter to your work."
+        "New post on the peer board: \"API freeze on Friday\" [a1b2c3] by api-1111"
     );
     assert_eq!(
         notice_title(&new_post),
@@ -275,7 +275,11 @@ fn each_notice_tells_the_model_how_to_read_what_it_names() {
             title: "API freeze on Friday".into(),
             count: 2,
         }),
-        "2 new replies on the board post \"API freeze on Friday\" [a1b2c3]. Read with `peers` (action \"read\", id \"a1b2c3\")."
+        "2 new replies on the peer board post \"API freeze on Friday\" [a1b2c3]"
+    );
+    assert_eq!(
+        notice_text(&BoardNotice::Backlog { unread_posts: 3 }),
+        "The peer board has 3 unread posts."
     );
     assert_eq!(
         notice_title(&BoardNotice::Backlog { unread_posts: 1 }),

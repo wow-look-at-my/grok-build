@@ -107,6 +107,8 @@ fn join(
 pub(super) struct PeerTaskState {
     /// The last status the pager got. `None` while the session is off the network.
     pub(super) last_status: Option<serde_json::Value>,
+    /// How many other sessions ran at the last heartbeat.
+    peers: usize,
     /// The error text of each step that fails now. A failure that repeats is logged one time.
     failing: std::collections::HashMap<&'static str, String>,
 }
@@ -227,10 +229,14 @@ impl SessionActor {
         if polls % HEARTBEAT_EVERY_POLLS == 0 {
             let busy = self.turn_is_running();
             let title = self.peer_title();
-            if let Some(written) =
-                network.with_member(|member| member.heartbeat(busy, title, Utc::now()))
-            {
-                state.report(HEARTBEAT, written);
+            let beat = network.with_member(|member| {
+                let now = Utc::now();
+                member.heartbeat(busy, title, now)?;
+                // The roster is read with the heartbeat, not with each poll.
+                Ok(member.peers(now)?.len())
+            });
+            if let Some(peers) = beat.and_then(|beat| state.report(HEARTBEAT, beat)) {
+                state.peers = peers;
             }
         }
         let Some(polled) = network.with_member(|member| member.poll()) else {
@@ -240,7 +246,7 @@ impl SessionActor {
             return;
         };
         self.deliver_peer_poll(&poll);
-        let status = self.peer_status(network, &poll);
+        let status = self.peer_status(network, &poll, state.peers);
         // The pager keeps the last status, so an unchanged one is not sent again.
         if state.last_status.as_ref() != Some(&status) {
             self.send_peer_status(status.clone());
@@ -285,14 +291,9 @@ impl SessionActor {
     }
 
     /// What the pager shows for the seat after a poll.
-    fn peer_status(&self, network: &PeerNetwork, poll: &Poll) -> serde_json::Value {
-        let (handle, peers) = network
-            .with_member(|member| {
-                (
-                    member.me().handle.clone(),
-                    member.peers(Utc::now()).map_or(0, |peers| peers.len()),
-                )
-            })
+    fn peer_status(&self, network: &PeerNetwork, poll: &Poll, peers: usize) -> serde_json::Value {
+        let handle = network
+            .with_member(|member| member.me().handle.clone())
             .unwrap_or_default();
         serde_json::json!({
             "sessionId": self.session_info.id.0.as_ref(),

@@ -143,7 +143,7 @@ async fn a_board_notice_goes_to_the_model_and_starts_no_turn() {
             let conversation = format!("{:?}", actor.chat_state_handle.get_conversation().await);
             assert!(
                 conversation.contains(&format!(
-                    "New post on the peer message board: \\\"API freeze on Friday\\\" [{}] by web-2222 (/work/web).",
+                    "New post on the peer board: \\\"API freeze on Friday\\\" [{}] by web-2222",
                     post.id
                 )),
                 "the notice must be in what the model reads next: {conversation}"
