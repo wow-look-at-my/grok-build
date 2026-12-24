@@ -12170,6 +12170,7 @@ dependencies = [
  "url",
  "xai-dirs",
  "xai-grok-config",
+ "xai-grok-peers",
  "xai-spawn",
  "xai-tty-utils",
 ]
