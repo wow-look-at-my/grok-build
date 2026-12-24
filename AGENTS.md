@@ -245,6 +245,10 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 [docs/streaming-tool-call-notes.md](docs/streaming-tool-call-notes.md) holds this section.
 
+## Edit-tool notes
+
+[docs/edit-tool-notes.md](docs/edit-tool-notes.md) holds this section. The block edit, the line hints, several edits in one call, the result text and the card before the call runs.
+
 ## Explore-mode `git` tool
 
 - Explore has no shell. Its `git` tool (`grok_build/git/`) runs an argument array, not a shell line. `policy.rs` allowlists the subcommands.

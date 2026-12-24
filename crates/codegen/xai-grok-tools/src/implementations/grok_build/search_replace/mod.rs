@@ -1,8 +1,10 @@
 //! SearchReplace (Edit) tool — new architecture (`Tool` trait).
 //!
-//! Replaces an exact string in a file, with support for:
+//! Replaces text in a file, with support for:
 //! - New file creation (when `old_string` is empty)
 //! - Replace-all mode (`replace_all: true`)
+//! - A block named by its first and last lines (`old_string_end`)
+//! - Several edits in one call (`more_edits`)
 //!
 //! ## Resources
 //!
@@ -11,7 +13,11 @@
 //! - `NotificationHandle` — emit `FileWritten` notifications (optional, noop fallback)
 //! - `ToolCallId` — notification correlation (optional, defaults empty)
 //! - `TemplateRenderer` — resolve client-facing tool/param names in error messages (optional)
+#[cfg(test)]
+mod edit_forms_tests;
 pub(crate) mod helpers;
+mod report;
+mod resolve;
 mod versions;
 use crate::notification::types::FileWritten;
 use crate::types::output::{
@@ -24,15 +30,17 @@ use crate::types::resources::{
     Cwd, DisplayCwd, FileSystem, GitignoreFilter, NotificationHandle, Params, PathNotFoundHints,
     RespectGitignore, SharedResources, display_cwd_or_cwd, resolve_model_path,
 };
+use crate::types::schema::deserialize_lenient_u64;
 use crate::types::template_renderer::TemplateRenderer;
 use crate::types::tool::{ToolKind, ToolNamespace};
 use crate::util::truncate_str_with_marker;
 use crate::{notification::types::ToolNotificationHandle, register_resource};
-use helpers::{
-    NormalizedMatchResult, build_edit_details, find_normalized_match_positions,
-    replace_normalized_matches, replace_using_positions,
-};
+use report::{AppliedSpan, EditParamNames};
+use resolve::{EditSpec, Failure, Fallbacks, LineIndex, MatchKind, Resolved};
+use xai_tool_types::LenientNumberSchemaMin0;
 pub(crate) const CONTEXT_LINES: usize = 3;
+/// The parameters that only the `current` contract advertises.
+const CURRENT_ONLY_PARAMS: [&str; 4] = ["old_string_end", "start_line", "end_line", "more_edits"];
 /// Internal version discriminant for search_replace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SearchReplaceVersion {
@@ -50,10 +58,32 @@ impl SearchReplaceVersion {
         self == Self::Legacy0_4_10
     }
 }
-/// Full description (for the non-concise toolset). `${{ tools.by_kind.read }}` — client-facing name
-/// for the Read tool `${{ params.edit.old_string }}` — client-facing param name `${{
-/// params.edit.replace_all }}` — client-facing param name
-pub(crate) const DESCRIPTION_FULL: &str = r#"Replace an exact string in a file.
+/// Full description (for the non-concise toolset). Each `${{ params.edit.* }}` is the client-facing
+/// name of that parameter. A bullet about a parameter that the toolset hides is left out.
+pub(crate) const DESCRIPTION_FULL: &str = r#"Replace text in a file.
+
+${% if tools.by_kind.read -%}
+- `${{ tools.by_kind.read }}` puts "LINE_NUMBER→" in front of some lines. That prefix is not part of the file: match only what comes after the →, with its exact indentation.
+${% endif -%}
+- `${{ params.edit.old_string }}` must match exactly one place in the file. Keep it short: the text that changes, and no more than it needs to be unique. Never send the same unchanged lines in both `${{ params.edit.old_string }}` and `${{ params.edit.new_string }}`.
+${% if params.edit.start_line -%}
+- If `${{ params.edit.old_string }}` appears more than once, set `${{ params.edit.start_line }}` to the line it starts on, or set `${{ params.edit.replace_all }}` to change every occurrence (handy for renaming an identifier).
+${% else -%}
+- If `${{ params.edit.old_string }}` appears more than once, add surrounding lines to make it unique, or set `${{ params.edit.replace_all }}` to change every occurrence (handy for renaming an identifier).
+${% endif -%}
+${% if params.edit.old_string_end -%}
+- To replace or delete a block of several lines, do not send the block. Put its first line in `${{ params.edit.old_string }}` and its last line in `${{ params.edit.old_string_end }}`. Everything from the first line through the last line becomes `${{ params.edit.new_string }}`. The last line is the first later line equal to `${{ params.edit.old_string_end }}`${% if params.edit.end_line %}; set `${{ params.edit.start_line }}` and `${{ params.edit.end_line }}` so the tool can check the length of the block${% endif %}.
+${% endif -%}
+${% if params.edit.more_edits -%}
+- To change several places in one file, make one call and put the other changes in `${{ params.edit.more_edits }}`. One small edit for each place is better than one large edit that spans them.
+${% endif -%}
+- To create a new file, set `${{ params.edit.old_string }}` to an empty string. An empty `${{ params.edit.old_string }}` cannot overwrite an existing non-empty file.
+${% if tools.by_kind.execute -%}
+- Never create or change a file through `${{ tools.by_kind.execute }}`. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Use this tool.
+${% endif -%}
+- Do not use this tool to duplicate or relocate an existing file. Relocating code is `cp`/`git mv` (or the copy_file/move_file tools) plus a minimal edit — never rewriting the destination from the source."#;
+/// The description of the `legacy-0.4.10` contract, which has none of [`CURRENT_ONLY_PARAMS`].
+const DESCRIPTION_LEGACY: &str = r#"Replace an exact string in a file.
 
 ${% if tools.by_kind.read -%}
 - `${{ tools.by_kind.read }}` prefixes each line with "LINE_NUMBER→". That prefix is not part of the file: match only what comes after the →, with its exact indentation.
@@ -61,8 +91,37 @@ ${% endif -%}
 - `${{ params.edit.old_string }}` must match exactly one place in the file. If it appears more than once, add surrounding lines to make it unique, or set `${{ params.edit.replace_all }}` to change every occurrence (handy for renaming an identifier).
 - To create a new file, set `${{ params.edit.old_string }}` to an empty string. An empty `${{ params.edit.old_string }}` cannot overwrite an existing non-empty file.
 - Do not use this tool to duplicate or relocate an existing file. Relocating code is `cp`/`git mv` (or the copy_file/move_file tools) plus a minimal edit — never rewriting the destination from the source."#;
+/// One more edit of a call. Each field has the meaning of the top-level field with its name.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct SearchReplaceEdit {
+    pub old_string: String,
+    pub new_string: String,
+    #[serde(
+        default,
+        deserialize_with = "crate::types::schema::deserialize_lenient_bool",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub replace_all: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub old_string_end: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lenient_u64",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "LenientNumberSchemaMin0")]
+    pub start_line: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lenient_u64",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "LenientNumberSchemaMin0")]
+    pub end_line: Option<u64>,
+}
 /// Input for the search_replace tool.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct SearchReplaceInput {
     #[schemars(
         description = "The path to the file to modify. You can use either a relative path in the workspace or an absolute path."
@@ -82,6 +141,68 @@ pub struct SearchReplaceInput {
         description = "Replace all occurrences of ${{ params.edit.old_string }} (default false)"
     )]
     pub replace_all: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    #[schemars(
+        description = "The whole last line of a block. When set, ${{ params.edit.old_string }} is the first line of the block, and the block from its first line through its last line is replaced."
+    )]
+    pub old_string_end: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lenient_u64",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "LenientNumberSchemaMin0")]
+    #[schemars(
+        description = "The line number where ${{ params.edit.old_string }} starts. It chooses one occurrence when there are several. A number that is a few lines off is good enough."
+    )]
+    pub start_line: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lenient_u64",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "LenientNumberSchemaMin0")]
+    #[schemars(
+        description = "The line number of the last line of the block. Used only with ${{ params.edit.old_string_end }}."
+    )]
+    pub end_line: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(
+        description = "More edits to the same file. Each has the fields of this call, without the file path. Every edit is matched against the file as it was before the call, and an edit that fails does not stop the others."
+    )]
+    pub more_edits: Vec<SearchReplaceEdit>,
+}
+impl SearchReplaceInput {
+    /// Every edit of the call, the top-level one first.
+    fn specs(&self) -> Vec<EditSpec<'_>> {
+        let line = |value: Option<u64>| value.and_then(|line| usize::try_from(line).ok());
+        let first = EditSpec {
+            old_string: &self.old_string,
+            new_string: &self.new_string,
+            replace_all: self.replace_all,
+            old_string_end: self.old_string_end.as_deref(),
+            start_line: line(self.start_line),
+            end_line: line(self.end_line),
+        };
+        let more = self.more_edits.iter().map(|edit| EditSpec {
+            old_string: &edit.old_string,
+            new_string: &edit.new_string,
+            replace_all: edit.replace_all,
+            old_string_end: edit.old_string_end.as_deref(),
+            start_line: line(edit.start_line),
+            end_line: line(edit.end_line),
+        });
+        std::iter::once(first).chain(more).collect()
+    }
+    /// Drops what the `legacy-0.4.10` contract does not know.
+    fn into_legacy(mut self) -> Self {
+        self.old_string_end = None;
+        self.start_line = None;
+        self.end_line = None;
+        self.more_edits.clear();
+        self
+    }
 }
 fn default_true() -> bool {
     true
@@ -143,6 +264,12 @@ pub(crate) async fn run_search_replace(
         .get::<xai_tool_runtime::BehaviorVersion>()
         .map(|v| v.0.clone());
     let tool_call_id = ctx.call_id.as_str().to_owned();
+    let is_legacy = SearchReplaceVersion::from_contract(contract_version.as_deref()).is_legacy();
+    let input = if is_legacy {
+        input.into_legacy()
+    } else {
+        input
+    };
     let (cwd, display_cwd, fs, notification_handle, hints_enabled);
     {
         let res = resources.lock().await;
@@ -175,7 +302,6 @@ pub(crate) async fn run_search_replace(
             "File path is a directory".to_owned(),
         ));
     }
-    let is_legacy = SearchReplaceVersion::from_contract(contract_version.as_deref()).is_legacy();
     if !is_legacy {
         let res = resources.lock().await;
         let respect_gitignore = res.get::<RespectGitignore>().is_none_or(|r| r.0);
@@ -189,7 +315,12 @@ pub(crate) async fn run_search_replace(
             )));
         }
     }
-    if input.old_string == input.new_string {
+    let one_plain_edit = input.more_edits.is_empty()
+        && input
+            .old_string_end
+            .as_deref()
+            .is_none_or(|end| end.is_empty());
+    if one_plain_edit && input.old_string == input.new_string {
         return Ok(SearchReplaceOutput::InvalidInput(
             "Old string and new string are the same".to_owned(),
         ));
@@ -201,6 +332,13 @@ pub(crate) async fn run_search_replace(
         .map(|p| p.0.include_user_edit_hint)
         .unwrap_or(true);
     let result = if input.old_string.is_empty() {
+        if !one_plain_edit {
+            let names = edit_param_names(&resources).await?;
+            return Ok(SearchReplaceOutput::InvalidInput(report::failure_text(
+                &Failure::EmptyOldString,
+                &names,
+            )));
+        }
         handle_new_file_creation(
             &input,
             resources.clone(),
@@ -417,10 +555,9 @@ fn build_nearest_match_hint(file: &str, old_string: &str) -> String {
 fn build_confusable_hint(
     file: &str,
     old_string: &str,
-    tools: crate::util::query_tools::QueryTools,
     read_tool_name: &str,
     old_string_param: &str,
-    execute_tool_name: &str,
+    old_string_end_param: Option<&str>,
 ) -> Option<String> {
     use crate::util::unicode_confusables::{
         build_offset_map, detect_confusables, normalize_confusables,
@@ -475,22 +612,19 @@ fn build_confusable_hint(
     } else {
         old_string_param
     };
-    let edit_tools = tools.edit_tools();
-    let terminal_fallback = if edit_tools.is_empty() || execute_tool_name.is_empty() {
-        String::new()
-    } else {
-        format!(
-            ", or use {} with a short script{} to edit the file directly",
-            execute_tool_name,
-            crate::util::query_tools::examples_clause(&edit_tools)
-        )
+    // A block edit names the region by a couple of lines that hold no such character.
+    let block_fallback = match old_string_end_param {
+        Some(old_string_end) if !old_string_end.is_empty() => format!(
+            ", or replace the whole region: put an ASCII-only line before it in {old_string_param} and an ASCII-only line after it in {old_string_end}"
+        ),
+        _ => String::new(),
     };
     Some(format!(
         "\n\nThe nearest matching region contains Unicode typography characters \
          (smart quotes, em-dashes, etc.) on lines {} that look identical to \
          ASCII{} but differ at the byte level. Re-read the file and \
          use a shorter {} anchored on nearby ASCII-only context{}.",
-        line_summary, read_qualifier, old_string_param, terminal_fallback
+        line_summary, read_qualifier, old_string_param, block_fallback
     ))
 }
 /// Handle replacement in existing file.
@@ -554,54 +688,33 @@ async fn handle_replacement(
     } else {
         std::borrow::Cow::Borrowed(&old_text)
     };
-    let mut positions: Vec<usize> = match_text
-        .match_indices(&input.old_string)
-        .map(|(index, _)| index)
-        .collect();
-    let mut used_normalized_fallback = false;
-    if positions.is_empty() {
-        let fallback_enabled = {
-            let res = resources.lock().await;
-            res.get::<Params<SearchReplaceParams>>()
-                .is_some_and(|p| p.0.unicode_normalized_fallback)
-        };
-        if fallback_enabled {
-            match find_normalized_match_positions(&match_text, &input.old_string) {
-                NormalizedMatchResult::Matches(normalized_matches) => {
-                    if normalized_matches.len() > 1 && !input.replace_all {
-                        let replace_all_name =
-                            TemplateRenderer::resolve(&resources, "${{ params.edit.replace_all }}")
-                                .await?;
-                        return Ok(SearchReplaceOutput::MultipleMatchesFound(format!(
-                            "The string to replace was found multiple times in the file \
-                             (via Unicode normalization). Use {} to replace all occurrences, \
-                             or include more context to only edit one occurrence.",
-                            replace_all_name
-                        )));
-                    }
-                    positions = normalized_matches
-                        .iter()
-                        .map(|m| m.original_start)
-                        .collect();
-                    used_normalized_fallback = true;
-                }
-                NormalizedMatchResult::Ambiguous => {
-                    let old_string_name =
-                        TemplateRenderer::resolve(&resources, "${{ params.edit.old_string }}")
-                            .await?;
-                    return Ok(SearchReplaceOutput::MultipleMatchesFound(format!(
-                        "The string to replace was found via Unicode normalization but the \
-                         match is ambiguous (partial or overlapping). Use a more specific \
-                         {} that avoids lines with Unicode typography characters.",
-                        old_string_name
-                    )));
-                }
-                NormalizedMatchResult::NoMatch => {}
-            }
+    let fallbacks = {
+        let res = resources.lock().await;
+        Fallbacks {
+            line_end_spaces: !is_legacy,
+            typography: res
+                .get::<Params<SearchReplaceParams>>()
+                .is_some_and(|p| p.0.unicode_normalized_fallback),
         }
-    }
-    if positions.is_empty() {
-        let (read_name, old_string_param, execute_name) = {
+    };
+    let specs = input.specs();
+    let index = LineIndex::new(&match_text);
+    let mut outcomes: Vec<Result<Resolved, Failure>> = specs
+        .iter()
+        .map(|spec| resolve::resolve_edit(&match_text, &index, spec, fallbacks))
+        .collect();
+    resolve::reject_overlaps(&mut outcomes);
+    let names = edit_param_names(&resources).await?;
+    let mut failures: Vec<(usize, SearchReplaceOutput)> = Vec::new();
+    for (position, (spec, outcome)) in specs.iter().zip(&outcomes).enumerate() {
+        let Err(failure) = outcome else {
+            continue;
+        };
+        if *failure != Failure::NotFound {
+            failures.push((position + 1, failure_output(failure, &names, path)));
+            continue;
+        }
+        let (read_name, old_string_param) = {
             let res = resources.lock().await;
             let renderer = res.require::<TemplateRenderer>()?;
             let read_name = renderer
@@ -610,26 +723,22 @@ async fn handle_replacement(
             let old_string_param = renderer
                 .render("${{ params.edit.old_string }}")
                 .map_err(|e| xai_tool_runtime::ToolError::invalid_arguments(e.to_string()))?;
-            let execute_name = renderer
-                .render("${{ tools.by_kind.execute }}")
-                .map_err(|e| xai_tool_runtime::ToolError::invalid_arguments(e.to_string()))?;
-            (read_name, old_string_param, execute_name)
+            (read_name, old_string_param)
         };
         let hint = if is_legacy {
             String::new()
         } else {
-            build_nearest_match_hint(&match_text, &input.old_string)
+            build_nearest_match_hint(&match_text, spec.old_string)
         };
         let confusable_hint = if is_legacy {
             String::new()
         } else {
             build_confusable_hint(
                 &match_text,
-                &input.old_string,
-                crate::util::query_tools::QueryTools::detect(),
+                spec.old_string,
                 &read_name,
                 &old_string_param,
-                &execute_name,
+                names.old_string_end.as_deref(),
             )
             .unwrap_or_default()
         };
@@ -638,7 +747,7 @@ async fn handle_replacement(
         } else {
             ""
         };
-        return Ok(SearchReplaceOutput::NoMatchesFound(
+        let not_found = SearchReplaceOutput::NoMatchesFound(
             crate::types::output::NoMatchesFoundError {
                 message: format!(
                     "The string to replace was not found in the file, use the {} tool to see the correct string.{}{}{}",
@@ -647,40 +756,18 @@ async fn handle_replacement(
                 file_path: path.to_path_buf(),
                 file_snapshot_at_edit: None,
             },
+        );
+        failures.push((position + 1, not_found));
+    }
+    if failures.len() == specs.len() {
+        return Ok(all_failed(failures));
+    }
+    let replacements = replacements_in_file_order(&specs, &outcomes);
+    let Some((new_text, new_starts)) = apply_replacements(&match_text, &replacements) else {
+        return Err(xai_tool_runtime::ToolError::execution(
+            xai_tool_protocol::ToolId::new("search_replace").expect("valid"),
+            "a resolved edit does not fit the file text".to_owned(),
         ));
-    }
-    if positions.len() > 1 && !input.replace_all {
-        let replace_all_name =
-            TemplateRenderer::resolve(&resources, "${{ params.edit.replace_all }}").await?;
-        return Ok(SearchReplaceOutput::MultipleMatchesFound(format!(
-            "The string to replace was found multiple times in the file. Use {} to replace all occurrences, or include more context to only edit one occurrence.",
-            replace_all_name
-        )));
-    }
-    let (new_text, new_positions) = if used_normalized_fallback {
-        let normalized_matches =
-            match find_normalized_match_positions(&match_text, &input.old_string) {
-                NormalizedMatchResult::Matches(m) => m,
-                _ => {
-                    return Ok(SearchReplaceOutput::NoMatchesFound(
-                        crate::types::output::NoMatchesFoundError {
-                            message:
-                                "Internal error: normalized match disappeared on re-evaluation"
-                                    .to_string(),
-                            file_path: path.to_path_buf(),
-                            file_snapshot_at_edit: None,
-                        },
-                    ));
-                }
-            };
-        replace_normalized_matches(&match_text, &normalized_matches, &input.new_string)
-    } else {
-        replace_using_positions(
-            &match_text,
-            &positions,
-            &input.old_string,
-            &input.new_string,
-        )
     };
     let write_text = if has_crlf {
         new_text.replace("\r\n", "\n").replace('\n', "\r\n")
@@ -722,43 +809,352 @@ async fn handle_replacement(
         previous_content: Some(old_text.clone()),
         is_new_file: false,
     });
-    let edits = build_edit_details(
-        &new_text,
-        &input.old_string,
-        &input.new_string,
-        &new_positions,
-        CONTEXT_LINES,
-    );
-    let (tool_output_for_prompt, tool_output_for_prompt_concise) = if new_positions.len() == 1 {
-        let default_msg = format!(
-            "The file {} has been updated successfully.",
-            &input.file_path
-        );
-        let concise_msg = format!("The file {} has been updated.", &input.file_path);
-        (default_msg, concise_msg)
+    let new_index = LineIndex::new(&new_text);
+    let details = change_details(&match_text, &index, &new_text, &replacements, &new_starts);
+    let mut spans = Vec::with_capacity(replacements.len());
+    let mut wastes = Vec::new();
+    for (replacement, &new_start) in replacements.iter().zip(&new_starts) {
+        let old = match_text.get(replacement.span.clone()).unwrap_or_default();
+        spans.push(AppliedSpan {
+            old_line: index.line_of(replacement.span.start),
+            old_lines: report::line_count(old),
+            new_line: new_index.line_of(new_start),
+            new_lines: report::line_count(replacement.new_string),
+            block: replacement.block,
+        });
+        if !replacement.replace_all {
+            wastes.extend(report::waste_of(
+                old,
+                replacement.new_string,
+                replacement.block,
+            ));
+        }
+    }
+    let every_occurrence = specs.len() == 1 && spans.len() > 1;
+    let (tool_output_for_prompt, tool_output_for_prompt_concise) = if is_legacy {
+        legacy_applied_text(&input.file_path, every_occurrence)
     } else {
-        let default_msg = format!(
-            "The file {} has been updated. All occurrences were successfully replaced.",
-            &input.file_path
-        );
-        let concise_msg = format!(
-            "The file {} has been updated. All occurrences were replaced.",
-            &input.file_path,
-        );
-        (default_msg, concise_msg)
+        let note = report::waste_note(&wastes, &names);
+        let text = applied_text(&spans, every_occurrence, &failures, note.as_deref());
+        (text.clone(), text)
     };
+    let (old_string, new_string) = if every_occurrence {
+        (input.old_string.clone(), input.new_string.clone())
+    } else {
+        change_region(&match_text, &new_text, &replacements, &new_starts)
+    };
+    let unicode_normalized = outcomes.iter().any(|outcome| {
+        outcome
+            .as_ref()
+            .is_ok_and(|resolved| resolved.kind == MatchKind::UnicodeNormalized)
+    });
     Ok(SearchReplaceOutput::EditsApplied(
         SearchReplaceEditsApplied {
-            old_string: input.old_string.clone(),
-            new_string: input.new_string.clone(),
+            old_string,
+            new_string,
             tool_output_for_prompt,
             tool_output_for_prompt_concise: Some(tool_output_for_prompt_concise),
             absolute_path: path.to_path_buf(),
-            edits: SearchReplaceEditContextInformation { details: edits },
+            edits: SearchReplaceEditContextInformation { details },
             patch: None,
-            unicode_normalized: used_normalized_fallback,
+            unicode_normalized,
         },
     ))
+}
+/// One span of the file, with the text that replaces it.
+struct Replacement<'a> {
+    span: std::ops::Range<usize>,
+    new_string: &'a str,
+    block: bool,
+    replace_all: bool,
+}
+/// The spans of every edit that resolved, in file order. The spans do not overlap.
+fn replacements_in_file_order<'a>(
+    specs: &[EditSpec<'a>],
+    outcomes: &[Result<Resolved, Failure>],
+) -> Vec<Replacement<'a>> {
+    let mut replacements: Vec<Replacement<'a>> = specs
+        .iter()
+        .zip(outcomes)
+        .filter_map(|(spec, outcome)| Some((spec, outcome.as_ref().ok()?)))
+        .flat_map(|(spec, resolved)| {
+            resolved.spans.iter().map(|span| Replacement {
+                span: span.clone(),
+                new_string: spec.new_string,
+                block: resolved.block,
+                replace_all: spec.replace_all,
+            })
+        })
+        .collect();
+    replacements.sort_by_key(|replacement| replacement.span.start);
+    replacements
+}
+/// The file text after the edits, and the offset in it where each replacement starts.
+fn apply_replacements(
+    text: &str,
+    replacements: &[Replacement<'_>],
+) -> Option<(String, Vec<usize>)> {
+    let mut new_text = String::with_capacity(text.len());
+    let mut starts = Vec::with_capacity(replacements.len());
+    let mut cursor = 0;
+    for replacement in replacements {
+        new_text.push_str(text.get(cursor..replacement.span.start)?);
+        starts.push(new_text.len());
+        new_text.push_str(replacement.new_string);
+        cursor = replacement.span.end;
+    }
+    new_text.push_str(text.get(cursor..)?);
+    Some((new_text, starts))
+}
+/// The detail of each replacement, for the diff a client draws.
+fn change_details(
+    text: &str,
+    index: &LineIndex,
+    new_text: &str,
+    replacements: &[Replacement<'_>],
+    new_starts: &[usize],
+) -> Vec<SearchReplaceEditDetail> {
+    replacements
+        .iter()
+        .zip(new_starts)
+        .map(|(replacement, &new_start)| {
+            helpers::edit_detail(
+                new_text,
+                text.get(replacement.span.clone()).unwrap_or_default(),
+                index.line_of(replacement.span.start),
+                replacement.new_string,
+                new_start,
+                CONTEXT_LINES,
+            )
+        })
+        .collect()
+}
+/// The text and the new text of the region from the first replacement through
+/// the last.
+fn change_region(
+    text: &str,
+    new_text: &str,
+    replacements: &[Replacement<'_>],
+    new_starts: &[usize],
+) -> (String, String) {
+    let (Some(first), Some(last)) = (replacements.first(), replacements.last()) else {
+        return (String::new(), String::new());
+    };
+    let new_start = new_starts.first().copied().unwrap_or_default();
+    let new_end = new_starts.last().copied().unwrap_or_default() + last.new_string.len();
+    let slice =
+        |text: &str, range: std::ops::Range<usize>| text.get(range).unwrap_or_default().to_owned();
+    (
+        slice(text, first.span.start..last.span.end),
+        slice(new_text, new_start..new_end),
+    )
+}
+/// What a call changes in a file, for the card a client shows before the call runs.
+#[derive(Debug, Clone)]
+pub struct EditPreview {
+    pub old_text: String,
+    pub new_text: String,
+    pub edits: SearchReplaceEditContextInformation,
+}
+impl SearchReplaceInput {
+    /// The change this call makes to `file_content`, when `old_string` and `new_string` alone do
+    /// not show it: the call names a block by its ends. Otherwise, it holds more than one edit.
+    /// `None` for any other call, and when no edit of the call finds its text.
+    pub fn preview(&self, file_content: &str) -> Option<EditPreview> {
+        let has_block_end = self
+            .old_string_end
+            .as_deref()
+            .is_some_and(|end| !end.is_empty());
+        if self.old_string.is_empty() || (self.more_edits.is_empty() && !has_block_end) {
+            return None;
+        }
+        let text = file_content.replace("\r\n", "\n");
+        let specs = self.specs();
+        let index = LineIndex::new(&text);
+        let mut outcomes: Vec<Result<Resolved, Failure>> = specs
+            .iter()
+            .map(|spec| resolve::resolve_edit(&text, &index, spec, Fallbacks::LINE_END_SPACES))
+            .collect();
+        resolve::reject_overlaps(&mut outcomes);
+        let replacements = replacements_in_file_order(&specs, &outcomes);
+        if replacements.is_empty() {
+            return None;
+        }
+        let (new_text, new_starts) = apply_replacements(&text, &replacements)?;
+        let details = change_details(&text, &index, &new_text, &replacements, &new_starts);
+        let (old_text, new_text) = change_region(&text, &new_text, &replacements, &new_starts);
+        Some(EditPreview {
+            old_text,
+            new_text,
+            edits: SearchReplaceEditContextInformation { details },
+        })
+    }
+}
+/// The client-facing names of the edit parameters. With no renderer, every parameter has its own name.
+async fn edit_param_names(
+    resources: &SharedResources,
+) -> Result<EditParamNames, xai_tool_runtime::ToolError> {
+    let res = resources.lock().await;
+    let renderer = res.get::<TemplateRenderer>();
+    let name = |canonical: &str| match renderer {
+        Some(renderer) => renderer
+            .param_for_kind(ToolKind::Edit, canonical)
+            .map(str::to_owned),
+        None => Some(canonical.to_owned()),
+    };
+    Ok(EditParamNames {
+        old_string: name("old_string").unwrap_or_else(|| "old_string".to_owned()),
+        replace_all: name("replace_all").unwrap_or_else(|| "replace_all".to_owned()),
+        old_string_end: name("old_string_end"),
+        start_line: name("start_line"),
+        end_line: name("end_line"),
+        more_edits: name("more_edits"),
+    })
+}
+/// The output for an edit that failed for a reason other than `NotFound`.
+fn failure_output(
+    failure: &Failure,
+    names: &EditParamNames,
+    path: &std::path::Path,
+) -> SearchReplaceOutput {
+    let message = report::failure_text(failure, names);
+    match failure {
+        Failure::NotFound | Failure::EndNotFound { .. } => {
+            SearchReplaceOutput::NoMatchesFound(crate::types::output::NoMatchesFoundError {
+                message,
+                file_path: path.to_path_buf(),
+                file_snapshot_at_edit: None,
+            })
+        }
+        Failure::Ambiguous { .. }
+        | Failure::NormalizedAmbiguous
+        | Failure::NotNearHint { .. }
+        | Failure::EndNotNearHint { .. } => SearchReplaceOutput::MultipleMatchesFound(message),
+        Failure::EmptyOldString
+        | Failure::NoChange
+        | Failure::BlockWithReplaceAll
+        | Failure::EndBeforeStart
+        | Failure::Overlaps { .. } => SearchReplaceOutput::InvalidInput(message),
+    }
+}
+fn failure_message(output: &SearchReplaceOutput) -> &str {
+    match output {
+        SearchReplaceOutput::EditsApplied(applied) => &applied.tool_output_for_prompt,
+        SearchReplaceOutput::NoMatchesFound(error) => &error.message,
+        SearchReplaceOutput::FileAlreadyExists(message)
+        | SearchReplaceOutput::MultipleMatchesFound(message)
+        | SearchReplaceOutput::InvalidInput(message)
+        | SearchReplaceOutput::FileNotFound(message)
+        | SearchReplaceOutput::FilenameTooLong(message) => message,
+    }
+}
+/// The output of a call where no edit applied. `failures` holds each edit's 1-based position.
+/// A call of one edit returns that edit's failure. A call of several returns the kind of the
+/// first failure, with one line for each edit.
+fn all_failed(mut failures: Vec<(usize, SearchReplaceOutput)>) -> SearchReplaceOutput {
+    if failures.len() == 1 {
+        return failures.remove(0).1;
+    }
+    let message = failures
+        .iter()
+        .map(|(position, output)| format!("Edit {position}: {}", failure_message(output)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    match failures.into_iter().next() {
+        Some((_, SearchReplaceOutput::NoMatchesFound(mut error))) => {
+            error.message = message;
+            SearchReplaceOutput::NoMatchesFound(error)
+        }
+        Some((_, SearchReplaceOutput::MultipleMatchesFound(_))) => {
+            SearchReplaceOutput::MultipleMatchesFound(message)
+        }
+        _ => SearchReplaceOutput::InvalidInput(message),
+    }
+}
+/// The text for a call where an edit applied: the changed lines, then each edit that did not
+/// apply, then the note on wasted text.
+fn applied_text(
+    spans: &[AppliedSpan],
+    every_occurrence: bool,
+    failures: &[(usize, SearchReplaceOutput)],
+    note: Option<&str>,
+) -> String {
+    let mut text = if every_occurrence {
+        format!("Replaced all {} occurrences.", spans.len())
+    } else {
+        report::applied_summary(spans)
+    };
+    for (position, output) in failures {
+        text.push_str(&format!(
+            "\nEdit {position} was NOT applied: {}",
+            failure_message(output)
+        ));
+    }
+    if let Some(note) = note {
+        text.push('\n');
+        text.push_str(note);
+    }
+    text
+}
+/// The texts of the `legacy-0.4.10` contract: the full one, then the concise one.
+fn legacy_applied_text(file_path: &str, every_occurrence: bool) -> (String, String) {
+    if every_occurrence {
+        (
+            format!(
+                "The file {file_path} has been updated. All occurrences were successfully replaced."
+            ),
+            format!("The file {file_path} has been updated. All occurrences were replaced."),
+        )
+    } else {
+        (
+            format!("The file {file_path} has been updated successfully."),
+            format!("The file {file_path} has been updated."),
+        )
+    }
+}
+/// The input schema of the `legacy-0.4.10` contract.
+fn legacy_input_schema(input_schema: &serde_json::Value) -> serde_json::Value {
+    let mut schema = input_schema.clone();
+    if let Some(properties) = schema
+        .get_mut("properties")
+        .and_then(|properties| properties.as_object_mut())
+    {
+        for param in CURRENT_ONLY_PARAMS {
+            properties.remove(param);
+        }
+    }
+    schema
+}
+/// The definition under `contract_version`. The contract has its own template
+/// and schema.
+fn versioned_definition(
+    contract_version: Option<&str>,
+    client_name: &str,
+    description_override: Option<&str>,
+    renderer: &TemplateRenderer,
+    param_map: &std::collections::HashMap<String, String>,
+    input_schema: &serde_json::Value,
+) -> crate::types::definition::ToolDefinition {
+    let is_legacy = SearchReplaceVersion::from_contract(contract_version).is_legacy();
+    let template = match description_override {
+        Some(description) => description,
+        None if is_legacy => DESCRIPTION_LEGACY,
+        None => DESCRIPTION_FULL,
+    };
+    let description = renderer.render(template).unwrap_or_else(|e| {
+        crate::types::template_renderer::strip_markers_on_render_failure(template, &e)
+    });
+    let schema = if is_legacy {
+        legacy_input_schema(input_schema)
+    } else {
+        input_schema.clone()
+    };
+    let schema = if param_map.is_empty() {
+        schema
+    } else {
+        crate::util::remap::remap_schema_properties(&schema, param_map)
+    };
+    crate::types::definition::ToolDefinition::function(client_name, Some(&description), schema)
 }
 impl crate::types::tool_metadata::ToolMetadata for SearchReplaceTool {
     fn kind(&self) -> ToolKind {
@@ -778,6 +1174,35 @@ impl crate::types::tool_metadata::ToolMetadata for SearchReplaceTool {
     }
     fn description_template(&self) -> &str {
         DESCRIPTION_FULL
+    }
+    fn advertised_input_schema(
+        &self,
+        contract_version: Option<&str>,
+        input_schema: &serde_json::Value,
+        _effective_params: &serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        SearchReplaceVersion::from_contract(contract_version)
+            .is_legacy()
+            .then(|| legacy_input_schema(input_schema))
+    }
+    fn versioned_definition(
+        &self,
+        contract_version: Option<&str>,
+        client_name: &str,
+        description_override: Option<&str>,
+        renderer: &TemplateRenderer,
+        param_map: &std::collections::HashMap<String, String>,
+        input_schema: &serde_json::Value,
+        _effective_params: &serde_json::Value,
+    ) -> crate::types::definition::ToolDefinition {
+        versioned_definition(
+            contract_version,
+            client_name,
+            description_override,
+            renderer,
+            param_map,
+            input_schema,
+        )
     }
     fn emitted_notifications(&self) -> &'static [&'static str] {
         &["FileWritten"]
@@ -880,7 +1305,7 @@ mod tests {
             file_path: file_path.to_string(),
             old_string: old_string.to_string(),
             new_string: new_string.to_string(),
-            replace_all: false,
+            ..Default::default()
         }
     }
     fn description_renderer() -> TemplateRenderer {
@@ -935,7 +1360,7 @@ mod tests {
             SearchReplaceOutput::EditsApplied(applied) => {
                 assert_eq!(applied.old_string, "hello");
                 assert_eq!(applied.new_string, "goodbye");
-                assert!(applied.tool_output_for_prompt.contains("has been updated"));
+                assert_eq!(applied.tool_output_for_prompt, "Updated line 1.");
                 let content = std::fs::read_to_string(tmp.path().join("test.txt")).unwrap();
                 assert_eq!(content, "goodbye world\n");
             }
@@ -1167,6 +1592,7 @@ mod tests {
             old_string: "aaa".to_string(),
             new_string: "ccc".to_string(),
             replace_all: true,
+            ..Default::default()
         };
         let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
             .await
@@ -1175,11 +1601,7 @@ mod tests {
             SearchReplaceOutput::EditsApplied(applied) => {
                 let content = std::fs::read_to_string(tmp.path().join("test.txt")).unwrap();
                 assert_eq!(content, "ccc bbb ccc bbb ccc\n");
-                assert!(
-                    applied
-                        .tool_output_for_prompt
-                        .contains("successfully replaced")
-                );
+                assert!(applied.tool_output_for_prompt.starts_with("Replaced all "));
             }
             other => panic!("Expected EditsApplied, got {:?}", other),
         }
@@ -1874,37 +2296,20 @@ neutTest_set);
     }
     /// Every script tool present — for tests that only care about the
     /// diagnostic logic, not which tools the host happens to have.
-    fn test_tools() -> crate::util::query_tools::QueryTools {
-        crate::util::query_tools::QueryTools {
-            jq: Some("jq"),
-            sed: Some("sed"),
-            cut: Some("cut"),
-        }
-    }
-    /// The terminal fallback names only installed script tools (mirrors the
-    /// `use_tool` MCP-dump steer; never suggest a tool that isn't there).
+    /// The second way out is a block edit, never a shell command that writes the file.
     #[test]
-    fn confusable_hint_names_only_installed_script_tools() {
+    fn confusable_hint_names_the_block_edit_and_never_the_shell() {
         let file = "She said \u{201C}hello\u{201D}\n";
-        let tools = crate::util::query_tools::QueryTools {
-            jq: None,
-            sed: Some("sed"),
-            cut: None,
-        };
-        let hint = build_confusable_hint(
-            file,
-            "\"hello\"",
-            tools,
-            "read_file",
-            "old_string",
-            "run_terminal_cmd",
-        )
-        .expect("should produce a confusable hint");
-        assert!(hint.contains("`sed`"), "names the present sed: {hint}");
+        let hint = build_confusable_hint(file, "\"hello\"", "read_file", "find", Some("find_end"))
+            .expect("should produce a confusable hint");
         assert!(
-            !hint.contains("`jq`") && !hint.contains("`cut`"),
-            "must not name an absent tool: {hint}"
+            hint.contains("ASCII-only line before it in find")
+                && hint.contains("ASCII-only line after it in find_end"),
+            "names both ends of the block by their parameters: {hint}"
         );
+        for shell in ["sed", "script", "run_terminal_cmd", "heredoc"] {
+            assert!(!hint.contains(shell), "must not steer to {shell}: {hint}");
+        }
     }
     /// Template-derived names can render blank (no Execute tool, read guard
     /// disabled, missing param mapping); the hint must never emit a dangling
@@ -1912,7 +2317,7 @@ neutTest_set);
     #[test]
     fn confusable_hint_guards_blank_template_names() {
         let file = "She said \u{201C}hello\u{201D}\n";
-        let hint = build_confusable_hint(file, "\"hello\"", test_tools(), "", "", "")
+        let hint = build_confusable_hint(file, "\"hello\"", "", "", Some(""))
             .expect("should produce a confusable hint");
         assert!(
             !hint.contains(" in  output"),
@@ -1923,39 +2328,23 @@ neutTest_set);
             "falls back to the canonical param name: {hint}"
         );
         assert!(
-            !hint.contains(", or use "),
-            "no terminal fallback without an Execute tool: {hint}"
+            !hint.contains(", or replace "),
+            "no block advice without a name for the block end: {hint}"
         );
         assert!(
             !hint.contains("  "),
             "no double spaces from blank substitutions: {hint}"
         );
     }
-    /// With no script tools installed, the terminal fallback is omitted
-    /// entirely — the ASCII-anchor advice needs no external tool.
+    /// A toolset that hides the block end keeps the first advice and adds no other.
     #[test]
-    fn confusable_hint_omits_terminal_fallback_when_no_script_tools() {
+    fn confusable_hint_omits_the_block_edit_when_the_toolset_hides_it() {
         let file = "She said \u{201C}hello\u{201D}\n";
-        let hint = build_confusable_hint(
-            file,
-            "\"hello\"",
-            crate::util::query_tools::QueryTools::default(),
-            "read_file",
-            "old_string",
-            "run_terminal_cmd",
-        )
-        .expect("should produce a confusable hint");
+        let hint = build_confusable_hint(file, "\"hello\"", "read_file", "old_string", None)
+            .expect("should produce a confusable hint");
         assert!(
-            hint.contains("ASCII-only context"),
-            "keeps the tool-free recovery advice: {hint}"
-        );
-        assert!(
-            !hint.contains("sed") && !hint.contains("script"),
-            "no terminal fallback when no script tools exist: {hint}"
-        );
-        assert!(
-            !hint.contains("run_terminal_cmd"),
-            "must not steer to the shell tool with nothing to run: {hint}"
+            hint.ends_with("anchored on nearby ASCII-only context."),
+            "keeps the first advice alone: {hint}"
         );
     }
     #[test]
@@ -1963,590 +2352,4 @@ neutTest_set);
         let file = "hello world\nfoo bar\n";
         assert!(
             build_confusable_hint(
-                file,
-                "xyz",
-                test_tools(),
-                "read_file",
-                "old_string",
-                "run_terminal_cmd"
-            )
-            .is_none(),
-            "no hint when file has no confusables"
-        );
-    }
-    #[test]
-    fn confusable_hint_none_when_normalized_miss_also_fails() {
-        let file = "She said \u{201C}hello\u{201D}\n";
-        assert!(
-            build_confusable_hint(
-                file,
-                "totally_different_string",
-                test_tools(),
-                "read_file",
-                "old_string",
-                "run_terminal_cmd"
-            )
-            .is_none(),
-            "no false guidance when confusables are unrelated to the miss"
-        );
-    }
-    #[test]
-    fn confusable_hint_present_when_normalized_match_would_succeed() {
-        let file = "the fix should be \u{201C}stream through\u{201D}\n";
-        let hint = build_confusable_hint(
-            file,
-            "\"stream through\"",
-            test_tools(),
-            "read_file",
-            "old_string",
-            "run_terminal_cmd",
-        );
-        let hint = hint.expect("should produce a confusable hint");
-        assert!(
-            hint.contains("Unicode typography characters"),
-            "hint should mention Unicode typography: {}",
-            hint
-        );
-        assert!(
-            hint.contains("lines 1"),
-            "hint should mention affected line number: {}",
-            hint
-        );
-    }
-    #[test]
-    fn confusable_hint_reports_only_matched_region_lines() {
-        let file = "line one\n\u{201C}line two\u{201D}\nline three\n\u{2014}line four\n";
-        let hint = build_confusable_hint(
-            file,
-            "\"line two\"",
-            test_tools(),
-            "read_file",
-            "old_string",
-            "run_terminal_cmd",
-        );
-        let hint = hint.expect("should produce a confusable hint");
-        assert!(hint.contains('2'), "should mention line 2: {}", hint);
-        assert!(
-            !hint.contains('4'),
-            "should NOT mention line 4 (outside match region): {}",
-            hint
-        );
-    }
-    #[test]
-    fn confusable_hint_multi_line_match_region() {
-        let file = "header\n\u{201C}start\nend\u{201D}\nfooter\n";
-        let hint = build_confusable_hint(
-            file,
-            "\"start\nend\"",
-            test_tools(),
-            "read_file",
-            "old_string",
-            "run_terminal_cmd",
-        );
-        let hint = hint.expect("should produce a confusable hint");
-        assert!(hint.contains('2'), "should mention line 2: {}", hint);
-        assert!(hint.contains('3'), "should mention line 3: {}", hint);
-    }
-    #[test]
-    fn confusable_hint_caps_many_lines() {
-        let mut file = String::new();
-        for i in 1..=12 {
-            file.push_str(&format!("line {}\u{00A0}content\n", i));
-        }
-        let mut old_string = String::new();
-        for i in 1..=12 {
-            old_string.push_str(&format!("line {} content\n", i));
-        }
-        let hint = build_confusable_hint(
-            &file,
-            &old_string,
-            test_tools(),
-            "read_file",
-            "old_string",
-            "run_terminal_cmd",
-        );
-        let hint = hint.expect("should produce a confusable hint");
-        assert!(
-            hint.contains("and 4 more"),
-            "should cap line list with 'and N more': {}",
-            hint
-        );
-    }
-    /// Integration: NoMatchesFound message includes confusable hint for smart quotes.
-    #[tokio::test]
-    async fn no_matches_includes_confusable_hint_for_smart_quotes() {
-        let tmp = TempDir::new().unwrap();
-        let content = "the fix should be \u{201C}stream through\u{201D}\n";
-        std::fs::write(tmp.path().join("doc.md"), content).unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            skip_read_before_edit: true,
-            empty_old_string_does_not_override: false,
-            ..Default::default()
-        }));
-        let input = make_input("doc.md", "\"stream through\"", "replacement");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::NoMatchesFound(e) => {
-                assert!(
-                    e.message.contains("Unicode typography characters"),
-                    "should include confusable guidance, got: {}",
-                    e.message
-                );
-                assert!(
-                    e.message.contains("read_file"),
-                    "should still mention read_file, got: {}",
-                    e.message
-                );
-            }
-            other => panic!("Expected NoMatchesFound, got {:?}", other),
-        }
-    }
-    /// Integration: NoMatchesFound message has NO confusable hint for plain ASCII miss.
-    #[tokio::test]
-    async fn no_matches_no_confusable_hint_for_ascii_file() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("test.txt"), "hello world\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            skip_read_before_edit: true,
-            empty_old_string_does_not_override: false,
-            ..Default::default()
-        }));
-        let input = make_input("test.txt", "xyz", "abc");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::NoMatchesFound(e) => {
-                assert!(
-                    !e.message.contains("Unicode typography"),
-                    "should NOT include confusable guidance for ASCII file, got: {}",
-                    e.message
-                );
-            }
-            other => panic!("Expected NoMatchesFound, got {:?}", other),
-        }
-    }
-    /// Integration: confusables in file but unrelated to the missed old_string
-    /// should NOT produce false guidance.
-    #[tokio::test]
-    async fn no_matches_no_false_confusable_guidance() {
-        let tmp = TempDir::new().unwrap();
-        let content = "\u{201C}quoted text\u{201D}\nplain text\n";
-        std::fs::write(tmp.path().join("doc.md"), content).unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            skip_read_before_edit: true,
-            empty_old_string_does_not_override: false,
-            ..Default::default()
-        }));
-        let input = make_input("doc.md", "totally_unrelated_string", "replacement");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::NoMatchesFound(e) => {
-                assert!(
-                    !e.message.contains("Unicode typography"),
-                    "should NOT include confusable guidance when confusables are unrelated, got: {}",
-                    e.message
-                );
-            }
-            other => panic!("Expected NoMatchesFound, got {:?}", other),
-        }
-    }
-    fn fallback_params() -> SearchReplaceParams {
-        SearchReplaceParams {
-            skip_read_before_edit: true,
-            empty_old_string_does_not_override: false,
-            unicode_normalized_fallback: true,
-            include_user_edit_hint: false,
-        }
-    }
-    /// Exact match still works and returns unicode_normalized=false.
-    #[tokio::test]
-    async fn fallback_exact_match_still_preferred() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("f.txt"), "hello world\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(fallback_params()));
-        let input = make_input("f.txt", "hello", "goodbye");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(a) => {
-                assert!(
-                    !a.unicode_normalized,
-                    "exact match should not set unicode_normalized"
-                );
-                let content = std::fs::read_to_string(tmp.path().join("f.txt")).unwrap();
-                assert_eq!(content, "goodbye world\n");
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-    /// Smart quotes fallback succeeds with unicode_normalized=true.
-    #[tokio::test]
-    async fn fallback_smart_quotes() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(
-            tmp.path().join("f.txt"),
-            "say \u{201C}hello\u{201D} world\n",
-        )
-        .unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(fallback_params()));
-        let input = make_input("f.txt", "\"hello\"", "\"goodbye\"");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(a) => {
-                assert!(a.unicode_normalized, "should set unicode_normalized=true");
-                let content = std::fs::read_to_string(tmp.path().join("f.txt")).unwrap();
-                assert_eq!(content, "say \"goodbye\" world\n");
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-    /// Em-dash fallback succeeds.
-    #[tokio::test]
-    async fn fallback_em_dash() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("f.txt"), "foo\u{2014}bar\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(fallback_params()));
-        let input = make_input("f.txt", "foo--bar", "foo-bar");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(a) => {
-                assert!(a.unicode_normalized);
-                let content = std::fs::read_to_string(tmp.path().join("f.txt")).unwrap();
-                assert_eq!(content, "foo-bar\n");
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-    /// NBSP fallback succeeds.
-    #[tokio::test]
-    async fn fallback_nbsp() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("f.txt"), "hello\u{00A0}world\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(fallback_params()));
-        let input = make_input("f.txt", "hello world", "hello_world");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(a) => {
-                assert!(a.unicode_normalized);
-                let content = std::fs::read_to_string(tmp.path().join("f.txt")).unwrap();
-                assert_eq!(content, "hello_world\n");
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-    /// Ellipsis fallback succeeds.
-    #[tokio::test]
-    async fn fallback_ellipsis() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("f.txt"), "wait\u{2026}\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(fallback_params()));
-        let input = make_input("f.txt", "wait...", "done");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(a) => {
-                assert!(a.unicode_normalized);
-                let content = std::fs::read_to_string(tmp.path().join("f.txt")).unwrap();
-                assert_eq!(content, "done\n");
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-    /// Multi-match + replace_all=false returns MultipleMatchesFound.
-    #[tokio::test]
-    async fn fallback_multi_match_without_replace_all() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(
-            tmp.path().join("f.txt"),
-            "\u{201C}a\u{201D} and \u{201C}a\u{201D}\n",
-        )
-        .unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(fallback_params()));
-        let input = make_input("f.txt", "\"a\"", "\"b\"");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::MultipleMatchesFound(msg) => {
-                assert!(
-                    msg.contains("multiple times") || msg.contains("Unicode normalization"),
-                    "should mention multiple matches: {}",
-                    msg
-                );
-            }
-            other => panic!("Expected MultipleMatchesFound, got {:?}", other),
-        }
-    }
-    /// Multi-match + replace_all=true replaces all occurrences.
-    #[tokio::test]
-    async fn fallback_multi_match_with_replace_all() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(
-            tmp.path().join("f.txt"),
-            "\u{201C}a\u{201D} and \u{201C}a\u{201D}\n",
-        )
-        .unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(fallback_params()));
-        let mut input = make_input("f.txt", "\"a\"", "\"b\"");
-        input.replace_all = true;
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(a) => {
-                assert!(a.unicode_normalized);
-                let content = std::fs::read_to_string(tmp.path().join("f.txt")).unwrap();
-                assert_eq!(content, "\"b\" and \"b\"\n");
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-    /// Fallback disabled by default — smart quotes produce NoMatchesFound.
-    #[tokio::test]
-    async fn fallback_disabled_by_default() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("f.txt"), "\u{201C}hello\u{201D}\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            skip_read_before_edit: true,
-            empty_old_string_does_not_override: false,
-            unicode_normalized_fallback: false,
-            include_user_edit_hint: false,
-        }));
-        let input = make_input("f.txt", "\"hello\"", "replaced");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        assert!(
-            matches!(result, SearchReplaceOutput::NoMatchesFound(_)),
-            "fallback disabled should produce NoMatchesFound, got {:?}",
-            result
-        );
-    }
-    /// Exact match exists → exact path wins even when confusables present elsewhere.
-    #[tokio::test]
-    async fn fallback_exact_match_wins_over_normalized() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(
-            tmp.path().join("f.txt"),
-            "\"hello\" and \u{201C}hello\u{201D}\n",
-        )
-        .unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(fallback_params()));
-        let input = make_input("f.txt", "\"hello\"", "\"goodbye\"");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(a) => {
-                assert!(
-                    !a.unicode_normalized,
-                    "exact match should take precedence, unicode_normalized should be false"
-                );
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-    /// Replacement preserves valid UTF-8 and only mutates matched region.
-    #[tokio::test]
-    async fn fallback_preserves_surrounding_content() {
-        let tmp = TempDir::new().unwrap();
-        let content = "before \u{201C}target\u{201D} after 🎉\n";
-        std::fs::write(tmp.path().join("f.txt"), content).unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(fallback_params()));
-        let input = make_input("f.txt", "\"target\"", "\"replaced\"");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(a) => {
-                assert!(a.unicode_normalized);
-                let written = std::fs::read_to_string(tmp.path().join("f.txt")).unwrap();
-                assert!(
-                    written.starts_with("before "),
-                    "prefix preserved: {}",
-                    written
-                );
-                assert!(
-                    written.contains("\"replaced\""),
-                    "replacement applied: {}",
-                    written
-                );
-                assert!(
-                    written.contains("after 🎉"),
-                    "suffix + emoji preserved: {}",
-                    written
-                );
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-    /// Files with CRLF (\r\n) line endings should match against LF-only
-    /// old_string (since read_file strips \r), and CRLF should be preserved
-    /// after the edit.
-    #[tokio::test]
-    async fn crlf_multiline_match_preserves_line_endings() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("test.txt"), b"hello\r\nworld\r\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            skip_read_before_edit: true,
-            empty_old_string_does_not_override: false,
-            ..Default::default()
-        }));
-        let input = make_input("test.txt", "hello\nworld\n", "goodbye\nearth\n");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(_) => {
-                let content = std::fs::read(tmp.path().join("test.txt")).unwrap();
-                assert_eq!(content, b"goodbye\r\nearth\r\n");
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-    /// Single-line match within a CRLF file works and preserves CRLF.
-    #[tokio::test]
-    async fn crlf_single_line_match_preserves_line_endings() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("test.txt"), b"aaa\r\nbbb\r\nccc\r\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            skip_read_before_edit: true,
-            empty_old_string_does_not_override: false,
-            ..Default::default()
-        }));
-        let input = make_input("test.txt", "bbb", "BBB");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(_) => {
-                let content = std::fs::read(tmp.path().join("test.txt")).unwrap();
-                assert_eq!(content, b"aaa\r\nBBB\r\nccc\r\n");
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-    /// LF-only files are unaffected by CRLF normalization logic.
-    #[tokio::test]
-    async fn lf_only_file_unaffected_by_crlf_logic() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("test.txt"), "hello\nworld\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            skip_read_before_edit: true,
-            empty_old_string_does_not_override: false,
-            ..Default::default()
-        }));
-        let input = make_input("test.txt", "hello", "goodbye");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(_) => {
-                let content = std::fs::read(tmp.path().join("test.txt")).unwrap();
-                assert_eq!(content, b"goodbye\nworld\n");
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-    /// Replace-all mode works correctly with CRLF files.
-    #[tokio::test]
-    async fn crlf_replace_all() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("test.txt"), b"foo\r\nbar\r\nfoo\r\nbaz\r\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            skip_read_before_edit: true,
-            empty_old_string_does_not_override: false,
-            ..Default::default()
-        }));
-        let input = SearchReplaceInput {
-            file_path: "test.txt".to_string(),
-            old_string: "foo".to_string(),
-            new_string: "qux".to_string(),
-            replace_all: true,
-        };
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(_) => {
-                let content = std::fs::read(tmp.path().join("test.txt")).unwrap();
-                assert_eq!(content, b"qux\r\nbar\r\nqux\r\nbaz\r\n");
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-    /// Mixed line endings (\r\n and \n in the same file): CRLF normalization kicks in because the
-    /// file contains at least one \r\n, so all \n in the result are converted to \r\n. This
-    /// normalizes the file to consistent CRLF endings, which is the expected behavior.
-    #[tokio::test]
-    async fn crlf_mixed_line_endings() {
-        let tmp = TempDir::new().unwrap();
-        let content = b"line1\r\nline2\nline3\r\nline4\n";
-        std::fs::write(tmp.path().join("test.txt"), content).unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            skip_read_before_edit: true,
-            empty_old_string_does_not_override: false,
-            ..Default::default()
-        }));
-        let input = make_input("test.txt", "line2\nline3", "REPLACED");
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(_) => {
-                let written = std::fs::read(tmp.path().join("test.txt")).unwrap();
-                assert_eq!(written, b"line1\r\nREPLACED\r\nline4\r\n");
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-}
+   

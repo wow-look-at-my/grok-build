@@ -6,8 +6,7 @@
 //! an example clause via [`examples_clause`]; when nothing relevant is
 //! installed the clause is empty so the surrounding hint reads cleanly.
 //!
-//! Shared by the `use_tool` MCP-dump steer and the `search_replace`
-//! Unicode-confusable hint.
+//! The `use_tool` MCP-dump steer uses it.
 
 /// Query tools present on the tool server's `$PATH`, each `Some(name)` when
 /// detected; see [`xai_grok_config::shell::is_command_available`].
@@ -45,12 +44,6 @@ impl QueryTools {
     /// Backtick-wrapped tools for slicing/searching a long-line text file.
     pub(crate) fn text_tools(self) -> Vec<String> {
         Self::wrap([self.sed, self.cut])
-    }
-
-    /// Backtick-wrapped tools that can script an in-place file edit
-    /// (`cut` is excluded: it slices, it does not edit).
-    pub(crate) fn edit_tools(self) -> Vec<String> {
-        Self::wrap([self.sed])
     }
 
     /// Backtick-wrap the tools that are present, dropping absent ones.
@@ -106,7 +99,6 @@ mod tests {
     fn tool_sets_membership_and_order() {
         assert_eq!(all().json_tools(), vec!["`jq`"]);
         assert_eq!(all().text_tools(), vec!["`sed`", "`cut`"]);
-        assert_eq!(all().edit_tools(), vec!["`sed`"]);
 
         let partial = QueryTools {
             jq: None,
@@ -115,28 +107,19 @@ mod tests {
         };
         assert_eq!(partial.json_tools(), Vec::<String>::new());
         assert_eq!(partial.text_tools(), vec!["`sed`", "`cut`"]);
-        assert_eq!(partial.edit_tools(), vec!["`sed`"]);
 
         let none = QueryTools::default();
         assert!(none.json_tools().is_empty());
         assert!(none.text_tools().is_empty());
-        assert!(none.edit_tools().is_empty());
     }
 
     /// No steer tells the model to use Python.
     #[test]
     fn no_tool_set_names_python() {
-        let named = [all().json_tools(), all().text_tools(), all().edit_tools()].concat();
+        let named = [all().json_tools(), all().text_tools()].concat();
         assert!(
             !named.iter().any(|tool| tool.contains("python")),
             "{named:?}"
         );
-    }
-
-    /// `cut` can slice but not edit in place — it must never be suggested for
-    /// editing a file.
-    #[test]
-    fn edit_tools_exclude_cut() {
-        assert_eq!(all().edit_tools(), vec!["`sed`"]);
     }
 }

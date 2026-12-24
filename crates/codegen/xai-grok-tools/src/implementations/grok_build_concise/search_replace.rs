@@ -3,11 +3,25 @@
 use crate::implementations::grok_build::search_replace::{SearchReplaceInput, run_search_replace};
 
 /// Concise description — no read-before-edit enforcement, simplified formatting guidance.
-const DESCRIPTION_CONCISE: &str = r#"Replace an exact string in a file.
+const DESCRIPTION_CONCISE: &str = r#"Replace text in a file.
 
 - Do not include the "LINE_NUMBER→" prefixes from file reads in ${{ params.edit.old_string }} or ${{ params.edit.new_string }}; keep the exact indentation.
-- ${{ params.edit.old_string }} must match exactly one place in the file. If it appears more than once, add surrounding lines to make it unique, or set ${{ params.edit.replace_all }} to change every occurrence (handy for renaming an identifier).
+- ${{ params.edit.old_string }} must match exactly one place in the file. Keep it short, and never send the same unchanged lines in both ${{ params.edit.old_string }} and ${{ params.edit.new_string }}.
+${% if params.edit.start_line -%}
+- If it appears more than once, set ${{ params.edit.start_line }} to the line it starts on, or set ${{ params.edit.replace_all }} to change every occurrence (handy for renaming an identifier).
+${% else -%}
+- If it appears more than once, add surrounding lines to make it unique, or set ${{ params.edit.replace_all }} to change every occurrence (handy for renaming an identifier).
+${% endif -%}
+${% if params.edit.old_string_end -%}
+- To replace or delete a block of several lines, send only its first line in ${{ params.edit.old_string }} and its last line in ${{ params.edit.old_string_end }}. The last line is the first later line equal to ${{ params.edit.old_string_end }}${% if params.edit.end_line %}; set ${{ params.edit.start_line }} and ${{ params.edit.end_line }} so the tool can check the length of the block${% endif %}.
+${% endif -%}
+${% if params.edit.more_edits -%}
+- To change several places in one file, make one call and put the other changes in ${{ params.edit.more_edits }}.
+${% endif -%}
 - To create a new file, set ${{ params.edit.old_string }} to an empty string.
+${% if tools.by_kind.execute -%}
+- Never create or change a file through ${{ tools.by_kind.execute }}: no heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file.
+${% endif -%}
 - Do not use this tool to duplicate or relocate an existing file. Relocating code is `cp`/`git mv` (or copy_file/move_file) plus a minimal edit — never a full rewrite of the destination."#;
 use crate::types::output::SearchReplaceOutput;
 use crate::types::requirements::{Expr, ToolRequirement};
@@ -150,7 +164,7 @@ mod tests {
             file_path: file.to_string(),
             old_string: old.to_string(),
             new_string: new.to_string(),
-            replace_all: false,
+            ..Default::default()
         }
     }
 
@@ -171,10 +185,7 @@ mod tests {
             SearchReplaceOutput::EditsApplied(applied) => {
                 let content = std::fs::read_to_string(tmp.path().join("test.txt")).unwrap();
                 assert_eq!(content, "goodbye world\n");
-                assert_eq!(
-                    applied.tool_output_for_prompt,
-                    "The file test.txt has been updated."
-                );
+                assert_eq!(applied.tool_output_for_prompt, "Updated line 1.");
             }
             other => panic!("Expected EditsApplied, got {:?}", other),
         }
@@ -185,29 +196,4 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         std::fs::write(tmp.path().join("test.txt"), "aaa bbb aaa bbb aaa\n").unwrap();
 
-        let tool = SearchReplaceConciseTool;
-        let resources = test_resources(tmp.path());
-
-        let input = SearchReplaceInput {
-            file_path: "test.txt".to_string(),
-            old_string: "aaa".to_string(),
-            new_string: "ccc".to_string(),
-            replace_all: true,
-        };
-        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
-            .await
-            .unwrap();
-
-        match result {
-            SearchReplaceOutput::EditsApplied(applied) => {
-                let content = std::fs::read_to_string(tmp.path().join("test.txt")).unwrap();
-                assert_eq!(content, "ccc bbb ccc bbb ccc\n");
-                assert_eq!(
-                    applied.tool_output_for_prompt,
-                    "The file test.txt has been updated. All occurrences were replaced."
-                );
-            }
-            other => panic!("Expected EditsApplied, got {:?}", other),
-        }
-    }
-}
+        let tool = SearchReplaceConci

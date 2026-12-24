@@ -23,6 +23,11 @@ ${%- if tools.by_kind.edit or tools.by_kind.move %}
 - Relocate with git mv/cp, not a write rewrite.
 ${%- endif %}
 ${%- if tools.by_kind.execute %}
+${%- if tools.by_kind.edit or tools.by_kind.write %}
+- Write file content with${%- if tools.by_kind.edit %} `${{ tools.by_kind.edit }}`${%- endif %}${%- if tools.by_kind.edit and tools.by_kind.write %} or${%- endif %}${%- if tools.by_kind.write %} `${{ tools.by_kind.write }}`${%- endif %}, NEVER through `${{ tools.by_kind.execute }}`: no heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file.
+${%- endif %}
+${%- endif %}
+${%- if tools.by_kind.execute %}
 - Never `rm` a non-ignored git file. Commit then `git rm`. No history-hiding change/reset/filter-branch.
 ${%- endif %}
 - `<system-reminder>` tags in tool results are automated context.

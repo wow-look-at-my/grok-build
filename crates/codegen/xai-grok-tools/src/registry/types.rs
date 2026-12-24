@@ -3199,6 +3199,120 @@ mod tests {
             other => panic!("Expected SearchReplace(NoMatchesFound), got: {other:?}"),
         }
     }
+    /// The block edit and the several-edit call through the whole path: the advertised
+    /// definition, the JSON arguments, the dispatch and the result text.
+    #[tokio::test]
+    async fn search_replace_block_edit_and_more_edits_through_the_registry() {
+        use crate::types::output::{SearchReplaceOutput, ToolOutput};
+        let tool = |id: &str, behavior_version: Option<&str>| ToolConfig {
+            id: id.to_string(),
+            params: None,
+            name_override: None,
+            params_name_overrides: None,
+            description_override: None,
+            behavior_version: behavior_version.map(str::to_string),
+            kind: None,
+        };
+        let finalize = |tmp: &TempDir, behavior_version: Option<&str>| {
+            let config = ToolServerConfig {
+                tools: vec![
+                    tool("GrokBuild:read_file", None),
+                    tool("GrokBuild:search_replace", behavior_version),
+                ],
+                behavior_preset: None,
+            };
+            Arc::new(
+                ToolRegistryBuilder::new()
+                    .finalize(config, test_session_context(tmp))
+                    .expect("finalize should succeed with read_file + search_replace"),
+            )
+        };
+        let definition = |toolset: &FinalizedToolset| {
+            let definition = toolset
+                .tool_definitions()
+                .into_iter()
+                .find(|d| d.function.name == "search_replace")
+                .expect("search_replace tool definition not found");
+            let properties: Vec<String> = definition
+                .function
+                .parameters
+                .get("properties")
+                .and_then(|p| p.as_object())
+                .map(|p| p.keys().cloned().collect())
+                .unwrap_or_default();
+            (
+                definition.function.description.unwrap_or_default(),
+                properties,
+                definition.function.parameters.to_string(),
+            )
+        };
+        let newer = ["old_string_end", "start_line", "end_line", "more_edits"];
+
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(
+            tmp.path().join("a.rs"),
+            "fn a() {\n    one();\n    two();\n}\n\nfn b() {\n    three();\n}\n",
+        )
+        .unwrap();
+        let toolset = finalize(&tmp, None);
+        let (description, properties, schema_text) = definition(&toolset);
+        for param in newer {
+            assert!(
+                properties.iter().any(|name| name == param),
+                "{param} must be advertised: {properties:?}"
+            );
+            assert!(
+                description.contains(&format!("`{param}`")),
+                "the description must name {param}: {description}"
+            );
+        }
+        assert!(
+            !schema_text.contains("${") && !description.contains("${"),
+            "no raw template placeholder: {description}\n{schema_text}"
+        );
+
+        let result = toolset
+            .call(
+                "search_replace",
+                serde_json::json!({
+                    "file_path": "a.rs",
+                    "old_string": "fn a() {",
+                    "old_string_end": "}",
+                    "start_line": 1,
+                    "end_line": "4",
+                    "new_string": "fn a() {}",
+                    "more_edits": [{ "old_string": "three();", "new_string": "tres();" }],
+                }),
+                "call-1",
+                None,
+            )
+            .await
+            .expect("call should not return ToolError");
+        match &result.output {
+            ToolOutput::SearchReplace(SearchReplaceOutput::EditsApplied(applied)) => {
+                assert_eq!(
+                    applied.tool_output_for_prompt,
+                    "Updated lines 1 (was 1-4), 4."
+                );
+            }
+            other => panic!("Expected SearchReplace(EditsApplied), got: {other:?}"),
+        }
+        assert_eq!(result.prompt_text, "Updated lines 1 (was 1-4), 4.");
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("a.rs")).unwrap(),
+            "fn a() {}\n\nfn b() {\n    tres();\n}\n"
+        );
+
+        let legacy_tmp = TempDir::new().unwrap();
+        let legacy = finalize(&legacy_tmp, Some("legacy-0.4.10"));
+        let (description, properties, _) = definition(&legacy);
+        for param in newer {
+            assert!(
+                !properties.iter().any(|name| name == param) && !description.contains(param),
+                "the legacy contract must not know {param}: {properties:?}\n{description}"
+            );
+        }
+    }
     /// Verify GrokBuildConcise tools can be finalized and produce concise output.
     #[tokio::test]
     async fn test_concise_namespace_tools() {
@@ -5509,91 +5623,4 @@ mod tests {
         ctx.insert(slot.clone());
         ctx.insert(incoming.clone());
         let parts = toolset
-            .prepare_dispatch("read_file", serde_json::json!({"target_file": "noop"}), ctx)
-            .expect("prepare_dispatch succeeds");
-        let kept = parts
-            .ctx
-            .get::<crate::types::source_summary::SourceSummarySlot>()
-            .expect("slot");
-        let mut detail = crate::types::source_summary::ReadDetail::unknown();
-        detail.role = crate::types::source_summary::ReadRole::SkillEntry;
-        slot.record(crate::types::source_summary::ToolSourceSummary {
-            result: crate::types::source_summary::ToolSourceResult::Failed(None),
-            output_limit: crate::types::source_summary::ToolOutputLimit::Unobserved,
-            detail: crate::types::source_summary::ToolSourceDetail::Read(detail),
-        });
-        assert_eq!(
-            kept.snapshot().read().map(|read| read.role),
-            Some(crate::types::source_summary::ReadRole::SkillEntry)
-        );
-        let host = parts
-            .ctx
-            .get::<crate::types::resources::SharedResources>()
-            .expect("resources");
-        assert!(std::sync::Arc::ptr_eq(host.as_ref(), &toolset.resources));
-        assert!(!std::sync::Arc::ptr_eq(host.as_ref(), &incoming));
-    }
-    /// End-to-end: `FinalizedToolset` with `stream_tool_progress: true`
-    /// produces `bash_output_chunk` Progress frames via `call_streaming`.
-    #[tokio::test]
-    async fn bash_streaming_progress_emitted_via_finalized_toolset_when_gate_on() {
-        use futures::StreamExt;
-        let tmp = TempDir::new().unwrap();
-        let builder = ToolRegistryBuilder::new();
-        let config = ToolServerConfig {
-            tools: vec![ToolConfig {
-                id: "GrokBuild:run_terminal_cmd".to_string(),
-                params: Some(
-                    serde_json::json!({"enabled_background": false})
-                        .as_object()
-                        .unwrap()
-                        .clone(),
-                ),
-                name_override: None,
-                params_name_overrides: None,
-                description_override: None,
-                behavior_version: None,
-                kind: None,
-            }],
-            behavior_preset: None,
-        };
-        let ctx = test_session_context(&tmp);
-        let toolset = Arc::new(
-            builder
-                .finalize_with_trunc_config(
-                    config,
-                    ctx,
-                    crate::types::context::TruncationConfig::default(),
-                    Some(xai_tool_runtime::WorkspaceViewerContext {
-                        stream_tool_progress: true,
-                    }),
-                )
-                .expect("finalize"),
-        );
-        let mut stream = toolset.call_streaming(
-            "run_terminal_cmd",
-            serde_json::json!({
-                "command": "for i in 1 2 3; do echo $i; sleep 0.1; done",
-                "description": "stream progress test"
-            }),
-            "test-call",
-            None,
-        );
-        let mut progress_count = 0usize;
-        let mut got_terminal = false;
-        while let Some(item) = stream.next().await {
-            match item {
-                xai_tool_runtime::ToolStreamItem::Progress(_) => progress_count += 1,
-                xai_tool_runtime::ToolStreamItem::Terminal(r) => {
-                    r.expect("terminal must succeed");
-                    got_terminal = true;
-                }
-            }
-        }
-        assert!(
-            progress_count >= 1,
-            "gate ON must produce ≥ 1 Progress frame via workspace dispatch, got {progress_count}",
-        );
-        assert!(got_terminal, "must observe terminal");
-    }
-}
+          

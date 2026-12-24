@@ -2783,32 +2783,22 @@ impl SessionActor {
             ),
             ToolInput::SearchReplace(sr) => {
                 let display_path = self.tool_context.cwd.join(&sr.file_path).to_path_buf();
-                let meta = if !sr.old_string.is_empty() {
+                let file_content = if sr.old_string.is_empty() {
+                    None
+                } else {
                     let _span = tracing::info_span!("tool.sr_line_lookup").entered();
                     self.tool_context
                         .fs
                         .read_to_string(&display_path)
                         .await
                         .ok()
-                        .and_then(|file_content| {
-                            let pos = file_content.find(&sr.old_string)?;
-                            let line =
-                                file_content.get(..pos).unwrap_or("").matches('\n').count() + 1;
-                            serde_json::json!({ "old_line" : line, "new_line" : line, })
-                                .as_object()
-                                .cloned()
-                        })
-                } else {
-                    None
                 };
+                let location = acp::ToolCallLocation::new(sr.file_path.clone());
+                let diff = edit_card_diff(display_path, sr, file_content);
                 (
                     acp::ToolKind::Edit,
-                    vec![acp::ToolCallLocation::new(sr.file_path.clone())],
-                    vec![acp::ToolCallContent::from(
-                        acp::Diff::new(display_path, sr.new_string)
-                            .old_text(Some(sr.old_string))
-                            .meta(meta),
-                    )],
+                    vec![location],
+                    vec![acp::ToolCallContent::from(diff)],
                 )
             }
             ToolInput::Bash(bash_tool) => {
@@ -3628,8 +3618,40 @@ pub(crate) fn ci_tool_title(
     }
 }
 
-/// Execute tool-call display parts. The title peels a redundant leading
-/// `cd <cwd>` for chrome only; `raw_input` is serialized separately and stays full.
+/// Execute tool-call display parts. The title peels a redundant leading `cd <cwd>` for chrome
+/// only; `raw_input` is serialized separately and stays full. The diff on the card of a
+/// `search_replace` call that has not run. `file_content` is the file as it is now. A block
+/// edit and a call of several edits change more than `old_string` and `new_string` show. Their
+/// card comes from the edits resolved against the file.
+fn edit_card_diff(
+    display_path: std::path::PathBuf,
+    sr: xai_grok_tools::implementations::grok_build::search_replace::SearchReplaceInput,
+    file_content: Option<String>,
+) -> acp::Diff {
+    let preview = file_content
+        .as_deref()
+        .and_then(|file_content| sr.preview(file_content));
+    if let Some(preview) = preview {
+        return acp::Diff::new(display_path, preview.new_text)
+            .old_text(Some(preview.old_text))
+            .meta(
+                serde_json::to_value(&preview.edits)
+                    .ok()
+                    .and_then(|edits| edits.as_object().cloned()),
+            );
+    }
+    let meta = file_content.and_then(|file_content| {
+        let pos = file_content.find(&sr.old_string)?;
+        let line = file_content.get(..pos).unwrap_or("").matches('\n').count() + 1;
+        serde_json::json!({ "old_line" : line, "new_line" : line, })
+            .as_object()
+            .cloned()
+    });
+    acp::Diff::new(display_path, sr.new_string)
+        .old_text(Some(sr.old_string))
+        .meta(meta)
+}
+
 pub(crate) fn execute_tool_call_parts(
     command: &str,
     description: Option<&str>,
@@ -3709,6 +3731,98 @@ mod ci_tool_title_tests {
     }
 }
 
+#[cfg(test)]
+mod edit_card_diff_tests {
+    use super::edit_card_diff;
+    use std::path::PathBuf;
+    use xai_grok_tools::implementations::grok_build::search_replace::{
+        SearchReplaceEdit, SearchReplaceInput,
+    };
+
+    const FILE: &str = "fn a() {\n    one();\n    two();\n}\n\nfn b() {\n    three();\n}\n";
+
+    fn edit(old_string: &str, new_string: &str) -> SearchReplaceInput {
+        SearchReplaceInput {
+            file_path: "a.rs".into(),
+            old_string: old_string.into(),
+            new_string: new_string.into(),
+            ..Default::default()
+        }
+    }
+
+    fn card(input: SearchReplaceInput) -> agent_client_protocol::Diff {
+        edit_card_diff(PathBuf::from("/w/a.rs"), input, Some(FILE.to_string()))
+    }
+
+    fn detail_lines(diff: &agent_client_protocol::Diff) -> Vec<u64> {
+        diff.meta
+            .as_ref()
+            .and_then(|meta| meta.get("details"))
+            .and_then(|details| details.as_array())
+            .map(|details| {
+                details
+                    .iter()
+                    .filter_map(|detail| detail.get("old_line")?.as_u64())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn the_card_of_a_plain_edit_shows_its_two_strings_and_its_line() {
+        let diff = card(edit("three();", "tres();"));
+        assert_eq!(diff.old_text.as_deref(), Some("three();"));
+        assert_eq!(diff.new_text, "tres();");
+        assert_eq!(
+            serde_json::Value::Object(diff.meta.unwrap()),
+            serde_json::json!({ "old_line": 7, "new_line": 7 })
+        );
+    }
+
+    /// The user approves a block edit from this card, so it must show every line that goes.
+    #[test]
+    fn the_card_of_a_block_edit_shows_every_line_the_edit_replaces() {
+        let diff = card(SearchReplaceInput {
+            old_string_end: Some("}".into()),
+            ..edit("fn a() {", "fn a() {}")
+        });
+        assert_eq!(
+            diff.old_text.as_deref(),
+            Some("fn a() {\n    one();\n    two();\n}")
+        );
+        assert_eq!(diff.new_text, "fn a() {}");
+        assert_eq!(detail_lines(&diff), [1]);
+    }
+
+    #[test]
+    fn the_card_of_a_call_of_several_edits_shows_each_edit() {
+        let diff = card(SearchReplaceInput {
+            more_edits: vec![SearchReplaceEdit {
+                old_string: "three();".into(),
+                new_string: "tres();".into(),
+                ..Default::default()
+            }],
+            ..edit("one();", "uno();")
+        });
+        assert_eq!(detail_lines(&diff), [2, 7]);
+        assert!(
+            diff.new_text.starts_with("uno();") && diff.new_text.ends_with("tres();"),
+            "{:?}",
+            diff.new_text
+        );
+    }
+
+    #[test]
+    fn the_card_falls_back_to_the_two_strings_when_no_edit_finds_its_text() {
+        let diff = card(SearchReplaceInput {
+            old_string_end: Some("}".into()),
+            ..edit("fn missing() {", "x")
+        });
+        assert_eq!(diff.old_text.as_deref(), Some("fn missing() {"));
+        assert_eq!(diff.new_text, "x");
+        assert!(diff.meta.is_none());
+    }
+}
 #[cfg(test)]
 mod execute_tool_call_parts_tests {
     use super::execute_tool_call_parts;
@@ -3927,7 +4041,7 @@ mod plan_mode_edit_gate_tests {
             file_path: path.into(),
             old_string: "a".into(),
             new_string: "b".into(),
-            replace_all: false,
+            ..Default::default()
         })
     }
     fn write(path: &str) -> ToolInput {
@@ -4054,105 +4168,4 @@ mod plan_approval_helper_tests {
         );
         assert_eq!(
             PlanApprovalOutcome::from_response(&resp("cancelled")),
-            PlanApprovalOutcome::Cancelled
-        );
-        assert_eq!(
-            PlanApprovalOutcome::from_response(&resp("approve")),
-            PlanApprovalOutcome::Cancelled
-        );
-        assert_eq!(
-            PlanApprovalOutcome::from_response(&resp("")),
-            PlanApprovalOutcome::Cancelled
-        );
-    }
-    #[test]
-    fn ext_method_no_client_defaults_false_for_untagged_error() {
-        assert!(!ext_method_no_client(&xai_acp_lib::acp_internal_error(
-            "unrelated internal error"
-        )));
-    }
-    #[test]
-    fn revise_plan_message_includes_feedback_when_present() {
-        let with = revise_plan_message("use async");
-        assert!(with.contains("The user said:"));
-        assert!(with.contains("use async"));
-    }
-    #[test]
-    fn resume_action_maps_each_outcome() {
-        assert_eq!(
-            resume_action_for(PlanApprovalOutcome::Approved, None),
-            ResumeAction::LeaveAndImplement
-        );
-        assert_eq!(
-            resume_action_for(PlanApprovalOutcome::Abandoned, Some("ignored".into())),
-            ResumeAction::LeaveOnly
-        );
-        match resume_action_for(PlanApprovalOutcome::Cancelled, Some("tweak it".into())) {
-            ResumeAction::StayAndRevise(text) => assert!(text.contains("tweak it")),
-            other => panic!("expected StayAndRevise, got {other:?}"),
-        }
-    }
-}
-#[cfg(test)]
-mod wait_interrupt_tests {
-    use super::{BlockingWaitGuard, should_flush_held_queue_before_wait};
-    #[test]
-    fn wait_start_flush_skips_queue_mode() {
-        assert!(should_flush_held_queue_before_wait(true, true));
-        assert!(
-            !should_flush_held_queue_before_wait(true, false),
-            "queue mode harvests instead of promoting"
-        );
-        assert!(!should_flush_held_queue_before_wait(false, true));
-    }
-    /// `BlockingWaitGuard` counts nested waits; drop always decrements.
-    #[test]
-    fn blocking_wait_guard_counts_and_restores_on_drop() {
-        use std::sync::Arc;
-        let depth = Arc::new(crate::tools::tool_context::BlockingWaitState::new());
-        {
-            let _g1 = BlockingWaitGuard::enter(depth.clone());
-            assert_eq!(depth.depth(), 1);
-            {
-                let _g2 = BlockingWaitGuard::enter(depth.clone());
-                assert_eq!(depth.depth(), 2);
-            }
-            assert_eq!(depth.depth(), 1);
-        }
-        assert_eq!(depth.depth(), 0, "drop must restore");
-    }
-    /// An aborted wait future must not leak the depth count.
-    #[tokio::test(start_paused = true)]
-    async fn blocking_wait_guard_decrements_when_future_aborted() {
-        use std::sync::Arc;
-        let depth = Arc::new(crate::tools::tool_context::BlockingWaitState::new());
-        let inner = depth.clone();
-        let task = xai_spawn::spawn(async move {
-            let _g = BlockingWaitGuard::enter(inner);
-            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
-        });
-        tokio::task::yield_now().await;
-        assert_eq!(depth.depth(), 1);
-        task.abort();
-        let _ = task.await;
-        assert_eq!(depth.depth(), 0, "abort must not leak");
-    }
-    #[test]
-    fn blocking_wait_guard_reset_is_generation_scoped() {
-        use std::sync::Arc;
-        let depth = Arc::new(crate::tools::tool_context::BlockingWaitState::new());
-        let old = BlockingWaitGuard::enter(depth.clone());
-        assert_eq!(depth.depth(), 1);
-        depth.reset();
-        let new = BlockingWaitGuard::enter(depth.clone());
-        assert_eq!(depth.depth(), 1);
-        drop(old);
-        assert_eq!(
-            depth.depth(),
-            1,
-            "old-generation drop must not consume the new wait"
-        );
-        drop(new);
-        assert_eq!(depth.depth(), 0);
-    }
-}
+            PlanAppro
