@@ -11376,6 +11376,7 @@ name = "xai-grok-hooks"
 version = "0.1.0"
 dependencies = [
  "fastrand",
+ "futures",
  "regex",
  "schemars",
  "serde",
