@@ -229,7 +229,7 @@ opentelemetry-http = { version = "0.32", features = ["reqwest-blocking"] }
 opentelemetry-otlp = { version = "0.32", features = ["grpc-tonic", "reqwest-blocking-client", "tls-roots"] }
 opentelemetry-proto = { version = "0.33", features = ["gen-tonic"] }
 opentelemetry_sdk = { version = "0.32.1", features = ["spec_unstable_metrics_views"] }
-parking_lot = "0.12.4"
+parking_lot = "0.13.0"
 pbjson-build = "0.9"
 petgraph = { version = "0.8", default-features = false, features = ["serde-1", "stable_graph"] }
 portable-pty = "0.9"
