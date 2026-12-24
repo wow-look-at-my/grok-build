@@ -8,7 +8,7 @@ use crate::board::{Post, Reply};
 use crate::fsio;
 use crate::read_state::{ReadState, Unread};
 use crate::roster::{Peer, ResolveError};
-use crate::store::{Author, DirectMessage, Store};
+use crate::store::{Author, BoardStamp, DirectMessage, Store};
 
 /// One poll announces at most this many posts by name. More become one [`BoardNotice::Backlog`].
 const NOTICES_BY_NAME_MAX: usize = 5;
@@ -47,6 +47,8 @@ pub struct Membership {
     me: Peer,
     read: ReadState,
     polled: bool,
+    /// The board as the last poll read it, with the stamp it had then.
+    board_cache: Option<(BoardStamp, Vec<Post>)>,
 }
 
 impl Membership {
@@ -79,6 +81,7 @@ impl Membership {
             me,
             read,
             polled: false,
+            board_cache: None,
         })
     }
 
@@ -181,7 +184,12 @@ impl Membership {
     /// Take the inbox and find what is new on the board.
     pub fn poll(&mut self) -> io::Result<Poll> {
         let messages = self.store.take_inbox(&self.me.session_id)?;
-        let posts = self.store.posts()?;
+        // The stamp is read first. A post that lands after it changes the next stamp, so no poll keeps a stale board.
+        let stamp = self.store.board_stamp()?;
+        let posts = match self.board_cache.take() {
+            Some((seen, posts)) if seen == stamp => posts,
+            _ => self.store.posts()?,
+        };
         let me = self.me.session_id.clone();
         let mut fresh: Vec<(&Post, Unread)> = posts
             .iter()
@@ -228,6 +236,7 @@ impl Membership {
             self.read.retain_posts(&posts);
             self.save_read()?;
         }
+        self.board_cache = Some((stamp, posts));
         Ok(Poll {
             messages,
             notices,

@@ -13,4 +13,4 @@ pub use board::{Post, Reply};
 pub use membership::{BoardNotice, Membership, Poll};
 pub use read_state::{ReadState, Unread};
 pub use roster::{Peer, ResolveError, STALE_AFTER, handle_for};
-pub use store::{Author, DirectMessage, RETENTION, Store};
+pub use store::{Author, BoardStamp, DirectMessage, RETENTION, Store};

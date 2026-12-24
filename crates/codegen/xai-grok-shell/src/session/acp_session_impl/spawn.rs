@@ -1375,6 +1375,7 @@ pub(crate) async fn spawn_session_actor(
         tool_params_json: crate::session::agent_rebuild::ReloadSlot::new(tool_params_json.clone()),
         subagent_event_tx: tool_context.subagent_event_tx.clone(),
         parent_messenger: tool_context.parent_messenger.clone(),
+        peer_network: tool_context.peer_network.clone(),
         subagent_coordinator_sender: tool_context.subagent_coordinator_sender.clone(),
         monitor_event_buffer: tool_context.monitor_event_buffer.clone(),
         user_question_tx: user_question_tx.clone(),

@@ -1,6 +1,5 @@
 //! The message board: posts every session can read, and the replies under each.
 
-use std::fs;
 use std::io;
 
 use chrono::{DateTime, Utc};
@@ -15,7 +14,7 @@ const POST_ID_TRIES: usize = 16;
 /// One reply under a post.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reply {
-    /// The file name of the reply. It sorts by time.
+    /// The part of the file name after the post id. It sorts by time.
     #[serde(skip)]
     pub id: String,
     pub author: Author,
@@ -94,10 +93,30 @@ impl Store {
             body: body.to_owned(),
             created_at: now,
         };
-        let path = self.replies_dir(post_id).join(format!("{}.json", reply.id));
+        let path = self
+            .replies_dir()
+            .join(format!("{post_id}.{}.json", reply.id));
         fsio::write_json(&path, &reply)?;
-        reply.id = fsio::stem(&path);
         Ok(Some(reply))
+    }
+
+    /// Every reply file, as the post id and the reply id in its name, sorted by name.
+    fn reply_files(&self) -> io::Result<Vec<(String, String, std::path::PathBuf)>> {
+        let mut files = Vec::new();
+        for path in fsio::json_files(&self.replies_dir())? {
+            let stem = fsio::stem(&path);
+            if let Some((post_id, reply_id)) = stem.split_once('.') {
+                files.push((post_id.to_owned(), reply_id.to_owned(), path));
+            }
+        }
+        Ok(files)
+    }
+
+    fn read_reply(path: &std::path::Path, reply_id: String) -> io::Result<Option<Reply>> {
+        Ok(fsio::read_json::<Reply>(path)?.map(|mut reply| {
+            reply.id = reply_id;
+            reply
+        }))
     }
 
     /// One post with its replies. `None` means no post has that id.
@@ -110,9 +129,10 @@ impl Store {
             return Ok(None);
         };
         post.id = post_id.to_owned();
-        for path in fsio::json_files(&self.replies_dir(post_id))? {
-            if let Some(mut reply) = fsio::read_json::<Reply>(&path)? {
-                reply.id = fsio::stem(&path);
+        for (of_post, reply_id, path) in self.reply_files()? {
+            if of_post == post_id
+                && let Some(reply) = Self::read_reply(&path, reply_id)?
+            {
                 post.replies.push(reply);
             }
         }
@@ -123,8 +143,16 @@ impl Store {
     pub fn posts(&self) -> io::Result<Vec<Post>> {
         let mut posts = Vec::new();
         for path in fsio::json_files(&self.board_dir())? {
-            if let Some(post) = self.read_post(&fsio::stem(&path))? {
+            if let Some(mut post) = fsio::read_json::<Post>(&path)? {
+                post.id = fsio::stem(&path);
                 posts.push(post);
+            }
+        }
+        for (of_post, reply_id, path) in self.reply_files()? {
+            if let Some(post) = posts.iter_mut().find(|post| post.id == of_post)
+                && let Some(reply) = Self::read_reply(&path, reply_id)?
+            {
+                post.replies.push(reply);
             }
         }
         posts.sort_by(|a, b| {
@@ -137,13 +165,13 @@ impl Store {
 
     /// Remove a post and its replies. Returns how many files it removed.
     pub(crate) fn remove_post(&self, post_id: &str) -> io::Result<usize> {
-        let replies = self.replies_dir(post_id);
         let mut removed = 0;
-        for path in fsio::json_files(&replies)? {
-            fsio::remove(&path)?;
-            removed += 1;
+        for (of_post, _, path) in self.reply_files()? {
+            if of_post == post_id {
+                fsio::remove(&path)?;
+                removed += 1;
+            }
         }
-        let _ = fs::remove_dir(&replies);
         fsio::remove(&self.board_dir().join(format!("{post_id}.json")))?;
         Ok(removed + 1)
     }

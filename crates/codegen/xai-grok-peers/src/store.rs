@@ -34,6 +34,26 @@ pub struct DirectMessage {
     pub sent_at: DateTime<Utc>,
 }
 
+/// When a directory last changed and how many entries it holds. `None` for a directory that does not exist.
+type DirStamp = Option<(std::time::SystemTime, usize)>;
+
+/// See [`Store::board_stamp`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BoardStamp {
+    posts: DirStamp,
+    replies: DirStamp,
+}
+
+fn dir_stamp(dir: &Path) -> io::Result<DirStamp> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let count = entries.count();
+    Ok(Some((fs::metadata(dir)?.modified()?, count)))
+}
+
 /// The files of the peer network. Each method reads the directory again, so a
 /// `Store` holds no state and a copy is as good as the first.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,8 +97,18 @@ impl Store {
         self.root.join(BOARD_DIR)
     }
 
-    pub(crate) fn replies_dir(&self, post_id: &str) -> PathBuf {
-        self.root.join(REPLIES_DIR).join(post_id)
+    /// Every reply is one file here, named for its post and then for itself.
+    pub(crate) fn replies_dir(&self) -> PathBuf {
+        self.root.join(REPLIES_DIR)
+    }
+
+    /// A value that changes when a post or a reply is added or removed.
+    /// A poll compares it with the last one and reads the board only after a change.
+    pub fn board_stamp(&self) -> io::Result<BoardStamp> {
+        Ok(BoardStamp {
+            posts: dir_stamp(&self.board_dir())?,
+            replies: dir_stamp(&self.replies_dir())?,
+        })
     }
 
     pub(crate) fn read_file(&self, session_id: &str) -> PathBuf {

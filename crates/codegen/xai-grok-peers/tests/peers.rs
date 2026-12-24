@@ -384,3 +384,93 @@ fn posts_written_at_the_same_time_from_many_threads_all_land() {
     ids.dedup();
     assert_eq!(ids.len(), 40, "every post has its own id");
 }
+
+#[test]
+fn the_board_stamp_changes_with_each_post_and_each_reply_and_with_nothing_else() {
+    let dir = TempDir::new().unwrap();
+    let store = Store::new(dir.path());
+    let alice = join(&dir, "aaaa-1111", "/work/api", at(0));
+    let bob = join(&dir, "bbbb-2222", "/work/web", at(0));
+
+    let empty = store.board_stamp().unwrap();
+    let post = alice.post("a title", "a body", at(1)).unwrap();
+    let with_post = store.board_stamp().unwrap();
+    assert_ne!(empty, with_post);
+
+    alice.send(bob.me(), "a direct message", at(2)).unwrap();
+    assert_eq!(store.board_stamp().unwrap(), with_post);
+
+    bob.reply(&post.id, "a reply", at(3)).unwrap();
+    assert_ne!(store.board_stamp().unwrap(), with_post);
+}
+
+#[test]
+fn a_poll_that_kept_the_board_still_finds_what_lands_later() {
+    let dir = TempDir::new().unwrap();
+    let alice = join(&dir, "aaaa-1111", "/work/api", at(0));
+    let mut bob = join(&dir, "bbbb-2222", "/work/web", at(0));
+    let first = alice.post("first", "body", at(1)).unwrap();
+
+    // Polls with no change between them: the second one uses the kept board.
+    assert_eq!(bob.poll().unwrap().unread_posts, 1);
+    assert_eq!(bob.poll().unwrap().unread_posts, 1);
+
+    bob.read_post(&first.id).unwrap();
+    assert_eq!(
+        bob.poll().unwrap().unread_posts,
+        0,
+        "a read shows at once, with no change on the board"
+    );
+
+    alice.reply(&first.id, "more", at(2)).unwrap();
+    let second = alice.post("second", "body", at(3)).unwrap();
+    let poll = bob.poll().unwrap();
+    assert_eq!(poll.unread_posts, 2);
+    assert_eq!(
+        poll.notices,
+        vec![
+            BoardNotice::NewReplies {
+                id: first.id.clone(),
+                title: "first".into(),
+                count: 1,
+            },
+            BoardNotice::NewPost {
+                id: second.id,
+                title: "second".into(),
+                author: alice.me().author(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn replies_of_two_posts_stay_apart() {
+    let dir = TempDir::new().unwrap();
+    let alice = join(&dir, "aaaa-1111", "/work/api", at(0));
+    let one = alice.post("one", "body", at(1)).unwrap();
+    let two = alice.post("two", "body", at(1)).unwrap();
+    alice.reply(&one.id, "under one", at(2)).unwrap();
+    alice.reply(&two.id, "under two", at(3)).unwrap();
+    alice.reply(&one.id, "under one again", at(4)).unwrap();
+
+    let bodies = |id: &str| -> Vec<String> {
+        alice
+            .store()
+            .read_post(id)
+            .unwrap()
+            .unwrap()
+            .replies
+            .into_iter()
+            .map(|reply| reply.body)
+            .collect()
+    };
+    assert_eq!(bodies(&one.id), ["under one", "under one again"]);
+    assert_eq!(bodies(&two.id), ["under two"]);
+    let board: Vec<(String, usize)> = alice
+        .board()
+        .unwrap()
+        .into_iter()
+        .map(|(post, _)| (post.title, post.replies.len()))
+        .collect();
+    assert_eq!(board, [("one".to_owned(), 2), ("two".to_owned(), 1)]);
+}
