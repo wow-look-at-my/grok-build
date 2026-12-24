@@ -231,10 +231,32 @@ struct SubagentRoute {
     parent_session_id: String,
 }
 
+/// Why this session has no way to its subagents.
+#[derive(Debug, Clone, Copy)]
+enum NoSubagentRoute {
+    NotEnabled,
+    NoSessionId,
+}
+
+impl From<NoSubagentRoute> for xai_tool_runtime::ToolError {
+    fn from(reason: NoSubagentRoute) -> Self {
+        match reason {
+            NoSubagentRoute::NotEnabled => custom(
+                "send_message_no_subagents",
+                "Subagents are not enabled for this session, so there is no subagent to message.",
+            ),
+            NoSubagentRoute::NoSessionId => custom(
+                "send_message_no_session_id",
+                "This session has no id registered, so a subagent cannot be addressed safely.",
+            ),
+        }
+    }
+}
+
 /// What this session can send through, read from its resources one time for each call.
 struct Routes {
     parent: Option<ParentMessenger>,
-    subagents: Result<SubagentRoute, xai_tool_runtime::ToolError>,
+    subagents: Result<SubagentRoute, NoSubagentRoute>,
     peers: Option<PeerNetwork>,
 }
 
@@ -248,14 +270,8 @@ impl Routes {
                 sender,
                 parent_session_id,
             }),
-            (None, _) => Err(custom(
-                "send_message_no_subagents",
-                "Subagents are not enabled for this session, so there is no subagent to message.",
-            )),
-            (Some(_), None) => Err(custom(
-                "send_message_no_session_id",
-                "This session has no id registered, so a subagent cannot be addressed safely.",
-            )),
+            (None, _) => Err(NoSubagentRoute::NotEnabled),
+            (Some(_), None) => Err(NoSubagentRoute::NoSessionId),
         };
         Self {
             parent: res.get::<ParentMessenger>().cloned(),
@@ -269,7 +285,7 @@ impl Routes {
 
     /// The ids of the subagents of this session that run now.
     async fn running_subagents(&self) -> Result<Vec<String>, xai_tool_runtime::ToolError> {
-        let route = self.subagents.as_ref().map_err(Clone::clone)?;
+        let route = self.subagents.as_ref().map_err(|reason| *reason)?;
         let (respond_to, summaries) = tokio::sync::oneshot::channel();
         route
             .sender
@@ -414,7 +430,7 @@ impl Routes {
                      is wrong — `task` returns the id to use."
                 ),
             )),
-            Err(error) => Err(error.clone()),
+            Err(reason) => Err((*reason).into()),
         }
     }
 }
