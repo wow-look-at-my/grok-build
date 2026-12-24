@@ -66,6 +66,25 @@ pub(super) fn chain_step(
     }
 }
 
+/// The model wrote one command and reads one result for each command of it.
+/// Without this note it reads the extra calls as its own error and runs the command again.
+const SPLIT_NOTE: &str = "\n\n[The harness ran your one command as separate calls, one for each \
+     command of its `;`/`&&` chain, in order. `;` and `&&` kept their meaning, and each call has \
+     its own result and exit code. This is call 2 of that command. Do not run the command again \
+     as one call.]";
+
+/// The id suffix of the second call of a split chain.
+const SECOND_CALL_SUFFIX: &str = "_split2";
+
+/// Add the split note to the result of the second call of a chain. Every chain
+/// has a second call, and its id alone names it.
+pub(super) fn with_split_note(call_id: &str, mut result: String) -> String {
+    if call_id.ends_with(SECOND_CALL_SUFFIX) {
+        result.push_str(SPLIT_NOTE);
+    }
+    result
+}
+
 /// The argument keys of the bash tool, as this session's model sees them.
 pub(super) struct BashKeys<'a> {
     pub(super) command: &'a str,
@@ -369,6 +388,23 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn one_result_of_every_chain_says_that_the_harness_split_the_command() {
+        let mut items = vec![assistant(vec![call(
+            "b1",
+            "run_terminal_cmd",
+            serde_json::json!({"command": "date; make && make test"}),
+        )])];
+        let chains = split_bash_calls(&mut items, |n| n == "run_terminal_cmd", &KEYS);
+        let noted: Vec<bool> = chains[0]
+            .members
+            .iter()
+            .map(|m| with_split_note(&m.id, "exit: 0".into()).ends_with(SPLIT_NOTE))
+            .collect();
+        assert_eq!(noted, [false, true, false]);
+        assert_eq!(with_split_note("b1", "exit: 0".into()), "exit: 0");
     }
 
     #[test]

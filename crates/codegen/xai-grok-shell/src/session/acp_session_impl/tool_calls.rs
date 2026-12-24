@@ -3301,6 +3301,7 @@ impl SessionActor {
         };
         let prompt_text =
             mcp_argument_coercion::append_coercion_reminder(prompt_text, coercion_note);
+        let prompt_text = super::command_split::with_split_note(call_id, prompt_text);
         let tool_chat = if inline_images.is_empty() {
             ConversationItem::tool_result(call_id.to_string(), prompt_text)
         } else {
