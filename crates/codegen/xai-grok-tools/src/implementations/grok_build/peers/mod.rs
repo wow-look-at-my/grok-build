@@ -1,8 +1,9 @@
 //! `peers` — the other grok-build sessions on this machine, and the message board they share.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use parking_lot::Mutex;
 use xai_grok_peers::{Author, BoardNotice, DirectMessage, Membership, Peer, Post, Unread};
 
 use crate::register_resource;
@@ -23,8 +24,8 @@ const PEERS_OFF: &str = "Peer messaging is off for this session. The user turns 
 pub struct PeerNetwork(Arc<Mutex<Option<Membership>>>);
 
 impl PeerNetwork {
-    fn seat(&self) -> std::sync::MutexGuard<'_, Option<Membership>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    fn seat(&self) -> parking_lot::MutexGuard<'_, Option<Membership>> {
+        self.0.lock()
     }
 
     /// Put the session on the network, or take it off with `None`. Returns the membership that was there.
