@@ -5029,12 +5029,16 @@ dependencies = [
 
 [[package]]
 name = "mid"
-version = "4.0.0"
+version = "5.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "625672364b1e9c02508daefc259ccdf07a7ecc55145769ef7938d3a815423261"
+checksum = "cbe876f025da5d9bc4e9522bc191109af38501ede602f58871f688195cb973c2"
 dependencies = [
+ "core-foundation",
  "hex",
  "hmac-sha256",
+ "nanoid",
+ "security-framework",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -5193,6 +5197,15 @@ name = "multimap"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d87ecb2933e8aeadb3e3a02b828fed80a7528047e68b4f424523a0981a3a084"
+
+[[package]]
+name = "nanoid"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ffa00dec017b5b1a8b7cf5e2c008bfda1aa7e0697ac1508b491fdf2622fb4d8"
+dependencies = [
+ "rand 0.8.5",
+]
 
 [[package]]
 name = "ndk"
