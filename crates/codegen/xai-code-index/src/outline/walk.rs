@@ -25,15 +25,6 @@ impl Scope {
     pub(super) fn in_callable(&self) -> bool {
         self.kind.is_some_and(SymbolKind::is_callable)
     }
-
-    /// A scope named `prefix` that holds methods, for a method written outside its type.
-    pub(super) fn owner(&self, prefix: &str) -> Scope {
-        Scope {
-            prefix: join(&self.prefix, prefix, "::"),
-            kind: Some(SymbolKind::Struct),
-            depth: self.depth,
-        }
-    }
 }
 
 pub(super) struct Decl<'t> {
@@ -68,6 +59,13 @@ impl<'s> Cx<'s> {
         node.child_by_field_name(field)
             .map(|n| self.text(n))
             .filter(|t| !t.is_empty())
+    }
+
+    /// Replace the signature of the symbol at `index`.
+    pub(super) fn set_signature(&mut self, index: usize, signature: &str) {
+        if let Some(symbol) = self.out.get_mut(index) {
+            symbol.signature = one_line(signature);
+        }
     }
 
     /// Record a declaration and return the scope its members live in.

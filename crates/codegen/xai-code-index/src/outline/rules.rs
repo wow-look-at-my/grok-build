@@ -46,7 +46,12 @@ pub(super) fn visit_root(cx: &mut Cx<'_>, root: Node<'_>) {
 
 fn each_child(cx: &mut Cx<'_>, node: Node<'_>, scope: &Scope, visit: Visit) {
     for child in named_children(node) {
-        visit(cx, child, scope, None);
+        if child.is_error() {
+            // The parser gave up here. The declarations it still read sit inside.
+            each_child(cx, child, scope, visit);
+        } else {
+            visit(cx, child, scope, None);
+        }
     }
 }
 
@@ -232,11 +237,14 @@ fn visit_go<'t>(cx: &mut Cx<'_>, node: Node<'t>, scope: &Scope, _outer: Option<N
                 }
                 let outer = alone.then_some(node);
                 let ty = spec.child_by_field_name("type");
+                let at = cx.out.len();
+                let spec_name = cx.field_text(spec, "name").unwrap_or("");
                 match ty.map(|t| t.kind()) {
                     Some("struct_type") => {
                         let Some(inner) = named(cx, scope, K::Struct, spec, outer, ty) else {
                             continue;
                         };
+                        cx.set_signature(at, &format!("type {spec_name} struct"));
                         let fields = ty.and_then(|t| child_of_kind(t, &["field_declaration_list"]));
                         for field in fields.map(named_children).unwrap_or_default() {
                             for name in children_by_field(field, "name") {
@@ -258,6 +266,7 @@ fn visit_go<'t>(cx: &mut Cx<'_>, node: Node<'t>, scope: &Scope, _outer: Option<N
                         let Some(inner) = named(cx, scope, K::Interface, spec, outer, ty) else {
                             continue;
                         };
+                        cx.set_signature(at, &format!("type {spec_name} interface"));
                         for method in ty.map(named_children).unwrap_or_default() {
                             if matches!(method.kind(), "method_elem" | "method_spec") {
                                 named(cx, &inner, K::Function, method, None, None);
@@ -266,6 +275,7 @@ fn visit_go<'t>(cx: &mut Cx<'_>, node: Node<'t>, scope: &Scope, _outer: Option<N
                     }
                     _ => {
                         named(cx, scope, K::Type, spec, outer, None);
+                        cx.set_signature(at, &format!("type {}", cx.text(spec)));
                     }
                 }
             }
@@ -284,6 +294,7 @@ fn visit_go<'t>(cx: &mut Cx<'_>, node: Node<'t>, scope: &Scope, _outer: Option<N
                         continue;
                     }
                     let text = cx.text(name).to_owned();
+                    let at = cx.out.len();
                     with_name(
                         cx,
                         scope,
@@ -294,6 +305,7 @@ fn visit_go<'t>(cx: &mut Cx<'_>, node: Node<'t>, scope: &Scope, _outer: Option<N
                         None,
                         Some(name),
                     );
+                    cx.set_signature(at, &format!("{} {}", kind.label(), cx.text(spec)));
                 }
             }
         }
@@ -385,7 +397,12 @@ fn visit_script<'t>(cx: &mut Cx<'_>, node: Node<'t>, scope: &Scope, outer: Optio
         "ambient_declaration" => {
             let wrapper = Some(outer.unwrap_or(node));
             for child in named_children(node) {
-                visit_script(cx, child, scope, wrapper);
+                if child.kind() == "statement_block" {
+                    // `declare global { … }`
+                    each_child(cx, child, scope, visit_script);
+                } else {
+                    visit_script(cx, child, scope, wrapper);
+                }
             }
         }
         "function_declaration" | "generator_function_declaration" | "function_signature" => {
@@ -442,9 +459,21 @@ fn visit_script<'t>(cx: &mut Cx<'_>, node: Node<'t>, scope: &Scope, outer: Optio
             }
         }
         "internal_module" | "module" => {
-            if let Some(inner) = named(cx, scope, K::Module, node, outer, body)
-                && let Some(body) = body
-            {
+            let Some(name_node) = node.child_by_field_name("name") else {
+                return;
+            };
+            let name = cx.text(name_node).trim_matches(['"', '\'']).to_owned();
+            let inner = with_name(
+                cx,
+                scope,
+                K::Module,
+                &name,
+                node,
+                outer,
+                body,
+                Some(name_node),
+            );
+            if let Some(body) = body {
                 each_child(cx, body, &inner, visit_script);
             }
         }
@@ -500,6 +529,11 @@ fn visit_script<'t>(cx: &mut Cx<'_>, node: Node<'t>, scope: &Scope, outer: Optio
         }
         // `exports.name = function …`, `Type.prototype.name = function …`
         "expression_statement" if !scope.in_callable() => {
+            // `namespace N { … }` with no `export` parses as an expression.
+            if let Some(module) = child_of_kind(node, &["internal_module"]) {
+                visit_script(cx, module, scope, Some(outer.unwrap_or(node)));
+                return;
+            }
             let Some(assign) = child_of_kind(node, &["assignment_expression"]) else {
                 return;
             };
@@ -716,6 +750,25 @@ fn visit_c<'t>(cx: &mut Cx<'_>, node: Node<'t>, scope: &Scope, outer: Option<Nod
                 return;
             };
             let mut name = strip_angles(cx.text(name_node));
+            // `class EXPORT Name { … };` reads as a function whose return type is `class EXPORT`.
+            let type_kind = node
+                .child_by_field_name("type")
+                .filter(|t| t.child_by_field_name("body").is_none())
+                .and_then(|t| match t.kind() {
+                    "class_specifier" => Some(K::Class),
+                    "struct_specifier" => Some(K::Struct),
+                    "union_specifier" => Some(K::Union),
+                    _ => None,
+                });
+            if let Some(kind) = type_kind
+                && name_node.kind() == "identifier"
+            {
+                let inner = with_name(cx, scope, kind, &name, node, outer, body, Some(name_node));
+                if let Some(body) = body {
+                    each_child(cx, body, &inner, visit_c);
+                }
+                return;
+            }
             // `TEST(Suite, Case) { … }`: a macro that makes a function. The arguments name it.
             if node.child_by_field_name("type").is_none()
                 && name
@@ -772,10 +825,15 @@ fn visit_c<'t>(cx: &mut Cx<'_>, node: Node<'t>, scope: &Scope, outer: Option<Nod
                 (Some(ty), alias) if has_body => {
                     let alias_text = alias.map(|a| cx.text(a).to_owned());
                     let wrapper = Some(outer.unwrap_or(node));
+                    let at = cx.out.len();
                     if ty.kind() == "enum_specifier" {
                         c_enum(cx, ty, scope, wrapper, alias_text.as_deref());
                     } else {
                         c_type(cx, ty, scope, wrapper, alias_text.as_deref());
+                    }
+                    if ty.child_by_field_name("name").is_none() {
+                        let keyword = cx.text(ty).split_whitespace().next().unwrap_or("struct");
+                        cx.set_signature(at, &format!("typedef {keyword}"));
                     }
                 }
                 (_, Some(alias)) => {

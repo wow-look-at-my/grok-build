@@ -216,6 +216,55 @@ pub fn outline(lang: Lang, text: &[u8]) -> Outline {
     }
 }
 
+/// What sits at a position of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Code,
+    Comment,
+    /// A string or character literal.
+    Text,
+}
+
+/// The role of each `(line, byte column)` of `text`. Lines are 1-based.
+/// A language with no grammar reads as code everywhere.
+#[must_use]
+pub fn roles(lang: Lang, text: &[u8], points: &[(u32, u32)]) -> Vec<Role> {
+    let all_code = || vec![Role::Code; points.len()];
+    if points.is_empty() || !lang.has_grammar() {
+        return all_code();
+    }
+    with_tree(lang, text, |tree| {
+        let root = tree.root_node();
+        points
+            .iter()
+            .map(|(line, column)| {
+                let point = tree_sitter::Point {
+                    row: usize::try_from(line.saturating_sub(1)).unwrap_or(0),
+                    column: usize::try_from(*column).unwrap_or(0),
+                };
+                let mut node = root.descendant_for_point_range(point, point);
+                // The literal can sit a few levels above the token.
+                for _ in 0..4 {
+                    let Some(current) = node else { break };
+                    let kind = current.kind();
+                    if kind.contains("comment") {
+                        return Role::Comment;
+                    }
+                    if kind.contains("string")
+                        || kind.contains("char_literal")
+                        || kind == "heredoc_body"
+                    {
+                        return Role::Text;
+                    }
+                    node = current.parent();
+                }
+                Role::Code
+            })
+            .collect()
+    })
+    .unwrap_or_else(all_code)
+}
+
 /// The syntax tree of `text` as an S-expression, for the debugging command.
 #[must_use]
 pub fn syntax_tree(lang: Lang, text: &[u8]) -> Option<String> {
