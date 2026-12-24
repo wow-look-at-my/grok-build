@@ -11,7 +11,7 @@ copied:  Some **bold** and `code` text
 
 - The copy is a slice of the source, not a new serialization. The renderer records which source bytes each drawn cell shows (`xai-grok-markdown/src/copy_source.rs`, `SourceRecorder`). A hidden marker has no cell. A cell that shows other text than its source (a bullet, a rule, rendered math, a table row) stands for the whole source range.
 - The index is not kept. `StreamingMarkdownRenderer::copy_source` makes it at copy time with a fresh render of the whole source, and `MarkdownContent::with_copy_index` keeps it until the content or the width changes. A normal render records nothing.
-- A stream can hold lines that it drew before later text changed their meaning. Then the fresh render does not match the drawn lines, `copy_source` gives `None`, and the copy is the drawn text.
+- A stream can hold lines that it drew before later text changed their meaning. Then the fresh render does not match the drawn lines, `copy_source` gives `None`, and the copy is the drawn text. `with_copy_index` writes a warning to the log.
 - Each drawn `BlockLine` of a Markdown block has an `md_row`: the wrapped row it draws. `word_wrap_row_origins` gives the pre-wrap line and column of each row. `scrollback/copy_markdown.rs` turns a selection into a position range on the pre-wrap lines with both.
 - `CopySource::markdown_for` slices the source and puts back each marker that the slice cut off. The parser records the marker ranges (`CopySpan`).
 

@@ -420,9 +420,19 @@ impl MarkdownContent {
             .as_ref()
             .is_some_and(|copy| copy.generation == self.generation && copy.width == width);
         if !fresh {
-            let index = state.renderer.copy_source(Some(get_syntect()))?;
+            let Some(index) = state.renderer.copy_source(Some(get_syntect())) else {
+                tracing::warn!(
+                    "copy as Markdown: a fresh render does not match the drawn lines, so the copy is the drawn text"
+                );
+                return None;
+            };
             let origins = word_wrap_row_origins(state.renderer.view().lines.iter(), width);
             if origins.len() != state.cache_lines.len() {
+                tracing::warn!(
+                    rows = state.cache_lines.len(),
+                    origins = origins.len(),
+                    "copy as Markdown: the wrapped rows do not match their origins, so the copy is the drawn text"
+                );
                 return None;
             }
             state.copy = Some(CopyCache {
