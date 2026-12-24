@@ -8,8 +8,8 @@ use std::cell::RefCell;
 
 use ratatui::text::Line;
 
-use crate::render::wrapping::word_wrap_lines_with_joiners;
-use crate::scrollback::types::{BlockLine, BlockOutput};
+use crate::render::wrapping::{RowOrigin, word_wrap_lines_with_joiners, word_wrap_row_origins};
+use crate::scrollback::types::{BlockLine, BlockOutput, MdRow, Selectable};
 
 use super::quote_bar::QuoteBarStrip;
 
@@ -35,6 +35,42 @@ struct RenderState {
     frozen_pre_wrap_count: usize,
     /// Number of post-wrap lines produced by the frozen prefix.
     frozen_wrapped_count: usize,
+    /// Copy index of the wrapped rows, built at the first copy. Valid for its own generation and width only.
+    copy: Option<CopyCache>,
+}
+
+#[derive(Debug, Clone)]
+struct CopyCache {
+    generation: u64,
+    width: usize,
+    index: xai_grok_markdown::CopySource,
+    origins: Vec<RowOrigin>,
+}
+
+/// What a copy needs to turn drawn rows back into Markdown source.
+pub struct CopyIndex<'a> {
+    /// The source that the renderer holds.
+    pub source: &'a str,
+    pub index: &'a xai_grok_markdown::CopySource,
+    /// One origin for each wrapped row, at the index in [`MdRow::row`].
+    pub origins: &'a [RowOrigin],
+}
+
+/// The [`MdRow`] tag for wrapped row `row`, drawn as `content`.
+pub(super) fn md_row(row: usize, content: &Line<'_>, selectable: &Selectable) -> Option<MdRow> {
+    let sel_col = match selectable {
+        Selectable::Spans(spans) if spans.start > 0 => content
+            .spans
+            .get(..spans.start)?
+            .iter()
+            .map(|span| crate::scrollback::types::str_display_cells(&span.content))
+            .sum(),
+        _ => 0,
+    };
+    Some(MdRow {
+        row: u32::try_from(row).ok()?,
+        sel_col: u16::try_from(sel_col).ok()?,
+    })
 }
 
 /// Shared markdown content with generation-tracked word-wrap cache. The wrap cache is keyed on `(width,
@@ -94,6 +130,7 @@ impl MarkdownContent {
                 cache_width: 0,
                 cache_generation: 0,
                 cache_theme: theme_cache::current_kind(),
+                copy: None,
                 cache_lines: Vec::new(),
                 cache_joiners: Vec::new(),
                 frozen_pre_wrap_count: 0,
@@ -112,6 +149,7 @@ impl MarkdownContent {
                 cache_width: 0,
                 cache_generation: 0,
                 cache_theme: theme_cache::current_kind(),
+                copy: None,
                 cache_lines: Vec::new(),
                 cache_joiners: Vec::new(),
                 frozen_pre_wrap_count: 0,
@@ -246,6 +284,7 @@ impl MarkdownContent {
         }
         state.cache_lines = Vec::new();
         state.cache_joiners = Vec::new();
+        state.copy = None;
         state.cache_generation = u64::MAX; // force rebuild on next use
         state.frozen_pre_wrap_count = 0;
         state.frozen_wrapped_count = 0;
@@ -363,6 +402,43 @@ impl MarkdownContent {
         })
     }
 
+    /// Run `f` with the copy index of the rows that the last wrap drew.
+    /// `None` in raw mode, before a wrap, and when a fresh render of the source does not match the drawn lines.
+    /// `f` must not call back into this content.
+    pub fn with_copy_index<R>(&self, f: impl FnOnce(CopyIndex<'_>) -> R) -> Option<R> {
+        if self.current_raw {
+            return None;
+        }
+        let mut state = self.state.borrow_mut();
+        let width = state.cache_width;
+        if state.cache_generation != self.generation || width == 0 {
+            return None;
+        }
+        let fresh = state
+            .copy
+            .as_ref()
+            .is_some_and(|copy| copy.generation == self.generation && copy.width == width);
+        if !fresh {
+            let index = state.renderer.copy_source(Some(get_syntect()))?;
+            let origins = word_wrap_row_origins(state.renderer.view().lines.iter(), width);
+            if origins.len() != state.cache_lines.len() {
+                return None;
+            }
+            state.copy = Some(CopyCache {
+                generation: self.generation,
+                width,
+                index,
+                origins,
+            });
+        }
+        let copy = state.copy.as_ref()?;
+        Some(f(CopyIndex {
+            source: state.renderer.source(),
+            index: &copy.index,
+            origins: &copy.origins,
+        }))
+    }
+
     /// Build a [`BlockOutput`] from the cached wrapped lines.
     /// Each line is converted to a [`BlockLine`] with joiner and optional background color (from the line's style, e.g., for code blocks).
     /// This is the common path used by [`AgentMessageBlock`](super::AgentMessageBlock).
@@ -380,9 +456,11 @@ impl MarkdownContent {
                         .lines
                         .iter()
                         .zip(wrapped.joiners.iter())
-                        .map(|(line, joiner)| {
+                        .enumerate()
+                        .map(|(row, (line, joiner))| {
                             let mut content = line.clone();
                             let selectable = strip.selectable(&mut content);
+                            let md_row = md_row(row, &content, &selectable);
                             // For list/blockquote lines, even the first wrapped line includes the
                             // "│ " prefix. Measure indent_width from the actual line content to
                             // correctly exclude it from logical width calculations.
@@ -392,6 +470,7 @@ impl MarkdownContent {
                                 .with_joiner(joiner.clone());
                             block_line.selectable = selectable;
                             block_line.indent_width = indent_width;
+                            block_line.md_row = md_row;
                             if let Some(bg) = line.style.bg {
                                 block_line.with_background(bg)
                             } else {
