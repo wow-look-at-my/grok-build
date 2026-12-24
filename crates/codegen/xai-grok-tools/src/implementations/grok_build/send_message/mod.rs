@@ -391,7 +391,7 @@ impl Routes {
             Err(ResolveError::Ambiguous(handles)) => Err(custom(
                 "send_message_ambiguous_peer",
                 format!(
-                    "`{to}` fits more than one session: {}. Use a full handle.",
+                    "`{to}` fits more than one session: {}. Use one of these names in full.",
                     handles.join(", ")
                 ),
             )),
