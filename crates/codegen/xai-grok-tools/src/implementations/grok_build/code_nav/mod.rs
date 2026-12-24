@@ -144,6 +144,11 @@ pub struct CodeNavInput {
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+
+    /// Accepted on the wire and left out of the schema.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub from_command: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -585,6 +590,14 @@ fn answer(request: &Request) -> Result<String, xai_tool_runtime::ToolError> {
         }
     };
     index.save_soon();
+    // The model wrote a shell command. Say what ran in its place, so the next search is this tool.
+    let text = match input.from_command.as_deref() {
+        Some(command) => format!(
+            "[`{command}` ran as a `{CODE_NAV_TOOL_NAME}` \"{}\" over the index, with no shell. Ignored and hidden files are left out. Call `{CODE_NAV_TOOL_NAME}` for the next search.]\n{text}",
+            input.action.label()
+        ),
+        None => text,
+    };
     Ok(text)
 }
 

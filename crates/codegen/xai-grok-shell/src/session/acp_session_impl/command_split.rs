@@ -154,6 +154,93 @@ fn split_call(
     Some((calls, SplitChain { members }))
 }
 
+/// The code index tool of this session: its name and its argument keys, as the model sees them.
+pub(super) struct NavTool {
+    pub(super) name: String,
+    /// The client-facing name of a canonical argument.
+    pub(super) key: Box<dyn Fn(&'static str) -> String>,
+}
+
+/// Turn each bash call that is one search the code index answers into a call of `nav`.
+/// A member of a chain whose exit status the next member waits for stays a shell command:
+/// `rg x && echo found` asks the shell whether `rg` matched.
+/// Returns how many calls changed.
+pub(super) fn convert_search_calls(
+    items: &mut [ConversationItem],
+    is_bash: impl Fn(&str) -> bool,
+    keys: &BashKeys<'_>,
+    chains: &[SplitChain],
+    nav: &NavTool,
+) -> usize {
+    use xai_grok_tools::implementations::grok_build::bash::command_plan::native_search;
+    let gates_next = |id: &str| {
+        chains.iter().any(|chain| {
+            chain
+                .members
+                .windows(2)
+                .any(|pair| matches!(pair, [this, next] if this.id == id && next.only_if_previous_succeeded))
+        })
+    };
+    let mut converted = 0;
+    for item in items {
+        let ConversationItem::Assistant(assistant) = item else {
+            continue;
+        };
+        for call in &mut assistant.tool_calls {
+            if !is_bash(&call.name) || gates_next(&call.id) {
+                continue;
+            }
+            let Ok(serde_json::Value::Object(args)) =
+                serde_json::from_str::<serde_json::Value>(&call.arguments)
+            else {
+                continue;
+            };
+            let background = args
+                .get(keys.is_background)
+                .and_then(xai_tool_types::serde_lenient::lenient_bool_from_json)
+                .unwrap_or(false);
+            let Some(command) = args.get(keys.command).and_then(|c| c.as_str()) else {
+                continue;
+            };
+            if background {
+                continue;
+            }
+            let Some(search) = native_search(command) else {
+                continue;
+            };
+            let mut nav_args = serde_json::Map::new();
+            let mut set = |key: &'static str, value: serde_json::Value| {
+                nav_args.insert((nav.key)(key), value);
+            };
+            set("action", search.action.into());
+            set("query", search.query.into());
+            if let Some(scope) = search.scope {
+                set("scope", scope.into());
+            }
+            if let Some(glob) = search.glob {
+                set("glob", glob.into());
+            }
+            if search.ignore_case {
+                set("ignore_case", true.into());
+            }
+            if let Some(context) = search.context {
+                set("context", context.into());
+            }
+            if let Some(output) = search.output {
+                set("output", output.into());
+            }
+            if let Some(limit) = search.limit {
+                set("limit", limit.into());
+            }
+            set("from_command", command.into());
+            call.name = nav.name.clone();
+            call.arguments = Arc::from(serde_json::Value::Object(nav_args).to_string());
+            converted += 1;
+        }
+    }
+    converted
+}
+
 impl SessionActor {
     /// Split the joined bash calls of a model response, when the session runs
     /// split-and-tee. Returns the chains to run in order.
@@ -187,7 +274,30 @@ impl SessionActor {
             bridge.tool_kind(name) == Some(ToolKind::Execute)
                 && bridge.tool_namespace(name) == Some(ToolNamespace::GrokBuild)
         };
-        split_bash_calls(items, is_bash, &keys)
+        let chains = split_bash_calls(items, is_bash, &keys);
+        // A search command becomes a call of the code index, when this session has that tool.
+        let nav_name = renderer
+            .as_ref()
+            .and_then(|r| r.tool_for_kind(ToolKind::CodeNav))
+            .map(str::to_owned);
+        if let Some(name) = nav_name {
+            let nav_renderer = renderer.clone();
+            let nav = NavTool {
+                name,
+                key: Box::new(move |canonical| {
+                    nav_renderer
+                        .as_ref()
+                        .and_then(|r| r.param_for_kind(ToolKind::CodeNav, canonical))
+                        .unwrap_or(canonical)
+                        .to_string()
+                }),
+            };
+            let converted = convert_search_calls(items, is_bash, &keys, &chains, &nav);
+            if converted > 0 {
+                tracing::debug!(converted, "shell searches ran as code index calls");
+            }
+        }
+        chains
     }
 
     /// Report a chain member that did not run, with its own row and result.

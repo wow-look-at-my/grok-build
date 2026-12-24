@@ -250,8 +250,9 @@ async fn a_read_denied_file_is_never_read() {
 #[tokio::test]
 async fn a_bad_call_says_what_to_change() {
     let dir = repo();
+    let root = dir.path();
     let fail = |input: serde_json::Value| async move {
-        call(dir.path(), input.clone(), &[])
+        call(root, input.clone(), &[])
             .await
             .expect_err(&format!("{input} should fail"))
     };

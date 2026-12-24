@@ -116,6 +116,17 @@ async fn run(
 /// The output with its files in one order. `rg` prints files in the order its walk finds them.
 fn normalized(stdout: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(stdout);
+    // The card wraps the body in one tag pair and puts a summary line on top.
+    // Those lines would stick to the first and the last file.
+    let text: String = text
+        .lines()
+        .filter(|line| {
+            !line.starts_with("<workspace_result")
+                && *line != "</workspace_result>"
+                && !line.starts_with("Found ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     let mut parts: Vec<String> = if text.contains("\n\n") {
         text.split("\n\n")
             .map(|b| b.trim_end().to_owned())
@@ -126,6 +137,38 @@ fn normalized(stdout: &[u8]) -> Vec<String> {
     parts.retain(|p| !p.is_empty());
     parts.sort();
     parts
+}
+
+/// Fail with the parts only one side holds, each cut short, so a long line does not hide the difference.
+fn assert_same(served: &GrepSearchOutput, from_rg: &GrepSearchOutput, case: &serde_json::Value) {
+    let (ours, theirs) = (normalized(&served.stdout), normalized(&from_rg.stdout));
+    let short = |part: &String| part.chars().take(160).collect::<String>();
+    let only_served: Vec<String> = ours
+        .iter()
+        .filter(|p| !theirs.contains(p))
+        .map(short)
+        .collect();
+    let only_rg: Vec<String> = theirs
+        .iter()
+        .filter(|p| !ours.contains(p))
+        .map(short)
+        .collect();
+    assert!(
+        only_served.is_empty() && only_rg.is_empty(),
+        "stdout differs for {case}\nonly served: {only_served:#?}\nonly rg: {only_rg:#?}"
+    );
+    // The summary line carries the counts, so it must agree too.
+    let summary = |out: &GrepSearchOutput| {
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .find(|line| line.starts_with("Found "))
+            .map(str::to_owned)
+    };
+    assert_eq!(
+        summary(served),
+        summary(from_rg),
+        "summary differs for {case}"
+    );
 }
 
 #[tokio::test]
@@ -159,11 +202,7 @@ async fn the_served_search_reports_what_rg_reports() {
         let (served, ended) = run(root, case, true, &[]).await;
         assert_eq!(ended, [Ok(())], "the search was not served: {case}");
         let (from_rg, _) = run(root, case, false, &[]).await;
-        assert_eq!(
-            normalized(&served.stdout),
-            normalized(&from_rg.stdout),
-            "stdout differs for {case}"
-        );
+        assert_same(&served, &from_rg, case);
         assert_eq!(
             served.exit_code, from_rg.exit_code,
             "exit code differs for {case}"
@@ -185,7 +224,7 @@ async fn read_deny_globs_hold_for_the_served_search() {
     let (served, ended) = run(root, &case, true, &deny).await;
     assert_eq!(ended, [Ok(())]);
     let (from_rg, _) = run(root, &case, false, &deny).await;
-    assert_eq!(normalized(&served.stdout), normalized(&from_rg.stdout));
+    assert_same(&served, &from_rg, &case);
     let text = String::from_utf8_lossy(&served.stdout);
     assert!(text.contains(".hidden/h.rs"), "{text}");
     assert!(!text.contains(".env"), "{text}");

@@ -2,6 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+mod search_rewrite;
+
+pub use search_rewrite::{NativeSearch, native_search};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Op {
     Semi,
