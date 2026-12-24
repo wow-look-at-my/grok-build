@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::fsio;
+use crate::read_state::ReadState;
 
 /// A message or a post that nobody touched for this long is removed by [`Store::sweep`].
 pub const RETENTION: chrono::Duration = chrono::Duration::days(14);
@@ -17,13 +18,17 @@ const INBOX_DIR: &str = "inbox";
 const BOARD_DIR: &str = "board";
 const REPLIES_DIR: &str = "replies";
 const READ_DIR: &str = "read";
+const USER_READ_FILE: &str = "user-read.json";
 
-/// The session that wrote a message, a post or a reply.
+/// Who wrote a message, a post or a reply, and in which session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Author {
     pub session_id: String,
     pub handle: String,
     pub cwd: String,
+    /// The user wrote it in the board view of the session. The agent of the session did not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub human: bool,
 }
 
 /// One message from a session to another session.
@@ -117,6 +122,19 @@ impl Store {
             .join(format!("{}.json", fsio::file_key(session_id)))
     }
 
+    /// The read marks of the user. One file for every session, because one person reads in all of them.
+    fn user_read_file(&self) -> PathBuf {
+        self.root.join(USER_READ_FILE)
+    }
+
+    pub(crate) fn user_read(&self) -> io::Result<ReadState> {
+        Ok(fsio::read_json::<ReadState>(&self.user_read_file())?.unwrap_or_default())
+    }
+
+    pub(crate) fn save_user_read(&self, read: &ReadState) -> io::Result<()> {
+        fsio::write_json(&self.user_read_file(), read)
+    }
+
     /// Put `message` in the inbox of `to_session_id`. The receiver takes it at its next poll.
     pub fn send(&self, to_session_id: &str, message: &DirectMessage) -> io::Result<()> {
         let name = fsio::time_ordered_name(message.sent_at);
@@ -144,10 +162,17 @@ impl Store {
     pub fn sweep(&self, now: DateTime<Utc>) -> io::Result<usize> {
         let cutoff = now - RETENTION;
         let mut removed = 0;
+        let mut kept = Vec::new();
         for post in self.posts()? {
             if post.last_activity() < cutoff {
                 removed += self.remove_post(&post.id)?;
+            } else {
+                kept.push(post);
             }
+        }
+        let mut user_read = self.user_read()?;
+        if user_read.retain_posts(&kept) {
+            self.save_user_read(&user_read)?;
         }
         for peer in self.roster()? {
             if !peer.is_live(now) {

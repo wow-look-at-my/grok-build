@@ -6,9 +6,19 @@ use chrono::{DateTime, Utc};
 
 use crate::board::{Post, Reply};
 use crate::fsio;
-use crate::read_state::{ReadState, Unread};
+use crate::read_state::{ReadState, Reader, Unread};
 use crate::roster::{Peer, ResolveError};
 use crate::store::{Author, BoardStamp, DirectMessage, Store};
+
+/// A post as the user opens it, with what was new for the user before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenedPost {
+    pub post: Post,
+    /// The user had not opened the post before.
+    pub new_post: bool,
+    /// For each reply of the post, whether the user had not read it before.
+    pub new_replies: Vec<bool>,
+}
 
 /// One poll announces at most this many posts by name. More become one [`BoardNotice::Backlog`].
 const NOTICES_BY_NAME_MAX: usize = 5;
@@ -151,10 +161,71 @@ impl Membership {
             .posts()?
             .into_iter()
             .map(|post| {
-                let unread = self.read.unread(&post, &self.me.session_id);
+                let unread = self
+                    .read
+                    .unread(&post, Reader::Session(&self.me.session_id));
                 (post, unread)
             })
             .collect())
+    }
+
+    /// Every post, with what the user has not opened in it.
+    pub fn board_for_user(&self) -> io::Result<Vec<(Post, Unread)>> {
+        let read = self.store.user_read()?;
+        Ok(self
+            .store
+            .posts()?
+            .into_iter()
+            .map(|post| {
+                let unread = read.unread(&post, Reader::User);
+                (post, unread)
+            })
+            .collect())
+    }
+
+    /// Open one post for the user and mark it read for the user. The marks of
+    /// the agent stay. `None` means no post has that id.
+    pub fn read_post_as_user(&self, post_id: &str) -> io::Result<Option<OpenedPost>> {
+        let Some(post) = self.store.read_post(post_id)? else {
+            return Ok(None);
+        };
+        let mut read = self.store.user_read()?;
+        let new_post = read.unread(&post, Reader::User).post;
+        let new_replies = post
+            .replies
+            .iter()
+            .map(|reply| read.reply_is_unread(&post, reply, Reader::User))
+            .collect();
+        read.mark_read(&post);
+        self.store.save_user_read(&read)?;
+        Ok(Some(OpenedPost {
+            post,
+            new_post,
+            new_replies,
+        }))
+    }
+
+    /// The user as the author of what the user writes in this session.
+    fn user(&self) -> Author {
+        Author {
+            human: true,
+            ..self.me.author()
+        }
+    }
+
+    /// Write a post that the user typed in this session.
+    pub fn post_as_user(&self, title: &str, body: &str, now: DateTime<Utc>) -> io::Result<Post> {
+        self.store.post(&self.user(), title, body, now)
+    }
+
+    /// Write a reply that the user typed in this session. `None` means no post has that id.
+    pub fn reply_as_user(
+        &self,
+        post_id: &str,
+        body: &str,
+        now: DateTime<Utc>,
+    ) -> io::Result<Option<Reply>> {
+        self.store.reply(post_id, &self.user(), body, now)
     }
 
     /// Read one post and mark it read. `None` means no post has that id.
@@ -191,16 +262,17 @@ impl Membership {
             _ => self.store.posts()?,
         };
         let me = self.me.session_id.clone();
+        let me = Reader::Session(&me);
         let mut fresh: Vec<(&Post, Unread)> = posts
             .iter()
-            .map(|post| (post, self.read.unannounced(post, &me)))
+            .map(|post| (post, self.read.unannounced(post, me)))
             .filter(|(_, unread)| unread.any())
             .collect();
         // Oldest first, so the notices read in the order the posts were written.
         fresh.reverse();
         let unread_posts = posts
             .iter()
-            .filter(|post| self.read.unread(post, &me).any())
+            .filter(|post| self.read.unread(post, me).any())
             .count();
         let notices = if fresh.is_empty() {
             Vec::new()

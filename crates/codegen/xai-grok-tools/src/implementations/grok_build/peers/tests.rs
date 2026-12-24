@@ -238,6 +238,7 @@ fn a_peer_message_names_its_sender_and_cannot_forge_the_tag() {
             session_id: "aaaa-1111".into(),
             handle: "api-1111".into(),
             cwd: "/work/\"quoted\" <dir>".into(),
+            human: false,
         },
         text: "the schema changed".into(),
         sent_at: Utc.with_ymd_and_hms(2026, 12, 24, 15, 2, 3).unwrap(),
@@ -255,6 +256,7 @@ fn each_notice_names_the_post_by_its_title_and_its_id() {
         session_id: "aaaa-1111".into(),
         handle: "api-1111".into(),
         cwd: "/work/api".into(),
+        human: false,
     };
     let new_post = BoardNotice::NewPost {
         id: "a1b2c3".into(),
@@ -284,5 +286,23 @@ fn each_notice_names_the_post_by_its_title_and_its_id() {
     assert_eq!(
         notice_title(&BoardNotice::Backlog { unread_posts: 1 }),
         "1 unread post on the message board"
+    );
+}
+
+#[test]
+fn a_post_by_the_user_is_named_as_the_user_s() {
+    let by_user = BoardNotice::NewPost {
+        id: "a1b2c3".into(),
+        title: "Stop work on the parser".into(),
+        author: Author {
+            session_id: "aaaa-1111".into(),
+            handle: "api-1111".into(),
+            cwd: "/work/api".into(),
+            human: true,
+        },
+    };
+    assert_eq!(
+        notice_text(&by_user),
+        "New post on the peer board: \"Stop work on the parser\" [a1b2c3] by the user, in api-1111"
     );
 }

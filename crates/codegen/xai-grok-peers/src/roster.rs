@@ -39,6 +39,7 @@ impl Peer {
             session_id: self.session_id.clone(),
             handle: self.handle.clone(),
             cwd: self.cwd.clone(),
+            human: false,
         }
     }
 
