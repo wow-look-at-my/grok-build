@@ -1218,6 +1218,37 @@ mod tests {
     }
 
     #[test]
+    fn a_pipeline_behind_a_label_keeps_its_tail_in_the_pipe() {
+        let log = Path::new("/s/c.log");
+        let plan = plan_pipeline_capture(
+            "echo '--- errors ---'; grep ERROR log | sort | tail -3",
+            log,
+        )
+        .unwrap();
+        assert!(
+            plan.command.starts_with(
+                "echo '--- errors ---'; { grep ERROR log | tee -- '/s/c.stage1.log' | sort | tee -- '/s/c.stage2.log' | tail -3\n"
+            ),
+            "{}",
+            plan.command
+        );
+        assert_eq!(plan.tail_view, None);
+        assert_eq!(plan.final_stage, "tail -3");
+    }
+
+    #[test]
+    fn a_pipeline_behind_a_cd_guard_is_planned_in_a_group() {
+        let log = Path::new("/s/c.log");
+        let plan = plan_pipeline_capture("cd src || exit 1\nfind . | sort", log).unwrap();
+        assert!(
+            plan.command
+                .starts_with("cd src || exit 1\n{ find . | tee -- '/s/c.stage1.log' | sort\n"),
+            "{}",
+            plan.command
+        );
+    }
+
+    #[test]
     fn only_single_pipelines_are_planned() {
         let log = Path::new("/s/c.log");
         assert_eq!(plan_pipeline_capture("cargo test", log), None);
