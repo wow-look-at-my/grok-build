@@ -36,7 +36,7 @@ fastrace = { workspace = true }
 fastrace-opentelemetry = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true }
-opentelemetry-proto = { workspace = true }
+opentelemetry-proto = { version = "0.32", features = ["gen-tonic"] }
 prost = { workspace = true }
 base64 = { workspace = true }
 
