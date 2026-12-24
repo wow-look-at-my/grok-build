@@ -32,4 +32,5 @@ copied:  Some **bold** and `code` text
 - A selection inside code copies no marker so that a command pastes into a shell as it is.
 - A block that is not Markdown (a tool call, a prompt) copies its drawn text in both modes. Raw mode draws the source, so it copies the source.
 - A row that draws right-to-left text copies its drawn text: its columns are visual and the index is in source order.
-- The block viewer and the other panes have their own selection code. They copy the drawn text.
+- The block viewer shows the pre-wrap lines of a message, one line for each item. Its text selection is a position range on those lines (`BlockViewerPane::markdown_selection`), and `MarkdownContent::with_copy_source` gives the index without a wrap. The viewer has no cell selection: a drag over table rows is a linear selection.
+- A pane with its own selection code (the plan viewer, a modal) copies the drawn text.

@@ -42,6 +42,7 @@ struct RenderState {
 #[derive(Debug, Clone)]
 struct CopyCache {
     generation: u64,
+    /// The wrap width of `origins`. Zero when `origins` is not built.
     width: usize,
     index: xai_grok_markdown::CopySource,
     origins: Vec<RowOrigin>,
@@ -415,17 +416,10 @@ impl MarkdownContent {
         }
         self.ensure_wrapped(width);
         let mut state = self.state.borrow_mut();
-        let fresh = state
-            .copy
-            .as_ref()
-            .is_some_and(|copy| copy.generation == self.generation && copy.width == width);
-        if !fresh {
-            let Some(index) = state.renderer.copy_source(Some(get_syntect())) else {
-                tracing::warn!(
-                    "copy as Markdown: a fresh render does not match the drawn lines, so the copy is the drawn text"
-                );
-                return None;
-            };
+        if !self.ensure_copy_source(&mut state) {
+            return None;
+        }
+        if state.copy.as_ref().is_some_and(|copy| copy.width != width) {
             let origins = word_wrap_row_origins(state.renderer.view().lines.iter(), width);
             if origins.len() != state.cache_lines.len() {
                 tracing::warn!(
@@ -435,12 +429,10 @@ impl MarkdownContent {
                 );
                 return None;
             }
-            state.copy = Some(CopyCache {
-                generation: self.generation,
-                width,
-                index,
-                origins,
-            });
+            if let Some(copy) = state.copy.as_mut() {
+                copy.width = width;
+                copy.origins = origins;
+            }
         }
         let copy = state.copy.as_ref()?;
         Some(f(CopyIndex {
@@ -448,6 +440,50 @@ impl MarkdownContent {
             index: &copy.index,
             origins: &copy.origins,
         }))
+    }
+
+    /// Run `f` with the source and the copy index of the pre-wrap lines ([`Self::pre_wrap_lines`]).
+    /// `None` in raw mode, and when a fresh render of the source does not match the drawn lines.
+    /// `f` must not call back into this content.
+    pub fn with_copy_source<R>(
+        &self,
+        f: impl FnOnce(&str, &xai_grok_markdown::CopySource) -> R,
+    ) -> Option<R> {
+        if self.current_raw {
+            return None;
+        }
+        let mut state = self.state.borrow_mut();
+        if !self.ensure_copy_source(&mut state) {
+            return None;
+        }
+        let copy = state.copy.as_ref()?;
+        Some(f(state.renderer.source(), &copy.index))
+    }
+
+    /// Make `state.copy` hold the copy index of this generation. A new index has no row origins.
+    /// `false` when a fresh render of the source does not match the drawn lines.
+    fn ensure_copy_source(&self, state: &mut RenderState) -> bool {
+        if state
+            .copy
+            .as_ref()
+            .is_some_and(|copy| copy.generation == self.generation)
+        {
+            return true;
+        }
+        state.copy = None;
+        let Some(index) = state.renderer.copy_source(Some(get_syntect())) else {
+            tracing::warn!(
+                "copy as Markdown: a fresh render does not match the drawn lines, so the copy is the drawn text"
+            );
+            return false;
+        };
+        state.copy = Some(CopyCache {
+            generation: self.generation,
+            width: 0,
+            index,
+            origins: Vec::new(),
+        });
+        true
     }
 
     /// Build a [`BlockOutput`] from the cached wrapped lines.

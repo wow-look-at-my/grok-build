@@ -1094,6 +1094,17 @@ impl RenderBlock {
         }
     }
 
+    /// The Markdown content whose pre-wrap lines the block viewer shows for this block.
+    pub(crate) fn viewer_markdown_content(
+        &self,
+    ) -> Option<&super::blocks::markdown_content::MarkdownContent> {
+        match self {
+            RenderBlock::AgentMessage(b) => Some(b.content()),
+            RenderBlock::Thinking(b) => Some(b.content()),
+            _ => None,
+        }
+    }
+
     /// The Markdown source of a block that shows all of its Markdown in `ctx`.
     /// `None` for other blocks, in raw mode, and for a block that shows only a part.
     pub(crate) fn markdown_source_in_state(&self, ctx: &BlockContext) -> Option<String> {
