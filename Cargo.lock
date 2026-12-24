@@ -12017,6 +12017,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "xai-grok-peers"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "uuid",
+ "xai-dirs",
+]
+
+[[package]]
 name = "xai-grok-permission-rules"
 version = "0.1.0"
 dependencies = [
