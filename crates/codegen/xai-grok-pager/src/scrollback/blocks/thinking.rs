@@ -290,6 +290,11 @@ impl ThinkingBlock {
         &mut self.content
     }
 
+    /// Width that the body wraps the content to in `ctx`.
+    pub(crate) fn body_wrap_width(&self, ctx: &BlockContext) -> usize {
+        body_wrap_width(ctx)
+    }
+
     /// Get copyable text for this block.
     /// When `raw` is true, returns the raw markdown source.
     /// When `raw` is false, returns the rendered text (styles stripped).

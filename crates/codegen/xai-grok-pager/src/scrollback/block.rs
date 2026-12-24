@@ -1079,6 +1079,36 @@ impl RenderBlock {
         }
     }
 
+    /// The Markdown content that this block draws in `ctx`, and the width that the block wraps it to.
+    /// `None` for a block that draws no Markdown rows in `ctx`.
+    pub(crate) fn markdown_copy_source(
+        &self,
+        ctx: &BlockContext,
+    ) -> Option<(&super::blocks::markdown_content::MarkdownContent, usize)> {
+        let collapsed = ctx.mode == DisplayMode::Collapsed;
+        match self {
+            RenderBlock::AgentMessage(b) => Some((b.content(), ctx.width as usize)),
+            RenderBlock::Thinking(b) if !collapsed => Some((b.content(), b.body_wrap_width(ctx))),
+            RenderBlock::Btw(b) if !collapsed => Some((b.content(), ctx.width as usize)),
+            _ => None,
+        }
+    }
+
+    /// The Markdown source of a block that shows all of its Markdown in `ctx`.
+    /// `None` for other blocks, in raw mode, and for a block that shows only a part.
+    pub(crate) fn markdown_source_in_state(&self, ctx: &BlockContext) -> Option<String> {
+        if ctx.raw {
+            return None;
+        }
+        match self {
+            RenderBlock::AgentMessage(b) => Some(b.text()),
+            RenderBlock::Thinking(b) if ctx.mode == DisplayMode::Expanded => {
+                Some(b.copy_text(true))
+            }
+            _ => None,
+        }
+    }
+
     pub fn markdown_body_line_offset(
         &self,
         mode: DisplayMode,

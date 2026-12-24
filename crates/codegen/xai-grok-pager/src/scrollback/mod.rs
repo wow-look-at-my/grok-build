@@ -12,6 +12,7 @@
 //! - `wrappers/` — Rendering composition (EntryRenderer)
 
 pub mod block;
+pub(crate) mod copy_markdown;
 pub mod blocks;
 pub mod entry;
 pub mod export;
