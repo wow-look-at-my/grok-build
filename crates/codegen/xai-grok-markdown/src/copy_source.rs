@@ -477,6 +477,28 @@ pub(crate) struct Piece {
     pub(crate) exact: bool,
 }
 
+/// Byte range of each line of `source[range]`, without the line ends. A last line that is empty is left out.
+pub(crate) fn source_lines(source: &str, range: Range<usize>) -> Vec<Range<usize>> {
+    let Some(text) = source.get(range.clone()) else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    let mut at = range.start;
+    for line in text.split_inclusive('\n') {
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        let body = body.strip_suffix('\r').unwrap_or(body);
+        lines.push(at..at + body.len());
+        at += line.len();
+    }
+    lines
+}
+
+/// `range` without the line end that closes it.
+pub(crate) fn trim_line_end(source: &str, range: Range<usize>) -> Range<usize> {
+    let text = source.get(range.clone()).unwrap_or("");
+    range.start..range.start + text.trim_end_matches(['\n', '\r']).len()
+}
+
 /// Collects the segments of each drawn line. An `off` recorder does no work.
 #[derive(Debug, Default)]
 pub(crate) struct SourceRecorder {
@@ -484,6 +506,11 @@ pub(crate) struct SourceRecorder {
     col: usize,
     cur: Vec<SourceSeg>,
     lines: Vec<Vec<SourceSeg>>,
+    /// Source lines of the replacement that draws now, and the index of the next one.
+    replace_lines: Vec<Range<usize>>,
+    replace_next: usize,
+    /// Text that the replacement put on the current line.
+    replace_text: String,
 }
 
 impl SourceRecorder {
@@ -526,11 +553,46 @@ impl SourceRecorder {
         });
     }
 
-    /// `drawn` goes on the current line and shows no source.
-    pub(crate) fn skip(&mut self, drawn: &str) {
-        if self.on {
-            self.col += cells(drawn);
+    /// A replacement (highlighted code) starts. It draws `source[range]` line for line.
+    pub(crate) fn begin_replace(&mut self, source: &str, range: Range<usize>) {
+        if !self.on {
+            return;
         }
+        self.replace_lines = source_lines(source, range);
+        self.replace_next = 0;
+        self.replace_text.clear();
+    }
+
+    /// The replacement put `drawn` on the current line.
+    pub(crate) fn replace_cells(&mut self, drawn: &str) {
+        if self.on {
+            self.replace_text.push_str(drawn);
+        }
+    }
+
+    /// The renderer pushed a line of the replacement.
+    /// The drawn text is the tail of its source line when the line has a container prefix (a list indent, a quote marker).
+    pub(crate) fn end_replace_line(&mut self, source: &str) {
+        if !self.on {
+            return;
+        }
+        let drawn = std::mem::take(&mut self.replace_text);
+        let line = self.replace_lines.get(self.replace_next).cloned();
+        self.replace_next += 1;
+        match line {
+            Some(line)
+                if source
+                    .get(line.clone())
+                    .is_some_and(|s| s.ends_with(&drawn)) =>
+            {
+                self.cells(&drawn, line.end - drawn.len()..line.end, true);
+            }
+            Some(line) if !line.is_empty() => self.cells(&drawn, line, false),
+            _ => {}
+        }
+        self.replace_text = drawn;
+        self.replace_text.clear();
+        self.end_line();
     }
 
     /// Record the part `out` of a transformed chunk. `pieces` map the chunk to the source.
@@ -567,11 +629,11 @@ impl SourceRecorder {
     }
 
     /// The renderer pushed a whole line that it did not build from spans (a table row, diagram art). It shows all of `src`.
-    pub(crate) fn block_line(&mut self, drawn: &str, src: Range<usize>) {
+    pub(crate) fn block_line(&mut self, drawn: &ratatui::text::Line<'_>, src: Range<usize>) {
         if !self.on {
             return;
         }
-        let width = cells(drawn);
+        let width: usize = drawn.spans.iter().map(|span| cells(&span.content)).sum();
         let seg = (width > 0 && !src.is_empty()).then_some(SourceSeg {
             cols: 0..width,
             src,

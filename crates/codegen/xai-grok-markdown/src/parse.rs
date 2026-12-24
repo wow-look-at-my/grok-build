@@ -960,6 +960,25 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
         if matches!(&tag, Tag::BlockQuote(_)) {
             self.bq_depth += 1;
         }
+        if self.record_copy {
+            let kind = match &tag {
+                Tag::Emphasis
+                | Tag::Strong
+                | Tag::Strikethrough
+                | Tag::Link { .. }
+                | Tag::Image { .. } => Some(Some(CopySpanKind::Inline)),
+                Tag::TableCell => Some(None),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                self.copy_open.push(OpenCopy {
+                    kind,
+                    range: range.clone(),
+                    open_end: None,
+                    close_start: range.start,
+                });
+            }
+        }
 
         let mut more = Vec::new();
         let style = match &tag {
@@ -1039,6 +1058,7 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                             body_range: body_start..body_start,
                             body_text: String::new(),
                             body_seen: false,
+                            fence_start: range.start,
                         })
                     }
                     CodeBlockKind::Indented => None,
@@ -1060,6 +1080,9 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 } else {
                     range.start
                 };
+                if let Some(pending) = self.pending_code_block.as_mut() {
+                    pending.fence_start = fence_start;
+                }
                 more.push(Highlight {
                     style: Some(self.ms.code_outer),
                     range: fence_start..range.end,
@@ -1297,8 +1320,65 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
         self.tag_stack.push(tag);
     }
 
+    /// Copy source of a finished table, and the span that gives a cut table its header back.
+    /// The cells follow the layout of `format_table`: the header row when it has cells, then each body row, `n_cols` cells each.
+    fn table_copy_source(&mut self, state: &mut TableState, n_cols: usize) -> CopyTableSource {
+        let table_src = self.text.get(state.range.clone()).unwrap_or("");
+        let body_start = table_src
+            .match_indices('\n')
+            .nth(1)
+            .map_or(state.range.end, |(at, _)| state.range.start + at + 1);
+        self.buffers.copy_spans.push(CopySpan {
+            kind: CopySpanKind::Table,
+            range: state.range.clone(),
+            open_end: body_start,
+            close_start: state.range.end,
+        });
+
+        let aligns = state
+            .alignments
+            .iter()
+            .map(|align| match align {
+                pulldown_cmark::Alignment::None => CopyAlign::None,
+                pulldown_cmark::Alignment::Left => CopyAlign::Left,
+                pulldown_cmark::Alignment::Center => CopyAlign::Center,
+                pulldown_cmark::Alignment::Right => CopyAlign::Right,
+            })
+            .collect();
+        let skip_header = state.header.is_empty();
+        let mut cells = Vec::new();
+        for (row_index, mut row) in std::mem::take(&mut state.copy_rows).into_iter().enumerate() {
+            if row_index == 0 && skip_header {
+                continue;
+            }
+            row.resize(n_cols, CopyCell::default());
+            cells.append(&mut row);
+        }
+        CopyTableSource { aligns, cells }
+    }
+
     fn on_end(&mut self, tag_end: TagEnd, range: Range<usize>) {
         self.tag_stack.pop();
+
+        let mut cell_src = None;
+        if self.record_copy {
+            match &tag_end {
+                TagEnd::Emphasis
+                | TagEnd::Strong
+                | TagEnd::Strikethrough
+                | TagEnd::Link
+                | TagEnd::Image => {
+                    self.copy_close(false);
+                }
+                TagEnd::TableCell => {
+                    cell_src = self.copy_close(true).map(|open| match open.open_end {
+                        Some(start) => start..open.close_start.max(start),
+                        None => open.range.start..open.range.start,
+                    });
+                }
+                _ => {}
+            }
+        }
 
         // Handle tag-specific end logic and determine if we need to push a style
         let style = match &tag_end {
@@ -1323,6 +1403,28 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 None
             }
             TagEnd::CodeBlock => {
+                if self.record_copy {
+                    // An open fence has no closer: its content ends where the block ends.
+                    let span = match &self.pending_code_block {
+                        Some(pending) => {
+                            let start = pending.fence_start.min(range.end);
+                            let open_end = pending.body_range.start.clamp(start, range.end);
+                            CopySpan {
+                                kind: CopySpanKind::CodeBlock,
+                                range: start..range.end,
+                                open_end,
+                                close_start: pending.body_range.end.clamp(open_end, range.end),
+                            }
+                        }
+                        None => CopySpan {
+                            kind: CopySpanKind::CodeBlock,
+                            range: range.clone(),
+                            open_end: range.start,
+                            close_start: range.end,
+                        },
+                    };
+                    self.buffers.copy_spans.push(span);
+                }
                 // pulldown synthesizes a block end at end-of-input even for an unterminated fence, so the end event alone does not prove closure
                 // A closing fence always sits after the body, so the block range extends past the body exactly when the fence closed
                 // `take` clears the pending block in either case
@@ -1347,6 +1449,24 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
             TagEnd::TableCell => {
                 // Finish current cell
                 if let Some(ref mut state) = self.table_state {
+                    if let Some(src) = cell_src {
+                        let mut at = 0usize;
+                        let segs = state
+                            .current_cell
+                            .spans
+                            .iter()
+                            .map(|span| {
+                                let plain = at..at + span.text.len();
+                                at = plain.end;
+                                CellSeg {
+                                    plain,
+                                    src: span.src.clone(),
+                                    exact: span.exact,
+                                }
+                            })
+                            .collect();
+                        state.copy_row.push(CopyCell { src, segs });
+                    }
                     state
                         .current_row
                         .push(std::mem::take(&mut state.current_cell));
@@ -1366,6 +1486,9 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 {
                     let row = std::mem::take(&mut state.current_row);
                     state.rows.push(row);
+                    if self.record_copy {
+                        state.copy_rows.push(std::mem::take(&mut state.copy_row));
+                    }
                 }
                 None
             }
@@ -1374,6 +1497,9 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                 if let Some(ref mut state) = self.table_state {
                     state.header = std::mem::take(&mut state.current_row);
                     state.in_header = false;
+                    if self.record_copy {
+                        state.copy_rows.push(std::mem::take(&mut state.copy_row));
+                    }
                 }
                 None
             }
@@ -1389,6 +1515,9 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                         cell_copies,
                         n_cols,
                     } = self.format_table(&state);
+                    let copy = self
+                        .record_copy
+                        .then(|| self.table_copy_source(&mut state, n_cols));
                     self.buffers.table_replaces.push(TableReplace {
                         lines,
                         styled_lines,
@@ -1397,6 +1526,7 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
                         hyperlinks,
                         cell_copies,
                         n_cols,
+                        copy,
                     });
                 }
                 None
@@ -1482,12 +1612,21 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
     /// bare URLs/emails as link spans. The post-render URL scan runs after the
     /// table has wrapped the cell, so it would only catch the first line of a
     /// wrapped URL; tagging here uses the wrap-aware `TableHyperlink` path.
-    fn push_table_text_linking_urls(&mut self, text: &str) {
+    fn push_table_text_linking_urls(&mut self, text: &str, src: &Range<usize>) {
         let Some(state) = self.table_state.as_mut() else {
             return;
         };
+        // Text that equals its source maps piece by piece. Other text (an escape, an entity) stands for the whole range.
+        let exact = self.text.get(src.clone()) == Some(text);
+        let piece_src = |piece: Range<usize>| {
+            if exact {
+                (src.start + piece.start)..(src.start + piece.end)
+            } else {
+                src.clone()
+            }
+        };
         if state.cell_link.is_some() {
-            state.push_text(text);
+            state.push_text(text, piece_src(0..text.len()), exact);
             return;
         }
 
@@ -1496,13 +1635,13 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
             if range.start > cursor
                 && let Some(prefix) = text.get(cursor..range.start)
             {
-                state.push_text(prefix);
+                state.push_text(prefix, piece_src(cursor..range.start), exact);
             }
             let id = self.link_id_counter;
             self.link_id_counter += 1;
             state.cell_link = Some((url, id));
             if let Some(slice) = text.get(range.clone()) {
-                state.push_text(slice);
+                state.push_text(slice, piece_src(range.clone()), exact);
             }
             state.cell_link = None;
             cursor = range.end;
@@ -1510,7 +1649,7 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
         if cursor < text.len()
             && let Some(rest) = text.get(cursor..)
         {
-            state.push_text(rest);
+            state.push_text(rest, piece_src(cursor..text.len()), exact);
         }
     }
 
@@ -1518,17 +1657,9 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
     /// Shared by `Event::Code` and the inline-math fallback path.
     fn style_inline_code_span(&mut self, code: &CowStr<'_>, range: &Range<usize>) {
         // Find the actual content range (excluding the delimiters).
-        let Some(outer_text) = self.text.get(range.clone()) else {
-            self.push_highlight(Some(self.ms.inline_code_inner), range);
-            return;
-        };
-        if let Some(inner_range) = find_substring(outer_text, code, false, false)
-            .or_else(|| find_substring(outer_text, code, true, false))
-        {
-            let absolute_inner = (range.start + inner_range.start)..(range.start + inner_range.end);
-
+        if let Some(absolute_inner) = self.inline_code_inner(code, range) {
             // Left delimiter
-            if inner_range.start > 0 {
+            if absolute_inner.start > range.start {
                 self.push_highlight(
                     Some(self.ms.inline_code_outer),
                     &(range.start..absolute_inner.start),
@@ -1662,6 +1793,7 @@ impl<'a, 'b, 'syn, 'oc> MarkdownParser<'a, 'b, 'syn, 'oc> {
             hyperlinks: Vec::new(),
             cell_copies: Vec::new(),
             n_cols: 0,
+            copy: None,
         });
         true
     }
