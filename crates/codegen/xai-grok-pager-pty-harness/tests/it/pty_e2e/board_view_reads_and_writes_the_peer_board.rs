@@ -12,11 +12,12 @@ fn store(content: &ContentController) -> Store {
     Store::new(content.home().join(".grok").join("peers"))
 }
 
-/// The screen row that names `post_id`.
+/// The list row of the board view that names `post_id`. The row lies between the borders of the view.
+/// A toast and a transcript row can name the same post, and neither has a border.
 fn row_of(screen: &str, post_id: &str) -> String {
     screen
         .lines()
-        .find(|line| line.contains(post_id))
+        .find(|line| line.contains(post_id) && line.contains('\u{2502}'))
         .unwrap_or_default()
         .to_owned()
 }
@@ -60,8 +61,11 @@ async fn the_board_view_reads_a_peers_post_and_replies_as_the_user() {
         .expect("the post is written");
 
     harness.inject_keys(b"/board\r").expect("open the board");
+    // The toast for the new post shows the title too, so the wait is for the list row.
     harness
-        .wait_for_text("API freeze on Friday", TIMEOUT)
+        .wait_until("the list shows the post", TIMEOUT, |harness| {
+            row_of(&harness.screen_contents(), &post.id).contains("API freeze on Friday")
+        })
         .unwrap_or_else(|_| panic!("the list shows the post\n{}", harness.screen_contents()));
     let screen = harness.screen_contents();
     for expected in ["Peer board", "web-9f3a", "Other sessions: web-9f3a"] {
