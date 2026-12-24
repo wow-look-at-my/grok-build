@@ -26,6 +26,7 @@ pub mod bash;
 /// One tail truncation in this module walks to a char boundary by hand instead of calling `util::tail_bytes`.
 #[allow(clippy::string_slice)]
 pub mod ci;
+pub mod code_nav;
 pub mod copy_move;
 #[path = "deploy_app_stub.rs"]
 pub mod deploy_app;
@@ -61,6 +62,7 @@ pub use app_builder::AppBuilderDeployerConfig;
 pub use ask_user_question::AskUserQuestionTool;
 pub use bash::BashTool;
 pub use ci::{CI_TOOL_NAME, CiTool};
+pub use code_nav::{CODE_NAV_TOOL_NAME, CodeNavTool};
 pub use copy_move::{CopyFileTool, MoveFileTool};
 pub use deploy_app::DEPLOY_APP_TOOL_NAME;
 pub use enter_plan_mode::EnterPlanModeTool;

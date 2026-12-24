@@ -12791,6 +12791,7 @@ dependencies = [
  "wildmatch",
  "windows 0.61.3",
  "wiremock",
+ "xai-code-index",
  "xai-computer-hub-core",
  "xai-computer-hub-sdk",
  "xai-dirs",

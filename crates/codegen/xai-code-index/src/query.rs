@@ -637,11 +637,13 @@ pub fn dups(index: &Index, request: &DupsRequest) -> Result<DupsOutput, QueryErr
 
 /// The functions elsewhere in the index that repeat a function of `path`.
 /// It reads only outlines the index already holds, so it costs no walk.
+/// `visible` says which of those files the caller may hear about.
 pub fn dups_of_file(
     index: &Index,
     path: &Path,
     min_similarity: u32,
     min_tokens: u32,
+    visible: &dyn Fn(&Path) -> bool,
 ) -> Vec<DupGroup> {
     let Ok(own) = index.store.outline(path) else {
         return Vec::new();
@@ -654,7 +656,12 @@ pub fn dups_of_file(
     if mine.is_empty() {
         return Vec::new();
     }
-    let held = index.store.snapshot();
+    let held: Vec<_> = index
+        .store
+        .snapshot()
+        .into_iter()
+        .filter(|(other, _)| visible(other))
+        .collect();
     let mut groups = Vec::new();
     for symbol in mine {
         let Some(print) = symbol.print.as_ref() else {

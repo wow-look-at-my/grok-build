@@ -116,18 +116,29 @@ impl Index {
         }
     }
 
-    /// Every file under the root that gets an outline.
-    pub fn source_files(&self) -> Result<Arc<crate::catalog::FileList>, WalkError> {
+    /// Every file under the root that gets an outline. `excludes` are globs of files that must not be read.
+    pub fn source_files(
+        &self,
+        excludes: &[String],
+        glob_base: &Path,
+    ) -> Result<Arc<crate::catalog::FileList>, WalkError> {
         let mut spec = WalkSpec::new(&self.root);
         spec.max_file_bytes = Some(MAX_PARSE_BYTES);
+        spec.globs = excludes.to_vec();
+        spec.glob_base = glob_base.to_path_buf();
         self.catalog.list(&spec).map(|(list, _)| list)
     }
 
     /// Parse every file that changed since its outline was kept, then save. Blocks until done.
-    pub fn warm(self: &Arc<Self>) -> Result<WarmReport, WalkError> {
+    /// `excludes` are `!glob` values, anchored at `glob_base`, for files that must not be read.
+    pub fn warm(
+        self: &Arc<Self>,
+        excludes: &[String],
+        glob_base: &Path,
+    ) -> Result<WarmReport, WalkError> {
         let started = Instant::now();
         self.wait_loaded();
-        let list = self.source_files()?;
+        let list = self.source_files(excludes, glob_base)?;
         let (_, parsed_before, _) = self.store.stats();
         self.store.outlines(&list.files);
         self.store.prune(&self.root, &list.files);
@@ -142,15 +153,16 @@ impl Index {
     }
 
     /// Start [`Index::warm`] on its own thread, unless one already ran or runs.
-    pub fn warm_in_background(self: &Arc<Self>) {
+    pub fn warm_in_background(self: &Arc<Self>, excludes: &[String], glob_base: &Path) {
         if self.warmed.load(Ordering::Acquire) || self.warming.swap(true, Ordering::AcqRel) {
             return;
         }
         let index = Arc::clone(self);
+        let (excludes, glob_base) = (excludes.to_vec(), glob_base.to_path_buf());
         let spawned = std::thread::Builder::new()
             .name("code-index-warm".to_owned())
             .spawn(move || {
-                match index.warm() {
+                match index.warm(&excludes, &glob_base) {
                     Ok(report) => tracing::debug!(?report, "code index is warm"),
                     Err(error) => tracing::warn!(%error, "code index warm-up failed"),
                 }

@@ -93,6 +93,7 @@ pub enum ToolKind {
     Workflow,
     Ci,
     Git,
+    CodeNav,
     SendMessage,
     Feedback,
     #[serde(other)]

@@ -86,6 +86,7 @@ pub enum ToolInput {
     SchedulerList(crate::implementations::grok_build::scheduler::list::SchedulerListInput),
     Ci(crate::implementations::grok_build::ci::CiInput),
     Git(crate::implementations::grok_build::git::GitInput),
+    CodeNav(crate::implementations::grok_build::code_nav::CodeNavInput),
     Workflow(crate::implementations::grok_build::workflow::WorkflowToolInput),
     SendMessage(crate::implementations::grok_build::send_message::SendMessageInput),
     /// Dynamic input for runtime-registered tools (MCP, etc.)

@@ -134,6 +134,14 @@ where
 
 #[async_trait::async_trait]
 impl AsyncFileSystem for LocalFs {
+    /// A local search is answered in process. The job fails, and `rg` runs, for anything it cannot reproduce.
+    fn offer_content_search(
+        &self,
+        request: &crate::computer::content_search::ContentSearchRequest,
+    ) -> Option<crate::computer::content_search::ContentSearchJob> {
+        super::native_search::offer(request)
+    }
+
     #[tracing::instrument(name = "fs.read_file", skip_all)]
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, ComputerError> {
         match crate::util::file_reader::read_file(

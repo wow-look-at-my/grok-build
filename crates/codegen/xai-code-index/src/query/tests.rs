@@ -325,13 +325,15 @@ fn a_renamed_copy_is_a_duplicate_and_other_code_is_not() {
     assert_eq!(members, ["total", "amount"]);
 
     // The same check for one file reads only the outlines the index already holds.
-    let own = dups_of_file(&index, &root.join("b.rs"), 85, 30);
+    let own = dups_of_file(&index, &root.join("b.rs"), 85, 30, &|_| true);
     assert_eq!(own.len(), 1);
     assert_eq!(own[0].members[1].symbol.name, "total");
     let warning = render::dup_warning(&View::new(root, 2000), &own, 3).expect("a warning");
     assert!(warning.contains("fn amount (b.rs:2-12)"), "{warning}");
     assert!(warning.contains("total at a.rs:2-12"), "{warning}");
-    assert!(dups_of_file(&index, &root.join("none.rs"), 85, 30).is_empty());
+    assert!(dups_of_file(&index, &root.join("none.rs"), 85, 30, &|_| true).is_empty());
+    // A file the caller may not hear about is never named.
+    assert!(dups_of_file(&index, &root.join("b.rs"), 85, 30, &|p| !p.ends_with("a.rs")).is_empty());
 }
 
 #[test]

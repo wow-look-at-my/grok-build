@@ -2550,6 +2550,7 @@ impl SessionActor {
                         // The `ci` tool is a read of GitHub state: it declares itself read-only.
                         | ToolKind::Ci
                         | ToolKind::Git
+                        | ToolKind::CodeNav
                         | ToolKind::EnterPlan
                         | ToolKind::ExitPlan
                         | ToolKind::AskUser
@@ -2900,6 +2901,7 @@ impl SessionActor {
             ToolInput::SchedulerList(_) => (acp::ToolKind::Other, vec![], vec![]),
             ToolInput::Ci(_) => (acp::ToolKind::Other, vec![], vec![]),
             ToolInput::Git(_) => (acp::ToolKind::Read, vec![], vec![]),
+            ToolInput::CodeNav(_) => (acp::ToolKind::Search, vec![], vec![]),
             #[allow(unreachable_patterns)]
             _ => (acp::ToolKind::Other, vec![], vec![]),
         };

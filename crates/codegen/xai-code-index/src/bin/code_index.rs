@@ -69,7 +69,7 @@ fn run_query(command: &str, root: &str, query_text: &str, times: usize) {
             )
             .map(|output| render::dups(&view, &output, 15)),
             "warm" => index
-                .warm()
+                .warm(&[], &root)
                 .map(|report| format!("{report:?}"))
                 .map_err(query::QueryError::Walk),
             _ => {

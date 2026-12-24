@@ -116,6 +116,7 @@ pub fn canonical_input(input: &ToolInput) -> Option<serde_json::Value> {
         | ToolInput::SchedulerList(_)
         | ToolInput::Ci(_)
         | ToolInput::Git(_)
+        | ToolInput::CodeNav(_)
         | ToolInput::Workflow(_)
         | ToolInput::SendMessage(_)
         | ToolInput::Dynamic(_) => return None,
