@@ -21,8 +21,8 @@ runs:
           *) echo "::error::no org tool build for $(uname -m)"; exit 1 ;;
         esac
         branch=$(jq -rn --arg b "$BRANCH" '$b|@uri')
-        # A dropped connection must not fail the job.
-        retry=(--retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors)
+        # A dropped connection must not fail the job. --max-time bounds one transfer; --retry-max-time bounds only the retries. Without it a buildhost that accepts the connection and then stalls holds the step open until the job's ceiling.
+        retry=(--max-time 600 --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors)
         for tool in $TOOLS; do
           url="https://dl.pazer.build/${tool}?branch=${branch}&os=${os}&arch=${arch}"
           code=$(curl -sS "${retry[@]}" -o /dev/null -w '%{http_code}' "$url")
