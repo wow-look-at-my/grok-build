@@ -360,7 +360,7 @@ fn rewrite_json_strings(value: Value, rewrite: &dyn Fn(&str) -> Cow<str>) -> Val
 fn is_content_like_json_key(key: &str) -> bool {
     matches!(
         key,
-        "contents" | "old_string" | "new_string" | "patch" | "pattern"
+        "contents" | "old_string" | "old_string_end" | "new_string" | "patch" | "pattern"
     )
 }
 
