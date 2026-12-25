@@ -433,6 +433,7 @@ impl SessionActor {
                 },
                 (None, Some(why)) => HookRunResult::Failed {
                     hook_name: hook_name.clone(),
+                    source: None,
                     error: format!("client hook {why}"),
                     elapsed,
                     http_info: None,
@@ -489,6 +490,7 @@ impl SessionActor {
             if let Some(why) = gate_failure_reason(outcome) {
                 out.results.push(HookRunResult::Failed {
                     hook_name,
+                    source: None,
                     error: format!("client hook {why}"),
                     elapsed,
                     http_info: None,

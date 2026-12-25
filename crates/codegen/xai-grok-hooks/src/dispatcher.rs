@@ -3,7 +3,7 @@ use tracing::Instrument;
 use crate::config::HookSpec;
 use crate::discovery::HookRegistry;
 use crate::event::{HookEventEnvelope, HookEventName, MAX_HOOK_FEEDBACK_CHARS, clip_text};
-use crate::result::{HookDecision, HookRunResult, PromptDecision};
+use crate::result::{HookDecision, HookRunResult, HookRunSource, PromptDecision};
 use crate::runner::{self, GateKind, HookRunnerResult, RunContext};
 use crate::trust::DisabledHooks;
 
@@ -232,6 +232,7 @@ impl GateOutcome {
                 );
                 self.results.push(HookRunResult::Failed {
                     hook_name: spec.name.clone(),
+                    source: Some(HookRunSource::of(spec)),
                     error: err,
                     elapsed,
                     http_info,
@@ -620,6 +621,7 @@ pub async fn dispatch_stop(
                     );
                     out.results.push(HookRunResult::Failed {
                         hook_name: spec.name.clone(),
+                        source: Some(HookRunSource::of(spec)),
                         error: err,
                         elapsed,
                         http_info,
@@ -842,6 +844,7 @@ pub async fn dispatch_post_tool_use(
                     out.results.push(match failure {
                         Some(error) => HookRunResult::Failed {
                             hook_name: spec.name.clone(),
+                            source: Some(HookRunSource::of(spec)),
                             error,
                             elapsed,
                             http_info,
@@ -866,6 +869,7 @@ pub async fn dispatch_post_tool_use(
                     );
                     out.results.push(HookRunResult::Failed {
                         hook_name: spec.name.clone(),
+                        source: Some(HookRunSource::of(spec)),
                         error: err,
                         elapsed,
                         http_info,
@@ -949,6 +953,7 @@ pub async fn dispatch_post_tool_use_failure(
                     out.results.push(match failure {
                         Some(error) => HookRunResult::Failed {
                             hook_name: spec.name.clone(),
+                            source: Some(HookRunSource::of(spec)),
                             error,
                             elapsed,
                             http_info,
@@ -971,6 +976,7 @@ pub async fn dispatch_post_tool_use_failure(
                     );
                     out.results.push(HookRunResult::Failed {
                         hook_name: spec.name.clone(),
+                        source: Some(HookRunSource::of(spec)),
                         error: err,
                         elapsed,
                         http_info,
@@ -1057,6 +1063,7 @@ pub async fn dispatch_non_blocking(
                     );
                     results.push(HookRunResult::Failed {
                         hook_name: spec.name.clone(),
+                        source: Some(HookRunSource::of(spec)),
                         error: err,
                         elapsed,
                         http_info,
@@ -1083,6 +1090,7 @@ pub async fn dispatch_non_blocking(
                 HookRunnerResult::Stop(_) | HookRunnerResult::PostToolUse { .. } => {
                     results.push(HookRunResult::Failed {
                         hook_name: spec.name.clone(),
+                        source: Some(HookRunSource::of(spec)),
                         error: "a gate hook result routed to the observe dispatch".to_string(),
                         elapsed,
                         http_info,
@@ -1211,6 +1219,7 @@ mod tests {
             url_raw: None,
             timeout_ms: 5000,
             source_dir: PathBuf::from("/tmp"),
+            source_file: None,
             extra_env: HashMap::new(),
             layer: crate::config::HookProvenance::File,
         }

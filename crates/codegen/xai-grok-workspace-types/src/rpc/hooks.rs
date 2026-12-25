@@ -36,6 +36,8 @@ pub struct HookSpecWire {
     pub url_raw: Option<String>,
     pub timeout_ms: u64,
     pub source_dir: PathBuf,
+    #[serde(default)]
+    pub source_file: Option<PathBuf>,
     pub extra_env: HashMap<String, String>,
     /// `default` decodes a server that predates this field as `file`.
     #[serde(default = "default_layer")]

@@ -2,7 +2,7 @@
     //! Hook notifications: success leaves no trace, a failed run gets one bulleted `HookOutcome` line, a deny gets none here (the shell's annotation carries it).
     use super::*;
     use crate::acp::tracker::WaitingReason;
-    use xai_grok_shell::extensions::notification::{HookAnnotationKind, HookRunEntryDto, HookRunStatusDto};
+    use xai_grok_shell::extensions::notification::{HookAnnotationKind, HookRunEntryDto, HookRunSourceDto, HookRunStatusDto};
 
     fn xai_hook_run_started_notif(session_id: &str, event_name: &str, count: usize) -> acp::ExtNotification {
         xai_hook_run_started_notif_for(session_id, event_name, count, None, None)
@@ -59,7 +59,52 @@
     }
 
     fn run(name: &str, status: HookRunStatusDto) -> HookRunEntryDto {
-        HookRunEntryDto { name: name.into(), status, output: None }
+        HookRunEntryDto { name: name.into(), status, output: None, source: None }
+    }
+
+    #[test]
+    fn a_failed_run_names_its_command_its_place_its_tool_and_its_output() {
+        let mut app = make_app_with_agent("sess-hooks");
+        let failed = HookRunEntryDto {
+            name: "global/settings:pre_tool_use[2].hooks[1]".into(),
+            status: HookRunStatusDto::Failed {
+                error: "timed out after 5000ms (still running, killed)\nstderr: waiting for lock".into(),
+                elapsed_ms: 5000,
+                blocked: false,
+            },
+            output: None,
+            source: Some(HookRunSourceDto {
+                handler: Some("node\n  ~/hooks/guard.ts".into()),
+                file: Some("/srv/conf/settings.json".into()),
+                entry: Some("pre_tool_use[2].hooks[1]".into()),
+                matcher: Some("Bash".into()),
+            }),
+        };
+        let payload = SessionNotification {
+            session_id: acp::SessionId::new("sess-hooks"),
+            update: XaiSessionUpdate::HookExecution {
+                event_name: "pre_tool_use".into(),
+                tool_name: Some("run_terminal_command".into()),
+                prompt_id: None,
+                runs: vec![failed],
+            },
+            meta: Some(serde_json::json!({ "isReplay": false })),
+        };
+        let notif = acp::ExtNotification::new(
+            "example.invalid/session/update",
+            serde_json::value::to_raw_value(&payload).unwrap().into(),
+        );
+        assert!(handle_ext_notification(&notif, &mut app));
+        assert_eq!(
+            annotation_lines(&test_agent(&app, AgentId(0)).scrollback),
+            vec![[
+                "pre_tool_use hook (global/settings) failed for run_terminal_command, ignored: timed out after 5000ms (still running, killed)",
+                "  command: node ~/hooks/guard.ts",
+                "  from: /srv/conf/settings.json pre_tool_use[2].hooks[1] (matcher: Bash)",
+                "  stderr: waiting for lock",
+            ]
+            .join("\n")],
+        );
     }
 
     /// Every failed-hook line; a plain `HookAnnotation` here would mean the line lost its tool-row bullet.
@@ -104,7 +149,7 @@
     }
 
     #[test]
-    fn failed_run_gets_one_line_and_a_tier_source_names_only_the_event() {
+    fn failed_run_gets_one_row_and_a_tier_source_names_only_the_event() {
         let mut app = make_app_with_agent("sess-hooks");
         let affected = handle_ext_notification(
             &xai_hook_execution_notif_with_runs(
@@ -129,8 +174,8 @@
         assert!(affected);
         assert_eq!(
             annotation_lines(&test_agent(&app, AgentId(0)).scrollback),
-            vec!["pre_tool_use hook failed, ignored: timed out after 1000ms".to_string()],
-            "one line per failed run, first error line only; the config spec path never reaches the user"
+            vec!["pre_tool_use hook failed, ignored: timed out after 1000ms\n  second line".to_string()],
+            "one row per failed run; the qualified name of a config-tier hook never reaches the user"
         );
     }
 

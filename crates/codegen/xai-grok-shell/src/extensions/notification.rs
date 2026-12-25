@@ -506,6 +506,35 @@ pub struct HookRunEntryDto {
     pub status: HookRunStatusDto,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// Set for a failed run of a configured hook.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<HookRunSourceDto>,
+}
+
+/// Where a failed hook is configured (wire format), so the user can find and run it.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HookRunSourceDto {
+    /// The command or URL as the config writes it, with no variable expanded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handler: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matcher: Option<String>,
+}
+
+impl From<&xai_grok_hooks::result::HookRunSource> for HookRunSourceDto {
+    fn from(source: &xai_grok_hooks::result::HookRunSource) -> Self {
+        Self {
+            handler: source.handler.clone(),
+            file: source.file.as_ref().map(|f| f.display().to_string()),
+            entry: source.entry.clone(),
+            matcher: source.matcher.clone(),
+        }
+    }
 }
 
 /// What a `HookAnnotation` is, so the pager can pick the row bullet (the message itself carries none).
