@@ -735,13 +735,14 @@ fn stderr_first_line(stderr: &str) -> Option<&str> {
 }
 
 /// The last lines a failed hook wrote, each clipped. Blank lines are dropped.
+/// So are JavaScript stack frames (`at …`): Node writes them after the error, and they would push it out.
 fn last_lines(output: &str) -> Vec<String> {
     const MAX_FAILURE_OUTPUT_LINES: usize = 5;
     let mut lines: Vec<String> = output
         .lines()
         .rev()
         .map(str::trim_end)
-        .filter(|line| !line.trim().is_empty())
+        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with("at "))
         .take(MAX_FAILURE_OUTPUT_LINES)
         .map(clip_reason)
         .collect();
@@ -2235,7 +2236,7 @@ mod tests {
     async fn an_exit_failure_keeps_the_stderr_after_the_first_line() {
         assert_eq!(
             failure_of(
-                "printf 'guard.ts:3\\n\\nError: no config\\n' >&2; exit 1",
+                "printf 'guard.ts:3\\n\\nError: no config\\n    at main (guard.ts:3)\\n' >&2; exit 1",
                 5000
             )
             .await,
