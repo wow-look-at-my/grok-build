@@ -300,6 +300,21 @@ pub fn mcp_status_line(
     ]))
 }
 
+/// The count of unread posts on the peer message board. No unread post draws nothing.
+pub fn peers_status_line(
+    status: &crate::app::agent_view::PeerStatus,
+    theme: &Theme,
+) -> Option<Line<'static>> {
+    if status.unread_posts == 0 {
+        return None;
+    }
+    let style = Style::default().fg(theme.text_secondary).bg(theme.bg_base);
+    Some(Line::from(Span::styled(
+        format!("{} {}", crate::glyphs::envelope(), status.unread_posts),
+        style,
+    )))
+}
+
 /// The item that says the last model request went out compressed. A plain
 /// request draws nothing: the item marks the low-bandwidth format, not its absence.
 pub fn transport_status_line(

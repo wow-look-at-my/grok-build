@@ -371,6 +371,12 @@ pub(crate) async fn spawn_session_actor(
         ));
     }
     let wf_sid: String = session_info.id.0.to_string();
+    // Before the agent is built, so its first tool list has `peers` when the session is on the network.
+    tool_context.peer_network = super::peers::seat_for_session(
+        startup_hints.is_subagent,
+        &wf_sid,
+        tool_context.cwd.as_path(),
+    );
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let mut mcp_servers = mcp_servers;
     if !startup_hints.is_subagent {
@@ -1375,6 +1381,7 @@ pub(crate) async fn spawn_session_actor(
         tool_params_json: crate::session::agent_rebuild::ReloadSlot::new(tool_params_json.clone()),
         subagent_event_tx: tool_context.subagent_event_tx.clone(),
         parent_messenger: tool_context.parent_messenger.clone(),
+        peer_network: tool_context.peer_network.clone(),
         subagent_coordinator_sender: tool_context.subagent_coordinator_sender.clone(),
         monitor_event_buffer: tool_context.monitor_event_buffer.clone(),
         user_question_tx: user_question_tx.clone(),

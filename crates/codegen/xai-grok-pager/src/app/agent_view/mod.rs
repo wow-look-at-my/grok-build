@@ -128,6 +128,7 @@ mod rewind;
 mod role;
 pub(crate) use role::{AgentRole, ChildLink, ComposerRoute, ViewSurface};
 mod hops_overlay;
+mod peer_board_overlay;
 mod selection;
 mod session;
 mod session_mode;
@@ -159,6 +160,18 @@ pub type AgentPane = ActivePane;
 pub struct McpInitProgress {
     pub total: u32,
     pub connected: u32,
+}
+/// This session's seat on the peer network, received from the shell (`example.invalid/peers/status`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerStatus {
+    /// The name the other sessions address this by.
+    pub handle: String,
+    /// The other sessions that run now.
+    pub peers: usize,
+    /// Board posts that hold something this session has not read.
+    pub unread_posts: usize,
+    /// How many posts and how many replies the board holds. An open board view reads the list again when one changes.
+    pub board_size: (usize, usize),
 }
 /// Current voice record-dot pulse: `(filled, brightness)`. A smooth sine "breathing" on a fixed ~0.7s wall-clock period (not the animation tick), so the dot animates like a studio recording light. The dot never speeds up or syncs with streaming-text
 /// redraws.
@@ -797,6 +810,11 @@ pub struct AgentView {
     /// The todo detail popup, opened by a double-click or `Enter` on a todo pane row.
     pub todo_detail: Option<crate::views::todo_detail::TodoDetailState>,
     pub hit_todo_detail_close: HitArea,
+    /// The board view, opened by `/board`.
+    pub peer_board: Option<crate::views::peer_board::PeerBoardState>,
+    pub hit_peer_board_close: HitArea,
+    /// The post rows the last frame of the board view drew, for the pointer.
+    pub peer_board_rows: Vec<(usize, Rect)>,
     /// The route dialog, opened by `/hops` or a click on the top bar's transport item.
     pub hops_dialog: Option<crate::views::hops_dialog::HopsDialogState>,
     pub hit_hops_close: HitArea,
@@ -1096,6 +1114,8 @@ pub struct AgentView {
     pub(crate) overlay_can_cycle: bool,
     /// MCP server init progress.
     pub(crate) mcp_init_progress: Option<McpInitProgress>,
+    /// The session's seat on the peer network. `None` while the session is not on it.
+    pub(crate) peer_status: Option<PeerStatus>,
     /// Set when a session create or fork is dispatched. Cleared when the id binds or the create fails.
     pub(crate) session_starting_since: Option<Instant>,
     /// Latest `session/new` setup step from `example.invalid/session/setup`; names the stuck step on a timeout. Cleared on bind/fail.

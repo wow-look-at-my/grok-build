@@ -555,6 +555,7 @@ pub enum ToolOutput {
     Ci(crate::implementations::grok_build::ci::CiOutput),
     Workflow(crate::implementations::grok_build::workflow::WorkflowToolOutput),
     SendMessage(crate::implementations::grok_build::send_message::SendMessageOutput),
+    Peers(crate::implementations::grok_build::peers::PeersOutput),
     /// Dynamic output for runtime-registered tools (MCP, test tools, etc.)
     Dynamic(DynamicOutput),
     /// Generic text output for tools that produce simple formatted text
@@ -892,6 +893,7 @@ impl ToolOutput {
             },
             ToolOutput::Workflow(o) => o.message.clone(),
             ToolOutput::SendMessage(o) => o.summary.clone(),
+            ToolOutput::Peers(o) => o.text.clone(),
             ToolOutput::Dynamic(v) => serde_json::to_string_pretty(&v.value).unwrap_or_default(),
             ToolOutput::Text(text) => text.text.clone(),
             ToolOutput::ImageGen(m) => m.prompt_text("Image generated"),

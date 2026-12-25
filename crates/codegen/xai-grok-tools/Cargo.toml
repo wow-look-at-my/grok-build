@@ -86,6 +86,7 @@ which = { workspace = true }
 chrono = { workspace = true }
 futures-util = { workspace = true }
 xai-grok-sandbox = { path = "../xai-grok-sandbox", default-features = false }
+xai-grok-peers = { workspace = true }
 xai-file-utils = { path = "../xai-file-utils" }
 xai-grok-otel = { workspace = true }
 dhat = { workspace = true, optional = true }

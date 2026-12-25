@@ -42,6 +42,18 @@ impl From<&crate::types::ToolInput> for AccessKind {
             ToolInput::SendMessage(message) => AccessKind::AgentMessage {
                 subagent_id: message.to.clone(),
             },
+            // A read of the roster or the board asks nothing. A post or a reply is a message to other agents.
+            ToolInput::Peers(peers) => {
+                use crate::implementations::grok_build::peers::PeersAction;
+                match peers.action {
+                    PeersAction::List | PeersAction::Board | PeersAction::Read => {
+                        AccessKind::Read(None)
+                    }
+                    PeersAction::Post | PeersAction::Reply => AccessKind::AgentMessage {
+                        subagent_id: "peers".to_owned(),
+                    },
+                }
+            }
             ToolInput::SendFeedback(_) => AccessKind::Tool("send_feedback".to_owned()),
             ToolInput::WebSearch(ws) => AccessKind::WebSearch(ws.query.clone()),
             ToolInput::SearchReplace(search_replace) => {

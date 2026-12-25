@@ -2119,6 +2119,9 @@ impl acp::Agent for MvpAgent {
             | crate::extensions::memory::MEMORY_FORGET_METHOD => {
                 crate::extensions::memory::handle(self, &args).await
             }
+            crate::extensions::peers::PEER_BOARD_METHOD => {
+                crate::extensions::peers::handle(self, &args).await
+            }
             "example.invalid/skills/refresh-baseline" => {
                 self.refresh_skill_baseline_for_all_sessions();
                 crate::extensions::to_ext_response(

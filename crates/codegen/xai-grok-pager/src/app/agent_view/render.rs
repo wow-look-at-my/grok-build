@@ -1360,6 +1360,13 @@ impl AgentView {
         }) {
             status.push("mcp", mcp_line);
         }
+        if let Some(line) = self
+            .peer_status
+            .as_ref()
+            .and_then(|status| crate::views::agent_status::peers_status_line(status, &theme))
+        {
+            status.push("peers", line);
+        }
         #[cfg(feature = "local-workspace")]
         if self.chat_kind || self.app_chat_mode {
             let label = self
@@ -4432,6 +4439,24 @@ impl AgentView {
                 detail.scroll,
                 self.hit_todo_detail_close.hovered,
             );
+            self.frame_occluder_rects.push(rect);
+        }
+        self.hit_peer_board_close.rect = None;
+        self.peer_board_rows.clear();
+        if let Some(view) = self.peer_board.as_mut() {
+            use crate::views::peer_board;
+            let now = chrono::Utc::now().timestamp();
+            let rect = peer_board::peer_board_area(area, view, now);
+            view.scroll = view.scroll.min(peer_board::max_scroll(rect, view, now));
+            let hits = peer_board::render_peer_board(
+                buf,
+                rect,
+                view,
+                now,
+                self.hit_peer_board_close.hovered,
+            );
+            self.hit_peer_board_close.rect = hits.close;
+            self.peer_board_rows = hits.rows;
             self.frame_occluder_rects.push(rect);
         }
         self.hit_hops_close.rect = None;

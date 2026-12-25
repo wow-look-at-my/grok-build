@@ -11937,6 +11937,7 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "base64 0.22.1",
+ "chrono",
  "clap",
  "dunce",
  "image",
@@ -11955,6 +11956,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-width 0.2.0",
+ "xai-grok-peers",
  "xai-grok-test-support",
  "xai-interjection-core",
  "xai-spawn",
@@ -12033,6 +12035,19 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "xai-grok-peers"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "uuid",
+ "xai-dirs",
 ]
 
 [[package]]
@@ -12176,6 +12191,7 @@ dependencies = [
  "url",
  "xai-dirs",
  "xai-grok-config",
+ "xai-grok-peers",
  "xai-spawn",
  "xai-tty-utils",
 ]
@@ -12367,6 +12383,7 @@ dependencies = [
  "xai-grok-net",
  "xai-grok-otel",
  "xai-grok-paths",
+ "xai-grok-peers",
  "xai-grok-plugin-marketplace",
  "xai-grok-sampler",
  "xai-grok-sampling-types",
@@ -12690,6 +12707,7 @@ dependencies = [
  "xai-grok-image",
  "xai-grok-net",
  "xai-grok-otel",
+ "xai-grok-peers",
  "xai-grok-permission-rules",
  "xai-grok-sampler",
  "xai-grok-sampling-types",
