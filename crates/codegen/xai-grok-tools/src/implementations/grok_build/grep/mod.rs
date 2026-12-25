@@ -612,6 +612,13 @@ async fn prepare_grep(
     use crate::types::tool_metadata::{resolve_cwd, shared_resources};
     let resources = shared_resources(ctx)?;
     let cwd = resolve_cwd(ctx, &resources).await?;
+    // The code index reminder reads the pattern after the call, to tell a symbol hunt from a text search.
+    resources
+        .lock()
+        .await
+        .get_or_default::<crate::reminders::CodeNavHints>()
+        .searched
+        .push(input.pattern.clone());
     let (display_cwd, hints_enabled, deny_read_globs, file_system) = {
         let res = resources.lock().await;
         (

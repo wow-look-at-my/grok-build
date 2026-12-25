@@ -148,6 +148,8 @@ pub struct ToolContext {
     >,
     /// Route from this session to the one that spawned it, read by `send_message`.
     pub parent_messenger: Option<xai_grok_tools::implementations::grok_build::ParentMessenger>,
+    /// This session's seat on the peer network, read by `send_message` and `peers`. A subagent has none.
+    pub peer_network: Option<xai_grok_tools::implementations::grok_build::PeerNetwork>,
     /// The main session's directory, set on a `/goal` verifier child, whose tool calls must never read that session's record.
     pub goal_main_session_dir: Option<std::path::PathBuf>,
     pub subagent_coordinator_sender: Option<
@@ -272,6 +274,7 @@ impl ToolContext {
             subagent_depth: 0,
             subagent_event_tx: None,
             parent_messenger: None,
+            peer_network: None,
             goal_main_session_dir: None,
             subagent_coordinator_sender: None,
             lsp: None,
@@ -369,6 +372,7 @@ mod tests {
                 subagent_depth: 0,
                 subagent_event_tx: None,
                 parent_messenger: None,
+                peer_network: None,
                 goal_main_session_dir: None,
                 subagent_coordinator_sender: None,
                 lsp: None,

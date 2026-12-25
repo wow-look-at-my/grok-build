@@ -422,6 +422,11 @@ impl ProfileName {
         deny_gh_config_dir(&mut profile.deny, gh_config_dir());
         // The keys of the shared sandbox leaders. A process reads its own key before it is confined.
         deny_gh_config_dir(&mut profile.deny, Some(crate::leader_share::auth_dir()));
+        // A file a confined tool writes there reads as a message to an agent outside the sandbox.
+        deny_gh_config_dir(
+            &mut profile.deny,
+            Some(xai_grok_peers::Store::default_root()),
+        );
         let mut runtime_socket_denies = Vec::new();
         // Devbox keeps host D-Bus/systemd; container-runtime masks still follow `restrict_network`.
         let skip_dbus = match self {

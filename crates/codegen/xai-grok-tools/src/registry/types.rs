@@ -720,8 +720,10 @@ impl ToolRegistryBuilder {
         b.register::<grok_build::KillTerminalCommandTool>();
         b.register::<grok_build::TodoWriteTool>();
         b.register::<grok_build::SendMessageTool>();
+        b.register::<grok_build::PeersTool>();
         b.register::<grok_build::CiTool>();
         b.register::<grok_build::GitTool>();
+        b.register::<grok_build::CodeNavTool>();
         b.register::<grok_build::WorkflowTool>();
         b.register::<grok_build::TaskOutputTool>();
         b.register_with_params::<
@@ -789,6 +791,7 @@ impl ToolRegistryBuilder {
             >();
         b.register_reminder(crate::reminders::LspDiagnosticsReminder);
         b.register_reminder(crate::reminders::TaskCompletionReminder);
+        b.register_reminder(crate::reminders::CodeNavReminder);
         b.register_reminder(SkillDiscoveryReminder);
         for pack in tool_packs().lock().iter() {
             pack(&mut b);
@@ -5623,4 +5626,91 @@ mod tests {
         ctx.insert(slot.clone());
         ctx.insert(incoming.clone());
         let parts = toolset
-          
+            .prepare_dispatch("read_file", serde_json::json!({"target_file": "noop"}), ctx)
+            .expect("prepare_dispatch succeeds");
+        let kept = parts
+            .ctx
+            .get::<crate::types::source_summary::SourceSummarySlot>()
+            .expect("slot");
+        let mut detail = crate::types::source_summary::ReadDetail::unknown();
+        detail.role = crate::types::source_summary::ReadRole::SkillEntry;
+        slot.record(crate::types::source_summary::ToolSourceSummary {
+            result: crate::types::source_summary::ToolSourceResult::Failed(None),
+            output_limit: crate::types::source_summary::ToolOutputLimit::Unobserved,
+            detail: crate::types::source_summary::ToolSourceDetail::Read(detail),
+        });
+        assert_eq!(
+            kept.snapshot().read().map(|read| read.role),
+            Some(crate::types::source_summary::ReadRole::SkillEntry)
+        );
+        let host = parts
+            .ctx
+            .get::<crate::types::resources::SharedResources>()
+            .expect("resources");
+        assert!(std::sync::Arc::ptr_eq(host.as_ref(), &toolset.resources));
+        assert!(!std::sync::Arc::ptr_eq(host.as_ref(), &incoming));
+    }
+    /// End-to-end: `FinalizedToolset` with `stream_tool_progress: true`
+    /// produces `bash_output_chunk` Progress frames via `call_streaming`.
+    #[tokio::test]
+    async fn bash_streaming_progress_emitted_via_finalized_toolset_when_gate_on() {
+        use futures::StreamExt;
+        let tmp = TempDir::new().unwrap();
+        let builder = ToolRegistryBuilder::new();
+        let config = ToolServerConfig {
+            tools: vec![ToolConfig {
+                id: "GrokBuild:run_terminal_cmd".to_string(),
+                params: Some(
+                    serde_json::json!({"enabled_background": false})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                ),
+                name_override: None,
+                params_name_overrides: None,
+                description_override: None,
+                behavior_version: None,
+                kind: None,
+            }],
+            behavior_preset: None,
+        };
+        let ctx = test_session_context(&tmp);
+        let toolset = Arc::new(
+            builder
+                .finalize_with_trunc_config(
+                    config,
+                    ctx,
+                    crate::types::context::TruncationConfig::default(),
+                    Some(xai_tool_runtime::WorkspaceViewerContext {
+                        stream_tool_progress: true,
+                    }),
+                )
+                .expect("finalize"),
+        );
+        let mut stream = toolset.call_streaming(
+            "run_terminal_cmd",
+            serde_json::json!({
+                "command": "for i in 1 2 3; do echo $i; sleep 0.1; done",
+                "description": "stream progress test"
+            }),
+            "test-call",
+            None,
+        );
+        let mut progress_count = 0usize;
+        let mut got_terminal = false;
+        while let Some(item) = stream.next().await {
+            match item {
+                xai_tool_runtime::ToolStreamItem::Progress(_) => progress_count += 1,
+                xai_tool_runtime::ToolStreamItem::Terminal(r) => {
+                    r.expect("terminal must succeed");
+                    got_terminal = true;
+                }
+            }
+        }
+        assert!(
+            progress_count >= 1,
+            "gate ON must produce ≥ 1 Progress frame via workspace dispatch, got {progress_count}",
+        );
+        assert!(got_terminal, "must observe terminal");
+    }
+}

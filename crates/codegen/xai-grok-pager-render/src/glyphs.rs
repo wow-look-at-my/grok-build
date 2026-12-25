@@ -299,6 +299,15 @@ pub fn heavy_check() -> &'static str {
     }
 }
 
+/// `"✉"` (U+2709 ENVELOPE) normally, `"@"` on legacy ConHost. Marks the status bar's count of unread board posts.
+pub fn envelope() -> &'static str {
+    if is_legacy_windows_console() {
+        "@"
+    } else {
+        "\u{2709}"
+    }
+}
+
 /// Down chevron matching `›`'s light weight (not solid `▾`). Legacy ConHost uses `v`.
 pub fn chevron_down() -> &'static str {
     if is_legacy_windows_console() {

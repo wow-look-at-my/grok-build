@@ -196,4 +196,30 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         std::fs::write(tmp.path().join("test.txt"), "aaa bbb aaa bbb aaa\n").unwrap();
 
-        let tool = SearchReplaceConci
+        let tool = SearchReplaceConciseTool;
+        let resources = test_resources(tmp.path());
+
+        let input = SearchReplaceInput {
+            file_path: "test.txt".to_string(),
+            old_string: "aaa".to_string(),
+            new_string: "ccc".to_string(),
+            replace_all: true,
+            ..Default::default()
+        };
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+
+        match result {
+            SearchReplaceOutput::EditsApplied(applied) => {
+                let content = std::fs::read_to_string(tmp.path().join("test.txt")).unwrap();
+                assert_eq!(content, "ccc bbb ccc bbb ccc\n");
+                assert_eq!(
+                    applied.tool_output_for_prompt,
+                    "Replaced all 3 occurrences."
+                );
+            }
+            other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+}

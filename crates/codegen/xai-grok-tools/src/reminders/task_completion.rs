@@ -703,6 +703,7 @@ pub fn consumed_completion_ids(output: &ToolOutput) -> Vec<&str> {
         | ToolOutput::Ci(_)
         | ToolOutput::Workflow(_)
         | ToolOutput::SendMessage(_)
+        | ToolOutput::Peers(_)
         | ToolOutput::ImageGen(_)
         | ToolOutput::ImageToVideo(_)
         | ToolOutput::ReferenceToVideo(_)

@@ -6418,4 +6418,32 @@ mod tests {
                 "must not emit PowerShell warning on Unix, got:\n{out}"
             );
             assert!(
-                !out.contains("'&&' is not supporte
+                !out.contains("'&&' is not supported"),
+                "must not emit the `;`-chaining note on Unix, got:\n{out}"
+            );
+            // The OS-neutral contract (timeout/kill mechanics) is still present.
+            assert!(out.contains("disables the wrapper timeout"));
+            assert!(
+                out.contains("Never `rm` a non-ignored file in a git repo"),
+                "git-rm policy must be in the bash description:\n{out}"
+            );
+        }
+
+        #[test]
+        fn timeout_and_ampersand_text_branch_on_shell() {
+            let enabled = BashTool::two_knob_description_template_enabled();
+            let unix = render_flags(enabled, false, true);
+            let pwsh = render_flags(enabled, true, false);
+            let git_bash = render_flags(enabled, true, true);
+            assert_ne!(unix, pwsh);
+            assert_ne!(git_bash, pwsh);
+        }
+
+        #[test]
+        fn disabled_template_also_branches_on_shell() {
+            let unix = render(BashTool::two_knob_description_template_disabled(), true);
+            let pwsh = render(BashTool::two_knob_description_template_disabled(), false);
+            assert_ne!(unix, pwsh);
+        }
+    }
+}

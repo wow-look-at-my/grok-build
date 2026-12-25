@@ -21,6 +21,9 @@ It does things: it splits a `;`/`&&` chain into one tool call per command. It ke
 - Only the grok_build bash tool is split (`ToolKind::Execute` + `ToolNamespace::GrokBuild`), and only when `is_background` is false. The argument names come from the template renderer, so renamed parameters still work.
 - Each call runs in a new shell, and the terminal keeps no shell state between calls. The split keeps each state setter in front of the later commands of its chain. The effect ends with the chain, as it does for the unsplit command.
 - A setter that a later call cannot repeat stops the split. That is a setter with a command substitution, which runs again. It is also a setter joined with `&&` to the command before it, because a later call cannot know whether it ran.
+- A plain `echo` or `printf` is a label for the output that follows it. It stays in the call of the next command, so no call holds a lone `echo '--- errors ---'` (`Segment::is_label`). A later call does not repeat it. A label with an expansion or a redirect is a command. So is a label that runs under a different condition than the next command: in `make && echo built; ls`, `ls` runs when `make` fails.
+- `cd dir || exit 1` is a `cd` (`cd_guard_len`). A later call repeats the whole guard. It also stops when the directory is gone. Every other `||` refuses the split.
+- The result of the second call of a chain ends with a note that the harness made the split (`with_split_note`). Without it a model reads the extra calls as its own error and runs the command again.
 - `split_command_list` (`bash/command_plan.rs`) refuses any other list that needs one shell. That covers an unexported assignment, `$?`/`$!` after the first command, and a stateful builtin. It also covers `||`, `&`, a heredoc, a subshell, a group and every compound command. A refused command runs unchanged.
 - The PreToolUse hooks of every call in a response run at the same time, before the first call is prepared (`prefetch_pre_tool_use`). That includes every chain member. Each call's gate then takes its own result. A member that is skipped has still had its hooks run.
 
@@ -34,6 +37,7 @@ cargo test 2>&1 | grep FAIL | sort
   __grok_rc=$? __grok_ps=("${PIPESTATUS[@]}" "${pipestatus[@]}"); printf ... > '<log>.stages'; ( exit "$__grok_rc" )
 ```
 
+- Labels may stand in front of the pipeline too. They print into the same output as the last stage. A trailing `tail` then stays in the pipe, because a view over that output counts the label as a line.
 - `<log>` is the call's own output file, `<session>/terminal/<call id>.log`. The last stage's output is that file, as before.
 - `<log>.stages` holds one exit code per process. Its tee follows every stage but the last, so the stage codes sit at even indices (`stage_exit_codes`).
 - `|&` keeps stderr in the stage file. The terminal gets the model's own command as `display_command`, so the task snapshot and get_task_output show what the model wrote.
@@ -44,6 +48,34 @@ cargo test 2>&1 | grep FAIL | sort
 A last stage that is a bare `tail` over the pipe is taken out of the pipe. The command runs without it. The whole output is kept, and the result shows those lines of it. Tail reads all of its input anyway. As a result, the command costs the same. The exit code is then the real command's, not tail's.
 
 The result footer names the view and reports the real command's exit code.
+
+## 4. A search or a file print becomes a native tool call
+
+A bash call that is one search runs as a `code_nav` call over the code index, with no shell (`native_search` in `bash/command_plan/search_rewrite.rs`). The call keeps its id. The result starts with a line that names the command and tells the model to call `code_nav` itself the next time.
+
+| the model wrote | what runs |
+| --- | --- |
+| `rg -n 'fn main' src \| head -5` | `search`, query `fn main`, scope `src`, limit 5 |
+| `grep -rn needle --include='*.rs' .` | `search`, query `needle`, glob `*.rs` |
+| `find crates -name Cargo.toml` | `files`, query `Cargo.toml`, scope `crates` |
+| `fd -e proto` | `files`, query `*.proto` |
+| `cd crates && rg needle` | `search`, query `needle`, scope `crates` |
+
+A command that only prints lines of one file runs as a `read_file` call (`native_read`), with that tool's line numbers and limits.
+
+| the model wrote | what runs |
+| --- | --- |
+| `cat src/lib.rs` | `read_file` of `src/lib.rs` |
+| `sed -n '590,820p' a/mod.rs` | `read_file`, offset 590, limit 231 |
+| `head -n 50 a.rs` | `read_file`, limit 50 |
+
+- `convert_native_calls` makes both conversions. A session whose search or read tool is not the grok_build one keeps the command in the shell.
+- Only `cd DIR` and a label may stand in front, and only a `head` stage may follow a search. A read takes no pipe.
+- Every word must be plain text. A word the shell expands (`$VAR`, a glob, `~`, a redirect other than `2>/dev/null`) leaves the command in the shell.
+- A flag the rewrite does not know leaves the command in the shell. So does a flag that changes which files are read, such as `--hidden`.
+- Plain `grep` reads `+ ? | ( ) { }` as text. The index reads them as operators. A plain `grep` pattern with one of them stays in the shell.
+- A member of a chain whose exit status the next member waits for stays in the shell. `rg x && echo found` asks the shell whether `rg` matched.
+- The index leaves out ignored and hidden files, as `rg` does. `grep -r` and `find` do not. The converted call can list fewer files. The first result line says so.
 
 ## Reading it back
 

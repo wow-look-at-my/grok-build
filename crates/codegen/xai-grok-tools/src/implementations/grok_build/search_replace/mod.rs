@@ -2352,4 +2352,585 @@ neutTest_set);
         let file = "hello world\nfoo bar\n";
         assert!(
             build_confusable_hint(
-   
+                file,
+                "xyz",
+                "read_file",
+                "old_string",
+                Some("old_string_end")
+            )
+            .is_none(),
+            "no hint when file has no confusables"
+        );
+    }
+    #[test]
+    fn confusable_hint_none_when_normalized_miss_also_fails() {
+        let file = "She said \u{201C}hello\u{201D}\n";
+        assert!(
+            build_confusable_hint(
+                file,
+                "totally_different_string",
+                "read_file",
+                "old_string",
+                Some("old_string_end")
+            )
+            .is_none(),
+            "no false guidance when confusables are unrelated to the miss"
+        );
+    }
+    #[test]
+    fn confusable_hint_present_when_normalized_match_would_succeed() {
+        let file = "the fix should be \u{201C}stream through\u{201D}\n";
+        let hint = build_confusable_hint(
+            file,
+            "\"stream through\"",
+            "read_file",
+            "old_string",
+            Some("old_string_end"),
+        );
+        let hint = hint.expect("should produce a confusable hint");
+        assert!(
+            hint.contains("Unicode typography characters"),
+            "hint should mention Unicode typography: {}",
+            hint
+        );
+        assert!(
+            hint.contains("lines 1"),
+            "hint should mention affected line number: {}",
+            hint
+        );
+    }
+    #[test]
+    fn confusable_hint_reports_only_matched_region_lines() {
+        let file = "line one\n\u{201C}line two\u{201D}\nline three\n\u{2014}line four\n";
+        let hint = build_confusable_hint(
+            file,
+            "\"line two\"",
+            "read_file",
+            "old_string",
+            Some("old_string_end"),
+        );
+        let hint = hint.expect("should produce a confusable hint");
+        assert!(hint.contains('2'), "should mention line 2: {}", hint);
+        assert!(
+            !hint.contains('4'),
+            "should NOT mention line 4 (outside match region): {}",
+            hint
+        );
+    }
+    #[test]
+    fn confusable_hint_multi_line_match_region() {
+        let file = "header\n\u{201C}start\nend\u{201D}\nfooter\n";
+        let hint = build_confusable_hint(
+            file,
+            "\"start\nend\"",
+            "read_file",
+            "old_string",
+            Some("old_string_end"),
+        );
+        let hint = hint.expect("should produce a confusable hint");
+        assert!(hint.contains('2'), "should mention line 2: {}", hint);
+        assert!(hint.contains('3'), "should mention line 3: {}", hint);
+    }
+    #[test]
+    fn confusable_hint_caps_many_lines() {
+        let mut file = String::new();
+        for i in 1..=12 {
+            file.push_str(&format!("line {}\u{00A0}content\n", i));
+        }
+        let mut old_string = String::new();
+        for i in 1..=12 {
+            old_string.push_str(&format!("line {} content\n", i));
+        }
+        let hint = build_confusable_hint(
+            &file,
+            &old_string,
+            "read_file",
+            "old_string",
+            Some("old_string_end"),
+        );
+        let hint = hint.expect("should produce a confusable hint");
+        assert!(
+            hint.contains("and 4 more"),
+            "should cap line list with 'and N more': {}",
+            hint
+        );
+    }
+    /// Integration: NoMatchesFound message includes confusable hint for smart quotes.
+    #[tokio::test]
+    async fn no_matches_includes_confusable_hint_for_smart_quotes() {
+        let tmp = TempDir::new().unwrap();
+        let content = "the fix should be \u{201C}stream through\u{201D}\n";
+        std::fs::write(tmp.path().join("doc.md"), content).unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(SearchReplaceParams {
+            skip_read_before_edit: true,
+            empty_old_string_does_not_override: false,
+            ..Default::default()
+        }));
+        let input = make_input("doc.md", "\"stream through\"", "replacement");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::NoMatchesFound(e) => {
+                assert!(
+                    e.message.contains("Unicode typography characters"),
+                    "should include confusable guidance, got: {}",
+                    e.message
+                );
+                assert!(
+                    e.message.contains("read_file"),
+                    "should still mention read_file, got: {}",
+                    e.message
+                );
+            }
+            other => panic!("Expected NoMatchesFound, got {:?}", other),
+        }
+    }
+    /// Integration: NoMatchesFound message has NO confusable hint for plain ASCII miss.
+    #[tokio::test]
+    async fn no_matches_no_confusable_hint_for_ascii_file() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("test.txt"), "hello world\n").unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(SearchReplaceParams {
+            skip_read_before_edit: true,
+            empty_old_string_does_not_override: false,
+            ..Default::default()
+        }));
+        let input = make_input("test.txt", "xyz", "abc");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::NoMatchesFound(e) => {
+                assert!(
+                    !e.message.contains("Unicode typography"),
+                    "should NOT include confusable guidance for ASCII file, got: {}",
+                    e.message
+                );
+            }
+            other => panic!("Expected NoMatchesFound, got {:?}", other),
+        }
+    }
+    /// Integration: confusables in file but unrelated to the missed old_string
+    /// should NOT produce false guidance.
+    #[tokio::test]
+    async fn no_matches_no_false_confusable_guidance() {
+        let tmp = TempDir::new().unwrap();
+        let content = "\u{201C}quoted text\u{201D}\nplain text\n";
+        std::fs::write(tmp.path().join("doc.md"), content).unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(SearchReplaceParams {
+            skip_read_before_edit: true,
+            empty_old_string_does_not_override: false,
+            ..Default::default()
+        }));
+        let input = make_input("doc.md", "totally_unrelated_string", "replacement");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::NoMatchesFound(e) => {
+                assert!(
+                    !e.message.contains("Unicode typography"),
+                    "should NOT include confusable guidance when confusables are unrelated, got: {}",
+                    e.message
+                );
+            }
+            other => panic!("Expected NoMatchesFound, got {:?}", other),
+        }
+    }
+    fn fallback_params() -> SearchReplaceParams {
+        SearchReplaceParams {
+            skip_read_before_edit: true,
+            empty_old_string_does_not_override: false,
+            unicode_normalized_fallback: true,
+            include_user_edit_hint: false,
+        }
+    }
+    /// Exact match still works and returns unicode_normalized=false.
+    #[tokio::test]
+    async fn fallback_exact_match_still_preferred() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("f.txt"), "hello world\n").unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(fallback_params()));
+        let input = make_input("f.txt", "hello", "goodbye");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::EditsApplied(a) => {
+                assert!(
+                    !a.unicode_normalized,
+                    "exact match should not set unicode_normalized"
+                );
+                let content = std::fs::read_to_string(tmp.path().join("f.txt")).unwrap();
+                assert_eq!(content, "goodbye world\n");
+            }
+            other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+    /// Smart quotes fallback succeeds with unicode_normalized=true.
+    #[tokio::test]
+    async fn fallback_smart_quotes() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(
+            tmp.path().join("f.txt"),
+            "say \u{201C}hello\u{201D} world\n",
+        )
+        .unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(fallback_params()));
+        let input = make_input("f.txt", "\"hello\"", "\"goodbye\"");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::EditsApplied(a) => {
+                assert!(a.unicode_normalized, "should set unicode_normalized=true");
+                let content = std::fs::read_to_string(tmp.path().join("f.txt")).unwrap();
+                assert_eq!(content, "say \"goodbye\" world\n");
+            }
+            other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+    /// Em-dash fallback succeeds.
+    #[tokio::test]
+    async fn fallback_em_dash() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("f.txt"), "foo\u{2014}bar\n").unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(fallback_params()));
+        let input = make_input("f.txt", "foo--bar", "foo-bar");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::EditsApplied(a) => {
+                assert!(a.unicode_normalized);
+                let content = std::fs::read_to_string(tmp.path().join("f.txt")).unwrap();
+                assert_eq!(content, "foo-bar\n");
+            }
+            other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+    /// NBSP fallback succeeds.
+    #[tokio::test]
+    async fn fallback_nbsp() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("f.txt"), "hello\u{00A0}world\n").unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(fallback_params()));
+        let input = make_input("f.txt", "hello world", "hello_world");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::EditsApplied(a) => {
+                assert!(a.unicode_normalized);
+                let content = std::fs::read_to_string(tmp.path().join("f.txt")).unwrap();
+                assert_eq!(content, "hello_world\n");
+            }
+            other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+    /// Ellipsis fallback succeeds.
+    #[tokio::test]
+    async fn fallback_ellipsis() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("f.txt"), "wait\u{2026}\n").unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(fallback_params()));
+        let input = make_input("f.txt", "wait...", "done");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::EditsApplied(a) => {
+                assert!(a.unicode_normalized);
+                let content = std::fs::read_to_string(tmp.path().join("f.txt")).unwrap();
+                assert_eq!(content, "done\n");
+            }
+            other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+    /// Multi-match + replace_all=false returns MultipleMatchesFound.
+    #[tokio::test]
+    async fn fallback_multi_match_without_replace_all() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(
+            tmp.path().join("f.txt"),
+            "\u{201C}a\u{201D} and \u{201C}a\u{201D}\n",
+        )
+        .unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(fallback_params()));
+        let input = make_input("f.txt", "\"a\"", "\"b\"");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::MultipleMatchesFound(msg) => {
+                assert!(
+                    msg.contains("multiple times") || msg.contains("Unicode normalization"),
+                    "should mention multiple matches: {}",
+                    msg
+                );
+            }
+            other => panic!("Expected MultipleMatchesFound, got {:?}", other),
+        }
+    }
+    /// Multi-match + replace_all=true replaces all occurrences.
+    #[tokio::test]
+    async fn fallback_multi_match_with_replace_all() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(
+            tmp.path().join("f.txt"),
+            "\u{201C}a\u{201D} and \u{201C}a\u{201D}\n",
+        )
+        .unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(fallback_params()));
+        let mut input = make_input("f.txt", "\"a\"", "\"b\"");
+        input.replace_all = true;
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::EditsApplied(a) => {
+                assert!(a.unicode_normalized);
+                let content = std::fs::read_to_string(tmp.path().join("f.txt")).unwrap();
+                assert_eq!(content, "\"b\" and \"b\"\n");
+            }
+            other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+    /// Fallback disabled by default — smart quotes produce NoMatchesFound.
+    #[tokio::test]
+    async fn fallback_disabled_by_default() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("f.txt"), "\u{201C}hello\u{201D}\n").unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(SearchReplaceParams {
+            skip_read_before_edit: true,
+            empty_old_string_does_not_override: false,
+            unicode_normalized_fallback: false,
+            include_user_edit_hint: false,
+        }));
+        let input = make_input("f.txt", "\"hello\"", "replaced");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        assert!(
+            matches!(result, SearchReplaceOutput::NoMatchesFound(_)),
+            "fallback disabled should produce NoMatchesFound, got {:?}",
+            result
+        );
+    }
+    /// Exact match exists → exact path wins even when confusables present elsewhere.
+    #[tokio::test]
+    async fn fallback_exact_match_wins_over_normalized() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(
+            tmp.path().join("f.txt"),
+            "\"hello\" and \u{201C}hello\u{201D}\n",
+        )
+        .unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(fallback_params()));
+        let input = make_input("f.txt", "\"hello\"", "\"goodbye\"");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::EditsApplied(a) => {
+                assert!(
+                    !a.unicode_normalized,
+                    "exact match should take precedence, unicode_normalized should be false"
+                );
+            }
+            other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+    /// Replacement preserves valid UTF-8 and only mutates matched region.
+    #[tokio::test]
+    async fn fallback_preserves_surrounding_content() {
+        let tmp = TempDir::new().unwrap();
+        let content = "before \u{201C}target\u{201D} after 🎉\n";
+        std::fs::write(tmp.path().join("f.txt"), content).unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(fallback_params()));
+        let input = make_input("f.txt", "\"target\"", "\"replaced\"");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::EditsApplied(a) => {
+                assert!(a.unicode_normalized);
+                let written = std::fs::read_to_string(tmp.path().join("f.txt")).unwrap();
+                assert!(
+                    written.starts_with("before "),
+                    "prefix preserved: {}",
+                    written
+                );
+                assert!(
+                    written.contains("\"replaced\""),
+                    "replacement applied: {}",
+                    written
+                );
+                assert!(
+                    written.contains("after 🎉"),
+                    "suffix + emoji preserved: {}",
+                    written
+                );
+            }
+            other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+    /// Files with CRLF (\r\n) line endings should match against LF-only
+    /// old_string (since read_file strips \r), and CRLF should be preserved
+    /// after the edit.
+    #[tokio::test]
+    async fn crlf_multiline_match_preserves_line_endings() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("test.txt"), b"hello\r\nworld\r\n").unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(SearchReplaceParams {
+            skip_read_before_edit: true,
+            empty_old_string_does_not_override: false,
+            ..Default::default()
+        }));
+        let input = make_input("test.txt", "hello\nworld\n", "goodbye\nearth\n");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::EditsApplied(_) => {
+                let content = std::fs::read(tmp.path().join("test.txt")).unwrap();
+                assert_eq!(content, b"goodbye\r\nearth\r\n");
+            }
+            other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+    /// Single-line match within a CRLF file works and preserves CRLF.
+    #[tokio::test]
+    async fn crlf_single_line_match_preserves_line_endings() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("test.txt"), b"aaa\r\nbbb\r\nccc\r\n").unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(SearchReplaceParams {
+            skip_read_before_edit: true,
+            empty_old_string_does_not_override: false,
+            ..Default::default()
+        }));
+        let input = make_input("test.txt", "bbb", "BBB");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::EditsApplied(_) => {
+                let content = std::fs::read(tmp.path().join("test.txt")).unwrap();
+                assert_eq!(content, b"aaa\r\nBBB\r\nccc\r\n");
+            }
+            other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+    /// LF-only files are unaffected by CRLF normalization logic.
+    #[tokio::test]
+    async fn lf_only_file_unaffected_by_crlf_logic() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("test.txt"), "hello\nworld\n").unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(SearchReplaceParams {
+            skip_read_before_edit: true,
+            empty_old_string_does_not_override: false,
+            ..Default::default()
+        }));
+        let input = make_input("test.txt", "hello", "goodbye");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::EditsApplied(_) => {
+                let content = std::fs::read(tmp.path().join("test.txt")).unwrap();
+                assert_eq!(content, b"goodbye\nworld\n");
+            }
+            other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+    /// Replace-all mode works correctly with CRLF files.
+    #[tokio::test]
+    async fn crlf_replace_all() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(tmp.path().join("test.txt"), b"foo\r\nbar\r\nfoo\r\nbaz\r\n").unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(SearchReplaceParams {
+            skip_read_before_edit: true,
+            empty_old_string_does_not_override: false,
+            ..Default::default()
+        }));
+        let input = SearchReplaceInput {
+            file_path: "test.txt".to_string(),
+            old_string: "foo".to_string(),
+            new_string: "qux".to_string(),
+            replace_all: true,
+            ..Default::default()
+        };
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::EditsApplied(_) => {
+                let content = std::fs::read(tmp.path().join("test.txt")).unwrap();
+                assert_eq!(content, b"qux\r\nbar\r\nqux\r\nbaz\r\n");
+            }
+            other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+    /// Mixed line endings (\r\n and \n in the same file): CRLF normalization kicks in because the
+    /// file contains at least one \r\n, so all \n in the result are converted to \r\n. This
+    /// normalizes the file to consistent CRLF endings, which is the expected behavior.
+    #[tokio::test]
+    async fn crlf_mixed_line_endings() {
+        let tmp = TempDir::new().unwrap();
+        let content = b"line1\r\nline2\nline3\r\nline4\n";
+        std::fs::write(tmp.path().join("test.txt"), content).unwrap();
+        let tool = SearchReplaceTool;
+        let mut resources = test_resources(tmp.path());
+        resources.insert(Params(SearchReplaceParams {
+            skip_read_before_edit: true,
+            empty_old_string_does_not_override: false,
+            ..Default::default()
+        }));
+        let input = make_input("test.txt", "line2\nline3", "REPLACED");
+        let result = xai_tool_runtime::Tool::run(&tool, test_ctx(resources.into_shared()), input)
+            .await
+            .unwrap();
+        match result {
+            SearchReplaceOutput::EditsApplied(_) => {
+                let written = std::fs::read(tmp.path().join("test.txt")).unwrap();
+                assert_eq!(written, b"line1\r\nREPLACED\r\nline4\r\n");
+            }
+            other => panic!("Expected EditsApplied, got {:?}", other),
+        }
+    }
+}

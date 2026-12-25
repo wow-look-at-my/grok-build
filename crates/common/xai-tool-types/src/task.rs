@@ -1399,6 +1399,11 @@ Strengths:
 - Reading and analyzing file contents
 
 Guidelines:
+${%- if tools.by_kind.code_nav %}
+- Start with ${{ tools.by_kind.code_nav }}. \"find\" returns a declaration with its source from a name. \
+\"refs\" lists who uses a name. \"outline\" lists the symbols of a file or a directory. \
+\"search\" and \"files\" look through text and file names. It answers from an index, with no search process.
+${%- endif %}
 - Use ${{ tools.by_kind.list }} for file pattern matching, ${{ tools.by_kind.search }} for content search, ${{ tools.by_kind.read }} for known paths.
 - Adapt search approach based on the thoroughness level specified by the caller.
 - Return absolute file paths in your final response.
@@ -1425,7 +1430,11 @@ ${%- endif %}
 
 Process:
 1. **Understand** the requirements and any assigned perspective.
-2. **Explore**: read provided files, find patterns with ${{ tools.by_kind.list }}/${{ tools.by_kind.search }}/${{ tools.by_kind.read }}, trace relevant code paths.
+2. **Explore**: read provided files, find patterns with ${{ tools.by_kind.list }}/${{ tools.by_kind.search }}/${{ tools.by_kind.read }}, trace relevant code paths.\
+${%- if tools.by_kind.code_nav %} \
+${{ tools.by_kind.code_nav }} answers from an index: \"find\" returns a declaration with its source from a name, \
+\"refs\" lists who uses it, and \"outline\" lists the symbols of a file.\
+${%- endif %}
 3. **Design**: consider trade-offs, follow existing patterns, create implementation approach.
 4. **Detail**: step-by-step strategy, dependencies, sequencing, potential challenges.
 

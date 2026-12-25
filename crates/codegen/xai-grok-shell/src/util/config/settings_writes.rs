@@ -122,6 +122,49 @@ pub fn required_answer_enabled() -> bool {
     enabled
 }
 
+// The same mtime-keyed cache, for `[ui].peer_messaging`.
+const PEER_MESSAGING_UNKNOWN: u8 = 0;
+const PEER_MESSAGING_OFF: u8 = 1;
+const PEER_MESSAGING_ON: u8 = 2;
+static PEER_MESSAGING_CACHE: AtomicU8 = AtomicU8::new(PEER_MESSAGING_UNKNOWN);
+static PEER_MESSAGING_MTIME_NS: AtomicU64 = AtomicU64::new(0);
+
+/// Set the peer-messaging cache (same-process tests).
+pub fn set_peer_messaging_cache(enabled: bool) {
+    PEER_MESSAGING_CACHE.store(
+        if enabled {
+            PEER_MESSAGING_ON
+        } else {
+            PEER_MESSAGING_OFF
+        },
+        Ordering::Relaxed,
+    );
+    PEER_MESSAGING_MTIME_NS.store(follow_up_config_mtime_ns(), Ordering::Relaxed);
+}
+
+/// Whether `[ui].peer_messaging` is on. The cache key is the `config.json` mtime, so a settings write reaches a running session.
+/// A failed config load keeps the cached value, or the default when there is none.
+pub fn peer_messaging_enabled() -> bool {
+    let mtime = follow_up_config_mtime_ns();
+    let cached = PEER_MESSAGING_CACHE.load(Ordering::Relaxed);
+    if cached != PEER_MESSAGING_UNKNOWN && mtime == PEER_MESSAGING_MTIME_NS.load(Ordering::Relaxed)
+    {
+        return cached == PEER_MESSAGING_ON;
+    }
+    let Ok(root) = crate::config::load_effective_config() else {
+        if cached != PEER_MESSAGING_UNKNOWN {
+            return cached == PEER_MESSAGING_ON;
+        }
+        return crate::agent::config::UiConfig::PEER_MESSAGING_DEFAULT;
+    };
+    let enabled = super::load::load_config_from_toml(&root)
+        .ui
+        .peer_messaging_enabled();
+    set_peer_messaging_cache(enabled);
+    PEER_MESSAGING_MTIME_NS.store(mtime, Ordering::Relaxed);
+    enabled
+}
+
 // The same mtime-keyed cache, for whether `[ui].model_input_display` shows the rows at all.
 const MODEL_INPUT_SUMMARIES_UNKNOWN: u8 = 0;
 const MODEL_INPUT_SUMMARIES_OFF: u8 = 1;
@@ -163,6 +206,11 @@ pub fn model_input_summaries_wanted() -> bool {
 /// Persist `[ui].required_answer` via `update_config`.
 pub async fn set_required_answer(value: bool) -> Result<()> {
     update_config(|cfg| cfg.ui.required_answer = Some(value)).await
+}
+
+/// Persist `[ui].peer_messaging` via `update_config`.
+pub async fn set_peer_messaging(value: bool) -> Result<()> {
+    update_config(|cfg| cfg.ui.peer_messaging = Some(value)).await
 }
 
 /// Persist `[ui].compact_mode` via `update_config`.

@@ -783,6 +783,34 @@ pub(crate) fn default_settings_with_subagent_rows(
             },
         },
         SettingMeta {
+            key: "peer_messaging",
+            category: SettingCategory::Agent,
+            owner: SettingOwner::Shared,
+            label: "Peer messaging",
+            description: "Sessions on this machine can write to each other, in any folder. \
+                          The model sends a direct message with send_message, which wakes \
+                          an idle session, and reads and writes a shared message board \
+                          with the peers tool. A new post shows as a one-line notice. A \
+                          sandboxed session and a subagent never join. Turn off to keep \
+                          this session to itself.",
+            keywords: &[
+                "peer",
+                "peers",
+                "instance",
+                "instances",
+                "session",
+                "message",
+                "board",
+                "post",
+                "coordinate",
+                "communicate",
+                "dm",
+            ],
+            kind: SettingKind::Bool {
+                default: ui_default.peer_messaging_enabled(),
+            },
+        },
+        SettingMeta {
             key: "split_and_tee_commands",
             category: SettingCategory::Agent,
             owner: SettingOwner::Shared,

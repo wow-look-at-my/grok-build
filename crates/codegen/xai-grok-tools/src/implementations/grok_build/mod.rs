@@ -26,6 +26,7 @@ pub mod bash;
 /// One tail truncation in this module walks to a char boundary by hand instead of calling `util::tail_bytes`.
 #[allow(clippy::string_slice)]
 pub mod ci;
+pub mod code_nav;
 pub mod copy_move;
 #[path = "deploy_app_stub.rs"]
 pub mod deploy_app;
@@ -43,6 +44,7 @@ pub mod lsp;
 pub mod media_bearer;
 pub(crate) mod media_client;
 pub mod monitor;
+pub mod peers;
 pub mod read_file;
 pub mod scheduler;
 pub mod search_replace;
@@ -61,6 +63,7 @@ pub use app_builder::AppBuilderDeployerConfig;
 pub use ask_user_question::AskUserQuestionTool;
 pub use bash::BashTool;
 pub use ci::{CI_TOOL_NAME, CiTool};
+pub use code_nav::{CODE_NAV_TOOL_NAME, CodeNavTool};
 pub use copy_move::{CopyFileTool, MoveFileTool};
 pub use deploy_app::DEPLOY_APP_TOOL_NAME;
 pub use enter_plan_mode::EnterPlanModeTool;
@@ -77,6 +80,10 @@ pub use kill_task::{KillTaskTool, KillTerminalCommandTool};
 pub use list_dir::ListDirTool;
 pub use lsp::LspTool;
 pub use monitor::tool::MonitorTool;
+pub use peers::{
+    PEER_TEXT_MAX_BYTES, PEERS_TOOL_NAME, POST_TITLE_MAX_CHARS, PeerNetwork, PeersTool,
+    author_name, notice_text, notice_title, render_peer_message,
+};
 pub use read_file::ReadFileTool;
 pub use scheduler::create::{
     SCHEDULER_CREATE_TOOL_NAME, SchedulerCreateTool, loop_schedule_instruction, loop_usage_message,

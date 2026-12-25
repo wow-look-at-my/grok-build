@@ -70,6 +70,8 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 [docs/tooltip-notes.md](docs/tooltip-notes.md) holds this section: how a renderer gives a control a tooltip, what hides it, and the model card.
 
+## Code index notes
+
 ## Copy-as-Markdown notes
 
 [docs/copy-as-markdown-notes.md](docs/copy-as-markdown-notes.md) holds this section. A mouse selection copies its Markdown source (`[ui].copy_format`), how a drawn cell maps back to source bytes, and the rule for each kind of selection.
@@ -374,6 +376,10 @@ Every one of those is the test doing its job. Making them pass there means weake
 ## `send_message` notes
 
 [docs/send-message-notes.md](docs/send-message-notes.md) holds this section.
+
+## Peer-messaging notes
+
+[docs/peer-messaging-notes.md](docs/peer-messaging-notes.md) holds this section. Sessions on one machine send each other direct messages and share a message board, and `send_message` takes several recipients with a value set for each. `/board` is the user's view of the board. The user writes on it as the user. `[ui].peer_messaging` turns it off. A subagent and a sandboxed process do not join.
 
 ## History-flattening notes
 

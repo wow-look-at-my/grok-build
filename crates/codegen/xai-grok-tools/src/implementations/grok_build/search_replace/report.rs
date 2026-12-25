@@ -195,4 +195,189 @@ pub(crate) fn failure_text(failure: &Failure, names: &EditParamNames) -> String 
             }
         }
         Failure::NormalizedAmbiguous => format!(
-            "The string to replace was found via Unicode normalization but the match is ambiguous (partial or overlapping). Use a more specific {old_string} that avoids lines with Unicode typography charact
+            "The string to replace was found via Unicode normalization but the match is ambiguous (partial or overlapping). Use a more specific {old_string} that avoids lines with Unicode typography characters."
+        ),
+        Failure::NotNearHint { hint, lines } if on_several_lines(lines) => format!(
+            "{old_string} starts at lines {}. Not exactly one of them is within {LINE_HINT_TOLERANCE} lines of {start_line} {hint}. Set {start_line} to the line of the one you want, or include more context.",
+            listed_lines(lines)
+        ),
+        Failure::NotNearHint { .. } => format!(
+            "{old_string} is on one line more than once. Include more context to only edit one occurrence, or use {replace_all} to replace all occurrences."
+        ),
+        Failure::EndNotFound { start_line } => format!(
+            "{old_string_end} was not found after the block start at line {start_line}. It must be the whole last line of the block, with its exact indentation."
+        ),
+        Failure::EndNotNearHint { expected, lines } => format!(
+            "{old_string_end} ends at lines {}. Not exactly one of them is within {LINE_HINT_TOLERANCE} lines of the expected line {expected}. Correct {end_line}, or put the line before the last line into {old_string_end} too.",
+            listed_lines(lines)
+        ),
+        Failure::Overlaps { edit } => {
+            format!("It overlaps edit {edit} of this call. Send it again alone.")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names() -> EditParamNames {
+        EditParamNames {
+            old_string: "old_string".to_owned(),
+            replace_all: "replace_all".to_owned(),
+            old_string_end: Some("old_string_end".to_owned()),
+            start_line: Some("start_line".to_owned()),
+            end_line: Some("end_line".to_owned()),
+            more_edits: Some("more_edits".to_owned()),
+        }
+    }
+
+    fn span(old: (usize, usize), new: (usize, usize), block: bool) -> AppliedSpan {
+        AppliedSpan {
+            old_line: old.0,
+            old_lines: old.1,
+            new_line: new.0,
+            new_lines: new.1,
+            block,
+        }
+    }
+
+    #[test]
+    fn line_count_ignores_one_line_break_at_the_end() {
+        assert_eq!(
+            ["", "a", "a\n", "a\nb", "a\nb\n", "\n"].map(line_count),
+            [0, 1, 1, 2, 2, 1]
+        );
+    }
+
+    #[test]
+    fn the_summary_names_the_lines_of_each_span() {
+        assert_eq!(
+            applied_summary(&[span((12, 1), (12, 1), false)]),
+            "Updated line 12."
+        );
+        assert_eq!(
+            applied_summary(&[span((120, 16), (120, 9), true)]),
+            "Updated lines 120-128 (was 120-135)."
+        );
+        assert_eq!(
+            applied_summary(&[
+                span((12, 1), (12, 1), false),
+                span((40, 2), (40, 5), false),
+                span((200, 11), (203, 0), true),
+            ]),
+            "Updated lines 12, 40-44. Deleted lines 200-210."
+        );
+        assert_eq!(
+            applied_summary(&[span((7, 1), (7, 0), false)]),
+            "Updated line 7."
+        );
+    }
+
+    #[test]
+    fn the_summary_caps_a_long_list() {
+        let spans: Vec<AppliedSpan> = (1..=11)
+            .map(|line| span((line, 1), (line, 1), false))
+            .collect();
+        assert_eq!(
+            applied_summary(&spans),
+            "Updated lines 1, 2, 3, 4, 5, 6, 7, 8 (and 3 more)."
+        );
+    }
+
+    fn numbered(lines: std::ops::Range<usize>) -> String {
+        lines
+            .map(|line| format!("    let value_{line} = compute_something({line});\n"))
+            .collect()
+    }
+
+    #[test]
+    fn mostly_unchanged_text_is_waste() {
+        let old = numbered(0..10);
+        let new = old.replace("value_4", "renamed");
+        assert_eq!(
+            waste_of(&old, &new, false),
+            Some(Waste::UnchangedLines {
+                unchanged: 9,
+                total: 10
+            })
+        );
+    }
+
+    #[test]
+    fn a_long_old_text_without_a_block_end_is_waste() {
+        let old = numbered(0..14);
+        assert_eq!(
+            waste_of(&old, "", false),
+            Some(Waste::LongOldText { lines: 14 })
+        );
+    }
+
+    #[test]
+    fn a_small_edit_and_a_block_edit_are_no_waste() {
+        let old = numbered(0..3);
+        assert_eq!(waste_of(&old, &old.replace("value_1", "x"), false), None);
+        assert_eq!(waste_of(&numbered(0..40), "", true), None);
+    }
+
+    #[test]
+    fn the_note_names_the_parameter_that_avoids_the_waste() {
+        let note = waste_note(
+            &[
+                Waste::LongOldText { lines: 14 },
+                Waste::UnchangedLines {
+                    unchanged: 30,
+                    total: 32,
+                },
+            ],
+            &names(),
+        )
+        .unwrap();
+        assert!(note.starts_with("30 of the 32 lines"), "{note}");
+        assert!(note.contains("more_edits"), "{note}");
+        let block = waste_note(&[Waste::LongOldText { lines: 14 }], &names()).unwrap();
+        assert!(block.contains("old_string_end"), "{block}");
+    }
+
+    #[test]
+    fn no_note_names_a_hidden_parameter() {
+        let hidden = EditParamNames {
+            old_string_end: None,
+            more_edits: None,
+            ..names()
+        };
+        assert_eq!(
+            waste_note(&[Waste::LongOldText { lines: 14 }], &hidden),
+            None
+        );
+        assert_eq!(
+            waste_note(
+                &[Waste::UnchangedLines {
+                    unchanged: 30,
+                    total: 32
+                }],
+                &hidden
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_match_lists_its_lines_only_when_a_line_hint_exists() {
+        let failure = Failure::Ambiguous {
+            lines: vec![3, 90],
+            kind: MatchKind::Exact,
+        };
+        let with_hint = failure_text(&failure, &names());
+        assert!(with_hint.contains("at lines 3, 90"), "{with_hint}");
+        assert!(with_hint.contains("start_line"), "{with_hint}");
+        let hidden = EditParamNames {
+            start_line: None,
+            ..names()
+        };
+        assert_eq!(
+            failure_text(&failure, &hidden),
+            "The string to replace was found multiple times in the file. Use replace_all to replace all occurrences, or include more context to only edit one occurrence."
+        );
+    }
+}
