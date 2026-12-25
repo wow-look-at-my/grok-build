@@ -47,6 +47,15 @@ impl TextDrag {
     }
 }
 
+/// A text selection as positions on the pre-wrap Markdown lines. `end` is one past the last cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MarkdownSelection {
+    pub start: xai_grok_markdown::CopyPos,
+    pub end: xai_grok_markdown::CopyPos,
+    /// The selection starts at the first cell of its line.
+    pub from_line_start: bool,
+}
+
 const MULTI_CLICK_TIMEOUT_MS: u128 = 300;
 
 pub(crate) fn format_blockquote(text: &str) -> String {
@@ -95,6 +104,44 @@ impl BlockViewerPane {
             return self.visual_plain_text().unwrap_or_default();
         }
         self.current_line_plain_text().unwrap_or_default()
+    }
+
+    /// The text selection of a Markdown viewer, for a copy as Markdown.
+    /// `None` for other viewers, with no selection, when a filter hides a line of it, and when it covers only preamble lines.
+    pub(crate) fn markdown_selection(&self) -> Option<MarkdownSelection> {
+        use xai_grok_markdown::CopyPos;
+        if self.kind != ViewerKind::Markdown {
+            return None;
+        }
+        let drag = self.text_drag.filter(TextDrag::covers_text)?;
+        let (start, end) = drag.ordered();
+        if (start.item_idx..=end.item_idx).any(|idx| self.list_state.to_visible(idx).is_none()) {
+            return None;
+        }
+        // A body item is one pre-wrap line, at the index after the preamble.
+        let pre = self.prepend_items.len();
+        let end_line = end.item_idx.checked_sub(pre)?;
+        let end_text = self.items.get(end_line)?.copy_text();
+        let end_col = crate::scrollback::types::col_past_grapheme(&end_text, end.col);
+        // A selection that starts in the preamble starts at the first Markdown line.
+        let (start_line, start_col) = match start.item_idx.checked_sub(pre) {
+            Some(line) => {
+                let text = self.items.get(line)?.copy_text();
+                (line, Self::col_at_char_start(&text, start.col))
+            }
+            None => (0, 0),
+        };
+        Some(MarkdownSelection {
+            start: CopyPos {
+                line: start_line,
+                col: usize::from(start_col),
+            },
+            end: CopyPos {
+                line: end_line,
+                col: usize::from(end_col),
+            },
+            from_line_start: start_col == 0,
+        })
     }
 
     fn unified_items_owned(&self) -> Vec<ContentLine> {

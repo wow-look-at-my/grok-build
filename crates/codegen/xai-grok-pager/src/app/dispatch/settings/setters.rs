@@ -894,6 +894,36 @@ pub(in crate::app::dispatch) fn set_keep_text_selection(
     }]
 }
 
+pub(super) fn set_copy_format_inner(kind: crate::appearance::CopyFormat) {
+    crate::appearance::cache::set_copy_format(kind);
+}
+
+/// Set what a mouse selection copies (markdown/text).
+/// SHELL-OWNED: persisted to `[ui].copy_format` via `Effect::PersistSetting`.
+pub(in crate::app::dispatch) fn set_copy_format(
+    app: &mut AppView,
+    kind: crate::appearance::CopyFormat,
+) -> Vec<Effect> {
+    let prev = crate::appearance::cache::load_copy_format();
+    if prev == kind {
+        return vec![];
+    }
+    set_copy_format_inner(kind);
+    refresh_open_settings_modals(app);
+    tracing::info!(
+        target: "settings",
+        key = "copy_format",
+        value = kind.as_canonical(),
+        "setting changed",
+    );
+    app.show_toast(&format!("\u{2713} Copy format: {}", kind.as_canonical()));
+    vec![Effect::PersistSetting {
+        key: "copy_format",
+        value: crate::settings::SettingValue::Enum(kind.as_canonical()),
+        rollback_value: crate::settings::SettingValue::Enum(prev.as_canonical()),
+    }]
+}
+
 /// State-only mutation for `scroll_speed`.
 /// Updates the process-wide cache and recomputes `app.scroll_config`.
 pub(super) fn set_scroll_speed_inner(app: &mut AppView, clamped: u8) {

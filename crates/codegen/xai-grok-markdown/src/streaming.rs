@@ -380,6 +380,33 @@ impl StreamingMarkdownRenderer {
         &self.source
     }
 
+    /// The copy source of the current view: which bytes of [`Self::source`] each drawn cell shows.
+    /// It comes from a fresh render of the whole source. `None` when that render draws other lines than the view.
+    /// A stream can hold lines that it drew before later text changed their meaning.
+    pub fn copy_source(&self, syntect: Option<&Syntect>) -> Option<crate::CopySource> {
+        let (fresh, copy) = crate::render_markdown_copy_source(
+            &self.source,
+            self.style,
+            self.pretty,
+            syntect,
+            self.max_table_width,
+            self.collapse_soft_breaks,
+        );
+        let same_text = |a: &ratatui::text::Line<'_>, b: &ratatui::text::Line<'_>| {
+            a.spans
+                .iter()
+                .flat_map(|span| span.content.bytes())
+                .eq(b.spans.iter().flat_map(|span| span.content.bytes()))
+        };
+        let same = fresh.lines.len() == self.output.lines.len()
+            && fresh
+                .lines
+                .iter()
+                .zip(&self.output.lines)
+                .all(|(a, b)| same_text(a, b));
+        same.then_some(copy)
+    }
+
     /// Get the number of frozen source bytes.
     pub fn frozen_bytes(&self) -> usize {
         self.frozen.source_bytes

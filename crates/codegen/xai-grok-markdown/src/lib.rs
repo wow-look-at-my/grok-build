@@ -39,6 +39,7 @@
 mod buffers;
 pub mod checkpoint;
 mod colors;
+mod copy_source;
 mod hyperlinks;
 mod latex;
 mod latex_delimiters;
@@ -61,6 +62,10 @@ pub use checkpoint::{Checkpoint, CheckpointKind};
 pub use colors::{
     ColorLevel, adapt_color, adapt_style, detect_color_level, get_color_level,
     polarity_safe_syntax, polarity_safe_syntax_ansi, set_color_level_cap, set_polarity_safe_syntax,
+};
+pub use copy_source::{
+    CellSeg, CopyAlign, CopyCell, CopyPos, CopySource, CopySpan, CopySpanKind, CopyTable, CopyText,
+    SourceSeg,
 };
 pub use latex_delimiters::{LatexDelimiterNormalizer, normalize_latex_delimiters};
 pub use output::{CodeBlockSpan, HyperlinkTarget, MarkdownRenderOutput, MarkdownRenderView};
@@ -150,6 +155,26 @@ pub(crate) fn render_markdown_ratatui_with_link_id(
     let next_link_id = parsed.next_link_id;
     let (output, checkpoint) = parsed.render_ratatui(pretty);
     (output, checkpoint, next_link_id)
+}
+
+/// Render the whole `text` and record the source of each drawn cell, for copy as Markdown.
+/// `text` is already normalized: this is the source that a [`StreamingMarkdownRenderer`] holds.
+pub fn render_markdown_copy_source(
+    text: &str,
+    ms: MarkdownStyle,
+    pretty: bool,
+    syntect: Option<&Syntect>,
+    max_table_width: Option<usize>,
+    collapse_soft_breaks: bool,
+) -> (MarkdownRenderOutput, CopySource) {
+    let mut buffers = MarkdownBuffers::new();
+    let (output, _checkpoint, copy) = MarkdownParser::new(text, ms, &mut buffers, syntect)
+        .max_table_width(max_table_width)
+        .collapse_soft_breaks(collapse_soft_breaks)
+        .record_copy_source(true)
+        .parse()
+        .render_ratatui_recorded(pretty);
+    (output, copy)
 }
 
 /// Render markdown to an ANSI-styled string.

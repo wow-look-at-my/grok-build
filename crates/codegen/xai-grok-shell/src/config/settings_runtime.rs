@@ -216,6 +216,7 @@ const STATIC_ROWS: &[(&str, StaticRuntime)] = &[
     ("scroll_lines", Pager),
     ("invert_scroll", Pager),
     ("keep_text_selection", Pager),
+    ("copy_format", Pager),
     ("default_selected_permission", Pager),
     (
         "toolset.ask_user_question.timeout_enabled",

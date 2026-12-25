@@ -1628,6 +1628,12 @@ fn move_setting_away_from_default(app: &mut AppView, key: crate::settings::Setti
                 app,
             );
         }
+        "copy_format" => {
+            let _ = dispatch(
+                Action::SetCopyFormat(crate::appearance::CopyFormat::Text),
+                app,
+            );
+        }
         "scroll_speed" => {
             let _ = dispatch(Action::SetScrollSpeed(75), app);
         }
@@ -2074,6 +2080,38 @@ fn set_keep_text_selection_rollback_restores_state() {
     assert_eq!(
         crate::appearance::cache::load_keep_text_selection(),
         TextSelection::Flash,
+        "rollback must restore cache"
+    );
+}
+#[test]
+fn set_copy_format_persists_and_rolls_back() {
+    use crate::appearance::CopyFormat;
+    crate::appearance::cache::set_copy_format(CopyFormat::Markdown);
+    let mut app = test_app_with_agent();
+    let effects = dispatch(Action::SetCopyFormat(CopyFormat::Text), &mut app);
+    assert_eq!(
+        crate::appearance::cache::load_copy_format(),
+        CopyFormat::Text
+    );
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::PersistSetting {
+                key: "copy_format",
+                value: crate::settings::SettingValue::Enum("text"),
+                rollback_value: crate::settings::SettingValue::Enum("markdown"),
+            }]
+        ),
+        "unexpected effects: {effects:?}"
+    );
+    let _ = apply_setting_rollback(
+        &mut app,
+        "copy_format",
+        &crate::settings::SettingValue::Enum("markdown"),
+    );
+    assert_eq!(
+        crate::appearance::cache::load_copy_format(),
+        CopyFormat::Markdown,
         "rollback must restore cache"
     );
 }
