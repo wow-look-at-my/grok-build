@@ -935,6 +935,9 @@ pub fn current_value_for(
         "keep_text_selection" => Some(SettingValue::Enum(
             crate::appearance::cache::load_keep_text_selection().as_canonical(),
         )),
+        "copy_format" => Some(SettingValue::Enum(
+            crate::appearance::cache::load_copy_format().as_canonical(),
+        )),
         // PAGER: read from the snapshot
         "multiline_mode" => Some(SettingValue::Bool(pager.multiline_mode)),
         "keep_awake" => Some(SettingValue::Enum(pager.keep_awake.as_canonical())),
@@ -1569,6 +1572,19 @@ mod tests {
                         "flash"
                     };
                     assert_eq!(*default, expected);
+                }
+                // copy_format: Option<String>; None reads as "markdown"
+                ("copy_format", SettingKind::Enum { default, .. }) => {
+                    let expected = ui
+                        .copy_format
+                        .as_deref()
+                        .and_then(crate::appearance::CopyFormat::from_canonical)
+                        .unwrap_or_default()
+                        .as_canonical();
+                    assert_eq!(
+                        *default, expected,
+                        "copy_format default drifts from UiConfig::default()",
+                    );
                 }
                 // voice_keybind_enabled: Option<bool>; None reads as true
                 ("voice_keybind_enabled", SettingKind::Bool { default }) => {

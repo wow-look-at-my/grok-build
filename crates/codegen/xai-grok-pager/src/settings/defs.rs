@@ -251,6 +251,20 @@ const MODEL_INPUT_DISPLAY_CHOICES: &[EnumChoice] = &[
     },
 ];
 
+// Canonicals match `CopyFormat::as_canonical`.
+const COPY_FORMAT_CHOICES: &[EnumChoice] = &[
+    EnumChoice {
+        canonical: "markdown",
+        display: "Markdown",
+        description: "Copy the Markdown source of the selection.",
+    },
+    EnumChoice {
+        canonical: "text",
+        display: "Plain text",
+        description: "Copy the text as drawn.",
+    },
+];
+
 // Scroll-input catalog. SHELL-owned, persisted to `[ui].scroll_mode`.
 // Canonical strings match `ScrollMode::as_canonical` (pinned by test).
 const SCROLL_MODE_CHOICES: &[EnumChoice] = &[
@@ -1591,6 +1605,28 @@ pub(crate) fn default_settings_with_subagent_rows(
             kind: SettingKind::Enum {
                 default: TextSelection::Flash.as_canonical(),
                 choices: TEXT_SELECTION_CHOICES,
+                supports_preview: false,
+            },
+        },
+        // SHELL-owned: persisted to `[ui].copy_format`, with a pager-side cache mirror.
+        SettingMeta {
+            key: "copy_format",
+            category: SettingCategory::Mouse,
+            owner: SettingOwner::Shell,
+            label: "Copy format",
+            description: "What a mouse selection copies from a rendered response: the Markdown source (tables, bold, code, links) or the plain text as drawn.",
+            keywords: &[
+                "copy",
+                "selection",
+                "markdown",
+                "text",
+                "clipboard",
+                "table",
+                "format",
+            ],
+            kind: SettingKind::Enum {
+                default: "markdown",
+                choices: COPY_FORMAT_CHOICES,
                 supports_preview: false,
             },
         },

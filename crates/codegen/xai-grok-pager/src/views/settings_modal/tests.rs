@@ -1087,6 +1087,7 @@ fn rows_contain_categories_and_settings_through_pr_14() {
         "scroll_lines",
         "invert_scroll",
         "keep_text_selection",
+        "copy_format",
         // SHARED-owned combine_queued_prompts (Editor category; read by both the pager drain and the shell promote.
         "combine_queued_prompts",
         "follow_up_behavior",

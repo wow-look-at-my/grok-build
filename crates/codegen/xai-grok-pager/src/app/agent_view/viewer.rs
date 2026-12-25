@@ -1148,6 +1148,48 @@ impl AgentView {
         InputOutcome::Changed
     }
 
+    /// Take the text that the last drag release or multi-click in the block viewer copies.
+    /// It is the Markdown source of the selection when there is one, else the drawn text.
+    fn take_block_viewer_drag_copy(&mut self) -> Option<String> {
+        let viewer = self.block_viewer.as_mut()?;
+        let drawn = viewer.drag_copy_text.take()?;
+        let entry_id = viewer.entry_id;
+        let markdown = viewer
+            .markdown_selection()
+            .and_then(|selection| self.block_viewer_markdown(entry_id, selection));
+        Some(markdown.unwrap_or(drawn))
+    }
+
+    /// Markdown source of a text selection in the block viewer.
+    /// `None` when the setting copies plain text, in raw mode, and when the drawn text is the answer.
+    fn block_viewer_markdown(
+        &self,
+        entry_id: crate::scrollback::entry::EntryId,
+        selection: crate::views::block_viewer::MarkdownSelection,
+    ) -> Option<String> {
+        use xai_grok_markdown::CopyText;
+        if crate::appearance::cache::load_copy_format() != crate::appearance::CopyFormat::Markdown {
+            return None;
+        }
+        let content = self
+            .scrollback
+            .get_by_id(entry_id)?
+            .block
+            .viewer_markdown_content()?;
+        let text = content.with_copy_source(|source, index| {
+            index.markdown_for(
+                source,
+                selection.start,
+                selection.end,
+                selection.from_line_start,
+            )
+        })??;
+        match text {
+            CopyText::Source(markdown) if !markdown.is_empty() => Some(markdown),
+            CopyText::Source(_) | CopyText::Rendered => None,
+        }
+    }
+
     /// Handle a mouse event when the block viewer modal is open.
     pub(in crate::app) fn handle_block_viewer_mouse(
         &mut self,
@@ -1189,7 +1231,10 @@ impl AgentView {
         }
 
         // Collect any pending copy text: drag-release auto-copy (like scrollback finish_text_drag) or Y/y key handler copy
-        let drag_text = viewer.drag_copy_text.take();
+        let drag_text = self.take_block_viewer_drag_copy();
+        let Some(ref mut viewer) = self.block_viewer else {
+            return InputOutcome::Changed;
+        };
         let entry_id = viewer.entry_id;
         let key_text = if drag_text.is_none() {
             self.scrollback
@@ -1225,3 +1270,7 @@ impl AgentView {
 #[cfg(test)]
 #[path = "viewer_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "viewer_copy_markdown_tests.rs"]
+mod copy_markdown_tests;

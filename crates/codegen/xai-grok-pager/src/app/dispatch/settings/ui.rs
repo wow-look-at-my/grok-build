@@ -4,20 +4,21 @@ use super::setters::{
     pr13_effective_default, set_ask_user_question_timeout_enabled_inner, set_auto_dark_theme_inner,
     set_auto_light_theme_inner, set_collapsed_edit_blocks_inner, set_combine_queued_prompts_inner,
     set_compact_mode, set_compact_mode_inner, set_confirm_before_rewind_inner,
-    set_contextual_hint_inner, set_default_model_inner, set_default_selected_permission_inner,
-    set_display_refresh_auto_cadence_inner, set_follow_up_behavior_inner,
-    set_group_tool_verbs_inner, set_harness_model_inner, set_hunk_tracker_mode_inner,
-    set_invert_scroll_inner, set_keep_awake_inner, set_keep_text_selection_inner,
-    set_max_thoughts_width_inner, set_memory_setting_inner, set_min_output_tokens_per_sec_inner,
-    set_model_group_model_inner, set_model_input_display_inner, set_multiline_mode,
-    set_output_rate_max_retries_inner, set_output_rate_sustained_secs_inner,
-    set_output_rate_window_secs_inner, set_page_flip_on_send_inner, set_peer_messaging_inner,
-    set_prompt_suggestions_inner, set_remember_tool_approvals_inner, set_render_mermaid_inner,
-    set_request_priority_inner, set_required_answer_inner, set_respect_manual_folds_inner,
-    set_scroll_lines_inner, set_scroll_mode_inner, set_scroll_speed_inner,
-    set_show_thinking_blocks_inner, set_show_tips_inner, set_split_and_tee_commands_inner,
-    set_stop_gate_ci_failing_inner, set_stop_gate_unfinished_todos_inner, set_subagent_model_inner,
-    set_theme_inner, set_thinking_summaries_inner, set_thinking_summary_history_min_count_inner,
+    set_contextual_hint_inner, set_copy_format_inner, set_default_model_inner,
+    set_default_selected_permission_inner, set_display_refresh_auto_cadence_inner,
+    set_follow_up_behavior_inner, set_group_tool_verbs_inner, set_harness_model_inner,
+    set_hunk_tracker_mode_inner, set_invert_scroll_inner, set_keep_awake_inner,
+    set_keep_text_selection_inner, set_max_thoughts_width_inner, set_memory_setting_inner,
+    set_min_output_tokens_per_sec_inner, set_model_group_model_inner,
+    set_model_input_display_inner, set_multiline_mode, set_output_rate_max_retries_inner,
+    set_output_rate_sustained_secs_inner, set_output_rate_window_secs_inner,
+    set_page_flip_on_send_inner, set_peer_messaging_inner, set_prompt_suggestions_inner,
+    set_remember_tool_approvals_inner, set_render_mermaid_inner, set_request_priority_inner,
+    set_required_answer_inner, set_respect_manual_folds_inner, set_scroll_lines_inner,
+    set_scroll_mode_inner, set_scroll_speed_inner, set_show_thinking_blocks_inner,
+    set_show_tips_inner, set_split_and_tee_commands_inner, set_stop_gate_ci_failing_inner,
+    set_stop_gate_unfinished_todos_inner, set_subagent_model_inner, set_theme_inner,
+    set_thinking_summaries_inner, set_thinking_summary_history_min_count_inner,
     set_thinking_summary_history_window_secs_inner, set_timeline_inner, set_timestamps,
     set_timestamps_inner, set_ttft_timeout_secs_inner, set_voice_capture_mode_inner,
     set_voice_keybind_enabled_inner, set_voice_stt_language_inner,
@@ -755,6 +756,9 @@ pub(in crate::app::dispatch) fn action_for_reset(
         ("keep_text_selection", SettingValue::Enum(s)) => {
             crate::appearance::TextSelection::from_canonical(s).map(Action::SetKeepTextSelection)
         }
+        ("copy_format", SettingValue::Enum(s)) => {
+            crate::appearance::CopyFormat::from_canonical(s).map(Action::SetCopyFormat)
+        }
         ("scroll_speed", SettingValue::Int(v)) => Some(Action::SetScrollSpeed(*v)),
         ("scroll_mode", SettingValue::Enum(s)) => {
             crate::appearance::ScrollMode::from_canonical(s).map(Action::SetScrollMode)
@@ -1198,6 +1202,11 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         ("keep_text_selection", SettingValue::Enum(s)) => {
             if let Some(kind) = crate::appearance::TextSelection::from_canonical(s) {
                 set_keep_text_selection_inner(kind);
+            }
+        }
+        ("copy_format", SettingValue::Enum(s)) => {
+            if let Some(kind) = crate::appearance::CopyFormat::from_canonical(s) {
+                set_copy_format_inner(kind);
             }
         }
         // render_mermaid: restore the cache mirror to the canonical value.

@@ -1378,6 +1378,14 @@ pub(crate) async fn persist_setting(
                 .await
                 .map_err(|e| e.to_string())
         }
+        "copy_format" => {
+            let SettingValue::Enum(s) = value else {
+                return Err(kind_mismatch("copy_format", "Enum", &value));
+            };
+            xai_grok_shell::util::config::set_copy_format(s.to_string())
+                .await
+                .map_err(|e| e.to_string())
+        }
         "respect_manual_folds" => {
             let SettingValue::Bool(b) = value else {
                 return Err(kind_mismatch("respect_manual_folds", "Bool", &value));

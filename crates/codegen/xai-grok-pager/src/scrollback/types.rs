@@ -166,6 +166,17 @@ pub struct BlockLine {
     /// logical pre-wrap content, so hyperlink column mapping must exclude it when rebuilding pre-wrap coordinates from
     /// post-wrap segments.
     pub indent_width: usize,
+    /// The wrapped Markdown row that this line draws. Copy as Markdown maps the line back to the source with it.
+    pub md_row: Option<MdRow>,
+}
+
+/// A wrapped row of a [`MarkdownContent`](crate::scrollback::blocks::markdown_content::MarkdownContent).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MdRow {
+    /// Index of the row in the wrapped output of the content.
+    pub row: u32,
+    /// Display column in the row where the selectable text starts.
+    pub sel_col: u16,
 }
 
 impl Default for BlockLine {
@@ -182,6 +193,7 @@ impl Default for BlockLine {
             joiner: None,
             link_target: None,
             indent_width: 0,
+            md_row: None,
         }
     }
 }
@@ -719,6 +731,7 @@ mod tests {
             joiner: None,
             link_target: None,
             indent_width: 0,
+            md_row: None,
         };
     }
 

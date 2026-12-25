@@ -87,6 +87,8 @@ Copy the most recent response's source markdown to the clipboard. Pass a number 
 
 Every copy is also written to a backup file — `~/.grok/last-copy.txt` by default, or `GROK_COPY_FILE` if set. Confirmed copies toast briefly (e.g. `Copied!`). Unverified OSC 52 deliveries and clipboard-unreachable fallbacks name the backup path so you can recover the text.
 
+A mouse selection copies Markdown too. Drag across a part of a response and release: bold, italics, `code`, links and tables keep their markers. A rectangle of table cells copies as a table. A selection inside one code block or one inline code span copies the code alone, so a command pastes into a shell as it is. Set **Copy format** in `/settings` (`ui.copy_format`) to `text` to copy the text as drawn.
+
 ### `/export`
 
 Export the conversation to a file or the clipboard.

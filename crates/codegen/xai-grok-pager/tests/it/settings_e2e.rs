@@ -38,6 +38,7 @@ const ALL_SETTINGS_EXERCISED: &[&str] = &[
     "compact_on_model_switch",
     "session_recap",
     "keep_text_selection",
+    "copy_format",
     "theme",
     "auto_dark_theme",
     "auto_light_theme",
@@ -2358,6 +2359,7 @@ fn registry_kind_membership_through_pr_14() {
             "auto_dark_theme",
             "auto_light_theme",
             "background_request_priority",
+            "copy_format",
             "default_selected_permission",
             "follow_up_behavior",
             "hunk_tracker_mode",
@@ -2459,6 +2461,7 @@ fn enum_settings_membership_through_pr_14() {
             "auto_dark_theme",
             "auto_light_theme",
             "background_request_priority",
+            "copy_format",
             "default_selected_permission",
             "follow_up_behavior",
             "hunk_tracker_mode",
@@ -2487,6 +2490,9 @@ fn defaults_round_trip_through_registry() {
     // `current_value_for` for these keys reads process-wide caches, not `ui`.
     xai_grok_pager::appearance::cache::set_keep_text_selection(
         xai_grok_pager::appearance::TextSelection::Flash,
+    );
+    xai_grok_pager::appearance::cache::set_copy_format(
+        xai_grok_pager::appearance::CopyFormat::Markdown,
     );
     xai_grok_pager::appearance::cache::set_show_thinking_blocks(true);
     xai_grok_pager::appearance::cache::set_prompt_suggestions(true);
@@ -2528,6 +2534,7 @@ fn defaults_round_trip_through_registry() {
             // A session reads the memory rows when it starts.
             "memory.embedding.model" => SettingValue::String(String::new()),
             "keep_text_selection" => SettingValue::Enum("flash"),
+            "copy_format" => SettingValue::Enum("markdown"),
             "theme" => SettingValue::Enum("groknight"),
             "auto_dark_theme" => SettingValue::Enum("groknight"),
             "auto_light_theme" => SettingValue::Enum("grokday"),

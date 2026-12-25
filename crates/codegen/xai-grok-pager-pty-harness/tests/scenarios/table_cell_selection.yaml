@@ -1,5 +1,5 @@
 name: table-cell-selection
-description: Validate table-aware selection — a drag inside a rendered table selects by cell (within-cell text, cross-cell TSV) instead of sweeping whole lines across columns.
+description: Validate table-aware selection with the text copy format — a drag inside a rendered table selects by cell (within-cell text, cross-cell TSV) instead of sweeping whole lines across columns.
 terminal:
   rows: 40
   cols: 100
@@ -10,9 +10,12 @@ environment:
       value: "scripted-test 1 127.0.0.1 2"
   # word_select persists highlights (no 150ms flash race) and enables the
   # multi-click ladder the whole-table triple-click rides on.
+  # copy_format = "text" copies the drawn cells. The Markdown default has its
+  # own scenario, table_cell_selection_markdown.yaml.
   config_toml: |
     [ui]
     keep_text_selection = "word_select"
+    copy_format = "text"
 mock:
   response: |
     Here is the roster:

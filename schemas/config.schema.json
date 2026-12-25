@@ -2164,6 +2164,13 @@
 					],
 					"description": "How a \"Sent to the model\" row shows (`hidden` | `collapsed` | `expanded`)."
 				},
+				"copy_format": {
+					"type": [
+						"string",
+						"null"
+					],
+					"description": "What a mouse selection in the transcript copies (`markdown` | `text`)."
+				},
 				"hunk_tracker_mode": {
 					"type": [
 						"string",

@@ -127,6 +127,9 @@ pub struct UiConfig {
     /// How a "Sent to the model" row shows (`hidden` | `collapsed` | `expanded`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_input_display: Option<String>,
+    /// What a mouse selection in the transcript copies (`markdown` | `text`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_format: Option<String>,
     /// Hunk-tracker mode the pager advertises to the agent (`agent_only` | `all_dirty` | `off`).
     /// Written by the pager's settings modal; read at connect time (CLI `--hunk-tracker-mode` / `GROK_HUNK_TRACKER` override it).
     /// Unset defaults to `off`, which disables hunk tracking entirely.
@@ -348,6 +351,7 @@ impl Default for UiConfig {
             scroll_lines: None,
             render_mermaid: None,
             model_input_display: None,
+            copy_format: None,
             hunk_tracker_mode: None,
             voice_capture_mode: None,
             voice_stt_language: None,

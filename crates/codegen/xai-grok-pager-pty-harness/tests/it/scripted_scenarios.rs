@@ -103,6 +103,12 @@ async fn scripted_table_cell_selection() {
     run_scenario("table_cell_selection.yaml").await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn scripted_table_cell_selection_markdown() {
+    run_scenario("table_cell_selection_markdown.yaml").await;
+}
+
 /// Type-to-find pickers carry vim-mode. With vim-mode on, the command palette
 /// opens in INPUT (a letter filters immediately).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
