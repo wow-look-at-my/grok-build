@@ -13121,7 +13121,7 @@ name = "xai-ratatui-inline"
 version = "0.1.0"
 dependencies = [
  "ansi-width",
- "anstyle-parse 0.2.7",
+ "anstyle-parse 1.0.1",
  "anyhow",
  "colored_json",
  "crossterm",

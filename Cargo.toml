@@ -135,7 +135,7 @@ ansi-to-tui = "7.0.0"
 ansi-width = "0.1"
 anstyle = "1.0"
 anstyle-lossy = "1.1.4"
-anstyle-parse = "0.2"
+anstyle-parse = "1.0"
 anstyle-syntect = "1.0.4"
 anyhow = { version = "1", features = ["backtrace"] }
 arboard = "3.6"
