@@ -31,7 +31,7 @@ use crate::views::shortcuts_bar::HintItem;
 
 mod selection;
 
-pub(crate) use selection::format_blockquote;
+pub(crate) use selection::{MarkdownSelection, format_blockquote};
 pub use selection::{TextDrag, TextEndpoint};
 
 /// A single line of content displayed in the block viewer's ListPane.

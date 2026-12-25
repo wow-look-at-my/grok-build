@@ -163,9 +163,10 @@ async fn quote_block_drag_copy_excludes_bars_pty() {
         harness.screen_contents()
     );
     let joined = payloads.join("\n");
+    // The copy is Markdown: each quote line has its source marker, not the drawn bar.
     assert!(
-        joined.contains(&format!("{QUOTE_ALPHA} first\n{QUOTE_BRAVO} second")),
-        "clipboard should contain both quote lines joined by a newline; payloads={payloads:?}"
+        joined.contains(&format!("> {QUOTE_ALPHA} first\n> {QUOTE_BRAVO} second")),
+        "clipboard should contain both quote lines as Markdown; payloads={payloads:?}"
     );
     assert!(
         !joined.contains('│'),

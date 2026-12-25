@@ -102,6 +102,12 @@ fn apply_body_rail(output: &mut BlockOutput, ctx: &BlockContext) {
     }
 }
 
+/// Tag a body line with the wrapped Markdown row that it draws. Call it before a prefix goes in front of the row.
+fn with_md_row(row: usize, mut line: BlockLine) -> BlockLine {
+    line.md_row = super::markdown_content::md_row(row, &line.content, &line.selectable);
+    line
+}
+
 /// Body wrap width: the in-body rail prefix spends [`BODY_RAIL_WIDTH`] of the content columns.
 /// The markdown must wrap that much narrower to keep `desired_height` and the painted rows in agreement.
 fn body_wrap_width(ctx: &BlockContext) -> usize {
@@ -282,6 +288,11 @@ impl ThinkingBlock {
     /// Mutable access to the underlying markdown content.
     pub fn content_mut(&mut self) -> &mut MarkdownContent {
         &mut self.content
+    }
+
+    /// Width that the body wraps the content to in `ctx`.
+    pub(crate) fn body_wrap_width(&self, ctx: &BlockContext) -> usize {
+        body_wrap_width(ctx)
     }
 
     /// Get copyable text for this block.
@@ -472,15 +483,19 @@ impl ThinkingBlock {
                         .lines
                         .iter()
                         .zip(wrapped.joiners.iter())
-                        .map(|(line, joiner)| {
-                            Self::thinking_body_line(
-                                line,
-                                joiner,
-                                &strip,
-                                bg_base,
-                                fg_default,
-                                blend_factor,
-                                emphasis,
+                        .enumerate()
+                        .map(|(row, (line, joiner))| {
+                            with_md_row(
+                                row,
+                                Self::thinking_body_line(
+                                    line,
+                                    joiner,
+                                    &strip,
+                                    bg_base,
+                                    fg_default,
+                                    blend_factor,
+                                    emphasis,
+                                ),
                             )
                         })
                         .collect(),
@@ -498,20 +513,24 @@ impl ThinkingBlock {
             output_lines.push(ellipsis.into());
 
             // Last N lines (with blending)
-            for (line, joiner) in wrapped
+            for (row, (line, joiner)) in wrapped
                 .lines
                 .iter()
                 .zip(wrapped.joiners.iter())
+                .enumerate()
                 .skip(total - n)
             {
-                output_lines.push(Self::thinking_body_line(
-                    line,
-                    joiner,
-                    &strip,
-                    bg_base,
-                    fg_default,
-                    blend_factor,
-                    emphasis,
+                output_lines.push(with_md_row(
+                    row,
+                    Self::thinking_body_line(
+                        line,
+                        joiner,
+                        &strip,
+                        bg_base,
+                        fg_default,
+                        blend_factor,
+                        emphasis,
+                    ),
                 ));
             }
 
@@ -545,15 +564,19 @@ impl ThinkingBlock {
                     .lines
                     .iter()
                     .zip(wrapped.joiners.iter())
-                    .map(|(line, joiner)| {
-                        Self::thinking_body_line(
-                            line,
-                            joiner,
-                            &strip,
-                            bg_base,
-                            fg_default,
-                            blend_factor,
-                            emphasis,
+                    .enumerate()
+                    .map(|(row, (line, joiner))| {
+                        with_md_row(
+                            row,
+                            Self::thinking_body_line(
+                                line,
+                                joiner,
+                                &strip,
+                                bg_base,
+                                fg_default,
+                                blend_factor,
+                                emphasis,
+                            ),
                         )
                     })
                     .collect(),

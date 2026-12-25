@@ -440,6 +440,7 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `ui.contextual_hints.ssh_wrap` | `boolean` | `yes` | `user` | Recommend `grok wrap` when SSH lacks a clipboard sink. |
 | `ui.contextual_hints.undo` | `boolean` | `yes` | `user` | Ctrl+Z restores a wiped prompt draft tip. |
 | `ui.contextual_hints.word_select` | `boolean` | `yes` | `user` | After double-click with fold/nav selection, point at Word select in settings. |
+| `ui.copy_format` | `markdown / text` | `yes` | `user` | What a mouse selection copies. Default `markdown`: the Markdown source. `text`: the plain text as drawn. |
 | `ui.cursor_blink` | `boolean` | `yes` | `user` | Force blinking (true) or steady (false) block cursor. Unset inherits the terminal. |
 | `ui.dashboard.enabled` | `boolean` | `yes` | `user` | Show the agent dashboard. |
 | `ui.dashboard.grouping` | `state / directory` | `yes` | `user` | How dashboard rows group. |

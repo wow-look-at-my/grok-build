@@ -16,6 +16,9 @@ use crate::buffers::{
 };
 use crate::checkpoint::Checkpoint;
 use crate::colors::adapt_style;
+use crate::copy_source::{
+    CopySource, CopyTable, Piece, SourceRecorder, source_lines, trim_line_end,
+};
 use crate::hyperlinks::{ChunkLinkRange, chunk_link_offsets, emit_segment_hyperlinks};
 use crate::output::{HyperlinkTarget, MarkdownRenderOutput};
 use crate::parse::ParsedMarkdown;
@@ -139,16 +142,33 @@ impl<'a> std::fmt::Display for StyledStr<'a> {
 }
 
 impl<'a, 'b> ParsedMarkdown<'a, 'b> {
-    fn apply_transforms<'t>(&self, text: &'t str, start: usize, pretty: bool) -> Cow<'t, str> {
+    /// Apply the transforms that overlap `text` (at source byte `start`). `pieces` gets the source range of each part of the result.
+    fn apply_transforms_mapped<'t>(
+        &self,
+        text: &'t str,
+        start: usize,
+        pretty: bool,
+        mut pieces: Option<&mut Vec<Piece>>,
+    ) -> Cow<'t, str> {
+        let end = start + text.len();
+        let unchanged = |pieces: Option<&mut Vec<Piece>>| {
+            if let Some(pieces) = pieces {
+                pieces.push(Piece {
+                    out: 0..text.len(),
+                    src: start..end,
+                    exact: true,
+                });
+            }
+            Cow::Borrowed(text)
+        };
         if self.buffers.transforms.is_empty() {
-            return Cow::Borrowed(text);
+            return unchanged(pieces);
         }
         // Raw mode applies only `force` transforms (e.g. soft-break collapse).
         if !pretty && !self.buffers.transforms.iter().any(|t| t.force) {
-            return Cow::Borrowed(text);
+            return unchanged(pieces);
         }
 
-        let end = start + text.len();
         let mut result = String::new();
         let mut pos = start;
         let mut applied = false;
@@ -169,22 +189,43 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
             if t_start > pos
                 && let Some(before) = text.get((pos - start)..(t_start - start))
             {
+                if let Some(pieces) = pieces.as_deref_mut() {
+                    pieces.push(Piece {
+                        out: result.len()..result.len() + before.len(),
+                        src: pos..t_start,
+                        exact: true,
+                    });
+                }
                 result.push_str(before);
             }
 
             // Apply transform
+            if let Some(pieces) = pieces.as_deref_mut() {
+                pieces.push(Piece {
+                    out: result.len()..result.len() + transform.to.len(),
+                    src: t_start..t_end,
+                    exact: false,
+                });
+            }
             result.push_str(&transform.to);
 
             pos = t_end;
         }
 
         if !applied {
-            Cow::Borrowed(text)
+            unchanged(pieces)
         } else {
             // Copy remaining text
             if pos < end
                 && let Some(rest) = text.get(pos - start..)
             {
+                if let Some(pieces) = pieces {
+                    pieces.push(Piece {
+                        out: result.len()..result.len() + rest.len(),
+                        src: pos..end,
+                        exact: true,
+                    });
+                }
                 result.push_str(rest);
             }
             Cow::Owned(result)
@@ -533,6 +574,30 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
     /// If `pretty` is true, syntax markers are hidden.
     /// Returns rendered lines, line source map, and optional checkpoint.
     pub fn render_ratatui(&mut self, pretty: bool) -> (MarkdownRenderOutput, Option<Checkpoint>) {
+        let (output, checkpoint, _tables) =
+            self.render_ratatui_with(pretty, &mut SourceRecorder::off());
+        (output, checkpoint)
+    }
+
+    /// [`Self::render_ratatui`], plus the source of each drawn cell. The parser must have recorded copy sources.
+    pub(crate) fn render_ratatui_recorded(
+        &mut self,
+        pretty: bool,
+    ) -> (MarkdownRenderOutput, Option<Checkpoint>, CopySource) {
+        let mut rec = SourceRecorder::on();
+        let (output, checkpoint, tables) = self.render_ratatui_with(pretty, &mut rec);
+        let spans = std::mem::take(&mut self.buffers.copy_spans);
+        let lines = rec.into_lines();
+        debug_assert_eq!(lines.len(), output.lines.len());
+        (output, checkpoint, CopySource::new(lines, spans, tables))
+    }
+
+    /// `rec` gets one entry for each line that goes to the output, at the same index.
+    fn render_ratatui_with(
+        &mut self,
+        pretty: bool,
+        rec: &mut SourceRecorder,
+    ) -> (MarkdownRenderOutput, Option<Checkpoint>, Vec<CopyTable>) {
         let render_events = self.build_render_events();
 
         self.buffers.current_spans.clear();
@@ -542,6 +607,8 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
         let mut line_source_map: Vec<usize> = Vec::new();
         let mut hyperlinks: Vec<HyperlinkTarget> = Vec::new();
         let mut tables: Vec<TableCopyMeta> = Vec::new();
+        let mut copy_tables: Vec<CopyTable> = Vec::new();
+        let mut pieces: Vec<Piece> = Vec::new();
 
         let mut last_pos = 0;
         let mut replace: Option<usize> = None;
@@ -626,6 +693,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                             line_source_map.push(current_source_line);
                             let line = Line::from(std::mem::take(&mut self.buffers.current_spans));
                             lines.push(line);
+                            rec.end_line();
                             cur_col_in_line = 0;
                         }
                         checkpoint_output_lines = Some(lines.len());
@@ -672,6 +740,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                                 {
                                     line_source_map.push(current_source_line);
                                     lines.push(Line::default());
+                                    rec.end_line();
                                     cur_col_in_line = 0;
                                 }
                                 in_hidden_code_block = !in_hidden_code_block;
@@ -696,7 +765,13 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                                     |&i| self.buffers.highlights.get(i).map(|h| h.style),
                                 ));
 
-                            let transformed = self.apply_transforms(text, range_start, pretty);
+                            pieces.clear();
+                            let transformed = self.apply_transforms_mapped(
+                                text,
+                                text_start,
+                                pretty,
+                                rec.is_on().then_some(&mut pieces),
+                            );
                             let ratatui_style: ratatui::style::Style = style.style_into();
 
                             let chunk_src_start = text_start;
@@ -745,6 +820,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                                     } else {
                                         line
                                     });
+                                    rec.end_line();
                                     if byte_offset > last_line_count_pos {
                                         current_source_line += count_newlines_in_range(
                                             last_line_count_pos,
@@ -773,6 +849,11 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                                         .current_spans
                                         .push(Span::styled(segment.to_string(), ratatui_style));
                                     cur_col_in_line += unicode_display_width(segment);
+                                    rec.chunk(
+                                        &transformed,
+                                        &pieces,
+                                        seg_x_offset..seg_x_offset + segment.len(),
+                                    );
                                 }
                                 byte_offset += segment.len() + 1;
                                 seg_x_offset += segment.len() + 1;
@@ -802,6 +883,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                             );
                         }
                         let code_start_source_line = current_source_line;
+                        rec.begin_replace(self.text, repl.range.clone());
 
                         for (line_idx, line_spans) in repl.highlighted.iter().enumerate() {
                             current_source_line = code_start_source_line + line_idx;
@@ -822,6 +904,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                                         ))
                                         .style(code_bg_style);
                                         lines.push(line);
+                                        rec.end_replace_line(self.text);
                                         current_source_line += 1;
                                         cur_col_in_line = 0;
                                     }
@@ -830,6 +913,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                                             .current_spans
                                             .push(Span::styled(segment.to_string(), ratatui_style));
                                         cur_col_in_line += unicode_display_width(segment);
+                                        rec.replace_cells(segment);
                                     }
                                 }
                             }
@@ -840,6 +924,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                                     Line::from(std::mem::take(&mut self.buffers.current_spans))
                                         .style(code_bg_style);
                                 lines.push(line);
+                                rec.end_replace_line(self.text);
                                 cur_col_in_line = 0;
                             }
                         }
@@ -873,6 +958,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                         if !self.buffers.current_spans.is_empty() {
                             line_source_map.push(current_source_line);
                             lines.push(Line::from(std::mem::take(&mut self.buffers.current_spans)));
+                            rec.end_line();
                             // cur_col_in_line is reset unconditionally after the block lines are emitted below
                         }
 
@@ -886,6 +972,13 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                         }
                         let table_start_source_line = current_source_line;
                         let table_base_line = lines.len();
+                        // A table row shows its own source line. A math block has no rows: each of its lines shows the whole block.
+                        let row_sources = if rec.is_on() && trepl.n_cols > 0 {
+                            source_lines(self.text, trepl.range.clone())
+                        } else {
+                            Vec::new()
+                        };
+                        let block_source = trim_line_end(self.text, trepl.range.clone());
 
                         for (line_idx, styled_line) in trepl.styled_lines.iter().enumerate() {
                             let offset = trepl
@@ -896,6 +989,21 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                             current_source_line = table_start_source_line + offset;
                             line_source_map.push(current_source_line);
                             lines.push(styled_line.clone());
+                            let src = if trepl.n_cols > 0 {
+                                row_sources.get(offset).cloned().unwrap_or(0..0)
+                            } else {
+                                block_source.clone()
+                            };
+                            rec.block_line(styled_line, src);
+                        }
+                        if let Some(copy) = &trepl.copy {
+                            copy_tables.push(CopyTable {
+                                line_index: table_base_line,
+                                line_count: trepl.styled_lines.len(),
+                                n_cols: trepl.n_cols,
+                                aligns: copy.aligns.clone(),
+                                cells: copy.cells.clone(),
+                            });
                         }
                         // Translate table-local hyperlink coordinates into absolute line indices and append to the global list
                         for link in &trepl.hyperlinks {
@@ -948,10 +1056,12 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                             );
                         }
                         let start_source_line = current_source_line;
+                        let diagram_source = trim_line_end(self.text, mrepl.range.clone());
 
                         for styled_line in &mrepl.styled_lines {
                             line_source_map.push(start_source_line);
                             lines.push(styled_line.clone());
+                            rec.block_line(styled_line, diagram_source.clone());
                         }
                         cur_col_in_line = 0;
 
@@ -985,7 +1095,13 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
             // Apply force transforms only; non-force transforms have never been applied in this trailing path
             // Force transforms preserve byte length, so source offsets below stay valid
             let raw = self.text.get(last_pos..len).unwrap_or("");
-            let transformed = self.apply_transforms(raw, last_pos, false);
+            pieces.clear();
+            let transformed = self.apply_transforms_mapped(
+                raw,
+                last_pos,
+                false,
+                rec.is_on().then_some(&mut pieces),
+            );
             debug_assert_eq!(transformed.len(), raw.len());
             let text: &str = &transformed;
             let is_only_whitespace = text.as_bytes().iter().all(u8::is_ascii_whitespace);
@@ -1042,6 +1158,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                         } else {
                             line
                         });
+                        rec.end_line();
                         if byte_offset > last_line_count_pos {
                             current_source_line += count_newlines_in_range(
                                 last_line_count_pos,
@@ -1070,6 +1187,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                             .current_spans
                             .push(Span::raw(segment.to_string()));
                         cur_col_in_line += unicode_display_width(segment);
+                        rec.chunk(text, &pieces, seg_x_offset..seg_x_offset + segment.len());
                     }
                     byte_offset += segment.len() + 1;
                     seg_x_offset += segment.len() + 1;
@@ -1088,6 +1206,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
             } else {
                 line
             });
+            rec.end_line();
         }
 
         // If checkpoint wasn't captured during event processing, compute it based on the number of newlines in the text up to checkpoint byte
@@ -1149,6 +1268,7 @@ impl<'a, 'b> ParsedMarkdown<'a, 'b> {
                 tables,
             },
             checkpoint,
+            copy_tables,
         )
     }
 }
