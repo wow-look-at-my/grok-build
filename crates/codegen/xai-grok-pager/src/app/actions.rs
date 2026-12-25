@@ -464,9 +464,8 @@ pub enum Action {
     SetRenderMermaid(crate::appearance::RenderMermaid),
     /// Set how "Sent to the model" rows show (hidden/collapsed/expanded).
     SetModelInputDisplay(crate::appearance::ModelInputDisplay),
-    /// Delegates to `set_vim_mode` so the new value is persisted to `ui.vim_mode` in config.json, the same path as the settings modal.
-    /// Set vim-style scrollback keybindings. SHELL-owned: persisted to `ui.vim_mode` in config.json via `Effect::PersistSetting`.
-    /// Used by the settings modal; the `ToggleVimMode` variant covers the `/vim-mode` slash-command path.
+    /// Set what a mouse selection copies (markdown/text).
+    SetCopyFormat(crate::appearance::CopyFormat),
     /// Toggle the per-tool "Always allow …" prompt options. SHELL-owned; persisted to `[ui].remember_tool_approvals`. Running sessions take it.
     SetRememberToolApprovals(bool),
     /// Toggle the ask_user_question timeout. SHELL-owned; persisted to `[toolset.ask_user_question].timeout_enabled`.

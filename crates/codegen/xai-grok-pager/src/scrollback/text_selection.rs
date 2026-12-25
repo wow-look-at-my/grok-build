@@ -845,6 +845,74 @@ pub fn reconstruct_table_selection_text_with_meta(
     }
 }
 
+/// The cell that a `TableCell` selection is in, and the byte range of the cell's plain text that it covers.
+/// `None` without the copy metadata of the table: the plain text of the cell is not known then.
+pub(crate) fn table_cell_plain_range(
+    geom: &TableGeometry,
+    drag: &ActiveTextDrag,
+    text_at: impl Fn(usize) -> Option<String>,
+    meta: Option<&TableCopyMeta>,
+) -> Option<(CellRef, Range<usize>)> {
+    if drag.kind != SelectionKind::TableCell {
+        return None;
+    }
+    let anchor = SelectionEndpoint {
+        block_line_idx: drag.anchor.block_line_idx,
+        col_within_range: drag.anchor.col_within_range,
+    };
+    let head = SelectionEndpoint {
+        block_line_idx: drag.head.block_line_idx,
+        col_within_range: drag.head.col_within_range,
+    };
+    let cell = geom.cell_at(anchor.block_line_idx, anchor.col_within_range)?;
+    let copy = geom.cell_copy(cell, meta)?;
+    let band = geom.band(cell.col);
+    let ((l0, c0), (l1, c1)) = table_cell_span(geom, cell, anchor, head);
+
+    // Each drawn line of the cell holds one fragment of the plain text, in order.
+    let mut cursor = 0usize;
+    let mut covered: Option<Range<usize>> = None;
+    for line in geom.row_lines(cell.row) {
+        let text = text_at(line)?;
+        let drawn = crate::scrollback::types::slice_display_cols(&text, band.start, band.end);
+        let fragment = drawn.trim();
+        if fragment.is_empty() {
+            continue;
+        }
+        let fragment_start = cursor + copy.text.get(cursor..)?.find(fragment)?;
+        cursor = fragment_start + fragment.len();
+        if line < l0 || line > l1 {
+            continue;
+        }
+        let start = if line == l0 {
+            endpoint_start_col(&text, c0).max(band.start)
+        } else {
+            band.start
+        };
+        let end = if line == l1 {
+            endpoint_end_col(&text, c1).min(band.end)
+        } else {
+            band.end
+        };
+        let selected = crate::scrollback::types::slice_display_cols(&text, start, end);
+        let picked = selected.trim();
+        if picked.is_empty() {
+            continue;
+        }
+        // Bytes of the drawn band before the picked text, less the padding before the fragment.
+        let before = crate::scrollback::types::slice_display_cols(&text, band.start, start).len()
+            + (selected.len() - selected.trim_start().len());
+        let padding = drawn.len() - drawn.trim_start().len();
+        let picked_start = fragment_start + before.saturating_sub(padding);
+        let picked_end = (picked_start + picked.len()).min(cursor);
+        covered = Some(match covered {
+            Some(range) => range.start..picked_end,
+            None => picked_start..picked_end,
+        });
+    }
+    covered.map(|range| (cell, range))
+}
+
 /// Uniform selection band in the classic inverted colors (`bg_base` on `text_primary`).
 /// Styled spans (inline code, links, syntax highlighting) join the band instead of inverting to their own colors.
 /// Terminal-native / colorless themes fall back to reverse video.

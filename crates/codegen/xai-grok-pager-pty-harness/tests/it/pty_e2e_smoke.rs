@@ -14,6 +14,8 @@ mod dock_crowded_sections;
 mod dock_hover_stop_background_task;
 #[path = "pty_e2e/doubled_lines_out_of_band_repro.rs"]
 mod doubled_lines_out_of_band_repro;
+#[path = "pty_e2e/drag_copy_is_markdown_pty.rs"]
+mod drag_copy_is_markdown_pty;
 #[path = "pty_e2e/embedded_mode_boots_without_hanging_on_blocked_backend.rs"]
 mod embedded_mode_boots_without_hanging_on_blocked_backend;
 #[path = "pty_e2e/first_prompt_waits_for_model_catalog.rs"]

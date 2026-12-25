@@ -11,6 +11,7 @@
 
 pub mod cache;
 mod config;
+pub mod copy_format;
 pub mod follow_up_behavior;
 pub mod model_input_display;
 pub mod permission_cursor;
@@ -26,6 +27,7 @@ pub use config::{
     RawAltScreenMode, RawAppearanceConfig, RawTerminalConfig, ScrollConfig, ScrollbackConfig,
     ScrollbarConfig, ToolBullet, ToolConfig, parse_appearance_config, persist_respect_manual_folds,
 };
+pub use copy_format::CopyFormat;
 pub use follow_up_behavior::FollowUpBehavior;
 pub use model_input_display::ModelInputDisplay;
 pub use render_mermaid::RenderMermaid;

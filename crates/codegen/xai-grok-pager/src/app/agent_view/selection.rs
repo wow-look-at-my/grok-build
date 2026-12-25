@@ -4,6 +4,8 @@ use super::{
     AgentPane, AgentView, DEFAULT_SELECTION_HIGHLIGHT_DURATION_MS, MULTI_CLICK_TIMEOUT_MS,
 };
 use crate::app::app_view::InputOutcome;
+use crate::scrollback::blocks::markdown_content::CopyIndex;
+use crate::scrollback::copy_markdown;
 use crate::scrollback::table_geometry::{CellRef, TableGeometry};
 use crate::scrollback::text_selection::{
     ActiveBlockDrag, ActiveTextDrag, AutoScrollDirection, DragAutoScrollState, PendingBlockDrag,
@@ -13,12 +15,14 @@ use crate::scrollback::text_selection::{
     drag_threshold_exceeded, reconstruct_full_selection_text,
     reconstruct_full_selection_text_with_boundaries, reconstruct_selection_text,
     reconstruct_selection_text_with_boundaries, reconstruct_table_selection_text_with_meta,
-    resolve_table_drag_kind, semantic_selection_at,
+    resolve_table_drag_kind, semantic_selection_at, table_cell_plain_range,
 };
+use crate::scrollback::types::BlockLine;
 use crate::views::btw_overlay::BTW_OVERLAY_ENTRY_IDX;
 use crossterm::event::MouseEvent;
 use ratatui::layout::Rect;
 use std::time::{Duration, Instant};
+use xai_grok_markdown::CopyText;
 
 /// Two fold/nav double-clicks on assistant text within this window count as a repeated selection attempt and fire the word-select tip.
 /// Must be well over [`MULTI_CLICK_TIMEOUT_MS`] so it measures separate gestures.
@@ -714,9 +718,122 @@ impl AgentView {
         }
     }
 
+    /// Markdown that `f` makes from the drawn lines of an entry (or the `/btw` panel) and the copy index of its Markdown.
+    /// `None` when the setting copies plain text, when the block draws no Markdown, and when the drawn text is the answer.
+    /// The caller then copies the plain text.
+    fn markdown_copy(
+        &self,
+        entry_idx: usize,
+        range_id: u16,
+        width_override: Option<u16>,
+        f: impl FnOnce(&[BlockLine], &CopyIndex<'_>) -> Option<CopyText>,
+    ) -> Option<String> {
+        if crate::appearance::cache::load_copy_format() != crate::appearance::CopyFormat::Markdown {
+            return None;
+        }
+        let text = if entry_idx == BTW_OVERLAY_ENTRY_IDX {
+            let width = width_override.or_else(|| {
+                self.last_btw_selection_model
+                    .visible_block_content_width(BTW_OVERLAY_ENTRY_IDX)
+            })?;
+            self.with_btw_output(range_id, width_override, |_, lines, content| {
+                content.with_copy_index(usize::from(width), |copy| f(lines, &copy))
+            })??
+        } else {
+            let scrollback = if let Some(ref child_id) = self.active_subagent
+                && let Some(child) = self.subagent_views.get(child_id)
+            {
+                &child.scrollback
+            } else {
+                &self.scrollback
+            };
+            let abs_idx = entry_idx + scrollback.visible_entry_range().start;
+            // The same width as the plain copy: see the width note in `reconstruct_drag_copy`.
+            let content_width = width_override.or_else(|| {
+                self.last_scrollback_selection_model
+                    .visible_block_content_width(entry_idx)
+            })?;
+            let entry = scrollback.get(abs_idx)?;
+            let appearance = scrollback.appearance();
+            let ctx = entry.context(content_width, appearance, scrollback.cwd());
+            let (content, wrap_width) = entry.block.markdown_copy_source(&ctx)?;
+            entry.ensure_cached(content_width, appearance, false, scrollback.cwd());
+            let rendered = entry.cached_rendered_output_ref();
+            content.with_copy_index(wrap_width, |copy| f(&rendered.output.lines, &copy))?
+        };
+        match text? {
+            CopyText::Source(markdown) if !markdown.is_empty() => Some(markdown),
+            CopyText::Source(_) | CopyText::Rendered => None,
+        }
+    }
+
+    /// Markdown for the linear selection from `anchor` to `head`, both inclusive, in one range of an entry.
+    fn markdown_for_endpoints(
+        &self,
+        entry_idx: usize,
+        range_id: u16,
+        anchor: SelectionEndpoint,
+        head: SelectionEndpoint,
+    ) -> Option<String> {
+        let hit = |end: SelectionEndpoint| RangeHit {
+            entry_idx,
+            range_id,
+            block_line_idx: end.block_line_idx,
+            col_within_range: end.col_within_range,
+        };
+        let drag = ActiveTextDrag {
+            anchor: hit(anchor),
+            head: hit(head),
+            kind: SelectionKind::Linear,
+            anchor_content_width: None,
+        };
+        self.markdown_copy(entry_idx, range_id, None, |lines, copy| {
+            copy_markdown::linear_markdown(lines, &drag, copy)
+        })
+    }
+
+    /// Markdown for a table-shaped drag: a table for a rectangle of cells, the Markdown of the text for a selection in one cell.
+    fn markdown_table_drag_copy(
+        &self,
+        drag: &ActiveTextDrag,
+        geom: &TableGeometry,
+    ) -> Option<String> {
+        let (entry_idx, range_id) = (drag.anchor.entry_idx, drag.anchor.range_id);
+        // The table metadata and the copy index borrow the same content, so read them one after the other.
+        let cell_plain = self
+            .with_entry_table_copy_source(
+                entry_idx,
+                range_id,
+                drag.anchor_content_width,
+                geom,
+                |src, meta| {
+                    // The same check as the plain copy: a re-wrap since the drag started moves every line.
+                    if TableGeometry::detect(src, drag.anchor.block_line_idx).as_ref() != Some(geom)
+                    {
+                        return None;
+                    }
+                    Some(table_cell_plain_range(geom, drag, src, meta))
+                },
+            )
+            .flatten()?;
+        self.markdown_copy(
+            entry_idx,
+            range_id,
+            drag.anchor_content_width,
+            |lines, copy| copy_markdown::table_markdown(lines, geom, drag, cell_plain, copy),
+        )
+    }
+
     /// Clipboard text for a finished drag, tagged with the kind that produced it (`Linear` when a table copy fell through).
     /// The persisted highlight then mirrors what reached the clipboard.
     fn reconstruct_drag_copy(&self, drag: &ActiveTextDrag) -> Option<(String, SelectionKind)> {
+        if drag.kind != SelectionKind::Linear
+            && let Some(geom) =
+                self.drag_table_geometry_for(drag.anchor.entry_idx, drag.anchor.range_id)
+            && let Some(markdown) = self.markdown_table_drag_copy(drag, geom)
+        {
+            return Some((markdown, drag.kind));
+        }
         if drag.kind != SelectionKind::Linear
             && let Some(geom) =
                 self.drag_table_geometry_for(drag.anchor.entry_idx, drag.anchor.range_id)
@@ -741,6 +858,14 @@ impl AgentView {
                 .flatten()
         {
             return Some((text, drag.kind));
+        }
+        if let Some(markdown) = self.markdown_copy(
+            drag.anchor.entry_idx,
+            drag.anchor.range_id,
+            drag.anchor_content_width,
+            |lines, copy| copy_markdown::linear_markdown(lines, drag, copy),
+        ) {
+            return Some((markdown, SelectionKind::Linear));
         }
         if drag.anchor.entry_idx == BTW_OVERLAY_ENTRY_IDX {
             // Same wrap as table detect/copy (`MarkdownContent::output` + trimmed selection text)
@@ -1010,6 +1135,8 @@ impl AgentView {
 
         let appearance = self.scrollback.appearance().clone();
         let mut parts: Vec<String> = Vec::new();
+        let copy_markdown =
+            crate::appearance::cache::load_copy_format() == crate::appearance::CopyFormat::Markdown;
 
         for idx in start..=end {
             let Some(entry) = self.scrollback.entry(idx) else {
@@ -1052,6 +1179,15 @@ impl AgentView {
                 is_selected: self.scrollback.selected() == Some(idx),
                 cwd: Some(self.session.cwd.clone()),
             };
+
+            // A block that shows all of its Markdown copies as that Markdown.
+            if copy_markdown
+                && let Some(markdown) = entry.block.markdown_source_in_state(&ctx)
+                && !markdown.trim().is_empty()
+            {
+                parts.push(markdown.trim_end().to_string());
+                continue;
+            }
 
             if let Some(text) = entry.block.copy_visible_text_in_state(&ctx)
                 && !text.is_empty()
@@ -1261,7 +1397,15 @@ impl AgentView {
             kind: SelectionKind::Linear,
         });
         self.selection_created_at = Some(Instant::now());
-        self.copy_to_clipboard_debounced(&selection.text);
+        let text = self
+            .markdown_for_endpoints(
+                hit.entry_idx,
+                hit.range_id,
+                selection.anchor,
+                selection.head,
+            )
+            .unwrap_or(selection.text);
+        self.copy_to_clipboard_debounced(&text);
 
         if hit.entry_idx != BTW_OVERLAY_ENTRY_IDX {
             self.scrollback.set_selected(Some(hit.entry_idx));
@@ -1304,17 +1448,22 @@ impl AgentView {
             return;
         };
 
+        let anchor = SelectionEndpoint {
+            block_line_idx: hit.block_line_idx,
+            col_within_range: 0,
+        };
+        let head = SelectionEndpoint {
+            block_line_idx: hit.block_line_idx,
+            col_within_range: width.saturating_sub(1),
+        };
+        let clipboard_text = self
+            .markdown_for_endpoints(hit.entry_idx, hit.range_id, anchor, head)
+            .unwrap_or(clipboard_text);
         self.persistent_text_selection = Some(PersistentTextSelection {
             entry_idx: hit.entry_idx,
             range_id: hit.range_id,
-            anchor: SelectionEndpoint {
-                block_line_idx: hit.block_line_idx,
-                col_within_range: 0,
-            },
-            head: SelectionEndpoint {
-                block_line_idx: hit.block_line_idx,
-                col_within_range: width.saturating_sub(1),
-            },
+            anchor,
+            head,
             origin: SelectionOrigin::TripleClick,
             kind: SelectionKind::Linear,
         });
@@ -1418,17 +1567,22 @@ impl AgentView {
             )
         };
 
+        let anchor = SelectionEndpoint {
+            block_line_idx: first_block_line_idx,
+            col_within_range: 0,
+        };
+        let head = SelectionEndpoint {
+            block_line_idx: last_block_line_idx,
+            col_within_range: last_width.saturating_sub(1),
+        };
+        let clipboard_text = self
+            .markdown_for_endpoints(hit.entry_idx, hit.range_id, anchor, head)
+            .or(clipboard_text);
         self.persistent_text_selection = Some(PersistentTextSelection {
             entry_idx: hit.entry_idx,
             range_id: hit.range_id,
-            anchor: SelectionEndpoint {
-                block_line_idx: first_block_line_idx,
-                col_within_range: 0,
-            },
-            head: SelectionEndpoint {
-                block_line_idx: last_block_line_idx,
-                col_within_range: last_width.saturating_sub(1),
-            },
+            anchor,
+            head,
             origin: SelectionOrigin::TripleClick,
             kind: SelectionKind::Linear,
         });
@@ -1462,6 +1616,11 @@ impl AgentView {
         ) else {
             return false;
         };
+        let clipboard_text = self
+            .markdown_copy(hit.entry_idx, hit.range_id, None, |lines, copy| {
+                copy_markdown::cell_markdown(lines, &geometry, cell, copy)
+            })
+            .unwrap_or(clipboard_text);
 
         let lines = geometry.row_lines(cell.row);
         let band = geometry.band(cell.col);
@@ -1511,6 +1670,22 @@ impl AgentView {
         ) else {
             return false;
         };
+        // The whole table as Markdown is its source rows: a linear selection from the top border to the bottom border.
+        let table_lines = geometry.line_range();
+        let clipboard_text = self
+            .markdown_for_endpoints(
+                hit.entry_idx,
+                hit.range_id,
+                SelectionEndpoint {
+                    block_line_idx: table_lines.start,
+                    col_within_range: 0,
+                },
+                SelectionEndpoint {
+                    block_line_idx: table_lines.end.saturating_sub(1),
+                    col_within_range: geometry.band(head_cell.col).end,
+                },
+            )
+            .unwrap_or(clipboard_text);
 
         let first = geometry.row_lines(0);
         let last = geometry.row_lines(head_cell.row);
@@ -1547,6 +1722,10 @@ impl AgentView {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "selection_copy_markdown_tests.rs"]
+mod copy_markdown_tests;
 
 #[cfg(test)]
 mod tests {
