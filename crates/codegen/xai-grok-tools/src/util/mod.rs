@@ -50,3 +50,5 @@ pub use truncate::{
     truncate_str, truncate_str_with_marker,
 };
 pub use xai_tty_utils::detach_std_command;
+#[cfg(unix)]
+pub use xai_tty_utils::wait_until_group_leader;

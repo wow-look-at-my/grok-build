@@ -48,7 +48,7 @@ fn run_hooks() {
             serde_json::json!({
                 "hooks": [{
                     "type": "command",
-                    "command": format!("test \"$MARK\" = {i}"),
+                    "command": format!("test \"$MARK\" = {i} && ! (exec 3</dev/tty) 2>/dev/null"),
                     "env": { "MARK": i.to_string(), "PATH": "/usr/bin:/bin" },
                 }]
             })
@@ -116,6 +116,44 @@ fn a_hook_starts_without_a_fork() {
 fn inner_no_fork() {
     run_hooks();
     assert_eq!(FORKS.load(Ordering::SeqCst), 0);
+}
+
+/// An agent that runs inside the TUI process has the user's terminal. Its hooks must not reach it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_hook_leaves_the_terminal_without_a_fork() {
+    run_without_a_terminal("inner_no_fork_with_terminal", &[]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "a_hook_leaves_the_terminal_without_a_fork runs it"]
+fn inner_no_fork_with_terminal() {
+    use std::os::fd::AsRawFd;
+    // A session leader with no terminal takes the first one it opens.
+    let pty = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open("/dev/ptmx")
+        .unwrap();
+    let mut name = [0; 64];
+    // SAFETY: the fd is an open pty master, and the buffer length is its real length.
+    unsafe {
+        assert_eq!(libc::grantpt(pty.as_raw_fd()), 0);
+        assert_eq!(libc::unlockpt(pty.as_raw_fd()), 0);
+        assert_eq!(
+            libc::ptsname_r(pty.as_raw_fd(), name.as_mut_ptr(), name.len()),
+            0
+        );
+    }
+    // SAFETY: `ptsname_r` wrote a NUL-terminated name.
+    let name = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) };
+    let _terminal = std::fs::File::open(name.to_str().unwrap()).unwrap();
+    std::fs::File::open("/dev/tty").expect("this process has a terminal now");
+    run_hooks();
+    assert_eq!(FORKS.load(Ordering::SeqCst), 0);
+    // A close of the master hangs up this process before it can report.
+    std::mem::forget(pty);
 }
 
 /// `GROK_TOOLS_RESET_CHILD_OOM` needs a `pre_exec` callback, so these spawns do fork.

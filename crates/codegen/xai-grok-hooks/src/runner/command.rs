@@ -111,8 +111,16 @@ impl SpawnedHook {
     /// Blocks until the child runs its program. Call it off the runtime thread.
     /// A session polls all its hooks on one thread, so a slow spawn there delays every one of them.
     fn start(mut cmd: tokio::process::Command) -> std::io::Result<Self> {
-        #[allow(clippy::disallowed_methods)]
-        let child = cmd.spawn()?;
+        let runtime = tokio::runtime::Handle::current();
+        let child = xai_grok_sandbox::child_net::spawn_with_child_network_restricted(|| {
+            let _runtime = runtime.enter();
+            #[allow(clippy::disallowed_methods)]
+            cmd.spawn()
+        })?;
+        #[cfg(unix)]
+        if let Some(pid) = child.id() {
+            xai_grok_tools::util::wait_until_group_leader(pid);
+        }
         let group = hook_process_group(&child);
         Ok(Self {
             reap: HookProcessGuard::arm(group.clone()),
@@ -262,10 +270,14 @@ pub async fn run_command_hook(
         tokio::process::Command::new(command_path)
     };
 
+    #[cfg(unix)]
+    {
+        cmd = xai_grok_tools::util::detach_command_cheaply(cmd);
+    }
+    #[cfg(not(unix))]
+    xai_grok_tools::util::detach_command(&mut cmd);
     // In a shared leader the hook runs in the environment of its session's client, not in the leader's.
     xai_grok_tools::util::session_base_env::apply(&mut cmd, Some(ctx.session_id));
-    xai_grok_tools::util::detach_command_cheaply(&mut cmd);
-    xai_grok_sandbox::child_net::restrict_child_network(&mut cmd);
 
     #[cfg(not(unix))]
     let env_root = {

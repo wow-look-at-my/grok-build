@@ -206,16 +206,48 @@ fn has_controlling_tty() -> bool {
 
 /// [`detach_command`] for a child that a large process starts often.
 /// Any `pre_exec` callback makes std `fork`, which copies the page tables of the whole process.
-/// That takes most of a second at 10 GB. With no controlling TTY there is nothing to detach from, so
-/// a process group is enough and std uses `posix_spawn`, which copies nothing.
+/// That takes most of a second at 10 GB. Without a callback std uses `posix_spawn`, which copies nothing.
+/// With no controlling TTY, a process group is enough. With one, `setsid(1)` leaves it on Linux.
+/// Call this before `cmd` gets an environment or a folder: only the program and arguments are kept.
 /// The program must be an absolute path: std also forks for a bare name when `PATH` is set on `cmd`.
-pub fn detach_command_cheaply(cmd: &mut tokio::process::Command) {
+#[must_use]
+pub fn detach_command_cheaply(mut cmd: tokio::process::Command) -> tokio::process::Command {
     #[cfg(unix)]
-    if std::env::var_os(RESET_CHILD_OOM_ENV).is_none() && !has_controlling_tty() {
-        cmd.process_group(0);
-        return;
+    if std::env::var_os(RESET_CHILD_OOM_ENV).is_none() {
+        if !has_controlling_tty() {
+            cmd.process_group(0);
+            return cmd;
+        }
+        #[cfg(target_os = "linux")]
+        if std::path::Path::new(SETSID).exists() {
+            let mut wrapped = tokio::process::Command::new(SETSID);
+            wrapped
+                .arg(cmd.as_std().get_program())
+                .args(cmd.as_std().get_args());
+            return wrapped;
+        }
     }
-    detach_command(cmd);
+    detach_command(&mut cmd);
+    cmd
+}
+
+/// It keeps the PID: it forks only as a group leader, and a child of this process is not one.
+#[cfg(target_os = "linux")]
+const SETSID: &str = "/usr/bin/setsid";
+
+/// Wait until `pid` leads its own group, so that `killpg` reaches it. `setsid(1)` gets there a moment
+/// after the spawn returns. The bound only ends the wait for a child that never does.
+#[cfg(unix)]
+pub fn wait_until_group_leader(pid: u32) {
+    let pid = pid as libc::pid_t;
+    for _ in 0..200 {
+        // SAFETY: `getpgid` reads kernel state and takes no pointer.
+        let group = unsafe { libc::getpgid(pid) };
+        if group == pid || group < 0 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }
 
 /// Configure a short-lived search child ([`detach_command`], no stdin) that is
