@@ -95,6 +95,7 @@ pub(crate) const ALL_TOOL_KINDS: &[ToolKind] = &[
     ToolKind::Workflow,
     ToolKind::Ci,
     ToolKind::Git,
+    ToolKind::CodeNav,
     ToolKind::SendMessage,
     ToolKind::Feedback,
     ToolKind::Other,
@@ -130,7 +131,7 @@ pub(crate) fn kind_allowed(mode: CapabilityMode, kind: ToolKind) -> bool {
         }
 
         // Inspect class.
-        Lsp | ListDir | List | Ci | Git => {
+        Lsp | ListDir | List | Ci | Git | CodeNav => {
             matches!(mode, M::ReadOnly | M::ReadWrite | M::Execute)
         }
 

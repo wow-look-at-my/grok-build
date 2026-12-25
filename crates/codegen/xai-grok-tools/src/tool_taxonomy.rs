@@ -69,6 +69,7 @@ impl ToolKind {
             ToolKind::Workflow => "Workflow",
             ToolKind::Ci => "CI Status",
             ToolKind::Git => "Git",
+            ToolKind::CodeNav => "Code Navigation",
             ToolKind::SendMessage => "Send Message",
             ToolKind::Feedback => "Feedback",
             ToolKind::Other => "Tool",
@@ -92,6 +93,7 @@ impl ToolKind {
             | ToolKind::ExitPlan
             | ToolKind::Ci
             | ToolKind::Git
+            | ToolKind::CodeNav
             | ToolKind::AskUser => true,
             ToolKind::Edit
             | ToolKind::Delete

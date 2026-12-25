@@ -55,6 +55,21 @@ ${%- if tools.by_kind.task and agent_usage_note %}
 ${{ agent_usage_note }}
 </agent_usage>
 ${%- endif %}
+${%- if tools.by_kind.code_nav %}
+
+<code_navigation>
+`${{ tools.by_kind.code_nav }}` answers questions about code from an index inside this process. Use it first:
+- To see a function, type, constant or field, call "find" with its name. It returns the declaration with its source, so the search and the file read that follow it are not needed.
+- Before you read a file of more than a few hundred lines, call "outline", then "find" the symbols you need.
+- To learn who calls or uses a name, call "refs".
+- To search text across the tree, call "search". To find a file by its name, call "files".
+- Before you write a helper, call "find" for the name you give it, and "dups" when you suspect a copy.
+${%- if tools.by_kind.execute %}
+- Do not run `rg`, `grep -r`, `find`, `fd` or `ls -R` in `${{ tools.by_kind.execute }}` to look through code. Each one starts a process, and its lines name no function.
+${%- endif %}
+- Send independent lookups together in one response.
+</code_navigation>
+${%- endif %}
 
 ${%- if tools.by_kind.execute or tools.by_kind.monitor %}
 

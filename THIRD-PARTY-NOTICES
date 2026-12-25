@@ -3717,6 +3717,20 @@ Additional requirements / notices:
   Upstream license expression: (Apache-2.0 OR MIT) AND BSD-3-Clause. For this distribution, obligations are satisfied under: BSD-3-Clause, Apache-2.0, MIT.
 
 --------------------------------------------------------------------------------
+encoding_rs_io 0.1.8
+--------------------------------------------------------------------------------
+Source:  https://github.com/BurntSushi/encoding_rs_io
+License: MIT  (upstream declares: MIT OR Apache-2.0)
+
+Copyright notice:
+  Copyright (c) 2015 Andrew Gallant
+
+License text: see Part II — MIT
+
+Additional requirements / notices:
+  Upstream license expression: MIT OR Apache-2.0. For this distribution, obligations are satisfied under: MIT.
+
+--------------------------------------------------------------------------------
 endi 1.1.1
 --------------------------------------------------------------------------------
 Source:  https://github.com/zeenix/endi
@@ -5687,6 +5701,48 @@ Additional requirements / notices:
   VENDORED WITH LOCAL MODIFICATIONS:
   Vendored at third_party/graphlib_rust/. Local modifications: rustfmt only (no semantic change); ordered_hashmap dependency repointed to sibling vendored crate. See Cargo.toml VENDORING NOTES.
   Apache-2.0 change notice: this package was modified as described above. Modified files remain under the Apache License 2.0.
+
+--------------------------------------------------------------------------------
+grep-matcher 0.1.9
+--------------------------------------------------------------------------------
+Source:  https://github.com/BurntSushi/ripgrep/tree/master/crates/matcher
+License: MIT  (upstream declares: Unlicense OR MIT)
+
+Copyright notice:
+  Copyright (c) 2015 Andrew Gallant
+
+License text: see Part II — MIT
+
+Additional requirements / notices:
+  Upstream license expression: Unlicense OR MIT. For this distribution, obligations are satisfied under: MIT.
+
+--------------------------------------------------------------------------------
+grep-regex 0.1.14
+--------------------------------------------------------------------------------
+Source:  https://github.com/BurntSushi/ripgrep/tree/master/crates/regex
+License: MIT  (upstream declares: Unlicense OR MIT)
+
+Copyright notice:
+  Copyright (c) 2015 Andrew Gallant
+
+License text: see Part II — MIT
+
+Additional requirements / notices:
+  Upstream license expression: Unlicense OR MIT. For this distribution, obligations are satisfied under: MIT.
+
+--------------------------------------------------------------------------------
+grep-searcher 0.1.17
+--------------------------------------------------------------------------------
+Source:  https://github.com/BurntSushi/ripgrep/tree/master/crates/searcher
+License: MIT  (upstream declares: Unlicense OR MIT)
+
+Copyright notice:
+  Copyright (c) 2015 Andrew Gallant
+
+License text: see Part II — MIT
+
+Additional requirements / notices:
+  Upstream license expression: Unlicense OR MIT. For this distribution, obligations are satisfied under: MIT.
 
 --------------------------------------------------------------------------------
 grid 1.0.1
@@ -14235,6 +14291,41 @@ Copyright notice:
 License text: see Part II — MIT
 
 --------------------------------------------------------------------------------
+tree-sitter-c 0.24.2
+--------------------------------------------------------------------------------
+Source:  https://github.com/tree-sitter/tree-sitter-c
+License: MIT
+
+Copyright notice:
+  Copyright (c) 2014 Max Brunsfeld
+
+License text: see Part II — MIT
+
+--------------------------------------------------------------------------------
+tree-sitter-c-sharp 0.25.1
+--------------------------------------------------------------------------------
+Source:  https://github.com/tree-sitter/tree-sitter-c-sharp
+License: MIT
+
+Copyright notice:
+  Copyright (c) 2014-2023 Max Brunsfeld, Damien Guard, Amaan Qureshi, and contributors.
+
+License text: see Part II — MIT
+
+--------------------------------------------------------------------------------
+tree-sitter-cpp 0.23.4
+--------------------------------------------------------------------------------
+Source:  https://github.com/tree-sitter/tree-sitter-cpp
+License: MIT
+
+Copyright notice:
+  Copyright holders / authors (from package metadata):
+    - Max Brunsfeld <maxbrunsfeld@gmail.com>
+    - Amaan Qureshi <amaanq12@gmail.com>
+
+License text: see Part II — MIT
+
+--------------------------------------------------------------------------------
 tree-sitter-go 0.25.0
 --------------------------------------------------------------------------------
 Source:  https://github.com/tree-sitter/tree-sitter-go
@@ -14242,6 +14333,20 @@ License: MIT
 
 Copyright notice:
   Copyright (c) 2014 Max Brunsfeld
+
+License text: see Part II — MIT
+
+--------------------------------------------------------------------------------
+tree-sitter-java 0.23.5
+--------------------------------------------------------------------------------
+Source:  https://github.com/tree-sitter/tree-sitter-java
+License: MIT
+
+Copyright notice:
+  Copyright holders / authors (from package metadata):
+    - Ayman Nadeem <aymannadeem@github.com>
+    - Max Brunsfeld <maxbrunsfeld@gmail.com>
+    - Amaan Qureshi <amaanq12@gmail.com>
 
 License text: see Part II — MIT
 
@@ -14277,6 +14382,19 @@ License: MIT
 
 Copyright notice:
   Copyright (c) 2016 Max Brunsfeld
+
+License text: see Part II — MIT
+
+--------------------------------------------------------------------------------
+tree-sitter-ruby 0.23.1
+--------------------------------------------------------------------------------
+Source:  https://github.com/tree-sitter/tree-sitter-ruby
+License: MIT
+
+Copyright notice:
+  Copyright holders / authors (from package metadata):
+    - Max Brunsfeld <maxbrunsfeld@gmail.com>
+    - Amaan Qureshi <amaanq12@gmail.com>
 
 License text: see Part II — MIT
 

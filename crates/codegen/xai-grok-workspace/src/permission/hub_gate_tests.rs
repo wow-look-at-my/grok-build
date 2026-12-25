@@ -56,6 +56,11 @@ fn daemon_tool_table() -> Vec<(&'static str, Value, Class)> {
         ("list_dir", json!({"target_directory": "/tmp"}), Class::Read),
         ("grep", json!({"pattern": "x"}), Class::Grep),
         (
+            "code_nav",
+            json!({"action": "find", "query": "main"}),
+            Class::Grep,
+        ),
+        (
             "search_replace",
             json!({"file_path": "/tmp/a", "old_string": "a", "new_string": "b"}),
             Class::Write,
