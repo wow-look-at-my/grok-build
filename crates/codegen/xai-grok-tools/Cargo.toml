@@ -10,6 +10,8 @@ autotests = false
 anyhow = { workspace = true }
 arc-swap = { workspace = true }
 xai-dirs = { workspace = true }
+# The in-process code index behind `code_nav` and the served `grep`.
+xai-code-index = { path = "../xai-code-index" }
 derive_more = { workspace = true, features = ["from", "try_into"] }
 dunce = { workspace = true }
 encoding_rs = { workspace = true, optional = true }

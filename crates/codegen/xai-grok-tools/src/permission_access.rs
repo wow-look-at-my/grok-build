@@ -14,6 +14,11 @@ impl From<&crate::types::ToolInput> for AccessKind {
                 path: g.path.clone(),
                 glob: g.glob.clone(),
             },
+            // `code_nav` reads a scope through a glob, as grep does.
+            ToolInput::CodeNav(nav) => AccessKind::Grep {
+                path: nav.scope.clone(),
+                glob: nav.glob.clone(),
+            },
             ToolInput::TodoWrite(_)
             | ToolInput::TaskOutput(_)
             | ToolInput::KillTask(_)

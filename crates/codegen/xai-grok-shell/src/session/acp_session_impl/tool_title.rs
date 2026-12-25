@@ -184,6 +184,7 @@ fn input_title(
         ToolInput::SchedulerList(_) => "List scheduled tasks".to_string(),
         ToolInput::Ci(ci) => ci_tool_title(ci),
         ToolInput::Git(git) => format!("git {}", git.args.join(" ")),
+        ToolInput::CodeNav(nav) => code_nav_tool_title(nav),
         ToolInput::CopyMove(cm) => {
             // `copy_file` and `move_file` share one input and one kind.
             let verb = if wire_name.contains("copy") {
@@ -218,6 +219,37 @@ fn input_title(
         }
     }
 }
+/// What a `code_nav` call looks up, and where.
+fn code_nav_tool_title(
+    nav: &xai_grok_tools::implementations::grok_build::code_nav::CodeNavInput,
+) -> String {
+    use xai_grok_tools::implementations::grok_build::code_nav::CodeNavAction;
+    let verb = match nav.action {
+        CodeNavAction::Find => "Find",
+        CodeNavAction::Outline => "Outline",
+        CodeNavAction::Refs => "Uses of",
+        CodeNavAction::Search => "Search",
+        CodeNavAction::Files => "Files",
+        CodeNavAction::Dups => "Repeated code",
+    };
+    let query = nav
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty());
+    let scope = nav
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match (query, scope) {
+        (Some(query), Some(scope)) => format!("{verb} `{query}` in `{scope}`"),
+        (Some(query), None) => format!("{verb} `{query}`"),
+        (None, Some(scope)) => format!("{verb} `{scope}`"),
+        (None, None) => verb.to_string(),
+    }
+}
+
 fn lsp_tool_title(lsp: &xai_grok_tools::implementations::lsp::LspToolInput) -> String {
     use xai_grok_tools::implementations::lsp::LspOperation;
     let op = match lsp.operation {

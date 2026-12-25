@@ -1,0 +1,51 @@
+[package]
+license = "Apache-2.0"
+name = "xai-code-index"
+version = "0.1.0"
+edition.workspace = true
+description = "In-process code navigation: a cached file catalog, parallel content search, tree-sitter outlines and symbol lookup"
+
+[[bin]]
+name = "code-index"
+path = "src/bin/code_index.rs"
+
+[dependencies]
+# Gitignore-aware walking. The same crate ripgrep walks with.
+ignore = { workspace = true }
+globset = { workspace = true }
+# ripgrep's own search libraries, so a served search reports what `rg` reports.
+# Pinned: the next release of each needs a newer rustc than rust-toolchain.toml names.
+grep-matcher = "=0.1.9"
+grep-regex = "=0.1.14"
+grep-searcher = "=0.1.17"
+regex = { workspace = true }
+memchr = "2"
+rayon = { workspace = true }
+# Parsing. One grammar crate per language.
+tree-sitter = { workspace = true }
+tree-sitter-bash = "0.25"
+tree-sitter-c = "0.24"
+tree-sitter-c-sharp = "0.25"
+tree-sitter-cpp = "0.23"
+tree-sitter-go = "0.25.0"
+tree-sitter-java = "0.23"
+tree-sitter-javascript = "0.25.0"
+tree-sitter-python = "0.25.0"
+tree-sitter-ruby = "0.23"
+tree-sitter-rust = "0.24.0"
+tree-sitter-typescript = "0.23.2"
+# The on-disk cache of parsed files.
+bincode = "1"
+serde = { workspace = true }
+zstd = { workspace = true }
+blake3 = { workspace = true }
+dunce = { workspace = true }
+parking_lot = { workspace = true }
+tracing = { workspace = true }
+xai-dirs = { path = "../xai-dirs" }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

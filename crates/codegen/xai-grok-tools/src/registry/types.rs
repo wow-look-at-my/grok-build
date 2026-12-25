@@ -723,6 +723,7 @@ impl ToolRegistryBuilder {
         b.register::<grok_build::PeersTool>();
         b.register::<grok_build::CiTool>();
         b.register::<grok_build::GitTool>();
+        b.register::<grok_build::CodeNavTool>();
         b.register::<grok_build::WorkflowTool>();
         b.register::<grok_build::TaskOutputTool>();
         b.register_with_params::<
@@ -790,6 +791,7 @@ impl ToolRegistryBuilder {
             >();
         b.register_reminder(crate::reminders::LspDiagnosticsReminder);
         b.register_reminder(crate::reminders::TaskCompletionReminder);
+        b.register_reminder(crate::reminders::CodeNavReminder);
         b.register_reminder(SkillDiscoveryReminder);
         for pack in tool_packs().lock().iter() {
             pack(&mut b);

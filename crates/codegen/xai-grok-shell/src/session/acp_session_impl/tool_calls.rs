@@ -2550,6 +2550,7 @@ impl SessionActor {
                         // The `ci` tool is a read of GitHub state: it declares itself read-only.
                         | ToolKind::Ci
                         | ToolKind::Git
+                        | ToolKind::CodeNav
                         | ToolKind::EnterPlan
                         | ToolKind::ExitPlan
                         | ToolKind::AskUser
@@ -2900,6 +2901,8 @@ impl SessionActor {
             ToolInput::SchedulerList(_) => (acp::ToolKind::Other, vec![], vec![]),
             ToolInput::Ci(_) => (acp::ToolKind::Other, vec![], vec![]),
             ToolInput::Git(_) => (acp::ToolKind::Read, vec![], vec![]),
+            // The generic row shows the title and the answer text. The search row reads grep output only.
+            ToolInput::CodeNav(_) => (acp::ToolKind::Other, vec![], vec![]),
             #[allow(unreachable_patterns)]
             _ => (acp::ToolKind::Other, vec![], vec![]),
         };
@@ -3298,6 +3301,7 @@ impl SessionActor {
         };
         let prompt_text =
             mcp_argument_coercion::append_coercion_reminder(prompt_text, coercion_note);
+        let prompt_text = super::command_split::with_split_note(call_id, prompt_text);
         let tool_chat = if inline_images.is_empty() {
             ConversationItem::tool_result(call_id.to_string(), prompt_text)
         } else {
