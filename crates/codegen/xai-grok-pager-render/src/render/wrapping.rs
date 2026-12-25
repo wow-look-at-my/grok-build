@@ -334,6 +334,20 @@ fn blockquote_prefix_len(flat: &str) -> usize {
     len
 }
 
+/// Where a wrapped row starts in the line that it came from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RowOrigin {
+    /// Index of the input line.
+    pub line: usize,
+    /// Display column in the input line where the text of the row starts.
+    pub col: usize,
+    /// Display width of the indent that the wrap put before that text.
+    pub indent: usize,
+}
+
+/// One wrapped row: the byte in the flat input where its text starts, and the width of the indent before that text.
+type RowStart = (usize, usize);
+
 /// First line is `None`. Continuation joiners are the exact substring skipped at the wrap boundary (often spaces, possibly empty).
 pub fn word_wrap_line_with_joiners<'a, O>(
     line: &'a Line<'a>,
@@ -342,12 +356,24 @@ pub fn word_wrap_line_with_joiners<'a, O>(
 where
     O: Into<RtOptions<'a>>,
 {
+    let (lines, joiners, _starts, _flat) = wrap_line_with_starts(line, width_or_options);
+    (lines, joiners)
+}
+
+/// [`word_wrap_line_with_joiners`], plus the start of each row and the flat text of the input.
+fn wrap_line_with_starts<'a, O>(
+    line: &'a Line<'a>,
+    width_or_options: O,
+) -> (Vec<Line<'a>>, Vec<Option<String>>, Vec<RowStart>, String)
+where
+    O: Into<RtOptions<'a>>,
+{
     let mut rt_opts: RtOptions<'a> = width_or_options.into();
 
     // Never wrap tables. Pad to content width: terminal clipping desyncs on wider-than-measured glyphs and strands a ghost cell.
     if is_table_line(line) {
         let fitted = fit_line_to_width(line.clone(), rt_opts.width);
-        return (vec![fitted], vec![None]);
+        return (vec![fitted], vec![None], vec![(0, 0)], String::new());
     }
 
     let (flat, span_bounds) = flatten_line_and_bounds(line);
@@ -370,17 +396,18 @@ where
 
     let mut out: Vec<Line<'a>> = Vec::new();
     let mut joiners: Vec<Option<String>> = Vec::new();
+    let mut starts: Vec<RowStart> = Vec::new();
+    let initial_indent_width = rt_opts.initial_indent.width();
+    let subsequent_indent_width = rt_opts.subsequent_indent.width();
 
     // The first output line uses the initial indent and a reduced available width.
-    let initial_width_available = opts
-        .width
-        .saturating_sub(rt_opts.initial_indent.width())
-        .max(1);
+    let initial_width_available = opts.width.saturating_sub(initial_indent_width).max(1);
     let initial_wrapped = wrap_ranges_trim(&flat, opts.clone().width(initial_width_available));
     let Some(first_line_range) = initial_wrapped.first() else {
         out.push(rt_opts.initial_indent.clone());
         joiners.push(None);
-        return (out, joiners);
+        starts.push((0, initial_indent_width));
+        return (out, joiners, starts, flat);
     };
 
     // Rows are emitted in increasing byte order, so each row resumes the span scan where the previous one stopped instead of rescanning from 0
@@ -396,6 +423,7 @@ where
     );
     out.push(first_line);
     joiners.push(None);
+    starts.push((first_line_range.start, initial_indent_width));
 
     // Wrap the remainder using subsequent indent width.
     let mut base = first_line_range.end;
@@ -410,12 +438,9 @@ where
     };
     base = joiner_end;
 
-    let subsequent_width_available = opts
-        .width
-        .saturating_sub(rt_opts.subsequent_indent.width())
-        .max(1);
+    let subsequent_width_available = opts.width.saturating_sub(subsequent_indent_width).max(1);
     let Some(remaining) = flat.get(base..) else {
-        return (out, joiners);
+        return (out, joiners, starts, flat);
     };
     let remaining_wrapped = wrap_ranges_trim(remaining, opts.width(subsequent_width_available));
 
@@ -445,9 +470,10 @@ where
         );
         out.push(subsequent_line);
         joiners.push(Some(joiner));
+        starts.push((offset_range.start, subsequent_indent_width));
     }
 
-    (out, joiners)
+    (out, joiners, starts, flat)
 }
 
 /// Wrap a sequence of lines, applying the initial indent only to the very first output line.
@@ -513,6 +539,39 @@ where
     }
 
     (out, joiners)
+}
+
+/// The origin of each row that [`word_wrap_lines_with_joiners`] gives for the same input.
+/// Columns count display cells as the sum of the width of each grapheme.
+#[allow(private_bounds)]
+pub fn word_wrap_row_origins<'a, I, L>(lines: I, width: usize) -> Vec<RowOrigin>
+where
+    I: IntoIterator<Item = L>,
+    L: IntoLineInput<'a>,
+{
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+
+    let mut origins: Vec<RowOrigin> = Vec::new();
+    for (line, input) in lines.into_iter().enumerate() {
+        let input = input.into_line_input();
+        let (_rows, _joiners, starts, flat) =
+            wrap_line_with_starts(input.as_ref(), RtOptions::new(width));
+        // Rows start at increasing bytes, so one pass over the text gives every column.
+        let mut col = 0usize;
+        let mut at = 0usize;
+        for (start, indent) in starts {
+            if let Some(between) = flat.get(at..start) {
+                col += between
+                    .graphemes(true)
+                    .map(UnicodeWidthStr::width)
+                    .sum::<usize>();
+                at = start;
+            }
+            origins.push(RowOrigin { line, col, indent });
+        }
+    }
+    origins
 }
 
 /// Utilities to allow wrapping either borrowed or owned lines.
@@ -1457,6 +1516,61 @@ mod tests {
             panic!("expected continuation joiners");
         };
         assert!(rest.iter().all(|j| j.is_some()));
+    }
+
+    /// Each origin must rebuild the input line from its row: the row text, after its indent, sits at `col` of the input.
+    #[test]
+    fn row_origins_point_at_the_row_text_in_the_input_line() {
+        use unicode_width::UnicodeWidthStr;
+
+        let inputs = [
+            Line::from("alpha bravo charlie delta echo foxtrot golf hotel"),
+            Line::from("│ This is a blockquote that should wrap to multiple lines when narrow"),
+            Line::from("界界界 界界界 界界界 界界界"),
+            Line::from("short"),
+            Line::from(""),
+        ];
+        for width in [8usize, 12, 30] {
+            let (rows, joiners) = word_wrap_lines_with_joiners(inputs.clone(), width);
+            let origins = word_wrap_row_origins(inputs.clone(), width);
+            assert_eq!(origins.len(), rows.len(), "one origin for each row");
+            for ((row, joiner), origin) in rows.iter().zip(&joiners).zip(&origins) {
+                let Some(input) = inputs.get(origin.line) else {
+                    panic!("origin names a line past the input: {origin:?}");
+                };
+                let flat = concat_line(input);
+                let row_text = concat_line(row);
+                assert_eq!(
+                    joiner.is_none(),
+                    origin.col == 0,
+                    "first rows start at col 0"
+                );
+                // Cut the indent off the row, then find the rest at `col` of the input.
+                let mut skipped = 0usize;
+                let body: String = row_text
+                    .chars()
+                    .skip_while(|c| {
+                        let keep = skipped < origin.indent;
+                        skipped += UnicodeWidthStr::width(c.to_string().as_str());
+                        keep
+                    })
+                    .collect();
+                let mut col = 0usize;
+                let at_col: String = flat
+                    .chars()
+                    .skip_while(|c| {
+                        let keep = col < origin.col;
+                        col += UnicodeWidthStr::width(c.to_string().as_str());
+                        keep
+                    })
+                    .collect();
+                assert!(
+                    at_col.starts_with(&body),
+                    "width {width}: row {row_text:?} is not at col {} of {flat:?}",
+                    origin.col
+                );
+            }
+        }
     }
 
     #[test]

@@ -70,6 +70,10 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 [docs/tooltip-notes.md](docs/tooltip-notes.md) holds this section: how a renderer gives a control a tooltip, what hides it, and the model card.
 
+## Copy-as-Markdown notes
+
+[docs/copy-as-markdown-notes.md](docs/copy-as-markdown-notes.md) holds this section. A mouse selection copies its Markdown source (`[ui].copy_format`), how a drawn cell maps back to source bytes, and the rule for each kind of selection.
+
 ## Git status reuse in `git_gate`
 
 - `git_gate` joins same status and diff walks and keeps the result for `SNAPSHOT_TTL`.
