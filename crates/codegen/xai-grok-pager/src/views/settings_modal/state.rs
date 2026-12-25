@@ -1123,6 +1123,7 @@ pub(super) fn action_for_enum(key: SettingKey, choice: &'static str) -> Option<A
         "render_mermaid" => None,
         "model_input_display" => None,
         "keep_text_selection" => None,
+        "copy_format" => None,
         "scroll_mode" => None,
         _ => None,
     }
@@ -1170,6 +1171,9 @@ pub(super) fn action_for_enum_commit(key: SettingKey, choice: &'static str) -> O
             .map(Action::SetModelInputDisplay),
         "keep_text_selection" => crate::appearance::TextSelection::from_canonical(choice)
             .map(Action::SetKeepTextSelection),
+        "copy_format" => {
+            crate::appearance::CopyFormat::from_canonical(choice).map(Action::SetCopyFormat)
+        }
         // Junk canonicals fold to None, so Enter no-ops instead of mis-mapping
         "scroll_mode" => {
             crate::appearance::ScrollMode::from_canonical(choice).map(Action::SetScrollMode)

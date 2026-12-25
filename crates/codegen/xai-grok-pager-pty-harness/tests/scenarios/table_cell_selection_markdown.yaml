@@ -1,0 +1,73 @@
+name: table-cell-selection-markdown
+description: Validate that a selection inside a rendered table copies Markdown — a cell rectangle becomes a table with its header row, and text in one cell keeps its markers.
+terminal:
+  rows: 40
+  cols: 100
+environment:
+  env:
+    # Force the remote clipboard route so copies surface as a later OSC (readback).
+    - key: SSH_CONNECTION
+      value: "scripted-test 1 127.0.0.1 2"
+  # word_select persists highlights and enables the multi-click ladder.
+  # copy_format is not set: Markdown is the default.
+  config_toml: |
+    [ui]
+    keep_text_selection = "word_select"
+mock:
+  response: |
+    Here is the roster:
+
+    | Animal | Sound |
+    | --- | --- |
+    | ZebraOne | `NeighNoise` |
+    | BravoCat | **MeowNoise** |
+    | Quick Fox | IgnoreMe |
+
+    Done.
+steps:
+  - action: wait_for_text
+    text: Quit
+    timeout_ms: 20000
+  - action: type_text
+    text: "show the roster table"
+  - action: keys
+    keys: "<Enter>"
+  - action: wait_for_text
+    text: BravoCat
+    timeout_ms: 30000
+  # Column drag: a one-column table with its header cell.
+  - action: select_text_range
+    from_text: "ZebraOne"
+    to_text: "BravoCat"
+  - action: assert_osc52_contains
+    text: "| Animal |\n| --- |\n| ZebraOne |\n| BravoCat |"
+  - action: assert_osc52_not_contains
+    text: "│"
+  - action: assert_osc52_not_contains
+    text: "NeighNoise"
+  # Rectangle across both columns: the cells keep their markers.
+  - action: select_text_range
+    from_text: "ZebraOne"
+    to_text: "MeowNoise"
+  - action: assert_osc52_contains
+    text: "| Animal | Sound |\n| --- | --- |\n| ZebraOne | `NeighNoise` |\n| BravoCat | **MeowNoise** |"
+  - action: assert_osc52_not_contains
+    text: "\t"
+  # Within-cell drag stays clamped to the cell and has no table syntax.
+  - action: select_text_range
+    from_text: "Quick"
+    to_text: "Fox"
+  - action: assert_osc52_contains
+    text: "Quick Fox"
+  - action: assert_osc52_not_contains
+    text: "IgnoreMe"
+  # Triple-click on a grid line copies the whole table.
+  - action: triple_click_text
+    text: "├"
+  - action: assert_osc52_contains
+    text: "| Animal | Sound |\n| --- | --- |\n| ZebraOne | `NeighNoise` |\n| BravoCat | **MeowNoise** |\n| Quick Fox | IgnoreMe |"
+  - action: assert_not_contains
+    text: panicked
+  - action: screenshot
+    name: table-markdown-selection
+    note: A table selection that copies as Markdown.
