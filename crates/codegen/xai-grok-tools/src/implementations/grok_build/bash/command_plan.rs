@@ -2,6 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+mod search_rewrite;
+
+pub use search_rewrite::{NativeRead, NativeSearch, native_read, native_search};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Op {
     Semi,
@@ -385,10 +389,35 @@ impl Segment {
     }
 }
 
+/// The number of words after `||` that end a `cd dir || exit [code]` guard.
+/// `words` is the command before the `||` and `rest` is what follows it.
+fn cd_guard_len(words: &[Word], rest: &std::collections::VecDeque<Tok>) -> Option<usize> {
+    let [cd, _dir] = words else {
+        return None;
+    };
+    if cd.text != "cd" {
+        return None;
+    }
+    let word = |at: usize| match rest.get(at) {
+        Some(Tok::Word(w)) => Some(w.text.as_str()),
+        _ => None,
+    };
+    if !matches!(word(0), Some("exit" | "return")) {
+        return None;
+    }
+    let len = match word(1) {
+        Some(code) if code.bytes().all(|b| b.is_ascii_digit()) => 2,
+        Some(_) => return None,
+        None => 1,
+    };
+    // The guard must end its command. `cd x || exit 1 | tee log` is not a guard.
+    matches!(rest.get(len), None | Some(Tok::Op(Op::Semi | Op::Newline))).then_some(len)
+}
+
 /// Parse a command into `;`/newline/`&&`-joined segments of pipelines.
 /// `None` means the command holds a construct this module does not handle.
 fn parse(src: &str) -> Option<Vec<Segment>> {
-    let toks = Lexer::new(src).tokens()?;
+    let mut toks: std::collections::VecDeque<Tok> = Lexer::new(src).tokens()?.into();
     let mut segments = Vec::new();
     let mut stages: Vec<Stage> = Vec::new();
     let mut words: Vec<Word> = Vec::new();
@@ -411,8 +440,20 @@ fn parse(src: &str) -> Option<Vec<Segment>> {
         });
     };
 
-    for tok in toks {
+    while let Some(tok) = toks.pop_front() {
         match tok {
+            // `cd dir || exit 1` stops the script when `cd` fails. The exit words
+            // stay in the `cd` segment, so a later call repeats the whole guard.
+            Tok::Op(Op::Or) => {
+                if !stages.is_empty() {
+                    return None;
+                }
+                for _ in 0..cd_guard_len(&words, &toks)? {
+                    if let Some(Tok::Word(w)) = toks.pop_front() {
+                        words.push(w);
+                    }
+                }
+            }
             Tok::Word(w) => {
                 if pending_and {
                     after_and = true;
@@ -438,7 +479,7 @@ fn parse(src: &str) -> Option<Vec<Segment>> {
                 after_and = false;
                 pending_and = op == Op::And;
             }
-            Tok::Op(Op::Or | Op::Background | Op::CaseEnd) => return None,
+            Tok::Op(Op::Background | Op::CaseEnd) => return None,
         }
     }
     if pending_and || (words.is_empty() && !stages.is_empty()) {
@@ -485,6 +526,17 @@ impl Segment {
             Some(word) if SETTER_WORDS.contains(&word) => words.next().is_some(),
             _ => false,
         }
+    }
+
+    /// True for a lone `echo` or `printf` of plain text. It labels the output of the command
+    /// that follows it, so the split keeps both in one call.
+    fn is_label(&self) -> bool {
+        let [stage] = self.stages.as_slice() else {
+            return false;
+        };
+        let mut words = stage.words.iter().map(|w| w.text.as_str());
+        matches!(words.next(), Some("echo" | "printf"))
+            && words.all(|w| !w.contains(['$', '`', '<', '>']))
     }
 }
 
@@ -547,10 +599,25 @@ pub fn split_command_list(command: &str) -> Option<Vec<SplitSegment>> {
         }
     }
 
+    // A setter or a label stays in the call of the command that follows it. A label
+    // joins that command only when both run under the same condition: in
+    // `make && echo built; ls`, `ls` runs when `make` fails and `echo` does not.
+    let leads: Vec<bool> = segments
+        .iter()
+        .enumerate()
+        .map(|(idx, seg)| {
+            setter.get(idx) == Some(&true)
+                || (seg.is_label()
+                    && segments
+                        .get(idx + 1)
+                        .is_some_and(|next| !seg.after_and || next.after_and))
+        })
+        .collect();
+
     let mut out = Vec::new();
     // Each run of setters that an earlier call already holds.
     let mut carried: Vec<&str> = Vec::new();
-    // The first setter of the run that directly precedes the current segment.
+    // The first segment of the run of setters and labels that directly precedes the current segment.
     let mut run_start: Option<usize> = None;
     let mut push = |carried: &[&str], first: usize, last: usize, after_and: bool| {
         let mut text = String::new();
@@ -565,17 +632,30 @@ pub fn split_command_list(command: &str) -> Option<Vec<SplitSegment>> {
         });
     };
     for (idx, seg) in segments.iter().enumerate() {
-        if setter.get(idx) == Some(&true) {
+        if leads.get(idx) == Some(&true) {
             run_start.get_or_insert(idx);
             continue;
         }
-        match run_start.take() {
-            Some(first) => {
-                // The setters are in this call, so `&&` after them needs no chain step.
-                push(&carried, first, idx, false);
-                carried.push(span(command, &segments, first, idx - 1));
+        let Some(first) = run_start.take() else {
+            push(&carried, idx, idx, seg.after_and);
+            continue;
+        };
+        // The run is in this call, so `&&` after it needs no chain step.
+        let after_and = segments.get(first).is_some_and(|s| s.after_and);
+        push(&carried, first, idx, after_and);
+        // A later call repeats the setters of the run, and not its labels.
+        let mut at = first;
+        while at < idx {
+            if setter.get(at) != Some(&true) {
+                at += 1;
+                continue;
             }
-            None => push(&carried, idx, idx, seg.after_and),
+            let mut end = at;
+            while end + 1 < idx && setter.get(end + 1) == Some(&true) {
+                end += 1;
+            }
+            carried.push(span(command, &segments, at, end));
+            at = end + 1;
         }
     }
     if let Some(first) = run_start {
@@ -696,10 +776,12 @@ pub struct CapturePlan {
 pub fn plan_pipeline_capture(command: &str, log_file: &Path) -> Option<CapturePlan> {
     let mut segments = parse(command)?;
     let pipeline = segments.pop()?;
-    if !segments.iter().all(Segment::is_setter) {
+    if !segments.iter().all(|s| s.is_setter() || s.is_label()) {
         return None;
     }
-    // The setters in front of the pipeline, with the operator that joins them to it.
+    // A label prints into the same output as the pipeline.
+    let labelled = segments.iter().any(Segment::is_label);
+    // The setters and labels in front of the pipeline, with the operator that joins them to it.
     let prefix = pipeline
         .stages
         .first()
@@ -710,7 +792,10 @@ pub fn plan_pipeline_capture(command: &str, log_file: &Path) -> Option<CapturePl
     if stages.len() < 2 {
         return None;
     }
-    let tail = stages.last().and_then(|s| tail_view(&s.words));
+    let tail = stages
+        .last()
+        .and_then(|s| tail_view(&s.words))
+        .filter(|_| !labelled);
     if tail.is_some() {
         stages.pop();
     }
@@ -873,6 +958,105 @@ mod tests {
     }
 
     #[test]
+    fn a_label_stays_with_the_command_it_labels() {
+        assert_eq!(
+            split("echo '--- a ---'; grep -c x f; echo; echo '--- b ---'\nwc -l f"),
+            Some(vec![
+                ("echo '--- a ---'; grep -c x f".into(), false),
+                ("echo; echo '--- b ---'\nwc -l f".into(), false),
+            ])
+        );
+        // The command of a real session: no call holds a lone `echo`.
+        assert_eq!(
+            split("cd /p && ls -l log; wc -l log; echo '--- sample ---'; head -4 log"),
+            Some(vec![
+                ("cd /p && ls -l log".into(), false),
+                ("cd /p; wc -l log".into(), false),
+                ("cd /p; echo '--- sample ---'; head -4 log".into(), false),
+            ])
+        );
+        // A label and a setter in one run: a later call repeats the setter only.
+        assert_eq!(
+            split("echo start; cd src; ls; pwd"),
+            Some(vec![
+                ("echo start; cd src; ls".into(), false),
+                ("cd src; pwd".into(), false),
+            ])
+        );
+        // With nothing after it, a label is a command of its own.
+        assert_eq!(
+            split("make; echo done"),
+            Some(vec![("make".into(), false), ("echo done".into(), false)])
+        );
+        // One label and one command are one call, so there is nothing to split.
+        assert_eq!(split("echo '--- a ---'; grep -c x f"), None);
+    }
+
+    #[test]
+    fn a_label_joins_the_next_command_only_under_the_same_condition() {
+        // `ls` runs when `make` fails, and `echo built` does not.
+        assert_eq!(
+            split("make && echo built; ls"),
+            Some(vec![
+                ("make".into(), false),
+                ("echo built".into(), true),
+                ("ls".into(), false),
+            ])
+        );
+        assert_eq!(
+            split("make && echo built && ls"),
+            Some(vec![
+                ("make".into(), false),
+                ("echo built && ls".into(), true),
+            ])
+        );
+        // An expansion can do work, so this `echo` is a command.
+        assert_eq!(
+            split("echo \"$(date)\"; ls; pwd"),
+            Some(vec![
+                ("echo \"$(date)\"".into(), false),
+                ("ls".into(), false),
+                ("pwd".into(), false),
+            ])
+        );
+        assert_eq!(
+            split("echo x > out; ls; pwd"),
+            Some(vec![
+                ("echo x > out".into(), false),
+                ("ls".into(), false),
+                ("pwd".into(), false),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_cd_guard_is_a_cd_that_later_calls_repeat_whole() {
+        assert_eq!(
+            split("cd src || exit 1\nls\nwc -l lib.rs"),
+            Some(vec![
+                ("cd src || exit 1\nls".into(), false),
+                ("cd src || exit 1; wc -l lib.rs".into(), false),
+            ])
+        );
+        assert_eq!(
+            split("cd src || exit; ls; pwd"),
+            Some(vec![
+                ("cd src || exit; ls".into(), false),
+                ("cd src || exit; pwd".into(), false),
+            ])
+        );
+        for cmd in [
+            "cd a || echo no; ls; pwd",
+            "cd a b || exit 1; ls; pwd",
+            "cd a || exit 1 | tee log; ls",
+            "cd a || exit one; ls; pwd",
+            "ls || exit 1; pwd; date",
+        ] {
+            assert_eq!(split(cmd), None, "{cmd}");
+        }
+    }
+
+    #[test]
     fn quoted_and_substituted_separators_do_not_split() {
         assert_eq!(split("echo 'a; b' \"c && d\""), None);
         assert_eq!(split("echo $(date; uptime)"), None);
@@ -1031,6 +1215,37 @@ mod tests {
         assert_eq!(plan.command, "cd x; { make\n}");
         assert_eq!(plan.tail_view, Some(TailView::Last(3)));
         assert_eq!(plan_pipeline_capture("ls; make | tail -3", log), None);
+    }
+
+    #[test]
+    fn a_pipeline_behind_a_label_keeps_its_tail_in_the_pipe() {
+        let log = Path::new("/s/c.log");
+        let plan = plan_pipeline_capture(
+            "echo '--- errors ---'; grep ERROR log | sort | tail -3",
+            log,
+        )
+        .unwrap();
+        assert!(
+            plan.command.starts_with(
+                "echo '--- errors ---'; { grep ERROR log | tee -- '/s/c.stage1.log' | sort | tee -- '/s/c.stage2.log' | tail -3\n"
+            ),
+            "{}",
+            plan.command
+        );
+        assert_eq!(plan.tail_view, None);
+        assert_eq!(plan.final_stage, "tail -3");
+    }
+
+    #[test]
+    fn a_pipeline_behind_a_cd_guard_is_planned_in_a_group() {
+        let log = Path::new("/s/c.log");
+        let plan = plan_pipeline_capture("cd src || exit 1\nfind . | sort", log).unwrap();
+        assert!(
+            plan.command
+                .starts_with("cd src || exit 1\n{ find . | tee -- '/s/c.stage1.log' | sort\n"),
+            "{}",
+            plan.command
+        );
     }
 
     #[test]

@@ -3,6 +3,7 @@ pub mod cgroup;
 pub mod embedded_search_tools;
 pub mod file_system;
 pub mod mock_fs;
+mod native_search;
 #[cfg(unix)]
 pub mod shell_state;
 #[cfg(unix)]
