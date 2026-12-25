@@ -35,6 +35,7 @@ pub mod model_notice_banner;
 pub mod new_worktree_dialog;
 pub mod overlay;
 pub mod overlay_list;
+pub mod peer_board;
 pub mod permission_view;
 pub mod persona_detail;
 pub mod picker;

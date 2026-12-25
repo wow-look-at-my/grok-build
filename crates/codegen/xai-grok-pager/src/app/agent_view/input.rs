@@ -327,6 +327,9 @@ impl AgentView {
         if let Some(outcome) = self.handle_todo_detail_input(ev) {
             return outcome;
         }
+        if let Some(outcome) = self.handle_peer_board_input(ev) {
+            return outcome;
+        }
         if let Some(outcome) = self.handle_hops_dialog_input(ev) {
             return outcome;
         }

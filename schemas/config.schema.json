@@ -2013,6 +2013,13 @@
 					],
 					"description": "A question asked mid-turn fails every tool call until the model replies in text."
 				},
+				"peer_messaging": {
+					"type": [
+						"boolean",
+						"null"
+					],
+					"description": "A session joins the other sessions on this machine: direct messages and the message board."
+				},
 				"split_and_tee_commands": {
 					"type": [
 						"boolean",

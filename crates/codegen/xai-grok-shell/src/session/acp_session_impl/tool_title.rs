@@ -196,6 +196,20 @@ fn input_title(
         }
         ToolInput::Lsp(lsp) => lsp_tool_title(lsp),
         ToolInput::SendMessage(sm) => format!("Message {}", sm.to),
+        ToolInput::Peers(peers) => {
+            use xai_grok_tools::implementations::grok_build::peers::PeersAction;
+            let id = peers.id.as_deref().unwrap_or_default();
+            match peers.action {
+                PeersAction::List => "List peer sessions".to_string(),
+                PeersAction::Board => "Read the message board".to_string(),
+                PeersAction::Read => format!("Read board post {id}"),
+                PeersAction::Post => format!(
+                    "Post to the message board: {}",
+                    peers.title.as_deref().unwrap_or_default()
+                ),
+                PeersAction::Reply => format!("Reply to board post {id}"),
+            }
+        }
         ToolInput::SendFeedback(_) => "Feedback drafted".to_string(),
         ToolInput::SendSubagentMessage(message) => {
             super::active_agent_message_presentation::active_agent_message_tool_call_display(
@@ -335,6 +349,32 @@ mod title_tests {
                 input("SendMessage", json!({"to": "parent", "message": "done"})),
                 "send_message",
                 "Message parent",
+            ),
+            (
+                input(
+                    "SendMessage",
+                    json!({"to": ["web-2222", "docs-3333"], "message": "done"}),
+                ),
+                "send_message",
+                "Message web-2222, docs-3333",
+            ),
+            (
+                input("Peers", json!({"action": "list"})),
+                "peers",
+                "List peer sessions",
+            ),
+            (
+                input("Peers", json!({"action": "read", "id": "a1b2c3"})),
+                "peers",
+                "Read board post a1b2c3",
+            ),
+            (
+                input(
+                    "Peers",
+                    json!({"action": "post", "title": "API freeze", "body": "b"}),
+                ),
+                "peers",
+                "Post to the message board: API freeze",
             ),
         ];
         for (input, wire, want) in cases {

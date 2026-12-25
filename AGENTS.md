@@ -373,6 +373,10 @@ Every one of those is the test doing its job. Making them pass there means weake
 
 [docs/send-message-notes.md](docs/send-message-notes.md) holds this section.
 
+## Peer-messaging notes
+
+[docs/peer-messaging-notes.md](docs/peer-messaging-notes.md) holds this section. Sessions on one machine send each other direct messages and share a message board, and `send_message` takes several recipients with a value set for each. `/board` is the user's view of the board. The user writes on it as the user. `[ui].peer_messaging` turns it off. A subagent and a sandboxed process do not join.
+
 ## History-flattening notes
 
 [docs/history-flattening-notes.md](docs/history-flattening-notes.md) holds this section.

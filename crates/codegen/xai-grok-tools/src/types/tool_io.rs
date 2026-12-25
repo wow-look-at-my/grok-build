@@ -89,6 +89,7 @@ pub enum ToolInput {
     CodeNav(crate::implementations::grok_build::code_nav::CodeNavInput),
     Workflow(crate::implementations::grok_build::workflow::WorkflowToolInput),
     SendMessage(crate::implementations::grok_build::send_message::SendMessageInput),
+    Peers(crate::implementations::grok_build::peers::PeersInput),
     /// Dynamic input for runtime-registered tools (MCP, etc.)
     Dynamic(serde_json::Value),
 }

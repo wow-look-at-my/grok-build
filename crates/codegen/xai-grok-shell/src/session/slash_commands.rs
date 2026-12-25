@@ -472,6 +472,7 @@ pub const PAGER_COMMAND_KEYS: &[&str] = &[
     "always-approve",
     "announcements",
     "auto",
+    "board",
     "btw",
     "cd",
     "changelog",

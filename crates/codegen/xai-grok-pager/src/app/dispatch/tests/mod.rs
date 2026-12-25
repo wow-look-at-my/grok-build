@@ -10,6 +10,7 @@ mod mid_text_goal;
 mod model_mention;
 mod modes;
 mod notes;
+mod peer_board;
 mod permissions;
 mod prompt;
 mod prompt_ack;

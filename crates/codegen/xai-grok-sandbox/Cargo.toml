@@ -28,6 +28,8 @@ tracing = { workspace = true }
 unicode-normalization = { workspace = true }
 url = { workspace = true }
 xai-grok-config = { workspace = true }
+# The folder of the peer store, which every profile denies.
+xai-grok-peers = { workspace = true }
 # Detached, scope-enrolled spawns for the per-command backend probe.
 xai-tty-utils = { workspace = true }
 
