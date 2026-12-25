@@ -1762,11 +1762,9 @@ fn spawn_leader_subprocess(env_urls: &LeaderEnvUrls) -> Result<u32, ConnectionEr
         .or_else(|_| std::env::var("RUST_LOG"))
         .unwrap_or_else(|_| LEADER_DEFAULT_LOG_DIRECTIVES.into());
     cmd.env("RUST_LOG", leader_log);
+    // `detach_command_cheaply` needs a leader with no terminal.
     #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
+    xai_tty_utils::detach_std_command(&mut cmd);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

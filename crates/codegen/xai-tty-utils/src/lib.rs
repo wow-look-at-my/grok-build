@@ -193,6 +193,31 @@ pub fn detach_command(cmd: &mut tokio::process::Command) {
     }
 }
 
+/// Whether a child of this process could open `/dev/tty`. Only `ENXIO` proves that it could not.
+#[cfg(unix)]
+fn has_controlling_tty() -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOCTTY)
+        .open("/dev/tty");
+    !matches!(opened, Err(e) if e.raw_os_error() == Some(libc::ENXIO))
+}
+
+/// [`detach_command`] for a child that a large process starts often.
+/// Any `pre_exec` callback makes std `fork`, which copies the page tables of the whole process.
+/// That takes most of a second at 10 GB. With no controlling TTY there is nothing to detach from, so
+/// a process group is enough and std uses `posix_spawn`, which copies nothing.
+/// The program must be an absolute path: std also forks for a bare name when `PATH` is set on `cmd`.
+pub fn detach_command_cheaply(cmd: &mut tokio::process::Command) {
+    #[cfg(unix)]
+    if std::env::var_os(RESET_CHILD_OOM_ENV).is_none() && !has_controlling_tty() {
+        cmd.process_group(0);
+        return;
+    }
+    detach_command(cmd);
+}
+
 /// Configure a short-lived search child ([`detach_command`], no stdin) that is
 /// killed and queued for reaping if its future is dropped (cancellation).
 pub fn detach_search_command(cmd: &mut tokio::process::Command) {

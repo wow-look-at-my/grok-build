@@ -100,6 +100,28 @@ fn hook_process_group(child: &tokio::process::Child) -> Option<Arc<ProcessGroup>
     Some(Arc::new(group))
 }
 
+/// A hook that started, with the guard that kills its group if nobody takes it.
+struct SpawnedHook {
+    reap: HookProcessGuard,
+    group: Option<Arc<ProcessGroup>>,
+    child: tokio::process::Child,
+}
+
+impl SpawnedHook {
+    /// Blocks until the child runs its program. Call it off the runtime thread.
+    /// A session polls all its hooks on one thread, so a slow spawn there delays every one of them.
+    fn start(mut cmd: tokio::process::Command) -> std::io::Result<Self> {
+        #[allow(clippy::disallowed_methods)]
+        let child = cmd.spawn()?;
+        let group = hook_process_group(&child);
+        Ok(Self {
+            reap: HookProcessGuard::arm(group.clone()),
+            group,
+            child,
+        })
+    }
+}
+
 /// What a hook process produced. It outlives a timeout, so a killed hook still reports its output.
 #[derive(Default)]
 struct HookCapture {
@@ -210,7 +232,8 @@ pub async fn run_command_hook(
         }
         #[cfg(unix)]
         {
-            let mut c = tokio::process::Command::new("sh");
+            // The full path matters: a bare name makes the spawn fork (`detach_command_cheaply`).
+            let mut c = tokio::process::Command::new("/bin/sh");
             c.arg("-c").arg(command_str.as_ref());
             c
         }
@@ -241,7 +264,7 @@ pub async fn run_command_hook(
 
     // In a shared leader the hook runs in the environment of its session's client, not in the leader's.
     xai_grok_tools::util::session_base_env::apply(&mut cmd, Some(ctx.session_id));
-    xai_grok_tools::util::detach_command(&mut cmd);
+    xai_grok_tools::util::detach_command_cheaply(&mut cmd);
     xai_grok_sandbox::child_net::restrict_child_network(&mut cmd);
 
     #[cfg(not(unix))]
@@ -256,9 +279,7 @@ pub async fn run_command_hook(
     #[cfg(unix)]
     let env_root = Cow::Borrowed(ctx.workspace_root);
 
-    #[allow(clippy::disallowed_methods)]
-    let mut child = match cmd
-        .stdin(std::process::Stdio::piped())
+    cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .current_dir(ctx.workspace_root)
@@ -269,24 +290,31 @@ pub async fn run_command_hook(
         .env("GROK_SESSION_ID", ctx.session_id)
         .env("GROK_WORKSPACE_ROOT", env_root.as_ref())
         .env("CLAUDE_PROJECT_DIR", env_root.as_ref())
-        .kill_on_drop(true)
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            let elapsed = start.elapsed();
+        .kill_on_drop(true);
+
+    let spawned = xai_spawn::spawn_blocking(move || SpawnedHook::start(cmd)).await;
+    let (mut child, hook_group, mut reap) = match spawned {
+        Ok(Ok(SpawnedHook { child, group, reap })) => (child, group, reap),
+        Ok(Err(e)) => {
             return (
                 HookRunnerResult::Failed(format!("failed to spawn command: {e}")),
-                elapsed,
+                start.elapsed(),
+                None,
+            );
+        }
+        Err(e) => {
+            return (
+                HookRunnerResult::Failed(format!("the spawn of the command died: {e}")),
+                start.elapsed(),
                 None,
             );
         }
     };
 
-    let hook_group = hook_process_group(&child);
     if let (Some(scope), Some(group)) = (ctx.process_scope.as_ref(), hook_group.as_ref())
         && !scope.register(group)
     {
+        reap.disarm();
         let _ = group.kill();
         if let Some(join) = group.schedule_reap(HOOK_GROUP_REAP) {
             let _ = join.await;
@@ -298,7 +326,6 @@ pub async fn run_command_hook(
             None,
         );
     }
-    let mut reap = HookProcessGuard::arm(hook_group.clone());
 
     let stdin = child.stdin.take();
     let stdout_pipe = child.stdout.take();
