@@ -72,6 +72,8 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Code index notes
 
+[docs/code-index-notes.md](docs/code-index-notes.md) holds this section.
+
 ## Copy-as-Markdown notes
 
 [docs/copy-as-markdown-notes.md](docs/copy-as-markdown-notes.md) holds this section. A mouse selection copies its Markdown source (`[ui].copy_format`), how a drawn cell maps back to source bytes, and the rule for each kind of selection.
