@@ -120,6 +120,13 @@ const STATIC_ROWS: &[(&str, StaticRuntime)] = &[
         ),
     ),
     (
+        "peer_messaging",
+        ReadAtUse(
+            "util::config::peer_messaging_enabled",
+            "[ui]\npeer_messaging = false",
+        ),
+    ),
+    (
         "split_and_tee_commands",
         Watched(SESSION, "[ui]\nsplit_and_tee_commands = true"),
     ),
@@ -374,6 +381,9 @@ mod tests {
             "xai_grok_sampler::request_priority(Background)" => priority(RequestLane::Background),
             "util::config::required_answer_enabled" => {
                 crate::util::config::required_answer_enabled().to_string()
+            }
+            "util::config::peer_messaging_enabled" => {
+                crate::util::config::peer_messaging_enabled().to_string()
             }
             "util::config::follow_up_steer_enabled" => {
                 crate::util::config::follow_up_steer_enabled()

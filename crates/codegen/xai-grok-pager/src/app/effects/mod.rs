@@ -2836,6 +2836,43 @@ pub(crate) fn execute(
                     }
                 });
         }
+        Effect::PeerBoard { agent_id, session_id, op } => {
+            use xai_grok_shell::extensions::peers::{
+                PEER_BOARD_METHOD, PeerBoardRequest, PeerBoardResponse,
+            };
+            let tx = acp_tx.clone();
+            tasks
+                .spawn(async move {
+                    let req_body = PeerBoardRequest {
+                        session_id: session_id.0.to_string(),
+                        op: op.clone(),
+                    };
+                    let req = acp::ExtRequest::new(
+                        PEER_BOARD_METHOD,
+                        serde_json::value::to_raw_value(&req_body)
+                            .expect("serialize peers/board params")
+                            .into(),
+                    );
+                    let result = match acp_send(req, &tx).await {
+                        Ok(resp) => {
+                            serde_json::from_str::<PeerBoardResponse>(resp.0.get())
+                                .map_err(|_| "Couldn't read the shell's reply.".to_string())
+                        }
+                        Err(e) => {
+                            Err(
+                                sanitize_user_error(&format!(
+                        "Couldn't reach the peer board: {e}"
+                    )),
+                            )
+                        }
+                    };
+                    TaskResult::PeerBoardAnswered {
+                        agent_id,
+                        op,
+                        result,
+                    }
+                });
+        }
         Effect::MemoryForget { agent_id, session_id, path, expected_content_hash } => {
             use xai_grok_shell::extensions::memory::{
                 MEMORY_FORGET_METHOD, MemoryForgetRequest, MemoryForgetResponse,

@@ -118,6 +118,7 @@ pub fn canonical_input(input: &ToolInput) -> Option<serde_json::Value> {
         | ToolInput::Git(_)
         | ToolInput::Workflow(_)
         | ToolInput::SendMessage(_)
+        | ToolInput::Peers(_)
         | ToolInput::Dynamic(_) => return None,
     })
 }

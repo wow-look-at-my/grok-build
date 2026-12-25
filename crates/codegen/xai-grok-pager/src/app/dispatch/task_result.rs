@@ -2295,6 +2295,11 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
         TaskResult::ModelContextWindowPersisted { write, result } => {
             settings::handle_model_context_window_persisted(app, write, result)
         }
+        TaskResult::PeerBoardAnswered {
+            agent_id,
+            op,
+            result,
+        } => super::peer_board::handle_answer(app, agent_id, op, result),
         TaskResult::RouteLoaded {
             agent_id,
             provider_id,

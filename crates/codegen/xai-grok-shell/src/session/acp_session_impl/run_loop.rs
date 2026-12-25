@@ -577,6 +577,8 @@ pub(super) async fn run_session(
         });
     }
     let startup_tasks = StartupTasks::spawn(&session, completion_tx.clone());
+    // Dropped when the run loop ends, which takes the session off the peer roster.
+    let _peer_seat = super::peers::PeerSeat::start(&session);
     session.resume_v2_capture().await;
     let mut model_switch_rx = session.models_manager.subscribe_model_switch();
     let _ = *model_switch_rx.borrow_and_update();
@@ -1398,6 +1400,9 @@ pub(super) async fn run_session(
                         }
                         SessionCommand::MemoryList { respond_to } => {
                             let _ = respond_to.send(session.memory_listing());
+                        }
+                        SessionCommand::PeerBoard { op, respond_to } => {
+                            let _ = respond_to.send(session.peer_board(op));
                         }
                         SessionCommand::MemoryForget {
                             path,
