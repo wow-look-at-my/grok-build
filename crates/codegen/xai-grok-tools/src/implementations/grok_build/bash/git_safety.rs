@@ -110,14 +110,15 @@ fn untracked_rm_violation(words: &[String], cwd: &Path) -> Option<String> {
     }
     for raw in operands {
         let path = resolve_operand(cwd, raw);
-        if should_block_rm(&path, cwd) {
+        if is_repo_content(&path, cwd) {
             return Some(format!("{RM_MESSAGE} Path: {}", path.display()));
         }
     }
     None
 }
 
-fn should_block_rm(path: &Path, cwd: &Path) -> bool {
+/// True when `path` is inside a git repository and git does not ignore it.
+pub(super) fn is_repo_content(path: &Path, cwd: &Path) -> bool {
     let Some(git_root) = find_git_root(path).or_else(|| find_git_root(cwd)) else {
         return false;
     };
@@ -149,7 +150,7 @@ fn git_is_ignored(git_root: &Path, path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn resolve_operand(cwd: &Path, raw: &str) -> PathBuf {
+pub(super) fn resolve_operand(cwd: &Path, raw: &str) -> PathBuf {
     let p = PathBuf::from(raw);
     if p.is_absolute() { p } else { cwd.join(p) }
 }
@@ -224,7 +225,7 @@ fn git_stdout(git_root: &Path, args: &[&str]) -> Vec<String> {
 /// (`'` / `"`), and a multi-byte UTF-8 character is neither a separator nor a
 /// quote. It is skipped whole. That keeps `i` on a char boundary whenever the
 /// statement slices below run.
-fn split_statements(command: &str) -> Vec<&str> {
+pub(super) fn split_statements(command: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0usize;
     let mut quote: Option<char> = None;
@@ -271,7 +272,7 @@ fn split_statements(command: &str) -> Vec<&str> {
     out
 }
 
-fn tokenize(stmt: &str) -> Vec<String> {
+pub(super) fn tokenize(stmt: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut cur = String::new();
     let mut chars = stmt.chars().peekable();
