@@ -180,6 +180,8 @@ pub(crate) struct AgentRebuildSpec {
     pub subagent_event_tx: Option<UnboundedSender<SubagentEvent>>,
     /// Route from this session to the one that spawned it, for `send_message`.
     pub parent_messenger: Option<xai_grok_tools::implementations::grok_build::ParentMessenger>,
+    /// This session's seat on the peer network. `None` for a subagent and for a sandboxed process.
+    pub peer_network: Option<xai_grok_tools::implementations::grok_build::PeerNetwork>,
     pub subagent_coordinator_sender: Option<
         xai_grok_tools::implementations::grok_build::task::backend::SubagentCoordinatorSender,
     >,
@@ -294,6 +296,7 @@ impl AgentRebuildSpec {
             tool_params_json,
             subagent_event_tx,
             parent_messenger,
+            peer_network,
             subagent_coordinator_sender,
             agent_message_sender,
             monitor_event_buffer,
@@ -367,6 +370,12 @@ impl AgentRebuildSpec {
         .with_web_fetch_config(web_fetch_config.clone())
         .with_write_file_enabled(*write_file_enabled)
         .with_active_agent_messages_enabled(active_agent_messages_enabled)
+        // The tool is listed only while the session is on the network.
+        .with_peers_enabled(
+            peer_network
+                .as_ref()
+                .is_some_and(|network| network.is_joined()),
+        )
         .with_fs(fs_backend.clone())
         .with_mcp_file_input_preparation()
         .with_subagents_enabled(*subagents_enabled)
@@ -501,6 +510,9 @@ impl AgentRebuildSpec {
                 if let Some(messenger) = parent_messenger.clone() {
                     resources.insert(messenger);
                 }
+                if let Some(network) = peer_network.clone() {
+                    resources.insert(network);
+                }
                 resources
                     .insert(
                         xai_grok_tools::types::resources::RespectGitignore(
@@ -598,6 +610,7 @@ pub(crate) fn test_rebuild_spec_default() -> Arc<AgentRebuildSpec> {
         tool_params_json: ReloadSlot::new(ResolvedToolParamsJson::default()),
         subagent_event_tx: None,
         parent_messenger: None,
+        peer_network: None,
         subagent_coordinator_sender: None,
         agent_message_sender: None,
         monitor_event_buffer: None,

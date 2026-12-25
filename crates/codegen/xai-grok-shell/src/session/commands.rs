@@ -574,6 +574,11 @@ pub enum SessionCommand {
     MemoryList {
         respond_to: oneshot::Sender<Result<crate::extensions::memory::MemoryListing, String>>,
     },
+    /// Answer the board view of the user for `example.invalid/peers/board`.
+    PeerBoard {
+        op: crate::extensions::peers::PeerBoardOp,
+        respond_to: oneshot::Sender<Result<crate::extensions::peers::PeerBoardResponse, String>>,
+    },
     /// Delete one memory note for `example.invalid/memory/forget`.
     MemoryForget {
         path: String,

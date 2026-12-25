@@ -31,6 +31,7 @@ mod background;
 mod follow_ups;
 mod interactions;
 mod mcp;
+mod peers;
 mod permissions;
 mod prompt_origin;
 mod queue;
@@ -685,6 +686,7 @@ fn handle_ext_notification(notif: &acp::ExtNotification, app: &mut AppView) -> b
         "example.invalid/git_head_changed" => handle_git_head_changed(notif, app),
         "example.invalid/leader/version_mismatch" => handle_version_mismatch(notif, app),
         "example.invalid/leader/notice" => handle_leader_notice(notif, app),
+        "example.invalid/peers/status" => peers::handle_peers_status(notif, app),
         xai_grok_shell::session::SESSION_CRASHED_METHOD => {
             session_crashed::handle_session_crashed(notif, app)
         }

@@ -24,6 +24,7 @@ pub mod mcp;
 pub mod memory;
 pub mod model_agent;
 pub mod notification;
+pub mod peers;
 pub mod plugins;
 pub mod pr;
 pub mod privacy;

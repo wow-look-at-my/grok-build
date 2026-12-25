@@ -720,6 +720,7 @@ impl ToolRegistryBuilder {
         b.register::<grok_build::KillTerminalCommandTool>();
         b.register::<grok_build::TodoWriteTool>();
         b.register::<grok_build::SendMessageTool>();
+        b.register::<grok_build::PeersTool>();
         b.register::<grok_build::CiTool>();
         b.register::<grok_build::GitTool>();
         b.register::<grok_build::WorkflowTool>();

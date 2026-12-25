@@ -6,6 +6,8 @@ use crate::common;
 mod agent_response;
 #[path = "pty_e2e/auto_compact_top_row.rs"]
 mod auto_compact_top_row;
+#[path = "pty_e2e/board_view_reads_and_writes_the_peer_board.rs"]
+mod board_view_reads_and_writes_the_peer_board;
 #[path = "pty_e2e/connect_ui_timeout_env_override.rs"]
 mod connect_ui_timeout_env_override;
 #[path = "pty_e2e/dock_crowded_sections.rs"]
