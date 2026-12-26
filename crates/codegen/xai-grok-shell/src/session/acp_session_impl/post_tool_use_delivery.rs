@@ -61,6 +61,7 @@ fn downgrade_run(results: &mut [HookRunResult], rejection: RejectedReplacement) 
     {
         *slot = HookRunResult::Failed {
             hook_name: hook_name.clone(),
+            source: None,
             error: reason,
             elapsed: *elapsed,
             http_info: http_info.clone(),

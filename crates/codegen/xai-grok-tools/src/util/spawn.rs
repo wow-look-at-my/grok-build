@@ -5,8 +5,8 @@
 //! (tracing is unavailable there).
 
 pub use xai_tty_utils::{
-    ProcessGroup, ProcessScope, detach_command, detach_search_command, global_process_scope,
-    new_process_group,
+    ProcessGroup, ProcessScope, detach_command, detach_command_cheaply, detach_search_command,
+    global_process_scope, new_process_group,
 };
 
 /// Reap an already-killed search child, bounded by

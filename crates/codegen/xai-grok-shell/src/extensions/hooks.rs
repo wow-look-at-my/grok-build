@@ -341,6 +341,7 @@ mod tests {
             url_raw: url_raw.map(str::to_string),
             timeout_ms: 5000,
             source_dir: PathBuf::from("/tmp"),
+            source_file: None,
             extra_env: HashMap::new(),
             layer: xai_grok_hooks::config::HookProvenance::File,
         }

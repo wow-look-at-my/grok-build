@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use xai_grok_tools::util::ProcessGroup;
 
 use crate::config::{HookSpec, RUNNER_ALWAYS_SET_ENV};
@@ -100,6 +100,80 @@ fn hook_process_group(child: &tokio::process::Child) -> Option<Arc<ProcessGroup>
     Some(Arc::new(group))
 }
 
+/// A hook that started, with the guard that kills its group if nobody takes it.
+struct SpawnedHook {
+    reap: HookProcessGuard,
+    group: Option<Arc<ProcessGroup>>,
+    child: tokio::process::Child,
+}
+
+impl SpawnedHook {
+    /// Blocks until the child runs its program. Call it off the runtime thread.
+    /// A session polls all its hooks on one thread, so a slow spawn there delays every one of them.
+    fn start(mut cmd: tokio::process::Command) -> std::io::Result<Self> {
+        let runtime = tokio::runtime::Handle::current();
+        let child = xai_grok_sandbox::child_net::spawn_with_child_network_restricted(|| {
+            let _runtime = runtime.enter();
+            #[allow(clippy::disallowed_methods)]
+            cmd.spawn()
+        })?;
+        #[cfg(unix)]
+        if let Some(pid) = child.id() {
+            xai_grok_tools::util::wait_until_group_leader(pid);
+        }
+        let group = hook_process_group(&child);
+        Ok(Self {
+            reap: HookProcessGuard::arm(group.clone()),
+            group,
+            child,
+        })
+    }
+}
+
+/// What a hook process produced. It outlives a timeout, so a killed hook still reports its output.
+#[derive(Default)]
+struct HookCapture {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    exit: Option<(std::process::ExitStatus, Duration)>,
+}
+
+impl HookCapture {
+    /// The first line gives the reason. The lines after it hold the output the hook wrote before the kill.
+    fn timeout_error(&self, timeout_ms: u64) -> String {
+        let state = match &self.exit {
+            None => "still running, killed".to_string(),
+            Some((status, at)) => format!(
+                "the command ended with {status} at {}ms, but a process it started keeps its output open",
+                at.as_millis()
+            ),
+        };
+        let mut error = format!("timed out after {timeout_ms}ms ({state})");
+        let mut wrote = false;
+        for (stream, bytes) in [("stderr", &self.stderr), ("stdout", &self.stdout)] {
+            for line in last_lines(&truncate_output(bytes)) {
+                wrote = true;
+                error.push_str(&format!("\n{stream}: {line}"));
+            }
+        }
+        if !wrote {
+            error.push_str("\nit wrote no output");
+        }
+        error
+    }
+}
+
+/// Reads until the end of the pipe. Each chunk lands in `into` at once, so a cancelled read keeps what arrived.
+async fn read_to_eof(
+    pipe: Option<impl AsyncRead + Unpin>,
+    into: &mut Vec<u8>,
+) -> std::io::Result<()> {
+    if let Some(mut pipe) = pipe {
+        while pipe.read_buf(into).await? > 0 {}
+    }
+    Ok(())
+}
+
 pub async fn run_command_hook(
     spec: &HookSpec,
     envelope: &HookEventEnvelope,
@@ -166,7 +240,8 @@ pub async fn run_command_hook(
         }
         #[cfg(unix)]
         {
-            let mut c = tokio::process::Command::new("sh");
+            // The full path matters: a bare name makes the spawn fork (`detach_command_cheaply`).
+            let mut c = tokio::process::Command::new("/bin/sh");
             c.arg("-c").arg(command_str.as_ref());
             c
         }
@@ -195,10 +270,14 @@ pub async fn run_command_hook(
         tokio::process::Command::new(command_path)
     };
 
+    #[cfg(unix)]
+    {
+        cmd = xai_grok_tools::util::detach_command_cheaply(cmd);
+    }
+    #[cfg(not(unix))]
+    xai_grok_tools::util::detach_command(&mut cmd);
     // In a shared leader the hook runs in the environment of its session's client, not in the leader's.
     xai_grok_tools::util::session_base_env::apply(&mut cmd, Some(ctx.session_id));
-    xai_grok_tools::util::detach_command(&mut cmd);
-    xai_grok_sandbox::child_net::restrict_child_network(&mut cmd);
 
     #[cfg(not(unix))]
     let env_root = {
@@ -212,9 +291,7 @@ pub async fn run_command_hook(
     #[cfg(unix)]
     let env_root = Cow::Borrowed(ctx.workspace_root);
 
-    #[allow(clippy::disallowed_methods)]
-    let mut child = match cmd
-        .stdin(std::process::Stdio::piped())
+    cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .current_dir(ctx.workspace_root)
@@ -225,24 +302,31 @@ pub async fn run_command_hook(
         .env("GROK_SESSION_ID", ctx.session_id)
         .env("GROK_WORKSPACE_ROOT", env_root.as_ref())
         .env("CLAUDE_PROJECT_DIR", env_root.as_ref())
-        .kill_on_drop(true)
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            let elapsed = start.elapsed();
+        .kill_on_drop(true);
+
+    let spawned = xai_spawn::spawn_blocking(move || SpawnedHook::start(cmd)).await;
+    let (mut child, hook_group, mut reap) = match spawned {
+        Ok(Ok(SpawnedHook { child, group, reap })) => (child, group, reap),
+        Ok(Err(e)) => {
             return (
                 HookRunnerResult::Failed(format!("failed to spawn command: {e}")),
-                elapsed,
+                start.elapsed(),
+                None,
+            );
+        }
+        Err(e) => {
+            return (
+                HookRunnerResult::Failed(format!("the spawn of the command died: {e}")),
+                start.elapsed(),
                 None,
             );
         }
     };
 
-    let hook_group = hook_process_group(&child);
     if let (Some(scope), Some(group)) = (ctx.process_scope.as_ref(), hook_group.as_ref())
         && !scope.register(group)
     {
+        reap.disarm();
         let _ = group.kill();
         if let Some(join) = group.schedule_reap(HOOK_GROUP_REAP) {
             let _ = join.await;
@@ -254,18 +338,37 @@ pub async fn run_command_hook(
             None,
         );
     }
-    let mut reap = HookProcessGuard::arm(hook_group.clone());
 
     let stdin = child.stdin.take();
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let mut captured = HookCapture::default();
     let timeout = Duration::from_millis(spec.timeout_ms);
-    let result = tokio::time::timeout(timeout, async move {
+    let result = tokio::time::timeout(timeout, async {
         let write = async {
             if let Some(mut stdin) = stdin {
                 let _ = stdin.write_all(stdin_json.as_bytes()).await;
             }
         };
-        let (_, output) = tokio::join!(write, child.wait_with_output());
-        output
+        let HookCapture {
+            stdout,
+            stderr,
+            exit,
+        } = &mut captured;
+        let wait = async {
+            let status = child.wait().await?;
+            *exit = Some((status, start.elapsed()));
+            Ok::<_, std::io::Error>(status)
+        };
+        let (_, status, out, err) = tokio::join!(
+            write,
+            wait,
+            read_to_eof(stdout_pipe, stdout),
+            read_to_eof(stderr_pipe, stderr),
+        );
+        out?;
+        err?;
+        status
     })
     .await;
 
@@ -276,10 +379,11 @@ pub async fn run_command_hook(
     } else if let Some(group) = &hook_group {
         let _ = group.kill();
     }
+    drop(child);
 
     match result {
         Err(_) => (
-            HookRunnerResult::Failed(format!("timed out after {}ms", spec.timeout_ms)),
+            HookRunnerResult::Failed(captured.timeout_error(spec.timeout_ms)),
             elapsed,
             None,
         ),
@@ -288,11 +392,11 @@ pub async fn run_command_hook(
             elapsed,
             None,
         ),
-        Ok(Ok(output)) => {
-            let exit_code = output.status.code().unwrap_or(-1);
+        Ok(Ok(status)) => {
+            let exit_code = status.code().unwrap_or(-1);
 
-            let stdout = truncate_output(&output.stdout);
-            let stderr = truncate_output(&output.stderr);
+            let stdout = truncate_output(&captured.stdout);
+            let stderr = truncate_output(&captured.stderr);
 
             if !stderr.is_empty() {
                 if exit_code != 0 {
@@ -669,6 +773,22 @@ fn stderr_first_line(stderr: &str) -> Option<&str> {
     stderr.lines().map(str::trim).find(|line| !line.is_empty())
 }
 
+/// The last lines a failed hook wrote, each clipped. Blank lines are dropped.
+/// So are JavaScript stack frames (`at …`): Node writes them after the error, and they would push it out.
+fn last_lines(output: &str) -> Vec<String> {
+    const MAX_FAILURE_OUTPUT_LINES: usize = 5;
+    let mut lines: Vec<String> = output
+        .lines()
+        .rev()
+        .map(str::trim_end)
+        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with("at "))
+        .take(MAX_FAILURE_OUTPUT_LINES)
+        .map(clip_reason)
+        .collect();
+    lines.reverse();
+    lines
+}
+
 fn append_stderr_line(message: &str, stderr: &str) -> String {
     match stderr_first_line(stderr) {
         Some(line) => format!("{message}: {}", clip_reason(line)),
@@ -677,11 +797,15 @@ fn append_stderr_line(message: &str, stderr: &str) -> String {
 }
 
 /// Same shape in every mode (`exit code N: <first stderr line>`); the dispatcher and the UI name the hook and the verb.
+/// More stderr follows on its own lines: the first line of a stack trace seldom names the error.
 fn failed_with_exit_code(exit_code: i32, stderr: &str) -> HookRunnerResult {
-    HookRunnerResult::Failed(append_stderr_line(
-        &format!("exit code {exit_code}"),
-        stderr,
-    ))
+    let mut error = append_stderr_line(&format!("exit code {exit_code}"), stderr);
+    if let Some((_first, rest)) = stderr.trim_start().split_once('\n') {
+        for line in last_lines(rest) {
+            error.push_str(&format!("\nstderr: {line}"));
+        }
+    }
+    HookRunnerResult::Failed(error)
 }
 
 fn parse_blocking_result(
@@ -2009,6 +2133,7 @@ mod tests {
                 url_raw: None,
                 timeout_ms: 5000,
                 source_dir: std::path::PathBuf::from(source),
+                source_file: None,
                 extra_env: std::collections::HashMap::new(),
                 layer: crate::config::HookProvenance::File,
             };
@@ -2051,6 +2176,7 @@ mod tests {
             url_raw: None,
             timeout_ms: 5000,
             source_dir: std::env::temp_dir(),
+            source_file: None,
             extra_env: std::collections::HashMap::new(),
             layer: crate::config::HookProvenance::File,
         }
@@ -2105,6 +2231,59 @@ mod tests {
         assert!(
             matches!(&result, HookRunnerResult::Failed(msg) if msg.contains("timed out")),
             "expected a timeout failure, got {result:?}"
+        );
+    }
+
+    async fn failure_of(command: &str, timeout_ms: u64) -> String {
+        let mut spec = make_shell_spec(command);
+        spec.timeout_ms = timeout_ms;
+        let (result, _, _) =
+            run_command_hook(&spec, &make_envelope(), &make_ctx(), GateKind::Observe).await;
+        match result {
+            HookRunnerResult::Failed(error) => error,
+            other => panic!("expected a failure, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn a_timeout_reports_what_the_hook_wrote_before_the_kill() {
+        assert_eq!(
+            failure_of("echo asking server >&2; echo partial; sleep 5", 500).await,
+            "timed out after 500ms (still running, killed)\nstderr: asking server\nstdout: partial"
+        );
+        assert_eq!(
+            failure_of("sleep 5; true", 100).await,
+            "timed out after 100ms (still running, killed)\nit wrote no output"
+        );
+    }
+
+    /// The command itself was quick. Without this, the user looks for a slow hook that does not exist.
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn a_timeout_names_a_background_child_that_holds_the_output_open() {
+        let error = failure_of("sleep 5 & exit 0", 500).await;
+        assert!(
+            error.starts_with("timed out after 500ms (the command ended with exit status: 0 at ")
+                && error.contains("but a process it started keeps its output open"),
+            "got {error:?}"
+        );
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn an_exit_failure_keeps_the_stderr_after_the_first_line() {
+        assert_eq!(
+            failure_of(
+                "printf 'guard.ts:3\\n\\nError: no config\\n    at main (guard.ts:3)\\n' >&2; exit 1",
+                5000
+            )
+            .await,
+            "exit code 1: guard.ts:3\nstderr: Error: no config"
+        );
+        assert_eq!(
+            failure_of("echo one >&2; exit 1", 5000).await,
+            "exit code 1: one"
         );
     }
 
@@ -2347,6 +2526,7 @@ mod tests {
             url_raw: None,
             timeout_ms: 5000,
             source_dir: std::env::temp_dir(),
+            source_file: None,
             extra_env,
             layer: crate::config::HookProvenance::File,
         };
