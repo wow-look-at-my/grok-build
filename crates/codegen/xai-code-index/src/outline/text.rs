@@ -91,7 +91,7 @@ pub(super) fn heuristic(text: &[u8]) -> Vec<Symbol> {
     let lines: Vec<&str> = text.lines().collect();
     let mut found: Vec<(usize, usize, SymbolKind, String)> = Vec::new();
     for (index, line) in lines.iter().enumerate() {
-        // A very long line is data, not a declaration.
+        // A long line is data, not a declaration.
         if line.len() > 400 {
             continue;
         }
