@@ -41,7 +41,7 @@ xai-tool-types = { workspace = true }
 xai-token-estimation = { workspace = true }
 xai-dirs = { workspace = true }
 xai-grok-env = { workspace = true }
-sentry = { version = "0.42.0", default-features = false, features = [
+sentry = { version = "0.49.6", default-features = false, features = [
     "panic",
     "anyhow",
     "tracing",
