@@ -10,7 +10,6 @@ use sentry::ClientInitGuard;
 use sentry::ClientOptions;
 use sentry::protocol::{Event, Value};
 
-const TRACES_SAMPLE_RATE: f32 = 0.01;
 const FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 
 // ─── Host integration ─────────────────────────────────────────────────────
@@ -32,16 +31,17 @@ static CONFIG: OnceLock<Config> = OnceLock::new();
 /// Init Sentry and apply the process-wide scope tags.
 /// Call once at process start; the returned guard must outlive the process.
 /// Returns a no-op guard when `config.disabled`.
+// `ClientOptions` is non-exhaustive, so it is built from `default()` and set field by field.
+#[allow(clippy::field_reassign_with_default)]
 pub fn init(config: Config) -> ClientInitGuard {
     let config = CONFIG.get_or_init(|| config);
     let _ = &config;
     // Telemetry is hard-disabled.
-    return sentry::init(ClientOptions {
-        dsn: None,
-        transport: Some(Arc::new(NoopTransportFactory)),
-        default_integrations: false,
-        ..Default::default()
-    });
+    let mut options = ClientOptions::default();
+    options.dsn = None;
+    options.transport = Some(Arc::new(NoopTransportFactory));
+    options.default_integrations = false;
+    return sentry::init(options);
 
     #[allow(unreachable_code)]
     let dsn = std::env::var("SENTRY_DSN")
@@ -51,19 +51,15 @@ pub fn init(config: Config) -> ClientInitGuard {
 
     let scrubber = Scrubber::from_env();
 
-    let guard = sentry::init((
-        dsn.as_str(),
-        ClientOptions {
-            release: Some(config.release.into()),
-            send_default_pii: false,
-            server_name: Some("".into()),
-            attach_stacktrace: true,
-            traces_sample_rate: TRACES_SAMPLE_RATE,
-            environment: Some(environment().into()),
-            before_send: Some(Arc::new(move |event| before_send(event, &scrubber))),
-            ..Default::default()
-        },
-    ));
+    let mut options = ClientOptions::default();
+    options.release = Some(config.release.into());
+    options.send_default_pii = false;
+    options.server_name = Some("".into());
+    options.attach_stacktrace = true;
+    options.environment = Some(environment().into());
+    options.before_send = Some(Arc::new(move |event| before_send(event, &scrubber)));
+
+    let guard = sentry::init((dsn.as_str(), options));
 
     sentry::configure_scope(|scope| {
         scope.set_tag("client", config.client);
