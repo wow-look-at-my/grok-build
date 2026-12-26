@@ -11915,7 +11915,7 @@ dependencies = [
  "serial_test",
  "shellexpand",
  "shlex 2.0.1",
- "signal-hook 0.3.18",
+ "signal-hook 0.4.4",
  "similar",
  "strip-ansi-escapes",
  "strum 0.27.2",
