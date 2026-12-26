@@ -1002,6 +1002,7 @@ mod tests {
             url_raw: Some(raw_url.to_string()),
             timeout_ms,
             source_dir: std::env::temp_dir(),
+            source_file: None,
             extra_env,
             layer: crate::config::HookProvenance::File,
         }

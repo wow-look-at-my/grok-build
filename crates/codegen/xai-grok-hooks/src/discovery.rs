@@ -904,6 +904,7 @@ mod tests {
             url_raw: None,
             timeout_ms,
             source_dir: std::path::PathBuf::from("/tmp"),
+            source_file: None,
             extra_env: std::collections::HashMap::new(),
             layer,
         };
@@ -1048,6 +1049,7 @@ mod tests {
             url_raw: None,
             timeout_ms: 5000,
             source_dir: std::path::PathBuf::from("/tmp"),
+            source_file: None,
             extra_env: std::collections::HashMap::new(),
             layer: crate::config::HookProvenance::Requirements,
         };
@@ -1287,6 +1289,7 @@ mod tests {
             url_raw: None,
             timeout_ms: 5_000,
             source_dir: PathBuf::from("/tmp"),
+            source_file: None,
             extra_env: Default::default(),
             layer: crate::config::HookProvenance::File,
         }

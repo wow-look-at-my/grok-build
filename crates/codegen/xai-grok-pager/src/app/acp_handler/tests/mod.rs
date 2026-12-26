@@ -1369,6 +1369,7 @@ pub(super) fn xai_hook_execution_notif_for_prompt(
                 name: "global/notify".into(),
                 status: HookRunStatusDto::Success { elapsed_ms: 12 },
                 output: None,
+                source: None,
             }],
     )
 }

@@ -2286,6 +2286,7 @@ mod tests {
             url_raw: None,
             timeout_ms: 5000,
             source_dir: std::path::PathBuf::from("/home/u/.grok/hooks"),
+            source_file: Some("/home/u/.grok/hooks/safety.json".into()),
             extra_env: std::collections::HashMap::from([("FOO".to_string(), "bar".to_string())]),
             layer: xai_grok_hooks::config::HookProvenance::File,
         };
@@ -2371,6 +2372,7 @@ mod tests {
                 url_raw,
                 timeout_ms,
                 source_dir,
+                source_file,
                 extra_env,
                 layer,
             } = spec;
@@ -2387,6 +2389,7 @@ mod tests {
                 url_raw,
                 timeout_ms,
                 source_dir,
+                source_file,
                 extra_env,
                 layer: layer.as_ref().to_string(),
             }
@@ -2404,6 +2407,7 @@ mod tests {
             url_raw: None,
             timeout_ms: 5000,
             source_dir: std::path::PathBuf::from("/home/u/.grok/hooks"),
+            source_file: Some("/home/u/.grok/hooks/safety.json".into()),
             extra_env: std::collections::HashMap::from([("FOO".to_string(), "bar".to_string())]),
             layer: xai_grok_hooks::config::HookProvenance::Managed,
         };
