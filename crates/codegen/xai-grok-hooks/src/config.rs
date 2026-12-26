@@ -222,6 +222,9 @@ pub struct HookSpec {
     pub url_raw: Option<String>,
     pub timeout_ms: u64,
     pub source_dir: PathBuf,
+    /// The file that declares the hook, so a failure can point at it.
+    #[serde(default)]
+    pub source_file: Option<PathBuf>,
     /// Env injected into the hook process, and consulted by load-time `command`/`url` expansion.
     /// Precedence from low to high: user `env` (reserved keys stripped), plugin-injected, runner-injected at spawn (authentic identity always wins).
     pub extra_env: std::collections::HashMap<String, String>,
@@ -302,6 +305,14 @@ pub fn hook_origin(spec: &HookSpec) -> HookOrigin {
             }
         }
     }
+}
+
+/// The `{event}[i].hooks[j]` position of a hook in its file, when `qualified` carries one.
+pub fn hook_entry(qualified: &str) -> Option<&str> {
+    qualified
+        .rsplit_once(':')
+        .map(|(_, tail)| tail)
+        .filter(|tail| is_spec_path(tail))
 }
 
 /// How a qualified hook name reads to the user; see [`hook_display_label`].
@@ -688,6 +699,7 @@ fn build_one_spec(
         url_raw,
         timeout_ms,
         source_dir: ctx.source_dir.to_path_buf(),
+        source_file: Some(ctx.error_path.to_path_buf()),
         extra_env,
         layer: ctx.provenance,
     })

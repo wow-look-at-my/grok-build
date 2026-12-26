@@ -120,6 +120,28 @@ pub struct HttpInfo {
     pub response_preview: Option<String>,
 }
 
+/// What a person needs to find the hook behind a failed run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookRunSource {
+    /// The command or URL as written in the config. SECURITY: never the expanded form, which can hold a secret.
+    pub handler: Option<String>,
+    pub file: Option<std::path::PathBuf>,
+    /// The position in `file`, for example `pre_tool_use[0].hooks[1]`.
+    pub entry: Option<String>,
+    pub matcher: Option<String>,
+}
+
+impl HookRunSource {
+    pub fn of(spec: &crate::config::HookSpec) -> Box<Self> {
+        Box::new(Self {
+            handler: spec.command_raw.clone().or_else(|| spec.url_raw.clone()),
+            file: spec.source_file.clone(),
+            entry: crate::config::hook_entry(&spec.name).map(str::to_string),
+            matcher: spec.configured_matcher.clone(),
+        })
+    }
+}
+
 #[derive(Debug)]
 pub enum HookRunResult {
     Success {
@@ -140,6 +162,9 @@ pub enum HookRunResult {
     },
     Failed {
         hook_name: String,
+        /// `None` for a client hook, which has no config entry.
+        source: Option<Box<HookRunSource>>,
+        /// The first line is the reason. The lines after it are the hook's own output.
         error: String,
         elapsed: Duration,
         http_info: Option<HttpInfo>,

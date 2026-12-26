@@ -588,6 +588,7 @@ mod stop_gate_snapshot_tests {
             },
             HookRunResult::Failed {
                 hook_name: "broken".into(),
+                source: None,
                 error: "exit code 1".into(),
                 elapsed: std::time::Duration::from_millis(3),
                 http_info: None,
