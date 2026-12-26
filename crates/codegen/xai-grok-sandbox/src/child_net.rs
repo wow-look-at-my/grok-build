@@ -303,7 +303,6 @@ fn on_filtered_thread<T: Send>(
         std::thread::Builder::new()
             .name("filtered-spawn".into())
             .spawn_scoped(scope, move || {
-                // SAFETY: two `prctl`s that change this thread only, and nothing but `spawn` runs on it.
                 unsafe { install_child_network_filter(filter) }?;
                 spawn()
             })?

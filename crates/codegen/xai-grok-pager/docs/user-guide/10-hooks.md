@@ -619,7 +619,7 @@ Hooks are quiet unless they hold the turn up or change its course:
 - While the turn is blocked on a hook batch (a `PreToolUse` gate before a tool, the `UserPromptSubmit` gate, a `Stop` gate), the status row reads `Running pre_tool_use hook…` (or `Running 3 stop hooks…`) once the batch ran for about 300 ms. The timer counts from when the batch started, so a slow hook shows its full wait. A fast one never shows at all.
 - A hook that ran and allowed leaves no trace. Its stdout is not shown.
 - A hook that denies a tool call, blocks a prompt, or stops or continues the agent gets one annotation line with the reason. Hooks from `~/.grok`, project, and plugin files are named. Hooks from managed configuration read as "a managed policy hook".
-- A hook that fails (non-zero exit, timeout, crash, malformed output) gets one row. "Ignored" is literal: failures are fail-open, so the tool call or turn proceeds as if the hook had allowed it. The row names the tool and the command as your config writes it. Below that it names the file and entry, and shows the last lines the hook wrote:
+- A hook that fails (non-zero exit, timeout, crash, malformed output) gets one row. "Ignored" is literal: failures are fail-open, so the tool call or turn proceeds as if the hook allowed it. The row names the tool and the command as your config writes it. Below that it names the file and entry, and shows the last lines the hook wrote:
 
 ```
 pre_tool_use hook (global/settings) failed for run_terminal_command, ignored: timed out after 5000ms (still running, killed)

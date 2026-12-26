@@ -1,5 +1,4 @@
 //! A hook spawn must not copy the page tables of the process, nor run on the thread that polls the hooks.
-//! `pthread_atfork` sees each `fork` and the thread that makes it. `posix_spawn` never calls it.
 #![cfg(unix)]
 
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -204,12 +204,12 @@ fn has_controlling_tty() -> bool {
     !matches!(opened, Err(e) if e.raw_os_error() == Some(libc::ENXIO))
 }
 
-/// [`detach_command`] for a child that a large process starts often.
-/// Any `pre_exec` callback makes std `fork`, which copies the page tables of the whole process.
-/// That takes most of a second at 10 GB. Without a callback std uses `posix_spawn`, which copies nothing.
-/// With no controlling TTY, a process group is enough. With one, `setsid(1)` leaves it on Linux.
-/// Call this before `cmd` gets an environment or a folder: only the program and arguments are kept.
-/// The program must be an absolute path: std also forks for a bare name when `PATH` is set on `cmd`.
+/// [`detach_command`] for a child that a large process starts often. Any
+/// `pre_exec` callback makes std `fork`, which copies the page tables of the
+/// whole process. Without a callback std uses `posix_spawn`, which copies
+/// nothing. With no controlling TTY, a process group is enough. With one,
+/// `setsid(1)` leaves it on Linux. Call this before `cmd` gets an
+/// environment or a folder: only the program and arguments are kept.
 #[must_use]
 pub fn detach_command_cheaply(mut cmd: tokio::process::Command) -> tokio::process::Command {
     #[cfg(unix)]
