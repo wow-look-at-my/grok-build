@@ -170,3 +170,27 @@ fn cas_loss_recovery_with_mock_clock() {
     assert_eq!(oks, 1, "exactly one thread should claim the probe slot");
     assert_eq!(cb_arc.state(), BreakerState::HalfOpen);
 }
+
+/// A claim publishes its slot count and then its timestamp. A caller that lands
+/// in that window must not read the missing timestamp as an expired lease. The
+/// count already sits at the maximum, so a takeover would admit a second probe
+/// and defeat `half_open_max_probes`.
+#[test]
+fn a_slot_claimed_without_a_timestamp_is_not_an_expired_lease() {
+    let (cb, clock) = breaker_with_mock(fast_config(|c| {
+        c.min_samples = 1;
+        c.open_duration = Duration::from_millis(50);
+        c.half_open_max_probes = 1;
+    }));
+    clock.advance(Duration::from_millis(70));
+    cb.force_half_open();
+    // The state `try_half_open_probe` leaves between the slot increment and the
+    // claim timestamp.
+    cb.inner
+        .half_open_probes
+        .store(1, std::sync::atomic::Ordering::Release);
+    assert!(
+        cb.check().is_err(),
+        "a slot claimed without a timestamp yet is not an abandoned probe"
+    );
+}
