@@ -1,8 +1,13 @@
 # PreToolUse hooks run in parallel
 
 - `dispatch_pre_tool_use` starts every eligible handler at once and waits for all of them. It folds the results in config order. The deny reason, the winning rewrite and the context order therefore never depend on which handler finishes first. `UserPromptSubmit` keeps one handler at a time (`GateOrder::UntilBlock`).
+- A start is cheap and leaves the session thread free. `SpawnedHook::start` runs on the blocking pool, because a session polls all its hooks on one thread. A slow spawn there delays the other hooks, and lets the timer of a finished one expire.
+- A `pre_exec` callback makes std `fork`, which copies the page tables of the whole leader. `detach_command_cheaply` (`xai-tty-utils`) needs no callback when the process has no controlling terminal, so std uses `posix_spawn`. The leader starts in its own session for that reason. An agent that runs inside the TUI process has the terminal, and starts the hook through `setsid(1)` on Linux.
+- A sandbox that restricts child networking installs its filter on a thread that lives for one spawn (`spawn_with_child_network_restricted`). The hook inherits the filter from that thread.
+- cases still fork, off the session thread. `tests/spawn_cost.rs` counts the forks.
 - `prefetch_pre_tool_use` (`acp_session_impl/pre_tool_use_prefetch.rs`) runs the hooks of every call in a response together, before the first call is prepared. Preparation stays one call at a time, because a call can ask the user for permission.
-- A gate takes its prefetched result only for the same tool name, input and permission mode. Otherwise it runs the hooks again.
+- A gate takes its prefetched result only for the same tool name, input and permission mode. Otherwise it runs the hooks again. A changed permission mode makes the result of every waiting call stale. `pre_tool_use_result` then runs the hooks of all of them again together.
+- `HookRunResult::Failed` carries a `HookRunSource`: the unexpanded command, the file, the entry and the matcher. The first line of its `error` is the reason, and the lines after it are the hook's own output. The pager draws them all in one row (`failed_hook_message`).
 - A call whose gate input is not known yet is left to its gate, so no hook runs twice. Examples are an MCP call that reads its arguments from a file, and a call that does not parse. An ExitPlan call is left too, because its hooks can read the plan that the other calls write.
 - The pager holds one hook phase. The whole prefetch announces itself as one batch with no tool name.
 - Hooks that an SDK client registers run at the same time for one call. Across calls they still run one call at a time, because they read the input after a settings-file hook rewrote it.

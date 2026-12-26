@@ -280,6 +280,37 @@ pub fn restrict_child_network(cmd: &mut tokio::process::Command) {
     let _ = cmd;
 }
 
+/// Run `spawn` so that each child it starts has the filter of [`restrict_child_network`], with no `pre_exec` callback.
+/// A callback makes std fork, which copies the page tables of a large process.
+pub fn spawn_with_child_network_restricted<T: Send>(
+    spawn: impl FnOnce() -> std::io::Result<T> + Send,
+) -> std::io::Result<T> {
+    #[cfg(target_os = "linux")]
+    if crate::should_restrict_child_network() {
+        return on_filtered_thread(spawn);
+    }
+    spawn()
+}
+
+/// A seccomp filter belongs to one thread, and a child inherits it from the thread that starts it.
+/// So a thread that ends after the spawn takes the filter, and no other thread of this process does.
+#[cfg(target_os = "linux")]
+fn on_filtered_thread<T: Send>(
+    spawn: impl FnOnce() -> std::io::Result<T> + Send,
+) -> std::io::Result<T> {
+    let filter = prebuilt_child_network_filter();
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .name("filtered-spawn".into())
+            .spawn_scoped(scope, move || {
+                unsafe { install_child_network_filter(filter) }?;
+                spawn()
+            })?
+            .join()
+            .map_err(|_| std::io::Error::other("the thread that starts the child panicked"))?
+    })
+}
+
 /// Std twin of [`restrict_child_network`] with the same gate and parent-built filter.
 pub fn restrict_child_network_std(cmd: &mut std::process::Command) {
     #[cfg(target_os = "linux")]
@@ -307,6 +338,30 @@ pub unsafe fn install_namespace_lockdown_filter() -> std::io::Result<()> {
 mod tests {
     use super::ns_lockdown::*;
     use libc::{SYS_clone, SYS_setns, SYS_unshare, sock_filter};
+
+    #[test]
+    fn a_filtered_thread_passes_its_filter_to_its_child_only() {
+        fn filters(status: &str) -> u32 {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix("Seccomp_filters:"))
+                .expect("the kernel reports Seccomp_filters")
+                .trim()
+                .parse()
+                .unwrap()
+        }
+        let own = || filters(&std::fs::read_to_string("/proc/thread-self/status").unwrap());
+        let before = own();
+        #[allow(clippy::disallowed_methods)]
+        let child = super::on_filtered_thread(|| {
+            std::process::Command::new("/bin/cat")
+                .arg("/proc/self/status")
+                .output()
+        })
+        .unwrap();
+        assert_eq!(filters(&String::from_utf8_lossy(&child.stdout)), before + 1);
+        assert_eq!(own(), before);
+    }
 
     /// Minimal classic-BPF interpreter over synthetic seccomp_data fields.
     fn eval(filter: &[sock_filter], arch: u32, nr: u32, arg0_lo: u32) -> u32 {

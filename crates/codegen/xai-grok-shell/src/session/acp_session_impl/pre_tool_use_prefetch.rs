@@ -1,7 +1,9 @@
 //! The PreToolUse hooks of every call in one model response start together.
 
+use xai_grok_hooks::discovery::HookRegistry;
 use xai_grok_hooks::dispatcher::{PreToolUseResult, dispatch_pre_tool_use, runnable_count};
 use xai_grok_hooks::event::{HookEventEnvelope, HookEventName};
+use xai_grok_hooks::runner::RunContext;
 use xai_grok_tools::types::ToolInput;
 use xai_grok_tools::types::tool::ToolKind;
 
@@ -12,6 +14,7 @@ use crate::sampling::types::ToolCallResponse;
 
 /// A PreToolUse result that ran before its call's gate.
 pub(crate) struct PrefetchedPreToolUse {
+    call: ToolCallResponse,
     tool_name: String,
     input: serde_json::Value,
     permission_mode: Option<String>,
@@ -63,6 +66,7 @@ impl SessionActor {
             async move {
                 let result = dispatch_pre_tool_use(registry, &envelope, ctx).await;
                 let prefetched = PrefetchedPreToolUse {
+                    call: call.clone(),
                     tool_name,
                     input,
                     permission_mode: envelope.permission_mode,
@@ -82,8 +86,40 @@ impl SessionActor {
         self.pre_tool_use_prefetch.borrow_mut().extend(done);
     }
 
+    /// What the hooks say about the call a gate is about to prepare.
+    /// A permission mode that changed makes the result of every waiting call stale, so those
+    /// hooks run again together. A gate that ran only its own would put the calls in a queue.
+    pub(super) async fn pre_tool_use_result(
+        &self,
+        registry: &HookRegistry,
+        ctx: &RunContext<'_>,
+        call_id: &str,
+        tool_name: &str,
+        input: &serde_json::Value,
+        envelope: &HookEventEnvelope,
+    ) -> PreToolUseResult {
+        let mode_changed = self
+            .pre_tool_use_prefetch
+            .borrow()
+            .get(call_id)
+            .is_some_and(|p| p.permission_mode != envelope.permission_mode);
+        if mode_changed {
+            let waiting: Vec<ToolCallResponse> = self
+                .pre_tool_use_prefetch
+                .borrow_mut()
+                .drain()
+                .map(|(_, p)| p.call)
+                .collect();
+            self.prefetch_pre_tool_use(&waiting).await;
+        }
+        match self.take_prefetched_pre_tool_use(call_id, tool_name, input, envelope) {
+            Some(result) => result,
+            None => dispatch_pre_tool_use(registry, envelope, ctx).await,
+        }
+    }
+
     /// The prefetched result of `call_id`, when its hooks saw what `envelope` would show them now.
-    pub(super) fn take_prefetched_pre_tool_use(
+    fn take_prefetched_pre_tool_use(
         &self,
         call_id: &str,
         tool_name: &str,

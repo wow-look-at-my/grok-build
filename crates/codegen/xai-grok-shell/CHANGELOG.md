@@ -5,6 +5,8 @@
 ## Features
 
 - `PreToolUse` hooks run at the same time, for one tool call and across the calls of one response. A `deny` no longer stops the hooks after it
+- Hooks start fast in a large leader. Each start copied the page tables of the whole process and held up the session. Hooks therefore started one after another, and some timed out while they waited
+- A failed hook names the tool, its command, the file and entry that configure it, and the last lines it wrote. A timeout also says whether the command still ran, or a process it started held its output open
 - Worktrees grok creates live under the grok home again, at `~/.grok/worktrees/<repo>/<name>`. Checkouts a release wrote inside their own repository, at `.grok/worktrees/<name>`, stay where they are and keep working
 - The top-right status bar is shorter. The todo count and the goal chip are one item: `✔ 4/5` with no goal, `[Goal: 4/5]`. This holds with one, plus a state word such as `Paused` when the goal does not simply run. Context reads tokens and the percent of the auto-compact point. The cost drops the word `session`, and the cache warning takes its place while it shows. The dashboard button is `☰`, always last, and with several sessions it is the middle of the session switcher. The `plan` chip, the hovered-link URL and the `show_plan_chip` setting are gone
 - `/goal <objective>` starts a lite goal now: no planner and no skeptic panel, and the per-round evaluator decides completion. `/goal --full <objective>` runs the planner and the full panel
