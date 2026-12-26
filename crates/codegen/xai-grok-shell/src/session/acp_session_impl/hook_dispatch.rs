@@ -216,10 +216,15 @@ impl SessionActor {
                         },
                     ),
                 };
+                let source = match r {
+                    HookRunResult::Failed { source, .. } => source.as_deref().map(Into::into),
+                    _ => None,
+                };
                 HookRunEntryDto {
                     name,
                     status,
                     output: None,
+                    source,
                 }
             })
             .collect();
@@ -535,6 +540,7 @@ mod notification_hook_filter_tests {
                 name: "test".into(),
                 status: HookRunStatusDto::Success { elapsed_ms: 1 },
                 output: None,
+                source: None,
             }],
         };
         assert!(notification_hook_for_update(&execution).is_none());

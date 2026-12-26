@@ -119,6 +119,45 @@ async fn hook_fail_open_on_crash() {
     );
 }
 
+/// The command stays as the file writes it: the expanded form can hold a secret.
+#[tokio::test]
+async fn a_failed_run_says_where_the_hook_is_configured() {
+    let dir = tempfile::tempdir().unwrap();
+    write_hook(
+        dir.path(),
+        "settings.json",
+        r#"{"hooks":{"PreToolUse":[
+            {"hooks":[{"type":"command","command":"exit 0"}]},
+            {"matcher":"read_file","hooks":[{"type":"command","command":"test -z \"$PATH\""}]}
+        ]}}"#,
+    );
+    let (registry, errors) = load_hooks(Some(dir.path()), None);
+    assert!(errors.is_empty());
+    let ctx = RunContext {
+        session_id: "test",
+        workspace_root: dir.path().to_str().unwrap(),
+        process_scope: None,
+        disabled: Default::default(),
+    };
+
+    let results =
+        dispatcher::dispatch_pre_tool_use(&registry, &pre_tool_use_envelope("read_file"), &ctx)
+            .await
+            .results;
+    let Some(xai_grok_hooks::result::HookRunResult::Failed { source, .. }) = results.last() else {
+        panic!("the second hook must fail, got {results:?}");
+    };
+    assert_eq!(
+        source.as_deref(),
+        Some(&xai_grok_hooks::result::HookRunSource {
+            handler: Some("test -z \"$PATH\"".into()),
+            file: Some(dir.path().join("settings.json")),
+            entry: Some("pre_tool_use[1].hooks[0]".into()),
+            matcher: Some("read_file".into()),
+        })
+    );
+}
+
 #[tokio::test]
 async fn matcher_filters_tool_name() {
     let dir = tempfile::tempdir().unwrap();

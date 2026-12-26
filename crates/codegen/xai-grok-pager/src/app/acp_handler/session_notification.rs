@@ -1,10 +1,12 @@
 use super::*;
 use xai_grok_shell::extensions::notification::HookAnnotationKind;
 use xai_grok_shell::sampling::error::format_rate_limited_user_message;
-/// The one scrollback line a failed run gets; success gets none and a deny is already annotated by the shell.
+/// The one scrollback row a failed run gets; success gets none and a deny is already annotated by the shell.
 /// "ignored" is literal (fail-open); a config-tier source has no name worth showing, so its line names only the event.
-pub(super) fn failed_hook_line(
+/// The lines under the first say which hook it is, what it ran, and what it wrote.
+pub(super) fn failed_hook_message(
     event_name: &str,
+    tool_name: Option<&str>,
     run: &xai_grok_shell::extensions::notification::HookRunEntryDto,
 ) -> Option<String> {
     use xai_grok_hooks::config::HookDisplayName;
@@ -21,12 +23,51 @@ pub(super) fn failed_hook_line(
         HookDisplayName::Named(name) => format!("{event_name} hook ({name})"),
         HookDisplayName::Tier(_) => format!("{event_name} hook"),
     };
-    let error = error.lines().next().unwrap_or("").trim();
-    Some(if error.is_empty() {
-        format!("{subject} failed, ignored")
-    } else {
-        format!("{subject} failed, ignored: {error}")
-    })
+    let target = tool_name.map_or_else(String::new, |tool| format!(" for {tool}"));
+    let mut error = error.lines().map(str::trim_end);
+    let reason = error.next().unwrap_or("").trim();
+    let mut message = format!("{subject} failed{target}, ignored");
+    if !reason.is_empty() {
+        message.push_str(": ");
+        message.push_str(reason);
+    }
+    for detail in run
+        .source
+        .iter()
+        .flat_map(hook_source_lines)
+        .chain(error.map(str::to_string))
+    {
+        message.push_str("\n  ");
+        message.push_str(&detail);
+    }
+    Some(message)
+}
+/// The command of a failed hook and the place that configures it.
+fn hook_source_lines(
+    source: &xai_grok_shell::extensions::notification::HookRunSourceDto,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(handler) = &source.handler {
+        // An inline script can span lines; the row shows it as one.
+        let handler = handler.split_whitespace().collect::<Vec<_>>().join(" ");
+        lines.push(format!(
+            "command: {}",
+            xai_grok_hooks::event::clip_reason(&handler)
+        ));
+    }
+    let mut place: Vec<String> = Vec::new();
+    if let Some(file) = &source.file {
+        place.push(crate::util::abbreviate_path(file).into_owned());
+    }
+    place.extend(source.entry.clone());
+    let mut place = place.join(" ");
+    if let Some(matcher) = &source.matcher {
+        place.push_str(&format!(" (matcher: {matcher})"));
+    }
+    if !place.is_empty() {
+        lines.push(format!("from: {}", place.trim_start()));
+    }
+    lines
 }
 /// A batch stamped with another turn's prompt id: a late `stop_cancelled` / `stop_failure` report can land after the next
 /// queued prompt started and must not touch its phase. Unstamped batches always belong to the running turn.
@@ -1060,9 +1101,12 @@ pub(super) fn handle_session_notification_with_origin(
             if app.appearance.disable_plugins {
                 return redraw;
             }
-            for line in runs.iter().filter_map(|r| failed_hook_line(&event_name, r)) {
+            for message in runs
+                .iter()
+                .filter_map(|r| failed_hook_message(&event_name, batch.tool_name.as_deref(), r))
+            {
                 agent.scrollback.push_block(RenderBlock::session_event(
-                    SessionEvent::HookOutcome { message: line },
+                    SessionEvent::HookOutcome { message },
                 ));
                 redraw = true;
             }
