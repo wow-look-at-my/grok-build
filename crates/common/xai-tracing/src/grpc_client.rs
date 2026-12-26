@@ -334,11 +334,10 @@ mod tests {
 
         let recorded = failures.lock().unwrap().clone();
         assert_eq!(recorded.len(), 1, "{recorded:?}");
-        assert!(
-            recorded[0].contains("13") || recorded[0].to_lowercase().contains("code"),
-            "{}",
-            recorded[0]
-        );
+        // tower-http spells the class itself differently in each release.
+        let class = recorded[0].to_lowercase();
+        assert!(class.contains("internal"), "{}", recorded[0]);
+        assert!(!class.contains("ok"), "{}", recorded[0]);
     }
 
     #[tokio::test]
