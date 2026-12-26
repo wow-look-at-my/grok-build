@@ -195,6 +195,7 @@ mod tests {
                     "url_raw": null,
                     "timeout_ms": 5000,
                     "source_dir": "/home/u/.grok/hooks",
+                    "source_file": "/home/u/.grok/hooks/safety.json",
                     "extra_env": { "FOO": "bar" },
                     "layer": "file"
                 }]
