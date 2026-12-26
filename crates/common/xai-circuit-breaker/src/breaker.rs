@@ -14,6 +14,9 @@ use crate::window::SlidingWindow;
 
 static NOOP_OBSERVER: NoopObserver = NoopObserver;
 
+/// The value of `probe_claimed_at_millis` while the current `Open`/`HalfOpen` cycle holds no claim.
+const NO_PROBE_CLAIM: u64 = u64::MAX;
+
 /// Cheaply-clonable handle around a shared [`CircuitBreakerInner`].
 #[derive(Clone)]
 pub struct CircuitBreaker {
@@ -67,7 +70,7 @@ impl CircuitBreaker {
                 baseline,
                 opened_at_millis: AtomicU64::new(0),
                 half_open_probes: AtomicUsize::new(0),
-                probe_claimed_at_millis: AtomicU64::new(0),
+                probe_claimed_at_millis: AtomicU64::new(NO_PROBE_CLAIM),
                 is_open_fast: AtomicBool::new(false),
                 window: Mutex::new(SlidingWindow::new()),
                 clock,
@@ -182,6 +185,9 @@ impl CircuitBreaker {
             .store(BreakerState::HalfOpen as u8, Ordering::Release);
         self.inner.is_open_fast.store(false, Ordering::Release);
         self.inner.half_open_probes.store(0, Ordering::Release);
+        self.inner
+            .probe_claimed_at_millis
+            .store(NO_PROBE_CLAIM, Ordering::Release);
         if prev != BreakerState::HalfOpen {
             self.observer()
                 .on_state_change(prev, BreakerState::HalfOpen, "force_half_open");
@@ -256,6 +262,9 @@ impl CircuitBreaker {
             .opened_at_millis
             .store(self.elapsed_millis(), Ordering::Release);
         self.inner.half_open_probes.store(0, Ordering::Release);
+        self.inner
+            .probe_claimed_at_millis
+            .store(NO_PROBE_CLAIM, Ordering::Release);
         // Mirror after the authoritative state store.
         self.inner.is_open_fast.store(true, Ordering::Release);
         if prev != BreakerState::Open {
@@ -270,6 +279,9 @@ impl CircuitBreaker {
             .store(BreakerState::Closed as u8, Ordering::Release);
         self.lock_window().clear();
         self.inner.half_open_probes.store(0, Ordering::Release);
+        self.inner
+            .probe_claimed_at_millis
+            .store(NO_PROBE_CLAIM, Ordering::Release);
         self.inner.is_open_fast.store(false, Ordering::Release);
         if prev != BreakerState::Closed {
             self.observer()
@@ -298,7 +310,11 @@ impl CircuitBreaker {
         // that outlives the lease may briefly coexist with its
         // replacement; both outcomes are recorded, same as running with
         // an extra probe slot.
-        let lease_millis = self.inner.config.open_duration.as_millis() as u64;
+        // A claim publishes its slot count and then its timestamp, so a caller can
+        // see a taken count before the claim exists. `NO_PROBE_CLAIM` reads as
+        // "claimed just now" under a lease of at least a millisecond, so that
+        // window cannot admit a second probe.
+        let lease_millis = (self.inner.config.open_duration.as_millis() as u64).max(1);
         let claimed = self.inner.probe_claimed_at_millis.load(Ordering::Acquire);
         if now.saturating_sub(claimed) >= lease_millis
             && self
