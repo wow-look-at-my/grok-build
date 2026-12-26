@@ -1131,6 +1131,7 @@ fn file_registry(
         url_raw: None,
         timeout_ms: 5000,
         source_dir: std::path::PathBuf::from("/tmp"),
+        source_file: None,
         extra_env: std::collections::HashMap::new(),
         layer: xai_grok_hooks::config::HookProvenance::File,
     }]);
