@@ -359,6 +359,8 @@ impl SessionActor {
         call: crate::sampling::types::ToolCallResponse,
         reason: String,
     ) -> Result<(), acp::Error> {
+        // A skipped call has no gate, so its hooks must not run again.
+        self.pre_tool_use_prefetch.borrow_mut().remove(&call.id);
         let tool_call_id = acp::ToolCallId::new(Arc::from(call.id.clone()));
         let raw_input = serde_json::from_str::<serde_json::Value>(&call.function.arguments).ok();
         self.send_update(

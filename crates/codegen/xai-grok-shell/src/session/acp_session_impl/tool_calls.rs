@@ -1668,19 +1668,16 @@ impl SessionActor {
         if let Some(registry) = hook_registry_snapshot {
             let ctx = self.hook_run_ctx();
             let batch = self.announce_hook_run(&registry, &envelope, &ctx);
-            let prefetched = self.take_prefetched_pre_tool_use(
-                &call.id,
-                resolved_tool_name,
-                raw_input,
-                &envelope,
-            );
-            let pre_result = match prefetched {
-                Some(result) => result,
-                None => {
-                    xai_grok_hooks::dispatcher::dispatch_pre_tool_use(&registry, &envelope, &ctx)
-                        .await
-                }
-            };
+            let pre_result = self
+                .pre_tool_use_result(
+                    &registry,
+                    &ctx,
+                    &call.id,
+                    resolved_tool_name,
+                    raw_input,
+                    &envelope,
+                )
+                .await;
             self.send_hook_execution(&batch, &pre_result.results).await;
             self.emit_hook_executed_telemetry(
                 "pre_tool_use",

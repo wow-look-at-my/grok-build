@@ -78,24 +78,41 @@ async fn an_unparseable_call_runs_no_hook() {
 
 /// The answer to one call's permission prompt can change the mode the next call's hooks are told.
 #[tokio::test(flavor = "current_thread")]
-async fn a_prefetched_result_is_dropped_when_the_permission_mode_changed() {
+async fn a_changed_permission_mode_runs_the_waiting_hooks_again_at_the_same_time() {
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async {
             let dir = tempfile::tempdir().expect("tempdir");
             let actor = actor_with_logging_hook(dir.path()).await;
-            let calls = [todo_call("a"), todo_call("b")];
+            let calls = [
+                todo_call("a"),
+                todo_call("b"),
+                todo_call("c"),
+                todo_call("d"),
+            ];
             actor.prefetch_pre_tool_use(&calls).await;
-            assert_eq!(actor.pre_tool_use_prefetch.borrow().len(), 2);
 
-            let take = |id: &str| {
+            let registry = actor.hook_registry.borrow().clone().expect("registry");
+            let gate = async |id: &str| {
                 let input = serde_json::from_str(&calls[0].function.arguments).unwrap();
                 let envelope = actor.make_pre_tool_use_envelope("todo_write", id, &input);
-                actor.take_prefetched_pre_tool_use(id, "todo_write", &input, &envelope)
+                let ctx = actor.hook_run_ctx();
+                actor
+                    .pre_tool_use_result(&registry, &ctx, id, "todo_write", &input, &envelope)
+                    .await
             };
-            assert!(take("a").is_some());
+            gate("a").await;
+            assert_eq!(hook_log(dir.path()).len(), 8, "the early result was used");
+
             activate_plan_mode(&actor);
-            assert!(take("b").is_none());
+            for id in ["b", "c", "d"] {
+                assert_eq!(gate(id).await.results.len(), 1);
+            }
+            assert_eq!(
+                hook_log(dir.path())[8..],
+                ["start", "start", "start", "end", "end", "end"],
+                "the hooks of the waiting calls run again together, and one time each"
+            );
         })
         .await;
 }
