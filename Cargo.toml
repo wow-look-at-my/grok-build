@@ -177,7 +177,8 @@ encoding_rs = "0.8.35"
 env_logger = "0.11"
 eventsource-stream = "0.2"
 fastrace = { version = "0.7" }
-fastrace-opentelemetry = { version = "0.19" }
+# The bump rides along with that migration, not before it.
+fastrace-opentelemetry = { version = "0.18" }
 fastrace-reqwest = { version = "0.2" }
 fastrace-tonic = { version = "0.1" }
 fastrand = "2"
