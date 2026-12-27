@@ -436,10 +436,6 @@ pub(crate) fn sanitize_user_error(raw: &str) -> String {
     for (pattern, replacement) in REPLACEMENTS {
         result = result.replace(pattern, replacement);
     }
-    if result.chars().count() > 200 {
-        let truncated: String = result.chars().take(180).collect();
-        result = format!("{truncated}...");
-    }
     result
 }
 /// Per-session gates that serialize mode-change requests.

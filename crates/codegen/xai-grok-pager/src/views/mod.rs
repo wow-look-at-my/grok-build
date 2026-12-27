@@ -48,6 +48,7 @@ pub mod provider_brand;
 pub mod question_view;
 pub(crate) mod queue_mutation;
 pub mod queue_pane;
+pub mod retry_error_detail;
 pub mod rewind;
 pub(crate) mod scheduled_next;
 pub mod scroll_debug_hud;

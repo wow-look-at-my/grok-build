@@ -324,6 +324,9 @@ impl AgentView {
         if let Some(outcome) = self.handle_workflows_overlay_input(ev) {
             return outcome;
         }
+        if let Some(outcome) = self.handle_retry_error_input(ev) {
+            return outcome;
+        }
         if let Some(outcome) = self.handle_todo_detail_input(ev) {
             return outcome;
         }
