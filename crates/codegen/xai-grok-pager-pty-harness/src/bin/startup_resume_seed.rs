@@ -120,8 +120,7 @@ fn seeded_session_now(grok_home: &Path, cwd: &Path) -> Result<Option<String>> {
         Ok(buckets) => buckets,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
-            return Err(anyhow::Error::new(error)
-                .context(format!("read {}", sessions.display())));
+            return Err(anyhow::Error::new(error).context(format!("read {}", sessions.display())));
         }
     };
     let mut found: Option<String> = None;
