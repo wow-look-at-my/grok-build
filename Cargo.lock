@@ -11060,6 +11060,7 @@ dependencies = [
  "grep-regex",
  "grep-searcher",
  "ignore",
+ "libc",
  "memchr",
  "parking_lot 0.13.0",
  "rayon",

@@ -4,6 +4,8 @@
 
 ## Features
 
+- Messages sent in quick succession reach the model in the order they were typed. Its own task sent each, and a later one can overtake an earlier one
+- An edit in a large repository no longer waits for the duplicate-code check. The check looks copies up in a table and runs in the background. Its warning comes with the edit when it is ready in time, else with a later tool result. An edit made before the code index is ready is checked too
 - `PreToolUse` hooks run at the same time, for one tool call and across the calls of one response. A `deny` no longer stops the hooks after it
 - Hooks start fast in a large leader. Each start copied the page tables of the whole process and held up the session. Hooks therefore started one after another, and some timed out while they waited
 - A failed hook names the tool, its command, the file and entry that configure it, and the last lines it wrote. A timeout also says whether the command still ran, or a process it started held its output open

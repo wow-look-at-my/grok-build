@@ -1716,6 +1716,70 @@ async fn check_marketplace_updates_dispatches_update_and_skips_failed_notificati
     assert!(!saw_wrong_action.load(Ordering::SeqCst));
     assert!(!saw_success_notification.load(Ordering::SeqCst));
 }
+/// Messages that the user sends one after the other reach the shell in that order.
+/// No send task runs in this test before the check, so the order cannot depend on which task runs first.
+#[tokio::test]
+async fn prompts_go_out_in_the_order_of_their_effects() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut tasks = JoinSet::new();
+    let (progress_tx, _progress_rx) = tokio::sync::mpsc::unbounded_channel();
+    let session_id = acp::SessionId::new(Arc::from("test-session"));
+    let agent_id = AgentId(7);
+    let blocks = || vec![acp::ContentBlock::Text(acp::TextContent::new("text"))];
+    let effects = vec![
+        Effect::SendPrompt {
+            agent_id,
+            session_id: session_id.clone(),
+            text: "text".into(),
+            prompt_id: "p0".into(),
+            skill_token_ranges: Vec::new(),
+        },
+        Effect::SendPromptBlocks {
+            agent_id,
+            session_id: session_id.clone(),
+            blocks: blocks(),
+            prompt_id: "p1".into(),
+        },
+        Effect::SendBashCommand {
+            agent_id,
+            session_id: session_id.clone(),
+            command: "ls".into(),
+            prompt_id: "p2".into(),
+        },
+        Effect::ExecutePlan {
+            agent_id,
+            session_id: session_id.clone(),
+            prompt_id: "p3".into(),
+            plan_file_content: "plan".into(),
+            plan_file_uri: None,
+        },
+        Effect::SendPromptNow {
+            agent_id,
+            session_id,
+            blocks: blocks(),
+            prompt_id: "p4".into(),
+        },
+    ];
+    for effect in effects {
+        execute(
+            effect,
+            &mut tasks,
+            &tx,
+            Path::new("."),
+            &SessionFlags::default(),
+            &progress_tx,
+        );
+    }
+    let mut sent = Vec::new();
+    while let Ok(message) = rx.try_recv() {
+        let xai_acp_lib::AcpAgentMessage::Prompt(args) = message else {
+            panic!("expected a prompt");
+        };
+        let meta = serde_json::Value::Object(args.request.meta.clone().expect("meta"));
+        sent.push(meta["promptId"].as_str().expect("a prompt id").to_owned());
+    }
+    assert_eq!(sent, ["p0", "p1", "p2", "p3", "p4"]);
+}
 /// A refused interjection shows the refusal's own sentence, as a refused prompt does
 #[tokio::test]
 async fn refused_interjection_shows_the_refusal_sentence() {

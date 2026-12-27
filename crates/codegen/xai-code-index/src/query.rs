@@ -12,7 +12,7 @@ use crate::index::Index;
 use crate::lang::Lang;
 use crate::outline::{Outline, Role, Symbol, SymbolKind, roles};
 use crate::search::{Outcome, SearchError, SearchMode, SearchOutput, SearchSpec, search_files};
-use crate::store::MAX_PARSE_BYTES;
+use crate::store::{MAX_PARSE_BYTES, comparable, copy_similarity};
 
 /// A lookup parses at most this many files that hold the name.
 const MAX_CANDIDATES: usize = 4000;
@@ -635,8 +635,11 @@ pub fn dups(index: &Index, request: &DupsRequest) -> Result<DupsOutput, QueryErr
     })
 }
 
+/// Copies named beside one function of an edited file.
+const MAX_COPIES: usize = 4;
+
 /// The functions elsewhere in the index that repeat a function of `path`.
-/// It reads only outlines the index already holds, so it costs no walk.
+/// It looks them up in outlines the index already holds. Only a file it is about to name is read from disk.
 /// `visible` says which of those files the caller may hear about.
 pub fn dups_of_file(
     index: &Index,
@@ -648,80 +651,92 @@ pub fn dups_of_file(
     let Ok(own) = index.store.outline(path) else {
         return Vec::new();
     };
-    let mine: Vec<&Symbol> = own
+    let mine: Vec<(&Symbol, &crate::outline::BodyPrint)> = own
         .symbols
         .iter()
-        .filter(|s| s.print.as_ref().is_some_and(|p| p.tokens >= min_tokens))
+        .filter_map(|s| Some((s, s.print.as_ref().filter(|p| p.tokens >= min_tokens)?)))
         .collect();
     if mine.is_empty() {
         return Vec::new();
     }
-    let held: Vec<_> = index
-        .store
-        .snapshot()
-        .into_iter()
-        .filter(|(other, _)| visible(other))
-        .collect();
+    index.store.refresh_bodies();
+    let prints: Vec<&crate::outline::BodyPrint> = mine.iter().map(|(_, print)| *print).collect();
+    let copies = index.store.copies_of(&prints, min_similarity);
+    let real_path = dunce::canonicalize(path).ok();
+    // The outline each file has now. `None` for a file the caller must not hear about.
+    let mut current: HashMap<Arc<PathBuf>, Option<Arc<Outline>>> = HashMap::new();
     let mut groups = Vec::new();
-    for symbol in mine {
-        let Some(print) = symbol.print.as_ref() else {
-            continue;
-        };
-        let mut best: Vec<(u32, DupMember)> = Vec::new();
-        for (other_path, outline) in &held {
-            for other in &outline.symbols {
-                if other_path == path && other.start_line == symbol.start_line {
-                    continue;
-                }
-                let Some(other_print) = other.print.as_ref() else {
-                    continue;
-                };
-                let similarity = if other_print.hash == print.hash {
-                    100
-                } else {
-                    print.similarity(other_print)
-                };
-                if similarity >= min_similarity && comparable(print.tokens, other_print.tokens) {
-                    best.push((
-                        similarity,
-                        DupMember {
-                            path: other_path.clone(),
-                            symbol: other.clone(),
-                        },
-                    ));
-                }
-            }
-        }
-        if best.is_empty() {
-            continue;
-        }
-        best.sort_by(|a, b| {
-            (std::cmp::Reverse(a.0), is_test_path(&a.1.path), &a.1.path).cmp(&(
-                std::cmp::Reverse(b.0),
-                is_test_path(&b.1.path),
-                &b.1.path,
+    for ((symbol, print), found) in mine.into_iter().zip(copies) {
+        let mut found: Vec<_> = found
+            .into_iter()
+            .map(|copy| (is_test_path(&copy.path), copy))
+            .collect();
+        found.sort_by(|(a_test, a), (b_test, b)| {
+            (std::cmp::Reverse(a.similarity), a_test, &a.path, a.symbol).cmp(&(
+                std::cmp::Reverse(b.similarity),
+                b_test,
+                &b.path,
+                b.symbol,
             ))
         });
-        let similarity = best.first().map_or(0, |(s, _)| *s);
+        let mut similarity = 0;
         let mut members = vec![DupMember {
             path: path.to_path_buf(),
             symbol: symbol.clone(),
         }];
-        members.extend(best.into_iter().take(4).map(|(_, m)| m));
-        groups.push(DupGroup {
-            similarity,
-            tokens: print.tokens,
-            members,
-        });
+        for (_, copy) in found {
+            if members.len() > MAX_COPIES {
+                break;
+            }
+            let now = current.entry(Arc::clone(&copy.path)).or_insert_with(|| {
+                visible(&copy.path)
+                    .then(|| index.store.outline(&copy.path).ok())
+                    .flatten()
+            });
+            let Some(now) = now else {
+                continue;
+            };
+            let same_file = copy.path.as_path() == path
+                || real_path.is_some()
+                    && dunce::canonicalize(copy.path.as_path()).ok() == real_path;
+            let fits = |other: &Symbol| {
+                if same_file && other.start_line == symbol.start_line {
+                    return None;
+                }
+                copy_similarity(print, other, min_similarity)
+            };
+            // The file can differ from the outline that matched: then any copy in its new text counts.
+            let matched = if Arc::ptr_eq(now, &copy.outline) {
+                now.symbols
+                    .get(copy.symbol)
+                    .and_then(|other| Some((fits(other)?, other)))
+            } else {
+                now.symbols
+                    .iter()
+                    .filter(|other| {
+                        !members.iter().any(|m| {
+                            m.path == *copy.path && m.symbol.start_line == other.start_line
+                        })
+                    })
+                    .find_map(|other| Some((fits(other)?, other)))
+            };
+            if let Some((percent, other)) = matched {
+                similarity = similarity.max(percent);
+                members.push(DupMember {
+                    path: copy.path.as_path().to_path_buf(),
+                    symbol: other.clone(),
+                });
+            }
+        }
+        if members.len() > 1 {
+            groups.push(DupGroup {
+                similarity,
+                tokens: print.tokens,
+                members,
+            });
+        }
     }
     groups
-}
-
-/// True when token counts are close enough for the bodies to be copies.
-fn comparable(a: u32, b: u32) -> bool {
-    let (small, large) = if a <= b { (a, b) } else { (b, a) };
-    // The smaller body holds at least a couple of thirds of the larger one.
-    u64::from(small) * 3 >= u64::from(large) * 2
 }
 
 fn group_duplicates(members: &[DupMember], min_similarity: u32) -> Vec<DupGroup> {

@@ -37,7 +37,14 @@
 
 ## Lookups need no current index
 
-`find` and `refs` first search the file text for the name, then parse only the files that hold it. So the answer is right from the first call, and a file that changed is parsed again. The warm-up that parses every file runs on its own thread and makes later lookups cheaper. `dups` and the edit warning are the callers that need every outline.
+`find` and `refs` first search the file text for the name, then parse only the files that hold it. So the answer is right from the first call, and a file that changed is parsed again. The warm-up that parses every file runs on its own thread and makes later lookups cheaper. `dups` and the edit warning are the callers that need every outline. The warm-up uses half of the cores at the lowest priority (`background.rs`).
+
+## The duplicate check must not cost what the repository costs
+
+- `store/bodies.rs` keeps a sorted table of the first sketch values of each body. Similar sketches share one of those values, so a lookup compares a body only with the bodies under its own values. `the_body_table_finds_what_a_comparison_with_every_body_finds` proves the answers equal.
+- A file that changed after the table was built is compared directly. The table is built again after `REBUILD_AFTER` such files.
+- `dups_of_file` reads from disk only the files it is about to name. Never add a check that touches each held file, such as `exists` or a glob match.
+- `code-index edit <root> <file>` times the check of one edit.
 
 ## The tool
 
@@ -57,6 +64,8 @@
 
 - A grep whose pattern names a symbol, such as `fn\s+name` or a lone `snake_case` word. The reminder gives the declaration's location and the `code_nav` call that prints it. A session gets it a few times and then no more.
 - An edit that adds a function whose body repeats a function elsewhere. Each copy is reported one time.
+
+Both lookups run on the blocking pool. A tool result waits for its own lookup for `WAIT` and no longer. A later answer goes out with a later tool result, of any tool. An edit made before the index is warm stays on a list, and a later tool result starts its check.
 
 ## Search commands in the shell
 
