@@ -43,6 +43,7 @@ impl MvpAgent {
             path_not_found_hints: cfg.path_not_found_hints,
             backend_search: cfg.is_feature_enabled(Feature::BackendTools),
             web_search_domains,
+            disable_web_search: cfg.disable_web_search,
             lsp_tools_enabled: cfg.is_feature_enabled(Feature::LspTools),
         }
     }
@@ -50,12 +51,29 @@ impl MvpAgent {
     /// The config-file values a running session holds directly, as the agent's config resolves them now.
     pub(crate) fn session_runtime_settings(&self) -> SessionRuntimeSettings {
         let cfg = self.cfg.borrow();
+        let auto_compact_threshold_user_per_model = cfg
+            .config_models
+            .iter()
+            .filter_map(|(id, model)| {
+                model
+                    .auto_compact_threshold_percent
+                    .map(|percent| (id.clone(), percent))
+            })
+            .collect();
+        let auto_compact_threshold_user_global = cfg.session.auto_compact_threshold_percent;
+        let auto_compact_threshold_remote_global = cfg
+            .remote_settings
+            .as_ref()
+            .and_then(|remote| remote.auto_compact_threshold_percent);
         let goal_enabled = cfg.resolve_goal().value;
         let goal_classifier_max_runs = cfg.resolve_goal_classifier_max_runs().value;
         let goal_strategist_every = cfg
             .resolve_goal_strategist_every(goal_classifier_max_runs)
             .value;
         SessionRuntimeSettings {
+            auto_compact_threshold_user_per_model,
+            auto_compact_threshold_user_global,
+            auto_compact_threshold_remote_global,
             goal_enabled,
             goal_classifier_enabled: cfg.resolve_goal_classifier_enabled(goal_enabled).value,
             goal_planner_enabled: cfg.resolve_goal_planner_enabled(goal_enabled).value,

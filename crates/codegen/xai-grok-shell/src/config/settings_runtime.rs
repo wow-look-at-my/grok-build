@@ -436,14 +436,6 @@ const CONFIG_ROWS: &[(&str, StaticRuntime)] = &[
         Watched(SESSION, "[features]\nterminal_theme = true"),
     ),
     (
-        "features.file_acceleration",
-        Watched(SESSION, "[features]\nfile_acceleration = true"),
-    ),
-    (
-        "file_acceleration.routes",
-        Watched(SESSION, "[file_acceleration]\nroutes = \"x\""),
-    ),
-    (
         "tools.respect_gitignore",
         Watched(SESSION, "[tools]\nrespect_gitignore = true"),
     ),
@@ -774,34 +766,6 @@ const CONFIG_ROWS: &[(&str, StaticRuntime)] = &[
     (
         "session.auto_compact_threshold_percent",
         Watched(SESSION, "[session]\nauto_compact_threshold_percent = 86"),
-    ),
-    (
-        "session.load_envrc",
-        Watched(SESSION, "[session]\nload_envrc = false"),
-    ),
-    (
-        "session.compaction.pruning.enabled",
-        Watched(SESSION, "[compaction.pruning]\nenabled = false"),
-    ),
-    (
-        "session.compaction.pruning.keep_last_n_turns",
-        Watched(SESSION, "[compaction.pruning]\nkeep_last_n_turns = 4"),
-    ),
-    (
-        "session.compaction.pruning.soft_trim_threshold",
-        Watched(SESSION, "[compaction.pruning]\nsoft_trim_threshold = 4001"),
-    ),
-    (
-        "session.compaction.pruning.soft_trim_head",
-        Watched(SESSION, "[compaction.pruning]\nsoft_trim_head = 1501"),
-    ),
-    (
-        "session.compaction.pruning.soft_trim_tail",
-        Watched(SESSION, "[compaction.pruning]\nsoft_trim_tail = 1501"),
-    ),
-    (
-        "session.compaction.pruning.hard_clear_age_turns",
-        Watched(SESSION, "[compaction.pruning]\nhard_clear_age_turns = 11"),
     ),
     (
         "session.repo_changes_dedup.enabled",

@@ -3223,12 +3223,14 @@ async fn a_config_change_to_write_file_rebuilds_a_running_sessions_tools() {
     let repo = tempfile::tempdir().unwrap();
     let h = ReloadHarness::launched_in(repo.path(), &crate::agent::config::Config::default());
     assert!(h.agent.cfg.borrow().is_feature_enabled(Feature::WriteFile));
-    let write_config = |write_file: bool, goal: bool| {
+    let write_config = |write_file: bool, goal: bool, threshold: u8, disable_web_search: bool| {
         std::fs::write(
             h._home.path().join("config.json"),
             serde_json::json!({
                 "features": { "write_file": write_file },
+                "tools": { "disable_web_search": disable_web_search },
                 "agents": { "goal": { "enabled": goal } },
+                "session": { "auto_compact_threshold_percent": threshold },
             })
             .to_string(),
         )
@@ -3256,22 +3258,35 @@ async fn a_config_change_to_write_file_rebuilds_a_running_sessions_tools() {
                 .rebuild_spec
                 .build_settings
                 .update(|build| build.write_file_enabled = false);
+            actor.rebuild_spec.web_search_config.update(|config| {
+                *config =
+                    xai_grok_tools::implementations::web_search::WebSearchConfig::Enabled {
+                        api_key: "test-key".to_string(),
+                        base_url: "https://api.example.invalid/v1".to_string(),
+                        model: "test-search".to_string(),
+                        extra_headers: Default::default(),
+                        alpha_test_key: None,
+                        allowed_domains: None,
+                        excluded_domains: None,
+                    };
+            });
 
-            write_config(true, true);
+            write_config(true, true, 70, true);
             let enabled = request_session_settings_reload(&h, &mut child_rx).await;
             assert!(
                 enabled
                     .build_settings
                     .as_ref()
-                    .is_some_and(|build| build.write_file_enabled),
-                "the reload must resolve features.write_file from disk"
+                    .is_some_and(|build| build.write_file_enabled && build.disable_web_search),
+                "the reload must resolve features.write_file and tools.disable_web_search from disk"
             );
             assert!(
                 enabled
                     .runtime_settings
                     .as_ref()
-                    .is_some_and(|runtime| runtime.goal_enabled),
-                "the reload must resolve agents.goal.enabled from disk"
+                    .is_some_and(|runtime| runtime.goal_enabled
+                        && runtime.auto_compact_threshold_user_global == Some(70)),
+                "the reload must resolve the goal gate and auto-compact threshold from disk"
             );
             actor.handle_reload_session_settings(enabled).await;
             {
@@ -3280,8 +3295,21 @@ async fn a_config_change_to_write_file_rebuilds_a_running_sessions_tools() {
                     bridge.tool_for_kind(ToolKind::Write).await.is_some(),
                     "the rebuilt agent must include the write tool while features.write_file is true"
                 );
+                assert!(
+                    bridge.tool_for_kind(ToolKind::WebSearch).await.is_none(),
+                    "the rebuilt agent must drop web search while tools.disable_web_search is true"
+                );
             }
             assert!(actor.goal_enabled_setting());
+            assert_eq!(actor.compaction.threshold_percent.get(), 70);
+            assert_eq!(
+                actor
+                    .rebuild_spec
+                    .compaction_policy
+                    .get()
+                    .auto_compact_threshold_percent,
+                70
+            );
             let built = Arc::as_ptr(actor.agent.borrow().tool_bridge());
 
             let unchanged = request_session_settings_reload(&h, &mut child_rx).await;
@@ -3292,13 +3320,18 @@ async fn a_config_change_to_write_file_rebuilds_a_running_sessions_tools() {
                 "a reload that changes nothing baked into the agent must not rebuild it"
             );
 
-            write_config(false, false);
+            write_config(false, false, 60, false);
             let disabled = request_session_settings_reload(&h, &mut child_rx).await;
             assert!(
                 disabled
                     .build_settings
                     .as_ref()
-                    .is_some_and(|build| !build.write_file_enabled)
+                    .is_some_and(|build| !build.write_file_enabled && !build.disable_web_search)
+            );
+            assert!(
+                disabled.runtime_settings.as_ref().is_some_and(|runtime| {
+                    !runtime.goal_enabled && runtime.auto_compact_threshold_user_global == Some(60)
+                })
             );
             actor.handle_reload_session_settings(disabled).await;
             {
@@ -3307,8 +3340,21 @@ async fn a_config_change_to_write_file_rebuilds_a_running_sessions_tools() {
                     bridge.tool_for_kind(ToolKind::Write).await.is_none(),
                     "the rebuilt agent must drop the write tool after features.write_file turns false"
                 );
+                assert!(
+                    bridge.tool_for_kind(ToolKind::WebSearch).await.is_some(),
+                    "the rebuilt agent must restore web search after tools.disable_web_search turns false"
+                );
             }
             assert!(!actor.goal_enabled_setting());
+            assert_eq!(actor.compaction.threshold_percent.get(), 60);
+            assert_eq!(
+                actor
+                    .rebuild_spec
+                    .compaction_policy
+                    .get()
+                    .auto_compact_threshold_percent,
+                60
+            );
         })
         .await;
 }

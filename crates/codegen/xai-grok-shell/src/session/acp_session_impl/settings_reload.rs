@@ -34,7 +34,7 @@ impl SessionActor {
             }
         }
         if let Some(runtime) = settings.runtime_settings.as_ref() {
-            self.apply_runtime_settings(runtime);
+            self.apply_runtime_settings(runtime).await;
         }
         if spec.reads_ui_config {
             spec.reminder_policy.update(|policy| {
@@ -137,7 +137,7 @@ impl SessionActor {
         let Some(new_key) = new.api_key.clone() else {
             return;
         };
-        if !spec.web_search_allowed {
+        if spec.build_settings.get().disable_web_search {
             return;
         }
         let alpha_test_key = self
@@ -190,7 +190,7 @@ impl SessionActor {
     }
 
     /// Apply the config-file values the session actor holds directly.
-    fn apply_runtime_settings(
+    async fn apply_runtime_settings(
         &self,
         settings: &crate::session::session_runtime_settings::SessionRuntimeSettings,
     ) {
@@ -199,6 +199,41 @@ impl SessionActor {
             .update(|slot| *slot = Some(settings.clone()));
         self.sync_goal_harness();
         self.reload_model_slots();
+        self.apply_auto_compact_threshold(settings).await;
+    }
+
+    async fn apply_auto_compact_threshold(
+        &self,
+        settings: &crate::session::session_runtime_settings::SessionRuntimeSettings,
+    ) {
+        let Some(sampling) = self.chat_state_handle.get_sampling_config().await else {
+            return;
+        };
+        let models = self.models_manager.models();
+        let model = crate::agent::config::find_model_by_id(&models, &sampling.model);
+        let threshold = crate::util::config::resolve_auto_compact_threshold_percent_from_tiers(
+            settings
+                .auto_compact_threshold_user_per_model
+                .get(&sampling.model)
+                .copied(),
+            settings.auto_compact_threshold_user_global,
+            model.and_then(|entry| entry.info().auto_compact_threshold_percent),
+            settings.auto_compact_threshold_remote_global,
+        );
+        let previous = self.compaction.threshold_percent.get();
+        if previous != threshold {
+            tracing::info!(
+                session_id = %self.session_info.id.0,
+                model = %sampling.model,
+                old_threshold = previous,
+                new_threshold = threshold,
+                "auto_compact_threshold_percent updated from config"
+            );
+        }
+        self.compaction.threshold_percent.set(threshold);
+        self.rebuild_spec.compaction_policy.update(|policy| {
+            policy.auto_compact_threshold_percent = u32::from(threshold);
+        });
     }
 
     fn runtime_settings(

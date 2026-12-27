@@ -22,6 +22,8 @@ enum Exclusion {
     Deprecated,
     /// A key that loads and has no effect.
     NoOp,
+    /// A key read only when a session starts or loads.
+    StartupOnly,
     /// Bookkeeping state the app writes.
     Bookkeeping,
 }
@@ -427,6 +429,24 @@ const EXCLUDED: &[(&str, Exclusion)] = &[
     ("telemetry.otel_transport", Exclusion::Connection),
     ("telemetry.trace_upload", Exclusion::Connection),
     ("version_overrides", Exclusion::Policy),
+    ("features.file_acceleration", Exclusion::StartupOnly),
+    ("file_acceleration.routes", Exclusion::StartupOnly),
+    ("session.load_envrc", Exclusion::StartupOnly),
+    ("session.compaction.pruning.enabled", Exclusion::NoOp),
+    (
+        "session.compaction.pruning.keep_last_n_turns",
+        Exclusion::NoOp,
+    ),
+    (
+        "session.compaction.pruning.soft_trim_threshold",
+        Exclusion::NoOp,
+    ),
+    ("session.compaction.pruning.soft_trim_head", Exclusion::NoOp),
+    ("session.compaction.pruning.soft_trim_tail", Exclusion::NoOp),
+    (
+        "session.compaction.pruning.hard_clear_age_turns",
+        Exclusion::NoOp,
+    ),
 ];
 
 const SCHEMA_TEXT: &str = include_str!(concat!(

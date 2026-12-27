@@ -166,7 +166,6 @@ pub fn config_row_defs() -> Vec<ConfigRowDef> {
     sandbox_rows(&mut rows);
     worktree_rows(&mut rows);
     compat_rows(&mut rows);
-    file_acceleration_rows(&mut rows);
     rows
 }
 
@@ -1440,15 +1439,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
         &["theme", "terminal", "color"],
         RowKindDef::Bool { default: false },
     ));
-    rows.push(row(
-        "features.file_acceleration",
-        "features.file_acceleration",
-        C::Agent,
-        "File acceleration",
-        "Hand local session files to an installed file accelerator.",
-        &["file", "acceleration", "speed"],
-        RowKindDef::Bool { default: false },
-    ));
 }
 fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     use SettingCategory as C;
@@ -2573,89 +2563,7 @@ fn session_rows(rows: &mut Vec<ConfigRowDef>) {
             max: 100,
         },
     ));
-    rows.push(row(
-        "session.load_envrc",
-        "session.load_envrc",
-        C::Session,
-        "Load .envrc",
-        "Inject .envrc variables into bash.",
-        &["envrc", "env", "bash"],
-        RowKindDef::Bool { default: true },
-    ));
-    rows.push(row(
-        "session.compaction.pruning.enabled",
-        "session.compaction.pruning.enabled",
-        C::Session,
-        "Tool-result pruning",
-        "Trim old tool results from the conversation.",
-        &["pruning", "tool", "result"],
-        RowKindDef::Bool { default: true },
-    ));
-    rows.push(row(
-        "session.compaction.pruning.keep_last_n_turns",
-        "session.compaction.pruning.keep_last_n_turns",
-        C::Session,
-        "Pruning keep turns",
-        "Recent turns whose tool results are never pruned.",
-        &["pruning", "turns", "keep"],
-        RowKindDef::Int {
-            default: 3,
-            min: 0,
-            max: 1000000,
-        },
-    ));
-    rows.push(row(
-        "session.compaction.pruning.soft_trim_threshold",
-        "session.compaction.pruning.soft_trim_threshold",
-        C::Session,
-        "Soft trim threshold",
-        "Character threshold above which old tool results are soft-trimmed.",
-        &["pruning", "trim", "threshold"],
-        RowKindDef::Int {
-            default: 4000,
-            min: 0,
-            max: 1000000000,
-        },
-    ));
-    rows.push(row(
-        "session.compaction.pruning.soft_trim_head",
-        "session.compaction.pruning.soft_trim_head",
-        C::Session,
-        "Soft trim head",
-        "Characters kept from the start of a soft-trimmed result.",
-        &["pruning", "trim", "head"],
-        RowKindDef::Int {
-            default: 1500,
-            min: 0,
-            max: 1000000000,
-        },
-    ));
-    rows.push(row(
-        "session.compaction.pruning.soft_trim_tail",
-        "session.compaction.pruning.soft_trim_tail",
-        C::Session,
-        "Soft trim tail",
-        "Characters kept from the end of a soft-trimmed result.",
-        &["pruning", "trim", "tail"],
-        RowKindDef::Int {
-            default: 1500,
-            min: 0,
-            max: 1000000000,
-        },
-    ));
-    rows.push(row(
-        "session.compaction.pruning.hard_clear_age_turns",
-        "session.compaction.pruning.hard_clear_age_turns",
-        C::Session,
-        "Hard clear age",
-        "Turn age after which old tool results are replaced with a placeholder.",
-        &["pruning", "clear", "age"],
-        RowKindDef::Int {
-            default: 10,
-            min: 0,
-            max: 1000000,
-        },
-    ));
+
     rows.push(row(
         "session.repo_changes_dedup.enabled",
         "session.repo_changes_dedup.enabled",
@@ -3093,22 +3001,6 @@ fn worktree_rows(rows: &mut Vec<ConfigRowDef>) {
         },
     ));
 }
-fn file_acceleration_rows(rows: &mut Vec<ConfigRowDef>) {
-    use SettingCategory as C;
-    rows.push(row(
-        "file_acceleration.routes",
-        "file_acceleration.routes",
-        C::Advanced,
-        "File acceleration routes",
-        "Route override passed to the installed file accelerator.",
-        &["file", "acceleration", "routes", "speed"],
-        RowKindDef::Text {
-            default: "",
-            validator: StringValidator::Any,
-        },
-    ));
-}
-
 fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
     use SettingCategory as C;
     rows.push(row(
