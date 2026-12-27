@@ -437,6 +437,10 @@ struct SettingsUpdateNotification {
     subscription_watch_interval_secs: Option<u64>,
     dock_enabled: Option<bool>,
     terminal_theme_enabled: Option<bool>,
+    voice_mode_enabled: Option<bool>,
+    cancel_rewind_enabled: Option<bool>,
+    zdr_access_enabled: Option<bool>,
+    feedback_trace_card_enabled: Option<bool>,
     /// The remote tier the pager's settings row shows beside the saved `[features]` key.
     /// Omitted while the agent has no settings (the pager keeps the tier it seeded itself); `null` once fetched settings lack the key.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1662,7 +1666,7 @@ impl MvpAgent {
                     show_resolved_model,
                     gate,
                     subscription_tier,
-                    feedback_trace_offer: self.feedback_trace_offer(),
+                    feedback_trace_offer: self.feedback_trace_offer_base(),
                     backend_billed: !xai_grok_login::backend::ActiveAuthBackend::default()
                         .is_xai_authority(),
                 };
@@ -1805,6 +1809,10 @@ impl MvpAgent {
                     .and_then(|s| s.subscription_watch_interval_secs),
                 dock_enabled: rs.and_then(|s| s.dock_enabled),
                 terminal_theme_enabled: rs.and_then(|s| s.terminal_theme_enabled),
+                voice_mode_enabled: rs.and_then(|s| s.voice_mode_enabled),
+                cancel_rewind_enabled: rs.and_then(|s| s.cancel_rewind_enabled),
+                zdr_access_enabled: rs.and_then(|s| s.zdr_access_enabled),
+                feedback_trace_card_enabled: rs.and_then(|s| s.feedback_trace_card_enabled),
                 subagent_model_inheritance_enabled: rs
                     .map(|s| {
                         config::Feature::SubagentModelInheritance.remote_value(Some(s))

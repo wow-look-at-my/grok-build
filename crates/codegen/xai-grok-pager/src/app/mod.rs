@@ -293,6 +293,102 @@ pub(crate) fn resolve_voice_mode_live(remote: Option<bool>, is_api_key: bool) ->
         is_api_key,
     )
 }
+
+/// Resolve a feature with the user config tier overridden by a not-yet-persisted value.
+/// `None` leaves the user value on disk; `Some(None)` removes it; `Some(Some(v))` sets it.
+pub(crate) fn resolve_feature_with_user(
+    feature: xai_grok_shell::agent::config::Feature,
+    user_override: Option<Option<bool>>,
+    remote: Option<bool>,
+) -> bool {
+    use xai_grok_shell::agent::config::FeatureSources;
+    let loaded = xai_grok_shell::config::load_effective_config_with_layers().ok();
+    let mut sources = match loaded.as_ref() {
+        Some(loaded) => {
+            let mut layers = feature.config_layers(&loaded.layers, &loaded.active_campaigns);
+            if let Some(user) = user_override {
+                layers.user = user;
+            }
+            FeatureSources {
+                pin: layers.pin,
+                config: layers.merged(),
+                remote,
+                ..FeatureSources::from_process_env(feature)
+            }
+        }
+        None => FeatureSources {
+            config: user_override.flatten(),
+            remote,
+            ..FeatureSources::from_process_env(feature)
+        },
+    };
+    if feature == xai_grok_shell::agent::config::Feature::Dock && sources.env.is_none() {
+        sources.env = xai_grok_config::env_bool("GROK_DOCK_V2");
+    }
+    feature.resolve(sources).value
+}
+
+/// Resolve the voice gate with a user config override, keeping the API-key force-on rule.
+pub(crate) fn resolve_voice_mode_with_user(
+    user_override: Option<Option<bool>>,
+    remote: Option<bool>,
+    is_api_key: bool,
+) -> bool {
+    use xai_grok_shell::agent::config::Feature;
+    let loaded = xai_grok_shell::config::load_effective_config_with_layers().ok();
+    let (pin, config) = match loaded.as_ref() {
+        Some(loaded) => {
+            let mut layers =
+                Feature::VoiceMode.config_layers(&loaded.layers, &loaded.active_campaigns);
+            if let Some(user) = user_override {
+                layers.user = user;
+            }
+            (layers.pin, layers.merged())
+        }
+        None => (None, user_override.flatten()),
+    };
+    resolve_voice_mode_enabled(pin, config, remote, is_api_key)
+}
+
+/// Resolve `features.zdr_access_enabled` from the config on disk and the remote tier.
+pub(crate) fn resolve_zdr_access_live(
+    remote: Option<&xai_grok_shell::util::config::RemoteSettings>,
+) -> bool {
+    let requirements = xai_grok_shell::config::load_merged_requirements();
+    let user = xai_grok_shell::config::load_from_disk().ok();
+    let managed = xai_grok_shell::config::load_managed_config().ok();
+    xai_grok_shell::util::config::resolve_zdr_access_enabled(
+        requirements.as_ref(),
+        user.as_ref(),
+        managed.as_ref(),
+        remote,
+    )
+}
+
+/// Resolve `features.zdr_access_enabled` with the user config tier overridden.
+pub(crate) fn resolve_zdr_access_with_user(
+    user_override: Option<bool>,
+    remote: Option<&xai_grok_shell::util::config::RemoteSettings>,
+) -> bool {
+    let requirements = xai_grok_shell::config::load_merged_requirements();
+    let managed = xai_grok_shell::config::load_managed_config().ok();
+    let user_doc = user_override.map(|enabled| {
+        let mut features = toml::map::Map::new();
+        features.insert(
+            "zdr_access_enabled".to_owned(),
+            toml::Value::Boolean(enabled),
+        );
+        let mut root = toml::map::Map::new();
+        root.insert("features".to_owned(), toml::Value::Table(features));
+        toml::Value::Table(root)
+    });
+    xai_grok_shell::util::config::resolve_zdr_access_enabled(
+        requirements.as_ref(),
+        user_doc.as_ref(),
+        managed.as_ref(),
+        remote,
+    )
+}
 #[cfg(test)]
 mod voice_gate_tests {
     use super::{resolve_voice_mode_enabled, resolve_voice_mode_enabled_as};

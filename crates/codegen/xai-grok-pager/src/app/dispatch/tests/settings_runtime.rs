@@ -479,6 +479,10 @@ fn walk_row(app: &mut AppView, meta: &SettingMeta) -> Walked {
             "the next `session/new` must carry the new default mode {after:?}"
         );
     }
+    if key == "features.voice_mode" {
+        // Keep the voice group reachable for the rest of the walk after the gate row turns voice off.
+        crate::app::set_voice_mode_enabled_for_test(true);
+    }
     Walked::Value
 }
 
@@ -805,4 +809,105 @@ fn every_value_row_has_an_agent_runtime_entry_and_no_entry_is_stale() {
             "`settings_runtime` names `{key}`, which is not a Settings row"
         );
     }
+}
+
+/// Committing a pager feature row updates the running gate it controls.
+#[test]
+#[serial_test::serial(GROK_HOME)]
+fn feature_rows_update_the_running_pager() {
+    use xai_grok_test_support::EnvGuard;
+    let home = tempfile::tempdir().expect("temp home");
+    let _home = EnvGuard::set("GROK_HOME", home.path());
+    let _voice = EnvGuard::unset("GROK_VOICE_MODE");
+    let _dock = EnvGuard::unset("GROK_DOCK");
+    let _dock_v2 = EnvGuard::unset("GROK_DOCK_V2");
+    let _theme = EnvGuard::unset("GROK_TERMINAL_THEME");
+    let _rewind = EnvGuard::unset("GROK_CANCEL_REWIND");
+    let _zdr = EnvGuard::unset("GROK_ZDR_ACCESS_ENABLED");
+    let _card = EnvGuard::unset("GROK_FEEDBACK_TRACE_CARD");
+    with_theme_test_env(|| {
+        let _gates = RowGates::open();
+        let mut app = running_app();
+        let prev_dock = crate::views::dock::enabled();
+        crate::views::dock::set_enabled(false);
+        let meta = app
+            .settings_registry
+            .find("features.dock")
+            .cloned()
+            .expect("features.dock row");
+        let mut effects = Vec::new();
+        let _ = commit_row(&mut app, &meta, &mut effects);
+        assert!(
+            crate::views::dock::enabled(),
+            "committing features.dock enables the dock"
+        );
+        crate::views::dock::set_enabled(prev_dock);
+
+        crate::theme::cache::set_terminal_theme_enabled(false);
+        let meta = app
+            .settings_registry
+            .find("features.terminal_theme")
+            .cloned()
+            .expect("features.terminal_theme row");
+        effects.clear();
+        let _ = commit_row(&mut app, &meta, &mut effects);
+        assert!(
+            crate::theme::cache::terminal_theme_enabled(),
+            "committing features.terminal_theme enables the terminal theme"
+        );
+
+        app.apply_voice_mode_enabled(true);
+        let meta = app
+            .settings_registry
+            .find("features.voice_mode")
+            .cloned()
+            .expect("features.voice_mode row");
+        effects.clear();
+        let _ = commit_row(&mut app, &meta, &mut effects);
+        assert!(
+            !app.voice_mode_enabled,
+            "committing features.voice_mode off stops voice mode"
+        );
+
+        app.cancel_rewind_enabled = true;
+        let meta = app
+            .settings_registry
+            .find("features.cancel_rewind")
+            .cloned()
+            .expect("features.cancel_rewind row");
+        effects.clear();
+        let _ = commit_row(&mut app, &meta, &mut effects);
+        assert!(
+            !app.cancel_rewind_enabled,
+            "committing features.cancel_rewind off frees Ctrl+C"
+        );
+
+        app.zdr_access_enabled = false;
+        let meta = app
+            .settings_registry
+            .find("features.zdr_access_enabled")
+            .cloned()
+            .expect("features.zdr_access_enabled row");
+        effects.clear();
+        let _ = commit_row(&mut app, &meta, &mut effects);
+        assert!(
+            app.zdr_access_enabled,
+            "committing features.zdr_access_enabled on updates access"
+        );
+
+        app.shell_feedback_trace_offer = true;
+        app.feedback_trace_card_enabled = false;
+        app.feedback_trace_choice_latched = false;
+        let meta = app
+            .settings_registry
+            .find("features.feedback_trace_card")
+            .cloned()
+            .expect("features.feedback_trace_card row");
+        effects.clear();
+        let _ = commit_row(&mut app, &meta, &mut effects);
+        assert!(
+            app.feedback_trace_card_enabled && app.feedback_trace_offer(),
+            "committing features.feedback_trace_card on offers the trace card"
+        );
+    });
 }

@@ -2984,6 +2984,20 @@ pub(in crate::app::dispatch) fn set_config_value(
     }]
 }
 
+fn config_bool_user_override(
+    def: &crate::settings::config_rows::ConfigRowDef,
+    value: &crate::settings::SettingValue,
+) -> Option<bool> {
+    match value {
+        crate::settings::SettingValue::Bool(b)
+            if *value != crate::settings::config_rows::default_value(def) =>
+        {
+            Some(*b)
+        }
+        _ => None,
+    }
+}
+
 /// Put `value` into the running app's state for the generic row `key`.
 pub(in crate::app::dispatch) fn apply_config_value_live(
     app: &mut AppView,
@@ -3055,6 +3069,68 @@ pub(in crate::app::dispatch) fn apply_config_value_live(
             if let SettingValue::Bool(b) = value {
                 app.session_picker_grouped = *b;
             }
+        }
+        "features.voice_mode" => {
+            let remote = Feature::VoiceMode.remote_value(app.remote_display_refresh.as_ref());
+            let enabled = crate::app::resolve_voice_mode_with_user(
+                Some(config_bool_user_override(def, value)),
+                remote,
+                app.is_api_key_auth,
+            );
+            if !enabled {
+                app.voice_reset();
+                app.voice_ui_active = false;
+            }
+            app.apply_voice_mode_enabled(enabled);
+        }
+        "features.dock" => {
+            let remote = Feature::Dock.remote_value(app.remote_display_refresh.as_ref());
+            let enabled = crate::app::resolve_feature_with_user(
+                Feature::Dock,
+                Some(config_bool_user_override(def, value)),
+                remote,
+            );
+            crate::views::dock::set_enabled(enabled);
+        }
+        "features.terminal_theme" => {
+            let remote = Feature::TerminalTheme.remote_value(app.remote_display_refresh.as_ref());
+            let enabled = crate::app::resolve_feature_with_user(
+                Feature::TerminalTheme,
+                Some(config_bool_user_override(def, value)),
+                remote,
+            );
+            crate::theme::cache::set_terminal_theme_enabled(enabled);
+            if !enabled && crate::theme::cache::selected_kind().is_terminal_native() {
+                let fallback = crate::theme::cache::resolve_initial_theme_no_osc11();
+                if crate::theme::cache::terminal_native_locked() {
+                    crate::theme::cache::set(fallback);
+                } else {
+                    crate::theme::Theme::apply_kind(fallback);
+                }
+            }
+        }
+        "features.cancel_rewind" => {
+            let remote = Feature::CancelRewind.remote_value(app.remote_display_refresh.as_ref());
+            app.cancel_rewind_enabled = crate::app::resolve_feature_with_user(
+                Feature::CancelRewind,
+                Some(config_bool_user_override(def, value)),
+                remote,
+            );
+        }
+        "features.zdr_access_enabled" => {
+            app.zdr_access_enabled = crate::app::resolve_zdr_access_with_user(
+                config_bool_user_override(def, value),
+                app.remote_display_refresh.as_ref(),
+            );
+        }
+        "features.feedback_trace_card" => {
+            let remote =
+                Feature::FeedbackTraceCard.remote_value(app.remote_display_refresh.as_ref());
+            app.feedback_trace_card_enabled = crate::app::resolve_feature_with_user(
+                Feature::FeedbackTraceCard,
+                Some(config_bool_user_override(def, value)),
+                remote,
+            );
         }
         _ if def.json_path.starts_with("ui.") => {
             crate::settings::config_rows::set_ui_config_value(&mut app.current_ui, def, value);

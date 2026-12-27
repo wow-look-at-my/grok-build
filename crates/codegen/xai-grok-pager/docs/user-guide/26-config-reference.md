@@ -88,9 +88,9 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `cli.required_maximum_version` | `string` | `pin` | `user` | Still loads; has no effect. |
 | `cli.required_minimum_version` | `string` | `pin` | `user` | Still loads; has no effect. |
 | `cli.session_picker_grouped` | `boolean` | `yes` | `user` | Group sessions by repo in the picker and CLI listings. |
-| `cli.session_registry` | `boolean` | `yes` | `user` | Participate in the cross-process session registry. |
+| `cli.session_registry` | `boolean` | `yes` | `user` | Participate in the cross-process session registry. Read at startup. |
 | `cli.show_tips` | `boolean` | `pin` | `user` | Startup tips. |
-| `cli.use_leader` | `boolean` | `pin` | `user` | Share one agent process between every Grok session on this machine. On by default for the TUI. `false` gives each session its own agent. `grok agent` shares only when this is `true`. `GROK_USE_LEADER` set to `0` or `1` answers for one environment, and `--leader` or `--no-leader` for one launch. |
+| `cli.use_leader` | `boolean` | `pin` | `user` | Share one agent process between every Grok session on this machine. On by default for the TUI. `false` gives each session its own agent. `grok agent` shares only when this is `true`. `GROK_USE_LEADER` set to `0` or `1` answers for one environment, and `--leader` or `--no-leader` for one launch. Read at startup. |
 | `cli.worktree_type` | `string` | `yes` | `user` | Creation-mode when set to `linked`, `standalone`, or `git`. The spellings `grove`, `grove-fuse`, `grove-nfs`, `nfs`, and `copy` also feed the session / `-w` Grove gate (same as `cli.grove_worktree`); they are not creation-mode values. |
 
 ### `endpoints`
@@ -135,7 +135,7 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | --- | --- | --- | --- | --- |
 | `features.active_agent_messages` | `boolean` | `pin` | `user` | Enable or disable `active_agent_messages`. Default false. Also `GROK_ACTIVE_AGENT_MESSAGES`. |
 | `features.ask_user_question` | `boolean` | `pin` | `user` | Enable or disable `ask_user_question`. Default true. Also `GROK_ASK_USER_QUESTION`. |
-| `features.auto_wake` | `boolean` | `pin` | `user` | Enable or disable `auto_wake`. Default true. Also `GROK_AUTO_WAKE`. |
+| `features.auto_wake` | `boolean` | `pin` | `user` | Enable or disable `auto_wake`. Default true. Also `GROK_AUTO_WAKE`. Read at session start. |
 | `features.backend_tools` | `boolean` | `pin` | `user` | Enable or disable `backend_tools`. Default true. Also `GROK_BACKEND_SEARCH`. |
 | `features.campaigns` | `boolean` | `yes` | `user` | Enable remote campaign patches. `GROK_CAMPAIGNS=0` still disables even when requirements set this true. |
 | `features.cancel_rewind` | `boolean` | `pin` | `user` | Enable or disable `cancel_rewind`. Default true. Also `GROK_CANCEL_REWIND`. |
@@ -165,7 +165,7 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `features.session_search` | `boolean` | `pin` | `user` | Enable or disable `session_search`. Default true. Also `GROK_SESSION_SEARCH`. |
 | `features.subagent_model_inheritance` | `boolean` | `pin` | `user` | Hide the subagent `model` argument, so Grok cannot pick a subagent's model. Default false. Also `GROK_SUBAGENT_MODEL_INHERITANCE`. A change applies to a running session after its current turn. |
 | `features.subagent_worktree_snapshot` | `boolean` | `pin` | `user` | Enable or disable `subagent_worktree_snapshot`. Default false. Also `GROK_SUBAGENT_WORKTREE_SNAPSHOT`. |
-| `features.support_permission` | `boolean` | `yes` | `user` | Allow the agent to ask permission for tool executions. |
+| `features.support_permission` | `boolean` | `yes` | `user` | Still loads; has no effect. |
 | `features.telemetry` | `boolean / session_metrics / off` | `pin` | `user` | Product telemetry mode. Enterprise default is off. |
 | `features.terminal_theme` | `boolean` | `pin` | `user` | Reveal the terminal-native `terminal` color theme during its rollout. Default false. Also `GROK_TERMINAL_THEME`. |
 | `features.title_refresh` | `boolean` | `pin` | `user` | Early-session auto-title refresh. Pin this in requirements to beat GROK_TITLE_REFRESH. |
@@ -255,9 +255,9 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | --- | --- | --- | --- | --- |
 | `memory.embedding.api_key_env` | `string` | — | `user` | Name of the environment variable that holds the key for `memory.embedding.base_url`. Unset sends no key. Not needed for a provider's model. |
 | `memory.embedding.base_url` | `string` | — | `user` | OpenAI-style base URL of an embedding endpoint that is no configured provider. `memory.embedding.model` then goes there as written. Unset routes the model through its provider. |
-| `memory.embedding.dimensions` | `number` | — | `user` | Vector size to ask the embedding model for. Leave it unset: the model returns its own size. |
+| `memory.embedding.dimensions` | `number` | — | `user` | Vector size to ask the embedding model for. Leave it unset: the model returns its own size. Read at session start. |
 | `memory.embedding.model` | `string` | — | `user` | Embedding model for meaning-based recall, as `<provider id>/<model>`. Its provider gives the endpoint and the key. Unset or `""` uses the first embedding model a configured provider lists, a local runtime first, or word matching alone when none does. |
-| `memory.v2.capture_status_enabled` | `boolean` | — | `user` | Shows memory-v2 capture lifecycle messages in the UI for debugging. Successful captures are expandable and include generated content plus links to committed observation files. Telemetry and debug logs are always recorded. Default: `false`. |
+| `memory.v2.capture_status_enabled` | `boolean` | — | `user` | Shows memory-v2 capture lifecycle messages in the UI for debugging. Successful captures are expandable and include generated content plus links to committed observation files. Telemetry and debug logs are always recorded. Default: `false`. Read at session start. |
 
 ### `models`
 
@@ -311,17 +311,17 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `models.extra_headers` | `map<string,string>` | `yes` | `user` | Request headers applied to every model; per-model keys win. |
 | `models.hidden_models` | `string[]` | `yes` | `user` | Hide these model IDs from the picker; `-m` can still select them. |
 | `models.image_description` | `string` | `yes` | `user` | Vision model used to transcribe user-supplied images. |
-| `models.inference_idle_timeout_secs` | `number` | `yes` | `user` | Global idle timeout for streaming inference when a model leaves it unset. |
-| `models.max_completion_tokens` | `number` | `yes` | `user` | Global max completion tokens default when a model leaves it unset. |
-| `models.max_retries` | `number` | `yes` | `user` | Global inference retry default when a model leaves it unset. |
+| `models.inference_idle_timeout_secs` | `number` | `yes` | `user` | Global idle timeout for streaming inference when a model leaves it unset. Read at session start. |
+| `models.max_completion_tokens` | `number` | `yes` | `user` | Global max completion tokens default when a model leaves it unset. Read at session start. |
+| `models.max_retries` | `number` | `yes` | `user` | Global inference retry default when a model leaves it unset. Read at session start. |
 | `models.prompt_suggestion` | `string` | `yes` | `user` | Model pin for next-prompt ghost text. Unset falls through remote, then the session model. |
 | `models.providers.<name>` | `table` | `yes` | `user` | Named custom model provider definition. |
-| `models.rate_limit_retry_threshold` | `number` | `yes` | `user` | Global total-attempt ceiling for rate-limited requests when a model leaves it unset, capped by the resolved `max_retries`; when configured, it disables the separate subagent 429 wait loop. |
+| `models.rate_limit_retry_threshold` | `number` | `yes` | `user` | Global total-attempt ceiling for rate-limited requests when a model leaves it unset, capped by the resolved `max_retries`; when configured, it disables the separate subagent 429 wait loop. Read at session start. |
 | `models.session_summary` | `string` | `yes` | `user` | Model used for session titles and summaries. |
-| `models.stream_tool_calls` | `boolean` | `yes` | `user` | Global tool-call streaming request shape; some BYOK endpoints need false. |
-| `models.subagent_rate_limit_max_attempts` | `number` | `yes` | `user` | Global default for subagent 429 wait-loop attempts when `rate_limit_retry_threshold` is unset; default 8, maximum 32, and `0` disables the wait loop. |
-| `models.temperature` | `number` | `yes` | `user` | Global sampling temperature default when a model leaves it unset. |
-| `models.top_p` | `number` | `yes` | `user` | Global top_p default when a model leaves it unset. |
+| `models.stream_tool_calls` | `boolean` | `yes` | `user` | Global tool-call streaming request shape; some BYOK endpoints need false. Read at session start. |
+| `models.subagent_rate_limit_max_attempts` | `number` | `yes` | `user` | Global default for subagent 429 wait-loop attempts when `rate_limit_retry_threshold` is unset; default 8, maximum 32, and `0` disables the wait loop. Read at session start. |
+| `models.temperature` | `number` | `yes` | `user` | Global sampling temperature default when a model leaves it unset. Read at session start. |
+| `models.top_p` | `number` | `yes` | `user` | Global top_p default when a model leaves it unset. Read at session start. |
 | `models.web_search` | `string` | `pin` | `user` | Model used by the client `web_search` tool. Also `GROK_WEB_SEARCH_MODEL`. |
 
 ### `permission`
@@ -354,7 +354,7 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `session.harness.disable_workspace_teleport` | `boolean` | `pin` | `user` | Kill switch for per-turn workspace snapshots. |
 | `session.harness.wait_for_uploads` | `boolean` | `yes` | `user` | Wait for turn-end trace uploads before returning the prompt response. Off by default; one-shot headless runs instead drain pending turn-end uploads at exit within a mandatory minimum budget (about 150s: the parse window plus one upload attempt) that `upload_flush_timeout_secs`, when larger, extends. |
 | `session.load_envrc` | `boolean` | `yes` | `user` | Inject `.envrc` variables into bash. Read when a session starts or loads. |
-| `session.relay.enabled` | `boolean` | `yes` | `user` | Enable session relay sync. |
+| `session.relay.enabled` | `boolean` | `yes` | `user` | Enable session relay sync. Read at startup. |
 | `session.storage.cleanup_ttl_days` | `integer` | `yes` | `user` | Days a session may stay idle before its folder is deleted; media and terminal logs older than this are pruned from live sessions; unset or `0` disables cleanup. |
 
 ### `telemetry`
@@ -410,9 +410,9 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `tools.path_not_found_hints` | `boolean` | `yes` | `user` | Enrich path-not-found errors with CWD reminders and similar-name suggestions. |
 | `tools.respect_gitignore` | `boolean` | `pin` | `user` | When true, search and read tools skip gitignored files. Also GROK_RESPECT_GITIGNORE. |
 | `tools.shell_environment_policy.exclude` | `string[]` | `yes` | `user` | Env names to drop from bash. Overlay-allowlisted. |
-| `tools.shell_environment_policy.ignore_default_excludes` | `boolean` | `yes` | `user` | Skip the built-in env denylist. Overlay-allowlisted. |
+| `tools.shell_environment_policy.ignore_default_excludes` | `boolean` | `yes` | `user` | Skip the built-in env denylist. Overlay-allowlisted. Read at session start. |
 | `tools.shell_environment_policy.include_only` | `string[]` | `yes` | `user` | If set, bash inherits only these env names. Overlay-allowlisted. |
-| `tools.shell_environment_policy.inherit` | `string` | `yes` | `user` | Which parent env names bash inherits. Overlay-allowlisted; cannot inject values. |
+| `tools.shell_environment_policy.inherit` | `string` | `yes` | `user` | Which parent env names bash inherits. Overlay-allowlisted; cannot inject values. Read at session start. |
 | `tools.shell_environment_policy.set` | `map<string,string>` | `yes` | `user` | Inject env values into bash. Not overlay-allowlisted. |
 | `tools.web_fetch.allowed_domains` | `string[]` | `yes` | `user` | Domain allowlist override for web_fetch. |
 | `tools.web_fetch.proxy_endpoint` | `string` | `yes` | `user` | Egress proxy URL for web_fetch. Also GROK_WEB_FETCH_PROXY. |

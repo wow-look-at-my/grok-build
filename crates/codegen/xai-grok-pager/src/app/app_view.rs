@@ -648,6 +648,8 @@ pub struct AppView {
     /// Shell-advertised eligibility for the `/feedback` trace-upload offer, exactly as received (initialize meta / auth-meta refreshes).
     /// Read it through [`Self::feedback_trace_offer`], which subtracts the latch.
     pub shell_feedback_trace_offer: bool,
+    /// Live `features.feedback_trace_card` gate; a `/settings` commit updates it.
+    pub feedback_trace_card_enabled: bool,
     /// A persisted card answer was made this session; keeps auth-meta refreshes from re-offering before the async config write lands.
     pub feedback_trace_choice_latched: bool,
     /// Stateful prompt widget rendered on the welcome screen (persists input across frames).
@@ -1148,7 +1150,9 @@ impl AppView {
     /// Whether `/feedback` may offer the trace-consent question: the shell advertised the offer and no card answer latched it off this session.
     /// Derived so no code path can fabricate an offer the shell never made.
     pub fn feedback_trace_offer(&self) -> bool {
-        self.shell_feedback_trace_offer && !self.feedback_trace_choice_latched
+        self.shell_feedback_trace_offer
+            && self.feedback_trace_card_enabled
+            && !self.feedback_trace_choice_latched
     }
     /// A cached team credential from before `canAdministerTeam` reads unknown and nothing refetches `/user` at startup; a personal account (which also carries a `team_id`) reads unknown on every call and is not asked.
     pub fn needs_team_capability_hydration(&self) -> bool {
@@ -1593,6 +1597,7 @@ impl AppView {
             cancel_rewind_enabled: true,
             session_recap_available: false,
             shell_feedback_trace_offer: false,
+            feedback_trace_card_enabled: true,
             feedback_trace_choice_latched: false,
             tutorial: None,
             dashboard: None,

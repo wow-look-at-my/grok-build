@@ -291,10 +291,6 @@ const CONFIG_ROWS: &[(&str, StaticRuntime)] = &[
     ("voice.stt_endpointing_ms", Pager),
     ("voice.stt_interim_results", Pager),
     (
-        "features.support_permission",
-        Watched(SESSION, "[features]\nsupport_permission = true"),
-    ),
-    (
         "features.non_git_warning",
         Watched(SESSION, "[features]\nnon_git_warning = true"),
     ),
@@ -419,10 +415,6 @@ const CONFIG_ROWS: &[(&str, StaticRuntime)] = &[
         Watched(SESSION, "[features]\nbackend_tools = false"),
     ),
     (
-        "features.auto_wake",
-        Watched(SESSION, "[features]\nauto_wake = false"),
-    ),
-    (
         "features.subagent_worktree_snapshot",
         Watched(SESSION, "[features]\nsubagent_worktree_snapshot = true"),
     ),
@@ -530,17 +522,6 @@ const CONFIG_ROWS: &[(&str, StaticRuntime)] = &[
     (
         "tools.path_not_found_hints",
         Watched(SESSION, "path_not_found_hints = true"),
-    ),
-    (
-        "tools.shell_environment_policy.inherit",
-        Watched(SESSION, "[shell_environment_policy]\ninherit = \"core\""),
-    ),
-    (
-        "tools.shell_environment_policy.ignore_default_excludes",
-        Watched(
-            SESSION,
-            "[shell_environment_policy]\nignore_default_excludes = false",
-        ),
     ),
     (
         "agents.selection.name",
@@ -731,68 +712,12 @@ const CONFIG_ROWS: &[(&str, StaticRuntime)] = &[
         Watched(SESSION, "[models]\nagent_type = \"x\""),
     ),
     (
-        "models.temperature",
-        Watched(SESSION, "[models]\ntemperature = 1.5"),
-    ),
-    ("models.top_p", Watched(SESSION, "[models]\ntop_p = 1.5")),
-    (
-        "models.max_completion_tokens",
-        Watched(SESSION, "[models]\nmax_completion_tokens = 3"),
-    ),
-    (
-        "models.max_retries",
-        Watched(SESSION, "[models]\nmax_retries = 3"),
-    ),
-    (
-        "models.rate_limit_retry_threshold",
-        Watched(SESSION, "[models]\nrate_limit_retry_threshold = 3"),
-    ),
-    (
-        "models.inference_idle_timeout_secs",
-        Watched(SESSION, "[models]\ninference_idle_timeout_secs = 3"),
-    ),
-    (
-        "models.subagent_rate_limit_max_attempts",
-        Watched(SESSION, "[models]\nsubagent_rate_limit_max_attempts = 9"),
-    ),
-    (
-        "models.stream_tool_calls",
-        Watched(SESSION, "[models]\nstream_tool_calls = true"),
-    ),
-    (
         "models.pricing.lookup_enabled",
         Watched(SESSION, "[pricing]\nlookup_enabled = false"),
     ),
     (
         "session.auto_compact_threshold_percent",
         Watched(SESSION, "[session]\nauto_compact_threshold_percent = 86"),
-    ),
-    (
-        "session.repo_changes_dedup.enabled",
-        Watched(SESSION, "[repo_changes_dedup]\nenabled = false"),
-    ),
-    (
-        "session.repo_changes_dedup.include_inline_fallback",
-        Watched(
-            SESSION,
-            "[repo_changes_dedup]\ninclude_inline_fallback = true",
-        ),
-    ),
-    (
-        "session.repo_changes_dedup.max_inline_bytes",
-        Watched(SESSION, "[repo_changes_dedup]\nmax_inline_bytes = 1"),
-    ),
-    (
-        "session.repo_changes_dedup.dedup_untracked",
-        Watched(SESSION, "[repo_changes_dedup]\ndedup_untracked = false"),
-    ),
-    (
-        "session.repo_changes_dedup.dedup_binary",
-        Watched(SESSION, "[repo_changes_dedup]\ndedup_binary = false"),
-    ),
-    (
-        "session.repo_changes_dedup.untracked_max_bytes",
-        Watched(SESSION, "[repo_changes_dedup]\nuntracked_max_bytes = 1"),
     ),
     (
         "session.storage.cleanup_ttl_days",
@@ -807,20 +732,8 @@ const CONFIG_ROWS: &[(&str, StaticRuntime)] = &[
         Watched(SESSION, "[harness]\nupload_flush_timeout_secs = 61"),
     ),
     (
-        "session.relay.enabled",
-        Watched(SESSION, "[relay]\nenabled = true"),
-    ),
-    (
-        "cli.use_leader",
-        Watched(SESSION, "[cli]\nuse_leader = false"),
-    ),
-    (
         "cli.worktree_type",
         Watched(SESSION, "[cli]\nworktree_type = \"standalone\""),
-    ),
-    (
-        "cli.session_registry",
-        Watched(SESSION, "[cli]\nsession_registry = false"),
     ),
     (
         "cli.session_picker_grouped",
@@ -830,18 +743,6 @@ const CONFIG_ROWS: &[(&str, StaticRuntime)] = &[
     (
         "cli.grove_worktree",
         Watched(SESSION, "[cli]\ngrove_worktree = \"grove\""),
-    ),
-    (
-        "memory.embedding.provider",
-        Watched(SESSION, "[memory.embedding]\nprovider = \"x\""),
-    ),
-    (
-        "memory.embedding.dimensions",
-        Watched(SESSION, "[memory.embedding]\ndimensions = 3"),
-    ),
-    (
-        "memory.v2.capture_status_enabled",
-        Watched(SESSION, "[memory_v2]\ncapture_status_enabled = true"),
     ),
     (
         "mcp.max_output_bytes",

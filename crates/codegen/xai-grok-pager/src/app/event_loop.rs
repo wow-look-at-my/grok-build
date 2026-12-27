@@ -1401,14 +1401,14 @@ pub(crate) async fn run(
         remote_settings.as_ref(),
     );
     app.motion_clocks = motion;
-    // Only the display-refresh tier is read from this copy.
-    app.remote_display_refresh =
-        remote_settings
-            .as_ref()
-            .map(|settings| xai_grok_shell::util::config::RemoteSettings {
-                display_refresh: settings.display_refresh.clone(),
-                ..Default::default()
-            });
+    // Remote settings snapshot; display refresh and feature gates read it.
+    app.remote_display_refresh = remote_settings.clone();
+    let feedback_trace_card = xai_grok_shell::agent::config::Feature::FeedbackTraceCard;
+    app.feedback_trace_card_enabled = crate::app::resolve_feature_with_user(
+        feedback_trace_card,
+        None,
+        feedback_trace_card.remote_value(app.remote_display_refresh.as_ref()),
+    );
     {
         let ctx = crate::terminal::terminal_context();
         let query = crate::diagnostics::probes::LiveTmuxProbe;
