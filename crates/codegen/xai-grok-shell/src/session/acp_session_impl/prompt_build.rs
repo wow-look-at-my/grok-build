@@ -592,11 +592,11 @@ impl SessionActor {
                 vec![
                     (
                         home_dir.join(".claude"),
-                        self.rebuild_spec.compat.claude.agents,
+                        self.rebuild_spec.compat().claude.agents,
                     ),
                     (
                         home_dir.join(".cursor"),
-                        self.rebuild_spec.compat.cursor.agents,
+                        self.rebuild_spec.compat().cursor.agents,
                     ),
                 ]
             })

@@ -820,7 +820,7 @@ impl SessionActor {
             compactions_remaining: self.compactions_remaining.get(),
             compaction_at_tokens: self.compaction_at_tokens.get(),
             // The sampler sends the opt-in header itself when this is set.
-            doom_loop_recovery: self.doom_loop_recovery,
+            doom_loop_recovery: self.doom_loop_recovery_setting(),
             output_rate_floor: self.output_rate_floor.get(),
             request_lane: Some(self.request_lane()),
             header_injector: Some(std::sync::Arc::new(TraceContextInjector)),
@@ -2112,7 +2112,7 @@ impl SessionActor {
                 self.signals_handle()
                     .record_inference_metrics(metrics.clone());
                 let confident_triggers = self
-                    .doom_loop_recovery
+                    .doom_loop_recovery_setting()
                     .map(|policy| policy.confident_triggers(&response.doom_loop_signals))
                     .unwrap_or_default();
                 if recovery_attempt_count > 0 && !confident_triggers.is_empty() {

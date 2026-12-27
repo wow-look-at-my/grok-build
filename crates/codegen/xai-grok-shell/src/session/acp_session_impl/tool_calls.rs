@@ -661,7 +661,7 @@ impl SessionActor {
         let kind_of = |name: &str| self.agent.borrow().tool_bridge().tool_kind(name);
         xai_grok_tools::media_gen_limits::over_cap_by_name(
             calls.iter().map(|c| (c.name.as_str(), kind_of(&c.name))),
-            &self.rebuild_spec.media_gen_batch_limits,
+            &self.rebuild_spec.media_gen_batch_limits(),
         )
     }
     /// Every rejected tool_use id still gets a tool_result so the provider batch stays paired.
@@ -675,7 +675,7 @@ impl SessionActor {
             tool_calls,
             |c| c.function.name.as_str(),
             |c| kind_of(&c.function.name),
-            &self.rebuild_spec.media_gen_batch_limits,
+            &self.rebuild_spec.media_gen_batch_limits(),
         );
         if rejected.is_empty() {
             return Ok(allowed);
@@ -704,7 +704,7 @@ impl SessionActor {
             self.handle_tool_not_executed(&call.id, &tool_call_id, reason)
                 .await?;
         }
-        let limits = &self.rebuild_spec.media_gen_batch_limits;
+        let limits = &self.rebuild_spec.media_gen_batch_limits();
         for (name, rejected_n) in &rejected_by_name {
             let max = self
                 .agent
@@ -910,7 +910,7 @@ impl SessionActor {
         let workflow_smoke_check_display_cwd = self.display_cwd.get().map(std::path::PathBuf::from);
         let workflow_smoke_check_session_dir =
             crate::session::persistence::session_dir(&self.session_info);
-        let workflow_smoke_check_enabled = self.background_workflows_enabled;
+        let workflow_smoke_check_enabled = self.background_workflows_enabled_setting();
         let (
             workflow_template_param_names,
             workflow_tool_name,

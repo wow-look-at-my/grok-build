@@ -148,6 +148,35 @@ pub fn resolve_live(user_auto_cadence: bool, remote: Option<&RemoteSettings>) ->
     resolve(requirements.as_ref(), Some(&user), managed.as_ref(), remote).0
 }
 
+/// The clocks for a running pager after any display-refresh row changed.
+/// `settings` is the running app's `UiConfig.display_refresh` with the committed value applied.
+pub fn resolve_live_settings(
+    settings: &xai_grok_shell::util::config::DisplayRefreshSettings,
+    remote: Option<&RemoteSettings>,
+) -> MotionClocks {
+    let requirements = xai_grok_shell::config::load_merged_requirements();
+    let managed = xai_grok_shell::config::load_managed_config().ok();
+    let mut user = xai_grok_shell::config::load_from_disk()
+        .unwrap_or_else(|_| TomlValue::Table(Default::default()));
+    if let TomlValue::Table(root) = &mut user {
+        if settings.is_default() {
+            if let Some(TomlValue::Table(ui)) = root.get_mut("ui") {
+                ui.remove("display_refresh");
+            }
+        } else {
+            let ui = root
+                .entry("ui".to_owned())
+                .or_insert_with(|| TomlValue::Table(Default::default()));
+            if let TomlValue::Table(ui) = ui
+                && let Ok(value) = toml::Value::try_from(settings)
+            {
+                ui.insert("display_refresh".to_owned(), value);
+            }
+        }
+    }
+    resolve(requirements.as_ref(), Some(&user), managed.as_ref(), remote).0
+}
+
 /// Write `[ui.display_refresh].auto_cadence_enabled` into a user config value.
 fn set_user_auto_cadence(user: &mut TomlValue, enabled: bool) {
     let mut table = user;

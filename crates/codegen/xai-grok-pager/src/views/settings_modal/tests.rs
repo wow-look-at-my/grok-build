@@ -1002,8 +1002,8 @@ fn render_setting_row_shows_full_label_when_one_line_fits() {
     );
 }
 
-/// `default_reasoning_effort` and `auto_compact_threshold_percent` are not
-/// exposed in the modal.
+/// Table-driven config rows are checked by `every_config_schema_preference_key_has_a_settings_row`.
+/// This pins the hand-written rows and the category order.
 #[test]
 fn rows_contain_categories_and_settings_through_pr_14() {
     let prev_voice = crate::app::voice_mode_enabled();
@@ -1028,8 +1028,7 @@ fn rows_contain_categories_and_settings_through_pr_14() {
             &SettingCategory::Editor,
             &SettingCategory::Agent,
             &SettingCategory::Models,
-            // The Session category has no registered settings, so its header is not emitted
-            // Advanced category (first entry: `show_tips`)
+            &SettingCategory::Session,
             &SettingCategory::Advanced,
         ]
     );
@@ -1039,12 +1038,41 @@ fn rows_contain_categories_and_settings_through_pr_14() {
         .iter()
         .filter_map(|r| {
             if let RowEntry::Setting { key, .. } = r {
-                Some(*key)
+                (!crate::settings::config_rows::is_generic_key(key)).then_some(*key)
             } else {
                 None
             }
         })
         .collect();
+    let group_children: Vec<SettingKey> = crate::settings::config_rows::group_rows()
+        .iter()
+        .flat_map(|group| match &group.kind {
+            SettingKind::Group { children } => children.to_vec(),
+            _ => Vec::new(),
+        })
+        .collect();
+    for def in crate::settings::config_rows::CONFIG_ROWS.iter() {
+        assert!(
+            s.rows
+                .iter()
+                .any(|r| matches!(r, RowEntry::Setting { key, .. } if *key == def.key))
+                || group_children.contains(&def.key),
+            "`{}` from the config table is listed",
+            def.key
+        );
+    }
+    for group in crate::settings::config_rows::group_rows() {
+        if group.key == "voice_details" && !crate::app::voice_mode_enabled() {
+            continue;
+        }
+        assert!(
+            s.rows
+                .iter()
+                .any(|r| matches!(r, RowEntry::Setting { key, .. } if *key == group.key)),
+            "`{}` from the config table is listed",
+            group.key
+        );
+    }
     // The harness model slots are spliced in from their own table below. What this
     // pins is WHERE they sit — under Models, after `subagent_model_inheritance`.
     // And a literal list of them would go stale the moment a slot is added.
@@ -1147,7 +1175,7 @@ fn rows_contain_categories_and_settings_through_pr_14() {
             .map(|row| row.setting_key),
     );
     expected.extend_from_slice(&[
-        // `auto_compact_threshold_percent` (Session category) is not exposed in the modal. Advanced category.
+        // Advanced category.
         "show_tips",
         // Per-tip contextual-hints GROUP row, repositioned right after `show_tips`.
         "contextual_hints",

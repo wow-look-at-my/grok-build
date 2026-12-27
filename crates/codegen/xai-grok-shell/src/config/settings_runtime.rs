@@ -269,15 +269,740 @@ const STATIC_ROWS: &[(&str, StaticRuntime)] = &[
     ("contextual_hints.ssh_wrap", Pager),
 ];
 
+/// The config-file rows the pager builds from its one inventory table.
+const CONFIG_ROWS: &[(&str, StaticRuntime)] = &[
+    ("cursor_blink", Pager),
+    ("max_parallel_requests", Pager),
+    ("mouse_reporting_toggle", Pager),
+    ("cancel_subagents_on_turn_cancel", Pager),
+    ("display_refresh.probe_enabled", Pager),
+    ("display_refresh.floor_ms", Pager),
+    ("display_refresh.ceiling_ms", Pager),
+    ("display_refresh.min_hz", Pager),
+    ("display_refresh.max_hz", Pager),
+    ("status_line.type", Pager),
+    ("status_line.command", Pager),
+    ("status_line.padding", Pager),
+    ("status_line.refresh_interval", Pager),
+    ("dashboard.enabled", Pager),
+    ("dashboard.grouping", Pager),
+    ("voice.language", Pager),
+    ("voice.sample_rate", Pager),
+    ("voice.stt_endpointing_ms", Pager),
+    ("voice.stt_interim_results", Pager),
+    (
+        "features.support_permission",
+        Watched(SESSION, "[features]\nsupport_permission = true"),
+    ),
+    (
+        "features.non_git_warning",
+        Watched(SESSION, "[features]\nnon_git_warning = true"),
+    ),
+    (
+        "features.managed_config",
+        Watched(SESSION, "[features]\nmanaged_config = false"),
+    ),
+    (
+        "features.title_refresh",
+        Watched(SESSION, "[features]\ntitle_refresh = false"),
+    ),
+    (
+        "features.image_gen",
+        Watched(SESSION, "[features]\nimage_gen = false"),
+    ),
+    (
+        "features.video_gen",
+        Watched(SESSION, "[features]\nvideo_gen = false"),
+    ),
+    (
+        "features.image_gen_model_override",
+        Watched(SESSION, "[features]\nimage_gen_model_override = \"x\""),
+    ),
+    (
+        "features.image_edit_model_override",
+        Watched(SESSION, "[features]\nimage_edit_model_override = \"x\""),
+    ),
+    (
+        "features.compaction_mode",
+        Watched(SESSION, "[features]\ncompaction_mode = \"summary\""),
+    ),
+    (
+        "features.compaction_detail",
+        Watched(SESSION, "[features]\ncompaction_detail = \"none\""),
+    ),
+    (
+        "features.compaction_tool_choice",
+        Watched(SESSION, "[features]\ncompaction_tool_choice = \"none\""),
+    ),
+    (
+        "features.mcp_liveness_watchers",
+        Watched(SESSION, "[features]\nmcp_liveness_watchers = false"),
+    ),
+    (
+        "features.mcp_auto_restart",
+        Watched(SESSION, "[features]\nmcp_auto_restart = false"),
+    ),
+    (
+        "features.turn_transient_retry",
+        Watched(SESSION, "[features]\nturn_transient_retry = false"),
+    ),
+    (
+        "features.mcp_push_server_status",
+        Watched(SESSION, "[features]\nmcp_push_server_status = false"),
+    ),
+    (
+        "features.mcp_recursive_config_watch",
+        Watched(SESSION, "[features]\nmcp_recursive_config_watch = false"),
+    ),
+    (
+        "features.campaigns",
+        Watched(SESSION, "[features]\ncampaigns = false"),
+    ),
+    (
+        "features.remember_mode",
+        Watched(SESSION, "[features]\nremember_mode = true"),
+    ),
+    (
+        "features.remote_fetch",
+        Watched(SESSION, "[features]\nremote_fetch = false"),
+    ),
+    (
+        "features.zdr_access_enabled",
+        Watched(SESSION, "[features]\nzdr_access_enabled = true"),
+    ),
+    (
+        "features.session_search",
+        Watched(SESSION, "[features]\nsession_search = false"),
+    ),
+    (
+        "features.lsp_tools",
+        Watched(SESSION, "[features]\nlsp_tools = true"),
+    ),
+    (
+        "features.web_fetch",
+        Watched(SESSION, "[features]\nweb_fetch = true"),
+    ),
+    (
+        "features.ask_user_question",
+        Watched(SESSION, "[features]\nask_user_question = false"),
+    ),
+    (
+        "features.voice_mode",
+        Watched(SESSION, "[features]\nvoice_mode = false"),
+    ),
+    (
+        "features.write_file",
+        Watched(SESSION, "[features]\nwrite_file = false"),
+    ),
+    (
+        "features.feedback",
+        Watched(SESSION, "[features]\nfeedback = false"),
+    ),
+    (
+        "features.feedback_trace_card",
+        Watched(SESSION, "[features]\nfeedback_trace_card = true"),
+    ),
+    (
+        "features.turn_summary",
+        Watched(SESSION, "[features]\nturn_summary = false"),
+    ),
+    (
+        "features.cancel_rewind",
+        Watched(SESSION, "[features]\ncancel_rewind = false"),
+    ),
+    (
+        "features.compaction_verbatim_input",
+        Watched(SESSION, "[features]\ncompaction_verbatim_input = false"),
+    ),
+    (
+        "features.backend_tools",
+        Watched(SESSION, "[features]\nbackend_tools = false"),
+    ),
+    (
+        "features.auto_wake",
+        Watched(SESSION, "[features]\nauto_wake = false"),
+    ),
+    (
+        "features.subagent_worktree_snapshot",
+        Watched(SESSION, "[features]\nsubagent_worktree_snapshot = true"),
+    ),
+    (
+        "features.active_agent_messages",
+        Watched(SESSION, "[features]\nactive_agent_messages = true"),
+    ),
+    ("features.dock", Watched(SESSION, "[features]\ndock = true")),
+    (
+        "features.terminal_theme",
+        Watched(SESSION, "[features]\nterminal_theme = true"),
+    ),
+    (
+        "features.file_acceleration",
+        Watched(SESSION, "[features]\nfile_acceleration = true"),
+    ),
+    (
+        "file_acceleration.routes",
+        Watched(SESSION, "[file_acceleration]\nroutes = \"x\""),
+    ),
+    (
+        "tools.respect_gitignore",
+        Watched(SESSION, "[tools]\nrespect_gitignore = true"),
+    ),
+    (
+        "tools.disable_zdr_incompatible_tools",
+        Watched(SESSION, "[tools]\ndisable_zdr_incompatible_tools = true"),
+    ),
+    (
+        "tools.media_gen.max_parallel_image_gen_calls",
+        Watched(
+            SESSION,
+            "[tools.media_gen]\nmax_parallel_image_gen_calls = 9",
+        ),
+    ),
+    (
+        "tools.media_gen.max_parallel_video_gen_calls",
+        Watched(
+            SESSION,
+            "[tools.media_gen]\nmax_parallel_video_gen_calls = 5",
+        ),
+    ),
+    (
+        "tools.bash.timeout_secs",
+        Watched(SESSION, "[toolset.bash]\ntimeout_secs = 121.5"),
+    ),
+    (
+        "tools.bash.max_timeout_secs",
+        Watched(SESSION, "[toolset.bash]\nmax_timeout_secs = 36001.5"),
+    ),
+    (
+        "tools.bash.output_byte_limit",
+        Watched(SESSION, "[toolset.bash]\noutput_byte_limit = 20001"),
+    ),
+    (
+        "tools.bash.cmd_prefix",
+        Watched(SESSION, "[toolset.bash]\ncmd_prefix = \"x\""),
+    ),
+    (
+        "tools.bash.auto_background_on_timeout",
+        Watched(
+            SESSION,
+            "[toolset.bash]\nauto_background_on_timeout = false",
+        ),
+    ),
+    (
+        "tools.bash.foreground_block_budget_ms",
+        Watched(
+            SESSION,
+            "[toolset.bash]\nforeground_block_budget_ms = 15001",
+        ),
+    ),
+    (
+        "tools.bash.default_block_until_ms",
+        Watched(SESSION, "[toolset.bash]\ndefault_block_until_ms = 30001"),
+    ),
+    (
+        "tools.bash.allow_background_operator",
+        Watched(SESSION, "[toolset.bash]\nallow_background_operator = false"),
+    ),
+    (
+        "tools.bash.login_shell_capture",
+        Watched(SESSION, "[toolset.bash]\nlogin_shell_capture = true"),
+    ),
+    (
+        "tools.web_fetch.allow_local",
+        Watched(SESSION, "[toolset.web_fetch]\nallow_local = true"),
+    ),
+    (
+        "tools.ask_user_question.timeout_secs",
+        Watched(SESSION, "[toolset.ask_user_question]\ntimeout_secs = 1801"),
+    ),
+    (
+        "tools.file_toolset",
+        Watched(SESSION, "[toolset]\nfile_toolset = \"hashline\""),
+    ),
+    (
+        "tools.hashline.scheme",
+        Watched(SESSION, "[toolset.hashline]\nscheme = \"content_only\""),
+    ),
+    (
+        "tools.hashline.hash_len",
+        Watched(SESSION, "[toolset.hashline]\nhash_len = 4"),
+    ),
+    (
+        "tools.hashline.chunk_size",
+        Watched(SESSION, "[toolset.hashline]\nchunk_size = 9"),
+    ),
+    (
+        "tools.disable_web_search",
+        Watched(SESSION, "disable_web_search = true"),
+    ),
+    (
+        "tools.path_not_found_hints",
+        Watched(SESSION, "path_not_found_hints = true"),
+    ),
+    (
+        "tools.shell_environment_policy.inherit",
+        Watched(SESSION, "[shell_environment_policy]\ninherit = \"core\""),
+    ),
+    (
+        "tools.shell_environment_policy.ignore_default_excludes",
+        Watched(
+            SESSION,
+            "[shell_environment_policy]\nignore_default_excludes = false",
+        ),
+    ),
+    (
+        "agents.selection.name",
+        Watched(SESSION, "[agent]\nname = \"x\""),
+    ),
+    (
+        "agents.selection.definition",
+        Watched(SESSION, "[agent]\ndefinition = \"x\""),
+    ),
+    (
+        "agents.selection.system_prompt_label",
+        Watched(SESSION, "[agent]\nsystem_prompt_label = \"x\""),
+    ),
+    (
+        "agents.subagents.enabled",
+        Watched(SESSION, "[subagents]\nenabled = false"),
+    ),
+    (
+        "agents.subagents.max_depth",
+        Watched(SESSION, "[subagents]\nmax_depth = 2"),
+    ),
+    (
+        "agents.subagents.max_concurrent",
+        Watched(SESSION, "[subagents]\nmax_concurrent = 33"),
+    ),
+    (
+        "agents.subagents.sampling_limit",
+        Watched(SESSION, "[subagents]\nsampling_limit = 33"),
+    ),
+    (
+        "agents.subagents.limit_behavior",
+        Watched(SESSION, "[subagents]\nlimit_behavior = \"fail\""),
+    ),
+    (
+        "agents.subagents.workflow_max_concurrent",
+        Watched(SESSION, "[subagents]\nworkflow_max_concurrent = 33"),
+    ),
+    (
+        "agents.subagents.usage_frequency",
+        Watched(SESSION, "[subagents]\nusage_frequency = \"explicit-only\""),
+    ),
+    (
+        "agents.goal.enabled",
+        Watched(SESSION, "[goal]\nenabled = false"),
+    ),
+    (
+        "agents.goal.classifier_enabled",
+        Watched(SESSION, "[goal]\nclassifier_enabled = false"),
+    ),
+    (
+        "agents.goal.planner_enabled",
+        Watched(SESSION, "[goal]\nplanner_enabled = false"),
+    ),
+    (
+        "agents.goal.summary_enabled",
+        Watched(SESSION, "[goal]\nsummary_enabled = false"),
+    ),
+    (
+        "agents.goal.use_current_model_only",
+        Watched(SESSION, "[goal]\nuse_current_model_only = true"),
+    ),
+    (
+        "agents.goal.follow_remote_role_models",
+        Watched(SESSION, "[goal]\nfollow_remote_role_models = true"),
+    ),
+    (
+        "agents.goal.verifier_count",
+        Watched(SESSION, "[goal]\nverifier_count = 4"),
+    ),
+    (
+        "agents.goal.classifier_max_runs",
+        Watched(SESSION, "[goal]\nclassifier_max_runs = 11"),
+    ),
+    (
+        "agents.goal.strategist_every",
+        Watched(SESSION, "[goal]\nstrategist_every = 6"),
+    ),
+    (
+        "agents.goal.reverify_after",
+        Watched(SESSION, "[goal]\nreverify_after = 3"),
+    ),
+    (
+        "agents.auto_mode.enabled",
+        Watched(SESSION, "[auto_mode]\nenabled = false"),
+    ),
+    (
+        "agents.auto_mode.prompt_type",
+        Watched(SESSION, "[auto_mode]\nprompt_type = \"full\""),
+    ),
+    (
+        "agents.auto_mode.classifier_model",
+        Watched(SESSION, "[auto_mode]\nclassifier_model = \"x\""),
+    ),
+    (
+        "agents.auto_mode.classify_timeout_ms",
+        Watched(SESSION, "[auto_mode]\nclassify_timeout_ms = 30001"),
+    ),
+    (
+        "agents.auto_mode.reasoning_effort",
+        Watched(SESSION, "[auto_mode]\nreasoning_effort = \"none\""),
+    ),
+    (
+        "agents.default_auto_mode",
+        Watched(SESSION, "default_auto_mode = true"),
+    ),
+    (
+        "agents.workflows.enabled",
+        Watched(SESSION, "[workflows]\nenabled = false"),
+    ),
+    (
+        "agents.prompt_suggestions.enabled",
+        Watched(SESSION, "[prompt_suggestions]\nenabled = false"),
+    ),
+    (
+        "agents.prompt_suggestions.max_output_tokens",
+        Watched(SESSION, "[prompt_suggestions]\nmax_output_tokens = 65"),
+    ),
+    (
+        "agents.prompt_suggestions.temperature",
+        Watched(SESSION, "[prompt_suggestions]\ntemperature = 1.7"),
+    ),
+    (
+        "agents.prompt_suggestions.reasoning_effort",
+        Watched(SESSION, "[prompt_suggestions]\nreasoning_effort = \"none\""),
+    ),
+    (
+        "agents.doom_loop_recovery.enabled",
+        Watched(SESSION, "[doom_loop_recovery]\nenabled = false"),
+    ),
+    (
+        "agents.doom_loop_recovery.max_threshold",
+        Watched(SESSION, "[doom_loop_recovery]\nmax_threshold = 65"),
+    ),
+    (
+        "agents.doom_loop_recovery.max_retries",
+        Watched(SESSION, "[doom_loop_recovery]\nmax_retries = 3"),
+    ),
+    (
+        "agents.doom_loop_recovery.window_tokens",
+        Watched(SESSION, "[doom_loop_recovery]\nwindow_tokens = 1025"),
+    ),
+    (
+        "agents.long_reasoning_reminder.enabled",
+        Watched(SESSION, "[long_reasoning_reminder]\nenabled = true"),
+    ),
+    (
+        "agents.long_reasoning_reminder.tokens",
+        Watched(SESSION, "[long_reasoning_reminder]\ntokens = 1001"),
+    ),
+    (
+        "agents.long_reasoning_reminder.delay",
+        Watched(SESSION, "[long_reasoning_reminder]\ndelay = 2"),
+    ),
+    (
+        "agents.output_rate_floor.window_secs",
+        Watched(SESSION, "[output_rate_floor]\nwindow_secs = 11"),
+    ),
+    (
+        "agents.output_rate_floor.max_retries",
+        Watched(SESSION, "[output_rate_floor]\nmax_retries = 3"),
+    ),
+    (
+        "agents.cursor_worker.auto_start",
+        Watched(SESSION, "[cursor_worker]\nauto_start = true"),
+    ),
+    (
+        "agents.cursor_worker.name",
+        Watched(SESSION, "[cursor_worker]\nname = \"x\""),
+    ),
+    (
+        "agents.cursor_worker.max_agents",
+        Watched(SESSION, "[cursor_worker]\nmax_agents = 3"),
+    ),
+    (
+        "agents.cursor_worker.any_repo",
+        Watched(SESSION, "[cursor_worker]\nany_repo = true"),
+    ),
+    (
+        "agents.cursor_worker.rewrite_shell_output",
+        Watched(SESSION, "[cursor_worker]\nrewrite_shell_output = false"),
+    ),
+    (
+        "models.default_reasoning_effort",
+        Watched(SESSION, "[models]\ndefault_reasoning_effort = \"none\""),
+    ),
+    (
+        "models.agent_type",
+        Watched(SESSION, "[models]\nagent_type = \"x\""),
+    ),
+    (
+        "models.temperature",
+        Watched(SESSION, "[models]\ntemperature = 1.5"),
+    ),
+    ("models.top_p", Watched(SESSION, "[models]\ntop_p = 1.5")),
+    (
+        "models.max_completion_tokens",
+        Watched(SESSION, "[models]\nmax_completion_tokens = 3"),
+    ),
+    (
+        "models.max_retries",
+        Watched(SESSION, "[models]\nmax_retries = 3"),
+    ),
+    (
+        "models.rate_limit_retry_threshold",
+        Watched(SESSION, "[models]\nrate_limit_retry_threshold = 3"),
+    ),
+    (
+        "models.inference_idle_timeout_secs",
+        Watched(SESSION, "[models]\ninference_idle_timeout_secs = 3"),
+    ),
+    (
+        "models.subagent_rate_limit_max_attempts",
+        Watched(SESSION, "[models]\nsubagent_rate_limit_max_attempts = 9"),
+    ),
+    (
+        "models.stream_tool_calls",
+        Watched(SESSION, "[models]\nstream_tool_calls = true"),
+    ),
+    (
+        "models.pricing.lookup_enabled",
+        Watched(SESSION, "[pricing]\nlookup_enabled = false"),
+    ),
+    (
+        "session.auto_compact_threshold_percent",
+        Watched(SESSION, "[session]\nauto_compact_threshold_percent = 86"),
+    ),
+    (
+        "session.load_envrc",
+        Watched(SESSION, "[session]\nload_envrc = false"),
+    ),
+    (
+        "session.compaction.pruning.enabled",
+        Watched(SESSION, "[compaction.pruning]\nenabled = false"),
+    ),
+    (
+        "session.compaction.pruning.keep_last_n_turns",
+        Watched(SESSION, "[compaction.pruning]\nkeep_last_n_turns = 4"),
+    ),
+    (
+        "session.compaction.pruning.soft_trim_threshold",
+        Watched(SESSION, "[compaction.pruning]\nsoft_trim_threshold = 4001"),
+    ),
+    (
+        "session.compaction.pruning.soft_trim_head",
+        Watched(SESSION, "[compaction.pruning]\nsoft_trim_head = 1501"),
+    ),
+    (
+        "session.compaction.pruning.soft_trim_tail",
+        Watched(SESSION, "[compaction.pruning]\nsoft_trim_tail = 1501"),
+    ),
+    (
+        "session.compaction.pruning.hard_clear_age_turns",
+        Watched(SESSION, "[compaction.pruning]\nhard_clear_age_turns = 11"),
+    ),
+    (
+        "session.repo_changes_dedup.enabled",
+        Watched(SESSION, "[repo_changes_dedup]\nenabled = false"),
+    ),
+    (
+        "session.repo_changes_dedup.include_inline_fallback",
+        Watched(
+            SESSION,
+            "[repo_changes_dedup]\ninclude_inline_fallback = true",
+        ),
+    ),
+    (
+        "session.repo_changes_dedup.max_inline_bytes",
+        Watched(SESSION, "[repo_changes_dedup]\nmax_inline_bytes = 1"),
+    ),
+    (
+        "session.repo_changes_dedup.dedup_untracked",
+        Watched(SESSION, "[repo_changes_dedup]\ndedup_untracked = false"),
+    ),
+    (
+        "session.repo_changes_dedup.dedup_binary",
+        Watched(SESSION, "[repo_changes_dedup]\ndedup_binary = false"),
+    ),
+    (
+        "session.repo_changes_dedup.untracked_max_bytes",
+        Watched(SESSION, "[repo_changes_dedup]\nuntracked_max_bytes = 1"),
+    ),
+    (
+        "session.storage.cleanup_ttl_days",
+        Watched(SESSION, "[storage]\ncleanup_ttl_days = 1"),
+    ),
+    (
+        "session.harness.wait_for_uploads",
+        Watched(SESSION, "[harness]\nwait_for_uploads = true"),
+    ),
+    (
+        "session.harness.upload_flush_timeout_secs",
+        Watched(SESSION, "[harness]\nupload_flush_timeout_secs = 61"),
+    ),
+    (
+        "session.relay.enabled",
+        Watched(SESSION, "[relay]\nenabled = true"),
+    ),
+    (
+        "cli.use_leader",
+        Watched(SESSION, "[cli]\nuse_leader = false"),
+    ),
+    (
+        "cli.worktree_type",
+        Watched(SESSION, "[cli]\nworktree_type = \"standalone\""),
+    ),
+    (
+        "cli.session_registry",
+        Watched(SESSION, "[cli]\nsession_registry = false"),
+    ),
+    (
+        "cli.session_picker_grouped",
+        Watched(SESSION, "[cli]\nsession_picker_grouped = true"),
+    ),
+    ("cli.grove", Watched(SESSION, "[cli]\ngrove = \"all\"")),
+    (
+        "cli.grove_worktree",
+        Watched(SESSION, "[cli]\ngrove_worktree = \"grove\""),
+    ),
+    (
+        "memory.embedding.provider",
+        Watched(SESSION, "[memory.embedding]\nprovider = \"x\""),
+    ),
+    (
+        "memory.embedding.dimensions",
+        Watched(SESSION, "[memory.embedding]\ndimensions = 3"),
+    ),
+    (
+        "memory.v2.capture_status_enabled",
+        Watched(SESSION, "[memory_v2]\ncapture_status_enabled = true"),
+    ),
+    (
+        "mcp.max_output_bytes",
+        Watched(SESSION, "[mcp]\nmax_output_bytes = 20001"),
+    ),
+    (
+        "mcp.startup_timeout_sec",
+        Watched(SESSION, "[mcp]\nstartup_timeout_sec = 31"),
+    ),
+    (
+        "mcp.managed.enabled",
+        Watched(SESSION, "[managed_mcps]\nenabled = false"),
+    ),
+    (
+        "mcp.managed.gateway_tools_enabled",
+        Watched(SESSION, "[managed_mcps]\ngateway_tools_enabled = true"),
+    ),
+    (
+        "sandbox.profile",
+        Watched(SESSION, "[sandbox]\nprofile = \"x\""),
+    ),
+    (
+        "sandbox.auto_allow_bash",
+        Watched(SESSION, "[sandbox]\nauto_allow_bash = true"),
+    ),
+    (
+        "worktrees.auto_gc.enabled",
+        Watched(SESSION, "[worktree.auto_gc]\nenabled = false"),
+    ),
+    (
+        "worktrees.auto_gc.max_age_secs",
+        Watched(SESSION, "[worktree.auto_gc]\nmax_age_secs = 604801"),
+    ),
+    (
+        "worktrees.auto_gc.min_interval_secs",
+        Watched(SESSION, "[worktree.auto_gc]\nmin_interval_secs = 21601"),
+    ),
+    (
+        "worktrees.auto_gc.dry_run",
+        Watched(SESSION, "[worktree.auto_gc]\ndry_run = true"),
+    ),
+    (
+        "worktrees.auto_gc.include_orphan_snapshots",
+        Watched(
+            SESSION,
+            "[worktree.auto_gc]\ninclude_orphan_snapshots = true",
+        ),
+    ),
+    (
+        "worktrees.auto_gc.include_rebuild",
+        Watched(SESSION, "[worktree.auto_gc]\ninclude_rebuild = true"),
+    ),
+    (
+        "worktrees.auto_gc.rebuild_min_interval_secs",
+        Watched(
+            SESSION,
+            "[worktree.auto_gc]\nrebuild_min_interval_secs = 86401",
+        ),
+    ),
+    (
+        "compat.cursor.skills",
+        Watched(SESSION, "[compat.cursor]\nskills = false"),
+    ),
+    (
+        "compat.cursor.rules",
+        Watched(SESSION, "[compat.cursor]\nrules = false"),
+    ),
+    (
+        "compat.cursor.agents",
+        Watched(SESSION, "[compat.cursor]\nagents = false"),
+    ),
+    (
+        "compat.cursor.mcps",
+        Watched(SESSION, "[compat.cursor]\nmcps = false"),
+    ),
+    (
+        "compat.cursor.hooks",
+        Watched(SESSION, "[compat.cursor]\nhooks = false"),
+    ),
+    (
+        "compat.cursor.sessions",
+        Watched(SESSION, "[compat.cursor]\nsessions = false"),
+    ),
+    (
+        "compat.claude.skills",
+        Watched(SESSION, "[compat.claude]\nskills = false"),
+    ),
+    (
+        "compat.claude.rules",
+        Watched(SESSION, "[compat.claude]\nrules = false"),
+    ),
+    (
+        "compat.claude.agents",
+        Watched(SESSION, "[compat.claude]\nagents = false"),
+    ),
+    (
+        "compat.claude.mcps",
+        Watched(SESSION, "[compat.claude]\nmcps = false"),
+    ),
+    (
+        "compat.claude.hooks",
+        Watched(SESSION, "[compat.claude]\nhooks = false"),
+    ),
+    (
+        "compat.claude.sessions",
+        Watched(SESSION, "[compat.claude]\nsessions = false"),
+    ),
+];
+
 /// The keys of the rows that the registry writes out one by one.
 pub fn static_row_keys() -> impl Iterator<Item = &'static str> {
-    STATIC_ROWS.iter().map(|(key, _)| *key)
+    STATIC_ROWS
+        .iter()
+        .chain(CONFIG_ROWS.iter())
+        .map(|(key, _)| *key)
 }
 
 /// How a running agent takes a change to the row `row_key`, or `None` for a row this table does not know.
 /// A model slot, a model group and a subagent type each write a model table, which the watcher reloads.
 pub fn row_runtime(row_key: &str) -> Option<RowRuntime> {
-    if let Some((_, runtime)) = STATIC_ROWS.iter().find(|(key, _)| *key == row_key) {
+    if let Some((_, runtime)) = STATIC_ROWS
+        .iter()
+        .chain(CONFIG_ROWS.iter())
+        .find(|(key, _)| *key == row_key)
+    {
         return Some(match *runtime {
             Pager => RowRuntime::Pager,
             Watched(updates, config) => RowRuntime::Watched {

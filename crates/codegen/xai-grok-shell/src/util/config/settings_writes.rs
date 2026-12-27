@@ -1225,3 +1225,96 @@ pub(crate) fn apply_hop_enabled(
     hop.insert("enabled".to_owned(), toml::Value::Boolean(enabled));
     Ok(())
 }
+
+/// One value that a `/settings` row writes to its own key in `config.json`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConfigSettingValue {
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Text(String),
+    /// Delete the key, so the documented default applies.
+    Remove,
+}
+
+/// Persist a config-file setting at the JSON path `json_path`.
+/// The file layout and every sibling key stay as they are.
+pub async fn set_config_setting(json_path: &'static str, value: ConfigSettingValue) -> Result<()> {
+    rewrite_user_config_locked("config setting", move |path| {
+        write_config_setting(
+            path,
+            json_path,
+            &value,
+            crate::util::config::persist::atomic_write_follow_bound,
+        )
+    })
+    .await
+}
+
+/// The disk half of [`set_config_setting`], with the writer injected.
+pub(super) fn write_config_setting(
+    path: &Path,
+    json_path: &str,
+    value: &ConfigSettingValue,
+    write: impl FnOnce(&Path, &BoundDest, &str) -> std::io::Result<()>,
+) -> Result<()> {
+    rewrite_user_config_table(path, "config setting", write, |root| {
+        apply_config_setting(root, json_path, value)
+    })
+}
+
+/// The TOML edit of [`set_config_setting`], on the parsed internal root table.
+/// A removal also removes each table it leaves empty.
+pub(crate) fn apply_config_setting(
+    root: &mut toml::map::Map<String, toml::Value>,
+    json_path: &str,
+    value: &ConfigSettingValue,
+) -> Result<()> {
+    let internal = xai_grok_config::layout::json_path_to_internal(json_path);
+    let path: Vec<&str> = internal.split('.').filter(|s| !s.is_empty()).collect();
+    if path.is_empty() {
+        anyhow::bail!("config setting path `{json_path}` is empty");
+    }
+    if matches!(value, ConfigSettingValue::Remove) {
+        remove_config_path(root, &path);
+        return Ok(());
+    }
+    let leaf = match value {
+        ConfigSettingValue::Bool(b) => toml::Value::Boolean(*b),
+        ConfigSettingValue::Int(i) => toml::Value::Integer(*i),
+        ConfigSettingValue::Float(f) => toml::Value::Float(*f),
+        ConfigSettingValue::Text(s) => toml::Value::String(s.clone()),
+        ConfigSettingValue::Remove => unreachable!("handled above"),
+    };
+    let (last, parents) = path
+        .split_last()
+        .context("a config setting path has a leaf")?;
+    let mut table = root;
+    for segment in parents {
+        table = table
+            .entry((*segment).to_owned())
+            .or_insert_with(|| toml::Value::Table(toml::map::Map::new()))
+            .as_table_mut()
+            .with_context(|| format!("`{json_path}`: `{segment}` is not an object"))?;
+    }
+    table.insert((*last).to_owned(), leaf);
+    Ok(())
+}
+
+/// Remove the value at `path`, then each table along the path that the removal emptied.
+fn remove_config_path(root: &mut toml::map::Map<String, toml::Value>, path: &[&str]) {
+    let Some((first, rest)) = path.split_first() else {
+        return;
+    };
+    if rest.is_empty() {
+        root.remove(*first);
+        return;
+    }
+    let Some(child) = root.get_mut(*first).and_then(toml::Value::as_table_mut) else {
+        return;
+    };
+    remove_config_path(child, rest);
+    if child.is_empty() {
+        root.remove(*first);
+    }
+}

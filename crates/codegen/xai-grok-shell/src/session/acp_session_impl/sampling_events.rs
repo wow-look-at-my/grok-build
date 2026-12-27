@@ -367,7 +367,7 @@ impl SessionActor {
                 // Telemetry: a completed response still carrying confident doom-loop signals after a resample counts as accepted after budget
                 // With no prior resample (attempts 0, the observe-only `max_retries = 0` policy) nothing was discarded
                 // The signals then only warn: no counter, no analytics event, no capture stamp
-                if request_updates_turn && let Some(policy) = self.doom_loop_recovery {
+                if request_updates_turn && let Some(policy) = self.doom_loop_recovery_setting() {
                     let triggers = policy.confident_triggers(&response.doom_loop_signals);
                     if !triggers.is_empty() {
                         let (attempts, should_count, should_stamp) = {

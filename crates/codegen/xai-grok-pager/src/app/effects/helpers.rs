@@ -1574,6 +1574,14 @@ pub(crate) async fn persist_setting(
                 .await
                 .map_err(|e| e.to_string())
         }
+        key if crate::settings::config_rows::is_generic_row(key) => {
+            let def = crate::settings::config_rows::row_def(key)
+                .expect("guard above matched this key");
+            let config_value = crate::settings::config_rows::to_config_value(def, &value)?;
+            xai_grok_shell::util::config::set_config_setting(def.json_path, config_value)
+                .await
+                .map_err(|e| e.to_string())
+        }
         other => Err(format!("unknown setting key for persist: `{other}`")),
     }
 }

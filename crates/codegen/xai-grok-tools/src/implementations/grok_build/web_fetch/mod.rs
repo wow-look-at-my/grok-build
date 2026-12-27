@@ -28,7 +28,7 @@ pub use error::WebFetchError;
 /// Configuration for the `web_fetch` tool. When `Enabled`, the tool is registered and a
 /// `WebFetchClient` is injected into `Resources`. When `Disabled` (default), the tool is not
 /// registered.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub enum WebFetchConfig {
     #[default]
     Disabled,

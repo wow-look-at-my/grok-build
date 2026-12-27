@@ -1806,6 +1806,11 @@ fn move_setting_away_from_default(app: &mut AppView, key: crate::settings::Setti
                 let _ = dispatch(Action::SetSubagentModel(row.name, id.0.to_string()), app);
             }
         }
+        other if crate::settings::config_rows::is_generic_row(other) => {
+            let value = crate::settings::config_rows::sample_non_default(other)
+                .expect("a generic row has a sample value");
+            let _ = dispatch(Action::SetConfigValue { key: other, value }, app);
+        }
         other => {
             panic!(
                 "move_setting_away_from_default: no arm for `{other}`. \

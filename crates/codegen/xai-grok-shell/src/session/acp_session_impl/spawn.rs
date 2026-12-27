@@ -1302,6 +1302,38 @@ pub(crate) async fn spawn_session_actor(
         .map(|snapshot| (snapshot.specs, snapshot.task_model_selection))
         .unzip();
     let task_model_selection = LatchedTaskModelSelection::default();
+    let mut build_config = effective_cfg
+        .as_ref()
+        .and_then(|raw| crate::agent::config::Config::new_from_toml_cfg(raw).ok())
+        .unwrap_or_default();
+    build_config.remote_settings = remote_settings.clone();
+    let build_settings = crate::session::agent_build_settings::AgentBuildSettings {
+        file_toolset: build_config
+            .toolset
+            .resolve_file_toolset(build_config.remote_settings.as_ref()),
+        hashline: build_config.toolset.hashline.clone(),
+        web_fetch_config: web_fetch_config.clone(),
+        image_gen_config: image_gen_config.clone(),
+        video_gen_config: video_gen_config.clone(),
+        app_builder_deployer_config: app_builder_deployer_config.clone(),
+        media_gen_batch_limits,
+        write_file_enabled,
+        active_agent_messages_enabled,
+        subagents_enabled,
+        subagent_usage_frequency,
+        subagent_toggle: subagent_toggle.clone(),
+        subagents_max_depth,
+        background_workflows_enabled,
+        ask_user_question_enabled,
+        skills_config: skills_config.clone(),
+        compat,
+        paths_config: paths_config.clone(),
+        respect_gitignore,
+        path_not_found_hints,
+        backend_search: backend_tools_enabled,
+        web_search_domains,
+        lsp_tools_enabled: build_config.is_feature_enabled(crate::agent::config::Feature::LspTools),
+    };
     let rebuild_spec = std::sync::Arc::new(crate::session::agent_rebuild::AgentRebuildSpec {
         working_directory: tool_context.cwd.as_path().to_path_buf(),
         terminal_backend: terminal_backend.clone(),
@@ -1348,30 +1380,16 @@ pub(crate) async fn spawn_session_actor(
             web_search_config.clone(),
         ),
         web_search_allowed: !disable_web_search,
-        web_search_domains,
-        backend_search: backend_tools_enabled,
-        web_fetch_config: web_fetch_config.clone(),
-        image_gen_config: image_gen_config.clone(),
-        video_gen_config: video_gen_config.clone(),
-        app_builder_deployer_config: app_builder_deployer_config.clone(),
-        media_gen_batch_limits,
-        write_file_enabled,
-        active_agent_messages_enabled,
-        agent_message_sender,
-        subagents_enabled,
-        subagent_toggle: subagent_toggle.clone(),
-        background_workflows_enabled,
-        ask_user_question_enabled,
+        build_settings: crate::session::agent_rebuild::ReloadSlot::new(build_settings),
+        runtime_settings: crate::session::agent_rebuild::ReloadSlot::new(None),
         persona_summaries: persona_summaries.clone(),
         prompt_audience,
         role_instructions: role_instructions.clone(),
         persona_instructions: persona_instructions.clone(),
-        skills_config: skills_config.clone(),
-        compat,
-        paths_config: paths_config.clone(),
         context_window_tokens,
         prompt_working_directory: prompt_display_cwd.clone(),
-        lsp: tool_context.lsp.clone(),
+        lsp: crate::session::agent_rebuild::ReloadSlot::new(tool_context.lsp.clone()),
+        agent_message_sender: agent_message_sender.clone(),
         plugin_registry: plugin_registry.clone(),
         api_key_provider: api_key_provider.clone(),
         attribution_callback: attribution_callback_for_spec,
@@ -1386,12 +1404,8 @@ pub(crate) async fn spawn_session_actor(
         monitor_event_buffer: tool_context.monitor_event_buffer.clone(),
         user_question_tx: user_question_tx.clone(),
         subagent_depth: tool_context.subagent_depth,
-        subagents_max_depth,
-        subagent_usage_frequency,
         session_id_str: session_info.id.0.to_string(),
         blocking_wait_depth: tool_context.blocking_wait_depth.clone(),
-        respect_gitignore,
-        path_not_found_hints,
         mcp_state: mcp_state.clone(),
         managed_gateway_tool_client: managed_gateway_tool_client.clone(),
         is_non_interactive: startup_hints.non_interactive,
@@ -1744,7 +1758,7 @@ pub(crate) async fn spawn_session_actor(
         let (registry, errors) = crate::util::hooks::discover_hooks(
             &inputs,
             git_root.as_deref(),
-            &rebuild_spec.compat,
+            &rebuild_spec.compat(),
             xai_grok_hooks::trust::Trust::from_verdict(project_trusted),
         );
         for e in &errors {

@@ -1061,9 +1061,11 @@ impl SessionActor {
     }
 
     pub(super) fn sync_goal_harness(&self) -> bool {
-        self.goal_harness_enabled
-            .store(self.goal_enabled, std::sync::atomic::Ordering::Relaxed);
-        self.goal_enabled
+        self.goal_harness_enabled.store(
+            self.goal_enabled_setting(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        self.goal_enabled_setting()
     }
 
     /// Load-time safety net: an Active goal restored with `plan_file == None` (legacy snapshot) is paused with the canonical message.
@@ -1450,7 +1452,7 @@ impl SessionActor {
         run_goal_id: Option<&str>,
         attempt: u32,
     ) -> PlannerAttemptStep {
-        if !self.goal_planner_enabled {
+        if !self.goal_planner_enabled_setting() {
             return PlannerAttemptStep::Stop;
         }
         let Some(event_tx) = self.tool_context.subagent_event_tx.clone() else {
@@ -1666,7 +1668,7 @@ impl SessionActor {
                 scratch_root: &scratch_root,
                 attempt,
                 consecutive_failures,
-                every: self.goal_strategist_every,
+                every: self.goal_strategist_every_setting(),
                 model_id: crate::session::goal_planner::effective_role_model_id(
                     strategist_model_override.as_deref(),
                     &model_id,
@@ -1702,7 +1704,7 @@ impl SessionActor {
     /// Goal completion is NEVER blocked, paused, or un-achieved (the goal is already Complete when this runs).
     /// Read-only: the spawn pins a read-only toolset and the prompt forbids edits.
     pub(super) async fn maybe_run_goal_summarizer(&self, attempt: u32) {
-        if !self.goal_summary_enabled
+        if !self.goal_summary_enabled_setting()
             || self.goal_tracker.lock().mode() == crate::session::goal_tracker::GoalMode::Lite
         {
             return;

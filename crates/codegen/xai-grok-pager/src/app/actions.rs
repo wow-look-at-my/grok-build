@@ -634,6 +634,11 @@ pub enum Action {
     SetShowTips(bool),
     /// Commit `[ui.display_refresh].auto_cadence_enabled`. The draw and scroll clocks are resolved again at once.
     SetDisplayRefreshAutoCadence(bool),
+    /// Commit one generic config-file row at its own JSON path in `config.json`.
+    SetConfigValue {
+        key: crate::settings::SettingKey,
+        value: crate::settings::SettingValue,
+    },
     /// Preview a theme without persisting; updates the live display only.
     /// Used by the picker on Up/Down and Esc (revert).
     PreviewTheme(String),

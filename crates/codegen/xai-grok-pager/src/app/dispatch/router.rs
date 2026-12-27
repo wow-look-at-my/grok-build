@@ -81,7 +81,7 @@ use super::settings::setters::{
     clear_subagent_model_inheritance, clear_two_pass_compaction, preview_auto_dark_theme,
     preview_auto_light_theme, preview_theme, set_ask_user_question_timeout_enabled,
     set_auto_dark_theme, set_auto_light_theme, set_collapsed_edit_blocks,
-    set_combine_queued_prompts, set_compact_mode, set_compact_on_model_switch,
+    set_combine_queued_prompts, set_compact_mode, set_compact_on_model_switch, set_config_value,
     set_confirm_before_rewind, set_contextual_hint_export_copy, set_contextual_hint_image_input,
     set_contextual_hint_plan_mode, set_contextual_hint_send_now, set_contextual_hint_small_screen,
     set_contextual_hint_ssh_wrap, set_contextual_hint_undo, set_contextual_hint_word_select,
@@ -1253,6 +1253,7 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
         }
         Action::SetShowTips(v) => set_show_tips(app, v),
         Action::SetDisplayRefreshAutoCadence(v) => set_display_refresh_auto_cadence(app, v),
+        Action::SetConfigValue { key, value } => set_config_value(app, key, value),
         Action::PreviewTheme(v) => preview_theme(app, v),
         Action::PreviewAutoDarkTheme(v) => preview_auto_dark_theme(app, v),
         Action::PreviewAutoLightTheme(v) => preview_auto_light_theme(app, v),

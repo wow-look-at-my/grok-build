@@ -2929,3 +2929,180 @@ pub(in crate::app::dispatch) fn set_display_refresh_auto_cadence(
         rollback_value: crate::settings::SettingValue::Bool(prev_effective),
     }]
 }
+
+fn config_value_text(value: &crate::settings::SettingValue) -> String {
+    match value {
+        crate::settings::SettingValue::Bool(true) => "on".to_owned(),
+        crate::settings::SettingValue::Bool(false) => "off".to_owned(),
+        crate::settings::SettingValue::Enum(s) => {
+            if s.is_empty() {
+                "inherit".to_owned()
+            } else {
+                (*s).to_owned()
+            }
+        }
+        crate::settings::SettingValue::String(s) if s.is_empty() => "default".to_owned(),
+        crate::settings::SettingValue::String(s) => s.clone(),
+        crate::settings::SettingValue::Int(i) => i.to_string(),
+    }
+}
+
+/// Commit one generic config-file row, live-apply it where the pager owns a reader, and persist it.
+pub(in crate::app::dispatch) fn set_config_value(
+    app: &mut AppView,
+    key: crate::settings::SettingKey,
+    value: crate::settings::SettingValue,
+) -> Vec<Effect> {
+    let Some(def) = crate::settings::config_rows::row_def(key) else {
+        return vec![];
+    };
+    let pager = super::ui::build_pager_snapshot(app);
+    let Some(previous) = crate::settings::config_rows::current_value(key, &app.current_ui, &pager)
+    else {
+        return vec![];
+    };
+    if previous == value {
+        return vec![];
+    }
+    apply_config_value_live(app, key, &value);
+    refresh_open_settings_modals(app);
+    tracing::info!(
+        target: "settings",
+        key,
+        value = %config_value_text(&value),
+        "setting changed"
+    );
+    app.show_toast(&format!(
+        "\u{2713} {}: {}",
+        def.label,
+        config_value_text(&value)
+    ));
+    vec![Effect::PersistSetting {
+        key,
+        value,
+        rollback_value: previous,
+    }]
+}
+
+/// Put `value` into the running app's state for the generic row `key`.
+pub(in crate::app::dispatch) fn apply_config_value_live(
+    app: &mut AppView,
+    key: crate::settings::SettingKey,
+    value: &crate::settings::SettingValue,
+) {
+    use crate::settings::SettingValue;
+    let Some(def) = crate::settings::config_rows::row_def(key) else {
+        return;
+    };
+    app.config_values.insert(key, value.clone());
+    match def.json_path {
+        "ui.voice.language" => {
+            if let SettingValue::Enum(s) = value {
+                app.voice_config.language = (*s).to_owned();
+            }
+        }
+        "ui.voice.sample_rate" => {
+            if let SettingValue::Int(i) = value {
+                app.voice_config.sample_rate = (*i).clamp(0, i64::from(u32::MAX)) as u32;
+            }
+        }
+        "ui.voice.stt_endpointing_ms" => {
+            if let SettingValue::Int(i) = value {
+                app.voice_config.stt_endpointing_ms = (*i).clamp(0, i64::from(u32::MAX)) as u32;
+            }
+        }
+        "ui.voice.stt_interim_results" => {
+            if let SettingValue::Bool(b) = value {
+                app.voice_config.stt_interim_results = *b;
+            }
+        }
+        "ui.dashboard.enabled" => {
+            let enabled = matches!(value, SettingValue::Bool(true));
+            if let Some(persisted) = app.dashboard_persisted.as_mut() {
+                persisted.enabled = enabled;
+            }
+            for agent in app.agents.values_mut() {
+                agent.set_dashboard_visible(enabled);
+            }
+        }
+        "ui.dashboard.grouping" => {
+            let directory = matches!(value, SettingValue::Enum("directory"));
+            let grouping = if directory {
+                crate::views::dashboard::Grouping::Directory
+            } else {
+                crate::views::dashboard::Grouping::State
+            };
+            if let Some(persisted) = app.dashboard_persisted.as_mut() {
+                persisted.grouping = grouping;
+            }
+            if app.workspace_dashboard_enabled {
+                let workspace_grouping = if directory {
+                    crate::app::workspace_layout::WorkspaceGrouping::Directory
+                } else {
+                    crate::app::workspace_layout::WorkspaceGrouping::State
+                };
+                if let Some(dashboard) = app.dashboard.as_mut() {
+                    dashboard.observe_workspace_grouping(workspace_grouping.into());
+                }
+                let _ = app
+                    .workspace_membership
+                    .request_grouping(workspace_grouping);
+            } else if let Some(dashboard) = app.dashboard.as_mut() {
+                dashboard.grouping = grouping;
+            }
+        }
+        "cli.session_picker_grouped" => {
+            if let SettingValue::Bool(b) = value {
+                app.session_picker_grouped = *b;
+            }
+        }
+        _ if def.json_path.starts_with("ui.") => {
+            crate::settings::config_rows::set_ui_config_value(&mut app.current_ui, def, value);
+            match key {
+                "cursor_blink" => {
+                    crate::app::apply_cursor_style_live(
+                        &app.escape_writer,
+                        app.current_ui.cursor_blink,
+                    );
+                }
+                "mouse_reporting_toggle" => {
+                    let on = matches!(value, SettingValue::Bool(true));
+                    crate::app::MOUSE_REPORTING_TOGGLE_ENABLED
+                        .store(on, std::sync::atomic::Ordering::Release);
+                }
+                "cancel_subagents_on_turn_cancel" => match value {
+                    SettingValue::Enum("always_stop") => {
+                        crate::app::dispatch::turn::apply_cancel_subagents_preference_global(
+                            app, true,
+                        );
+                    }
+                    SettingValue::Enum("always_continue") => {
+                        crate::app::dispatch::turn::apply_cancel_subagents_preference_global(
+                            app, false,
+                        );
+                    }
+                    _ => {
+                        app.current_ui.cancel_subagents_on_turn_cancel = None;
+                        for agent in app.agents.values_mut() {
+                            agent.cancel_subagents_preference = None;
+                        }
+                    }
+                },
+                _ if def.json_path.starts_with("ui.display_refresh.") => {
+                    let clocks = crate::app::display_refresh_startup::resolve_live_settings(
+                        &app.current_ui.display_refresh,
+                        app.remote_display_refresh.as_ref(),
+                    );
+                    apply_motion_clocks(app, clocks);
+                }
+                _ if def.json_path.starts_with("ui.status_line.") => {
+                    crate::app::status_line::metrics::global()
+                        .report_config(&app.current_ui.status_line);
+                    app.refresh_status_line_now();
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}

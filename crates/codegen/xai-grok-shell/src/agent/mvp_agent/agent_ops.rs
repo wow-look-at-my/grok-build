@@ -597,7 +597,7 @@ impl MvpAgent {
         self.publish_memory_config(memory_config);
     }
     /// Re-resolve runtime config and publish its memory result to future spawns.
-    pub(super) fn re_resolve_runtime_fields_and_sync_memory(
+    pub(crate) fn re_resolve_runtime_fields_and_sync_memory(
         &self,
         raw_config: &toml::Value,
     ) {

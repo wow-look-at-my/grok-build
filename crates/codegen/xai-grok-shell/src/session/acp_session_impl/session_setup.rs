@@ -206,7 +206,7 @@ impl SessionActor {
             Some(cwd),
             &skills_config,
             plugin_snapshot.as_deref(),
-            self.rebuild_spec.compat,
+            self.rebuild_spec.compat(),
             crate::agent::folder_trust::project_scope_allowed(std::path::Path::new(cwd)),
         )
         .await;

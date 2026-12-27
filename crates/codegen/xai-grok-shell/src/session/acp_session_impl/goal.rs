@@ -732,7 +732,7 @@ impl SessionActor {
                         .await;
                     return;
                 }
-                let every = self.goal_strategist_every;
+                let every = self.goal_strategist_every_setting();
                 let claimed =
                     self.goal_tracker
                         .lock()
@@ -815,8 +815,10 @@ impl SessionActor {
             .snapshot()
             .map_or(0, |o| o.strategist_cap_bonus);
         GoalClassifierPolicy {
-            enabled: self.goal_classifier_enabled,
-            max_runs: self.goal_classifier_max_runs.saturating_add(bonus),
+            enabled: self.goal_classifier_enabled_setting(),
+            max_runs: self
+                .goal_classifier_max_runs_setting()
+                .saturating_add(bonus),
         }
     }
 
@@ -1029,7 +1031,7 @@ impl SessionActor {
         let n = if self.goal_tracker.lock().mode() == crate::session::goal_tracker::GoalMode::Lite {
             crate::session::goal_classifier::GOAL_VERIFIER_SKEPTIC_MIN
         } else {
-            self.goal_verifier_skeptic_count.clamp(
+            self.goal_verifier_skeptic_count_setting().clamp(
                 crate::session::goal_classifier::GOAL_VERIFIER_SKEPTIC_MIN,
                 crate::session::goal_classifier::GOAL_VERIFIER_SKEPTIC_MAX,
             )
@@ -1039,7 +1041,7 @@ impl SessionActor {
         let (skeptic_overrides, skeptic_tool_names): (
             Vec<crate::session::goal_planner::RoleSpawnOverride>,
             Vec<crate::session::goal_role_tools::RoleToolNames>,
-        ) = if self.goal_use_current_model_only {
+        ) = if self.goal_use_current_model_only_setting() {
             (
                 vec![crate::session::goal_planner::RoleSpawnOverride::default(); n as usize],
                 vec![inherit_tool_names.clone(); n as usize],
@@ -1370,7 +1372,7 @@ impl SessionActor {
     /// Whether the current goal gets a planner. A lite goal never does, so
     /// every planner entry point and plan-path read goes through this.
     pub(crate) fn goal_planner_on(&self) -> bool {
-        self.goal_planner_enabled
+        self.goal_planner_enabled_setting()
             && self.goal_tracker.lock().mode() == crate::session::goal_tracker::GoalMode::Full
     }
 
@@ -1382,7 +1384,9 @@ impl SessionActor {
     ) -> GoalSetupOutcome {
         // A goal with no planner to write its steps starts the way `/todo <objective>` does.
         // No capture failure stops the goal: the objective itself is then the todo.
-        if mode == crate::session::goal_tracker::GoalMode::Lite || !self.goal_planner_enabled {
+        if mode == crate::session::goal_tracker::GoalMode::Lite
+            || !self.goal_planner_enabled_setting()
+        {
             let capture_id = format!("goal-{}", uuid::Uuid::new_v4());
             match self
                 .run_todo_capture(objective, Vec::new(), false, &capture_id)
@@ -2058,7 +2062,11 @@ impl SessionActor {
         let reverify_block = if lite {
             String::new()
         } else {
-            render_goal_reverify_block(rounds_since_verify, refuted, self.goal_reverify_after)
+            render_goal_reverify_block(
+                rounds_since_verify,
+                refuted,
+                self.goal_reverify_after_setting(),
+            )
         };
         let directive = render_goal_continuation_directive(
             &objective,

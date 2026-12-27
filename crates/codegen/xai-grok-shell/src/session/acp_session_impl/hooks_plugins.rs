@@ -783,7 +783,7 @@ impl SessionActor {
         let (registry, errors) = crate::util::hooks::discover_hooks(
             &inputs,
             git_root.as_deref(),
-            &self.rebuild_spec.compat,
+            &self.rebuild_spec.compat(),
             xai_grok_hooks::trust::Trust::from_verdict(is_trusted),
         );
         for err in &errors {
@@ -968,7 +968,7 @@ impl SessionActor {
                 let (registry, _errs) = crate::util::hooks::discover_hooks(
                     &crate::util::hooks::process_hook_inputs(),
                     git_root.as_deref(),
-                    &self.rebuild_spec.compat,
+                    &self.rebuild_spec.compat(),
                     xai_grok_hooks::trust::Trust::from_verdict(is_trusted),
                 );
                 (!registry.is_empty()).then(|| Arc::new(registry))
@@ -997,7 +997,7 @@ impl SessionActor {
                 cwd: session_cwd,
                 parent_cwd: self.startup_hints.parent_cwd.as_deref(),
                 plugin_registry: new_registry_snapshot.as_deref(),
-                compat: &self.rebuild_spec.compat,
+                compat: &self.rebuild_spec.compat(),
                 definition: self.agent.borrow().definition(),
             },
         );

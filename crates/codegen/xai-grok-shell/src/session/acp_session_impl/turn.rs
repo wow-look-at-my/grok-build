@@ -2644,7 +2644,7 @@ impl SessionActor {
         if tally.model_calls == 0 {
             return;
         }
-        let policy = self.long_reasoning_reminder;
+        let policy = self.long_reasoning_reminder_setting();
         xai_grok_telemetry::session_ctx::log_session_event(
             crate::agent::session_metrics::LongReasoningReminderTurn {
                 session_id: self.session_info.id.0.to_string(),
@@ -2820,7 +2820,7 @@ impl SessionActor {
                 .and_then(|config| config.rate_limit_retry_threshold),
         );
         let mut transient_retry_attempts: u32 = 0;
-        let transient_retry_enabled = self.transient_retry_enabled;
+        let transient_retry_enabled = self.transient_retry_enabled_setting();
         let mut turn_span_totals = TurnSpanTotals::default();
         let mut structured_output_retries: u32 = 0;
         let mut media_gen_resamples: u32 = 0;
@@ -2994,10 +2994,10 @@ impl SessionActor {
             let due_reminder = {
                 let mut state = self.long_reasoning_turn_state.lock();
                 if salvage.awaiting_continuation() {
-                    state.defer_due_reminder(self.long_reasoning_reminder);
+                    state.defer_due_reminder(self.long_reasoning_reminder_setting());
                     None
                 } else {
-                    state.take_due_reminder(self.long_reasoning_reminder)
+                    state.take_due_reminder(self.long_reasoning_reminder_setting())
                 }
             };
             if let Some(long_call_tokens) = due_reminder {
@@ -3007,8 +3007,8 @@ impl SessionActor {
                     Some(serde_json::json!({
                         "loop_index": loop_index,
                         "reasoning_tokens": long_call_tokens,
-                        "threshold": self.long_reasoning_reminder.tokens,
-                        "delay": self.long_reasoning_reminder.delay,
+                        "threshold": self.long_reasoning_reminder_setting().tokens,
+                        "delay": self.long_reasoning_reminder_setting().delay,
                     })),
                 );
                 self.push_system_reminder(crate::session::long_reasoning_reminder::REMINDER);
@@ -3482,7 +3482,7 @@ impl SessionActor {
             let completion_tokens = usage.map(|u| u.completion_tokens);
             let reasoning_tokens = usage.map(|u| u.reasoning_tokens);
             self.long_reasoning_turn_state.lock().record_call(
-                self.long_reasoning_reminder,
+                self.long_reasoning_reminder_setting(),
                 reasoning_tokens.unwrap_or(0),
                 completion_tokens.unwrap_or(0),
             );

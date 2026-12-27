@@ -1144,6 +1144,7 @@ pub(super) fn dispatch_dashboard_dispatch_slash(app: &mut AppView, text: String)
     let compact_on_model_switch_from_app = app.compact_on_model_switch;
     let session_recap_from_app = app.session_recap;
     let keep_awake_from_app = app.notification_service.sleep_inhibitor.mode();
+    let config_values_from_app = app.config_values.clone();
     let result = {
         let Some(invocation) = parse_invocation(trimmed.as_str()) else {
             return vec![];
@@ -1241,6 +1242,7 @@ pub(super) fn dispatch_dashboard_dispatch_slash(app: &mut AppView, text: String)
                 embedding: app.models.embedding.clone(),
                 model_tree: Some(app.models.tree()),
                 model_tiers: app.models.current_tiers(),
+                config_values: config_values_from_app,
             },
         };
         command.run_with_token(&mut ctx, invocation.token, invocation.args)

@@ -28,7 +28,7 @@ impl SessionActor {
 
     /// Same catalog as [`Self::workflow_listing_for_prompt`], plus the entry count used by `/context`.
     pub(crate) fn workflow_listing_snapshot(&self) -> Option<(String, usize)> {
-        if !self.background_workflows_enabled || self.startup_hints.is_subagent {
+        if !self.background_workflows_enabled_setting() || self.startup_hints.is_subagent {
             return None;
         }
         let (_, workflows) = self.named_workflow_snapshot();

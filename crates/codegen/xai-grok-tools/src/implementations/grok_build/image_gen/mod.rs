@@ -250,7 +250,7 @@ impl ImageGenClient {
 }
 
 /// `Enabled` means credentials are present; each tool has its own gate.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub enum ImageGenConfig {
     #[default]
     Disabled,

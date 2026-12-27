@@ -18,7 +18,7 @@ impl SessionActor {
     /// No-op for subagents and when post-turn side-calls are disabled (title refresh shares the `turn_summary_enabled` gate).
     /// At most one refresh runs at a time and it is left to finish; the checkpoint decision and freeze happen in [`Self::refresh_title`].
     pub(crate) fn maybe_refresh_title(self: &Arc<Self>) {
-        if !self.title_refresh_enabled || self.startup_hints.is_subagent {
+        if !self.title_refresh_enabled_setting() || self.startup_hints.is_subagent {
             return;
         }
         if self.next_title_refresh_idx.get() >= session_summary::TITLE_REFRESH_TURNS.len() {

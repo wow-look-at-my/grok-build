@@ -32,6 +32,7 @@ use crate::agent::remote_config::task_model_policy::{
     LatchedTaskModelSelection, TaskModelPolicyInputs, latch_task_model_presentation,
     presentation_applied_event, rejection_sink,
 };
+use crate::session::agent_build_settings::AgentBuildSettings;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -143,34 +144,18 @@ pub(crate) struct AgentRebuildSpec {
     pub web_search_config: ReloadSlot<WebSearchConfig>,
     /// False when the session started with web search turned off. A model reload then leaves it off.
     pub web_search_allowed: bool,
-    /// `[toolset.web_search]` domain policy, resolved once at spawn.
-    /// It is applied to both search paths (the hosted `tool_overrides` merge and the client-side `WebSearchConfig`) so they never diverge.
-    pub web_search_domains: Option<xai_grok_sampling_types::WebSearchOptions>,
-    pub backend_search: bool,
-    pub web_fetch_config: WebFetchConfig,
-    pub image_gen_config: ImageGenConfig,
-    pub video_gen_config: VideoGenConfig,
-    pub app_builder_deployer_config: AppBuilderDeployerConfig,
-    pub media_gen_batch_limits: xai_grok_tools::media_gen_limits::MediaGenBatchLimits,
-    pub write_file_enabled: bool,
-    pub active_agent_messages_enabled: bool,
-    pub subagents_enabled: bool,
-    pub subagent_usage_frequency: xai_tool_types::AgentUsageFrequency,
-    pub subagent_toggle: HashMap<String, bool>,
-    pub background_workflows_enabled: bool,
-    pub ask_user_question_enabled: bool,
+    /// Config-file values baked into the built agent. A config reload replaces this slot.
+    pub build_settings: ReloadSlot<AgentBuildSettings>,
+    /// Config-file values the session actor holds directly. `None` until a config reload replaces them.
+    pub runtime_settings:
+        ReloadSlot<Option<crate::session::session_runtime_settings::SessionRuntimeSettings>>,
     pub persona_summaries: Vec<String>,
     pub prompt_audience: PromptAudience,
     pub role_instructions: Option<String>,
     pub persona_instructions: Option<String>,
-    pub skills_config: SkillsConfig,
-    /// Resolved vendor-compat config (from `Config::compat_resolved`), threaded into skills / rules / AGENTS.md discovery via the builder.
-    pub compat: CompatConfig,
-    /// `[paths]` config, threaded into rules discovery via the builder.
-    pub paths_config: xai_grok_agent::prompt::paths::PathsConfig,
     pub context_window_tokens: u64,
     pub prompt_working_directory: Option<String>,
-    pub lsp: Option<Arc<dyn LspBackend>>,
+    pub lsp: ReloadSlot<Option<Arc<dyn LspBackend>>>,
     pub plugin_registry: Option<Arc<xai_grok_agent::plugins::PluginRegistry>>,
     pub api_key_provider: Option<SharedApiKeyProvider>,
     pub attribution_callback: Option<xai_grok_tools::SharedAttributionCallback>,
@@ -189,11 +174,8 @@ pub(crate) struct AgentRebuildSpec {
     pub monitor_event_buffer: Option<MonitorEventBuffer>,
     pub user_question_tx: UnboundedSender<UserQuestionRequest>,
     pub subagent_depth: u32,
-    pub subagents_max_depth: u32,
     pub session_id_str: String,
     pub blocking_wait_depth: Arc<crate::tools::tool_context::BlockingWaitState>,
-    pub respect_gitignore: bool,
-    pub path_not_found_hints: bool,
     /// Fire side of the scheduler mode.
     /// Keep the two on one resolve.
     pub mcp_state: Arc<tokio::sync::Mutex<crate::session::mcp_servers::McpState>>,
@@ -205,6 +187,18 @@ pub(crate) struct AgentRebuildSpec {
         Option<xai_grok_tools::implementations::grok_build::scheduler::types::SchedulerHandle>,
 }
 impl AgentRebuildSpec {
+    /// The resolved vendor-compat config of the latest build settings.
+    pub(crate) fn compat(&self) -> CompatConfig {
+        self.build_settings.get().compat
+    }
+
+    /// The media-generation batch limits of the latest build settings.
+    pub(crate) fn media_gen_batch_limits(
+        &self,
+    ) -> xai_grok_tools::media_gen_limits::MediaGenBatchLimits {
+        self.build_settings.get().media_gen_batch_limits
+    }
+
     /// This is the canonical construction path; see module docs for the invariant.
     #[deny(unused_variables)]
     pub(crate) async fn build_agent(
@@ -265,27 +259,12 @@ impl AgentRebuildSpec {
             memory_v2_exposed,
             web_search_config,
             web_search_allowed: _,
-            web_search_domains,
-            backend_search,
-            web_fetch_config,
-            image_gen_config,
-            video_gen_config,
-            app_builder_deployer_config,
-            media_gen_batch_limits: _,
-            write_file_enabled,
-            active_agent_messages_enabled,
-            subagents_enabled,
-            subagent_usage_frequency,
-            subagent_toggle,
-            background_workflows_enabled,
-            ask_user_question_enabled,
+            build_settings,
+            runtime_settings: _,
             persona_summaries,
             prompt_audience,
             role_instructions,
             persona_instructions,
-            skills_config,
-            compat,
-            paths_config,
             context_window_tokens,
             prompt_working_directory,
             lsp,
@@ -302,11 +281,8 @@ impl AgentRebuildSpec {
             monitor_event_buffer,
             user_question_tx,
             subagent_depth,
-            subagents_max_depth,
             session_id_str,
             blocking_wait_depth,
-            respect_gitignore,
-            path_not_found_hints,
             mcp_state,
             managed_gateway_tool_client,
             is_non_interactive,
@@ -321,7 +297,9 @@ impl AgentRebuildSpec {
                 "a sender-scoped child cannot hold the subagent coordinator sender".to_owned(),
             ));
         }
-        let active_agent_messages_enabled = *active_agent_messages_enabled
+        let build = build_settings.get();
+        let lsp = lsp.get();
+        let active_agent_messages_enabled = build.active_agent_messages_enabled
             && (*prompt_audience == PromptAudience::Primary
                 || (agent_message_sender.is_some()
                     && definition.capability_mode.is_none_or(|mode| {
@@ -333,7 +311,16 @@ impl AgentRebuildSpec {
         let is_cursor_template =
             crate::session::is_cursor_system_template(&definition.system_prompt);
         let mut definition = definition;
-        if let Some(cfg_opts) = web_search_domains.clone() {
+        let uses_hashline = definition
+            .tool_config
+            .tools
+            .iter()
+            .any(|tool| tool.id.starts_with("GrokBuildHashline:"));
+        if build.file_toolset != crate::tools::FileToolset::Standard || uses_hashline {
+            let file_tools = build.file_tools().map_err(AgentBuildError::InvalidConfig)?;
+            definition.override_file_tools(file_tools);
+        }
+        if let Some(cfg_opts) = build.web_search_domains.clone() {
             definition
                 .tool_overrides
                 .get_or_insert_with(Default::default)
@@ -363,12 +350,12 @@ impl AgentRebuildSpec {
         .with_session_env(session_env.clone())
         .with_state_path(bridge_state_path.clone())
         .with_web_search_config(web_search_config.get())
-        .with_backend_search(*backend_search)
-        .with_image_gen_config(image_gen_config.clone())
-        .with_video_gen_config(video_gen_config.clone())
-        .with_app_builder_deployer_config(app_builder_deployer_config.clone())
-        .with_web_fetch_config(web_fetch_config.clone())
-        .with_write_file_enabled(*write_file_enabled)
+        .with_backend_search(build.backend_search)
+        .with_image_gen_config(build.image_gen_config.clone())
+        .with_video_gen_config(build.video_gen_config.clone())
+        .with_app_builder_deployer_config(build.app_builder_deployer_config.clone())
+        .with_web_fetch_config(build.web_fetch_config.clone())
+        .with_write_file_enabled(build.write_file_enabled)
         .with_active_agent_messages_enabled(active_agent_messages_enabled)
         // The tool is listed only while the session is on the network.
         .with_peers_enabled(
@@ -378,20 +365,20 @@ impl AgentRebuildSpec {
         )
         .with_fs(fs_backend.clone())
         .with_mcp_file_input_preparation()
-        .with_subagents_enabled(*subagents_enabled)
-        .with_subagent_usage_frequency(*subagent_usage_frequency)
-        .with_subagent_toggle(subagent_toggle.clone())
-        .with_background_workflows_enabled(*background_workflows_enabled)
+        .with_subagents_enabled(build.subagents_enabled)
+        .with_subagent_usage_frequency(build.subagent_usage_frequency)
+        .with_subagent_toggle(build.subagent_toggle.clone())
+        .with_background_workflows_enabled(build.background_workflows_enabled)
         .with_task_model_slugs(presentation.model_slugs.clone())
         .with_task_model_selection(presentation.selection)
-        .with_ask_user_question_enabled(*ask_user_question_enabled)
+        .with_ask_user_question_enabled(build.ask_user_question_enabled)
         .with_persona_summaries(persona_summaries.clone())
         .with_prompt_audience(*prompt_audience)
         .with_role_instructions(role_instructions.clone())
         .with_persona_instructions(persona_instructions.clone())
-        .with_skills_config(skills_config.clone())
-        .with_compat_config(*compat)
-        .with_paths_config(paths_config.clone())
+        .with_skills_config(build.skills_config.clone())
+        .with_compat_config(build.compat)
+        .with_paths_config(build.paths_config.clone())
         .with_project_trusted(crate::agent::folder_trust::project_scope_allowed(
             working_directory,
         ))
@@ -408,7 +395,9 @@ impl AgentRebuildSpec {
         if let Some(memory_backend) = memory_backend.clone() {
             builder = builder.with_memory_backend(memory_backend);
         }
-        if let Some(lsp) = lsp.clone() {
+        if build.lsp_tools_enabled
+            && let Some(lsp) = lsp.clone()
+        {
             builder = builder.with_lsp(lsp);
         }
         if let Some(plugin_registry) = plugin_registry.clone() {
@@ -489,7 +478,7 @@ impl AgentRebuildSpec {
                             ),
                         );
                     resources.insert(SubagentDepthCounter(*subagent_depth));
-                    resources.insert(MaxSubagentDepth(*subagents_max_depth));
+                    resources.insert(MaxSubagentDepth(build.subagents_max_depth));
                     resources.insert(SessionIdResource(session_id_str.clone()));
                     resources.insert(SubagentEventSender(event_tx));
                     if active_agent_messages_enabled
@@ -516,13 +505,13 @@ impl AgentRebuildSpec {
                 resources
                     .insert(
                         xai_grok_tools::types::resources::RespectGitignore(
-                            *respect_gitignore,
+                            build.respect_gitignore,
                         ),
                     );
                 resources
                     .insert(
                         xai_grok_tools::types::resources::PathNotFoundHints(
-                            *path_not_found_hints,
+                            build.path_not_found_hints,
                         ),
                     );
                 if let Some(client) = managed_gateway_tool_client.clone() {
@@ -579,30 +568,15 @@ pub(crate) fn test_rebuild_spec_default() -> Arc<AgentRebuildSpec> {
         memory_v2_exposed: false,
         web_search_config: ReloadSlot::new(WebSearchConfig::default()),
         web_search_allowed: true,
-        web_search_domains: None,
-        backend_search: false,
-        web_fetch_config: WebFetchConfig::Disabled,
-        image_gen_config: ImageGenConfig::default(),
-        video_gen_config: VideoGenConfig::default(),
-        app_builder_deployer_config: AppBuilderDeployerConfig::default(),
-        media_gen_batch_limits: xai_grok_tools::media_gen_limits::MediaGenBatchLimits::default(),
-        write_file_enabled: true,
-        active_agent_messages_enabled: false,
-        subagents_enabled: false,
-        subagent_usage_frequency: xai_tool_types::AgentUsageFrequency::default(),
-        subagent_toggle: HashMap::new(),
-        background_workflows_enabled: false,
-        ask_user_question_enabled: true,
+        build_settings: ReloadSlot::new(AgentBuildSettings::default()),
+        runtime_settings: ReloadSlot::new(None),
         persona_summaries: vec![],
         prompt_audience: PromptAudience::Primary,
         role_instructions: None,
         persona_instructions: None,
-        skills_config: SkillsConfig::default(),
-        compat: CompatConfig::default(),
-        paths_config: Default::default(),
         context_window_tokens: 256_000,
         prompt_working_directory: None,
-        lsp: None,
+        lsp: ReloadSlot::new(None),
         plugin_registry: None,
         api_key_provider: None,
         attribution_callback: None,
@@ -616,11 +590,8 @@ pub(crate) fn test_rebuild_spec_default() -> Arc<AgentRebuildSpec> {
         monitor_event_buffer: None,
         user_question_tx: uq_tx,
         subagent_depth: 0,
-        subagents_max_depth: xai_grok_tools::implementations::grok_build::task::MAX_SUBAGENT_DEPTH,
         session_id_str: "test-session".to_string(),
         blocking_wait_depth: Arc::new(crate::tools::tool_context::BlockingWaitState::new()),
-        respect_gitignore: false,
-        path_not_found_hints: false,
         mcp_state: Arc::new(tokio::sync::Mutex::new(
             crate::session::mcp_servers::McpState::new(vec![]),
         )),
@@ -674,8 +645,11 @@ mod legacy_tests {
             let mut spec = test_rebuild_spec_default();
             let spec_mut =
                 Arc::get_mut(&mut spec).expect("test rebuild spec should be uniquely owned");
-            spec_mut.web_search_domains = domains;
-            spec_mut.backend_search = true;
+            let (web_search_domains, backend_search) = (domains, true);
+            spec_mut.build_settings.update(|build| {
+                build.web_search_domains = web_search_domains;
+                build.backend_search = backend_search;
+            });
             spec_mut.web_search_config = ReloadSlot::new(WebSearchConfig::Enabled {
                 api_key: "test-key".to_string(),
                 base_url: "https://api.example.invalid/v1".to_string(),
@@ -731,7 +705,8 @@ mod legacy_tests {
                 let mut spec = test_rebuild_spec_default();
                 Arc::get_mut(&mut spec)
                     .expect("test rebuild spec should be uniquely owned")
-                    .subagents_enabled = true;
+                    .build_settings
+                    .update(|build| build.subagents_enabled = true);
                 let models_manager = spec.models_manager.clone();
                 models_manager
                     .insert_test_entry("zeta-public", model_entry("internal-zeta"));

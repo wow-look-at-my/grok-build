@@ -135,7 +135,9 @@ async fn child_agent(
     fields.subagent_depth = 1;
     fields.subagent_event_tx = Some(event_tx);
     fields.agent_message_sender = sender;
-    fields.active_agent_messages_enabled = active_agent_messages_enabled;
+    fields
+        .build_settings
+        .update(|build| build.active_agent_messages_enabled = active_agent_messages_enabled);
     spec.build_agent(definition, xai_grok_agent::DEFAULT_SYSTEM_PROMPT_LABEL)
         .await
         .unwrap()
