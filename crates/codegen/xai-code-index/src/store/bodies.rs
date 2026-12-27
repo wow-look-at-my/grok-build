@@ -32,7 +32,20 @@ pub(super) struct BodyTable {
     files: Vec<(Arc<PathBuf>, Arc<Outline>)>,
     bodies: Vec<Body>,
     /// The first sketch values of each body, with the body. Sorted.
-    keys: Vec<(u32, u32)>,
+    keys: Vec<Key>,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Key {
+    value: u32,
+    body: u32,
+    /// The [`bits`] of the whole sketch, so that most bodies are ruled out without a look at them.
+    bits: u64,
+}
+
+/// One bit for each value of a sketch. Values can share a bit.
+fn bits(sketch: &[u32]) -> u64 {
+    sketch.iter().fold(0, |all, value| all | 1 << (value % 64))
 }
 
 /// True when token counts are close enough for the bodies to be copies.
@@ -101,9 +114,19 @@ impl BodyTable {
                     symbol,
                     tokens: print.tokens,
                 });
+                // A short sketch can lack more values than `find` allows, so its bits always pass.
+                let bits = if print.sketch.len() < SKETCH_SIZE {
+                    u64::MAX
+                } else {
+                    bits(&print.sketch)
+                };
                 table
                     .keys
-                    .extend(print.sketch.iter().take(KEYS).map(|key| (*key, body)));
+                    .extend(print.sketch.iter().take(KEYS).map(|value| Key {
+                        value: *value,
+                        body,
+                        bits,
+                    }));
             }
             if any {
                 table.files.push((Arc::new(path), outline));
@@ -123,11 +146,21 @@ impl BodyTable {
         skip: &dyn Fn(&Path) -> bool,
         out: &mut Vec<Copy>,
     ) {
+        let own = bits(&print.sketch);
+        // A similar sketch lacks at most this many values of `print`.
+        let len = print.sketch.len();
+        let shared = (len * min_similarity as usize).div_ceil(100);
+        let may_lack = u32::try_from(len.saturating_sub(shared)).unwrap_or(u32::MAX);
         let mut candidates: Vec<u32> = Vec::new();
         for key in print.sketch.iter().take(KEYS) {
-            let from = self.keys.partition_point(|(k, _)| k < key);
-            let same = self.keys.iter().skip(from).take_while(|(k, _)| k == key);
-            candidates.extend(same.map(|(_, body)| *body));
+            let from = self.keys.partition_point(|k| k.value < *key);
+            let same = self.keys.get(from..).unwrap_or_default();
+            candidates.extend(
+                same.iter()
+                    .take_while(|k| k.value == *key)
+                    .filter(|k| (own & !k.bits).count_ones() <= may_lack)
+                    .map(|k| k.body),
+            );
         }
         candidates.sort_unstable();
         candidates.dedup();
