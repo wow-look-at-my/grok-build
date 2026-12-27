@@ -548,7 +548,7 @@ impl SessionActor {
                         "attempt": attempt,
                         "max_retries": max_retries,
                         "kind": kind.as_ref(),
-                        "reason": crate::util::truncate(&reason, 300),
+                        "reason": &reason,
                         "retry_in_ms": retry_in_ms,
                     })),
                 );
@@ -581,7 +581,7 @@ impl SessionActor {
                         "kind": error.kind.as_ref(),
                         "status_code": error.status_code,
                         "is_retryable": error.is_retryable,
-                        "message": crate::util::truncate(&error.message, 300),
+                        "message": &error.message,
                     })),
                 );
                 self.signals_handle()

@@ -4,6 +4,8 @@
 
 ## Features
 
+- A local model that refuses the reasoning effort with "Unexpected reasoning effort" gets the nearest effort it takes. The session used to repeat the refused request until its retries ran out
+- Provider errors are shown whole, with the reason first. A double-click on the retry message opens the full text
 - Messages sent in quick succession reach the model in the order they were typed. Its own task sent each, and a later one can overtake an earlier one
 - An edit in a large repository no longer waits for the duplicate-code check. The check looks copies up in a table and runs in the background. Its warning comes with the edit when it is ready in time, else with a later tool result. An edit made before the code index is ready is checked too
 - `PreToolUse` hooks run at the same time, for one tool call and across the calls of one response. A `deny` no longer stops the hooks after it
