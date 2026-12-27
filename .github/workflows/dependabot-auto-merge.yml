@@ -1,9 +1,8 @@
 name: Dependabot auto-merge
 
-# Only the events that carry a new head. A reopened or ready_for_review event keeps the head sha, so it re-enters the concurrency group and cancels the run before it. all-builds counts that cancelled run as a failed build on the head.
 on:
   pull_request:
-    types: [opened, synchronize]
+    types: [opened, reopened, synchronize, ready_for_review]
 
 permissions:
   id-token: write
