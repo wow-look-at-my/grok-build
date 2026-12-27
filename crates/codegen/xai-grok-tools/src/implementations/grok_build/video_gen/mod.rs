@@ -690,7 +690,7 @@ fn is_http_url(raw: &str) -> bool {
 /// Session-level configuration. Same shape as [`ImageGenConfig`].
 ///
 /// [`ImageGenConfig`]: super::image_gen::ImageGenConfig
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub enum VideoGenConfig {
     #[default]
     Disabled,

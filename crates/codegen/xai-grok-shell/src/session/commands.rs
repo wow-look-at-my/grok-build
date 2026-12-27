@@ -35,8 +35,11 @@ pub struct ReloadedSessionSettings {
     /// `[toolset.bash]` as the bash tool's parameters.
     pub bash: Option<serde_json::Map<String, serde_json::Value>>,
     pub subagent_model_inheritance: crate::agent::config::Resolved<bool>,
-    /// Any config-file setting changed: rebuild the built agent at the next idle point.
-    pub rebuild_config: bool,
+    /// The config-file values baked into the built agent.
+    pub(crate) build_settings: Option<crate::session::agent_build_settings::AgentBuildSettings>,
+    /// The config-file values the session actor holds directly.
+    pub(crate) runtime_settings:
+        Option<crate::session::session_runtime_settings::SessionRuntimeSettings>,
 }
 /// The parent's exact tool schema paired with the selection mode it advertised.
 #[derive(Debug, Clone)]

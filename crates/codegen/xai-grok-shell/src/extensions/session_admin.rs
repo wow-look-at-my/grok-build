@@ -763,6 +763,8 @@ fn handle_reload_session_settings(agent: &MvpAgent) -> ExtResult {
     let loaded = crate::config::load_effective_config_with_layers()
         .map_err(|e| acp::Error::internal_error().data(e.to_string()))?;
     agent.re_resolve_runtime_fields_and_sync_memory(&loaded.effective);
+    let build_settings = agent.session_agent_build_settings();
+    let runtime_settings = agent.session_runtime_settings();
     {
         let mut cfg = agent.cfg.borrow_mut();
         for feature in SETTINGS_FEATURES {
@@ -814,7 +816,8 @@ fn handle_reload_session_settings(agent: &MvpAgent) -> ExtResult {
             crate::agent::config::Feature::SubagentModelInheritance,
             &loaded,
         ),
-        rebuild_config: true,
+        build_settings: Some(build_settings),
+        runtime_settings: Some(runtime_settings),
     };
     drop(cfg);
     send_reload_to_residents(agent, "session settings", || {

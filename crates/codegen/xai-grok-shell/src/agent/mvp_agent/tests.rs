@@ -3093,7 +3093,30 @@ async fn a_session_settings_reload_resolves_the_config_on_disk_for_running_and_n
     std::fs::write(
         h._home.path().join("config.json"),
         serde_json::json!({
-            "features": { "subagent_model_inheritance": inheritance },
+            "features": {
+                "subagent_model_inheritance": inheritance,
+                "lsp_tools": true,
+                "write_file": false,
+            },
+            "tools": {
+                "respect_gitignore": true,
+                "file_toolset": "hashline",
+            },
+            "agents": {
+                "subagents": { "enabled": false, "max_depth": 4 },
+                "goal": {
+                    "enabled": true,
+                    "classifier_enabled": false,
+                    "planner_enabled": false,
+                    "summary_enabled": false,
+                    "use_current_model_only": true,
+                    "follow_remote_role_models": true,
+                    "verifier_count": 2,
+                    "classifier_max_runs": 3,
+                    "strategist_every": 4,
+                    "reverify_after": 2,
+                },
+            },
             "ui": {
                 "stop_gate_ci_failing": false,
                 "split_and_tee_commands": true,
@@ -3136,6 +3159,158 @@ async fn a_session_settings_reload_resolves_the_config_on_disk_for_running_and_n
     assert!(settings.stop_gate_unfinished_todos);
     assert!(settings.split_and_tee_commands);
     assert!(!settings.remember_tool_approvals);
+    let build = settings
+        .build_settings
+        .as_ref()
+        .expect("the reload carries the settings baked into the agent");
+    assert!(!build.write_file_enabled);
+    assert!(build.lsp_tools_enabled);
+    assert!(build.respect_gitignore);
+    assert_eq!(build.file_toolset, crate::tools::FileToolset::Hashline);
+    assert!(!build.subagents_enabled);
+    assert_eq!(build.subagents_max_depth, 4);
+    let runtime = settings
+        .runtime_settings
+        .as_ref()
+        .expect("the reload carries the settings the session actor holds");
+    assert!(runtime.goal_enabled);
+    assert!(!runtime.goal_classifier_enabled);
+    assert!(!runtime.goal_planner_enabled);
+    assert!(!runtime.goal_summary_enabled);
+    assert!(runtime.goal_use_current_model_only);
+    assert_eq!(runtime.goal_verifier_skeptic_count, 2);
+    assert_eq!(runtime.goal_classifier_max_runs, 3);
+    assert_eq!(runtime.goal_strategist_every, 4);
+    assert_eq!(runtime.goal_reverify_after, 2);
+    assert!(
+        h.agent
+            .cfg
+            .borrow()
+            .resolve_goal_follow_remote_role_models()
+            .value
+    );
+}
+
+async fn request_session_settings_reload(
+    h: &ReloadHarness,
+    child_rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::session::SessionCommand>,
+) -> crate::session::commands::ReloadedSessionSettings {
+    use crate::session::SessionCommand;
+    let request = acp::ExtRequest::new(
+        crate::leader::protocol::InternalMethod::ReloadSessionSettings.name(),
+        serde_json::value::to_raw_value(&serde_json::json!({}))
+            .unwrap()
+            .into(),
+    );
+    crate::extensions::session_admin::handle(&h.agent, &request)
+        .await
+        .expect("the session settings reload must succeed");
+    while let Ok(command) = child_rx.try_recv() {
+        if let SessionCommand::ReloadSessionSettings(settings) = command {
+            return *settings;
+        }
+    }
+    panic!("a running session must receive the reloaded settings");
+}
+
+/// A config change to a setting baked into the agent reaches a running session: the
+/// rebuilt agent gains or drops the write tool. The actor takes the reloaded gate.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial]
+async fn a_config_change_to_write_file_rebuilds_a_running_sessions_tools() {
+    use crate::agent::config::Feature;
+    use xai_grok_tools::types::tool::ToolKind;
+    let repo = tempfile::tempdir().unwrap();
+    let h = ReloadHarness::launched_in(repo.path(), &crate::agent::config::Config::default());
+    assert!(h.agent.cfg.borrow().is_feature_enabled(Feature::WriteFile));
+    let write_config = |write_file: bool, goal: bool| {
+        std::fs::write(
+            h._home.path().join("config.json"),
+            serde_json::json!({
+                "features": { "write_file": write_file },
+                "agents": { "goal": { "enabled": goal } },
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _gateway_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (persistence_tx, _persistence_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (child_tx, mut child_rx) = tokio::sync::mpsc::unbounded_channel();
+            crate::session::live_children::register(&child_tx);
+            let actor = Arc::new(
+                crate::session::acp_session::create_test_actor_ex(
+                    10_000,
+                    200_000,
+                    85,
+                    gateway_tx,
+                    persistence_tx,
+                )
+                .await
+                .0,
+            );
+            actor
+                .rebuild_spec
+                .build_settings
+                .update(|build| build.write_file_enabled = false);
+
+            write_config(true, true);
+            let enabled = request_session_settings_reload(&h, &mut child_rx).await;
+            assert!(
+                enabled
+                    .build_settings
+                    .as_ref()
+                    .is_some_and(|build| build.write_file_enabled),
+                "the reload must resolve features.write_file from disk"
+            );
+            assert!(
+                enabled
+                    .runtime_settings
+                    .as_ref()
+                    .is_some_and(|runtime| runtime.goal_enabled),
+                "the reload must resolve agents.goal.enabled from disk"
+            );
+            actor.handle_reload_session_settings(enabled).await;
+            {
+                let bridge = actor.agent.borrow().tool_bridge().clone();
+                assert!(
+                    bridge.tool_for_kind(ToolKind::Write).await.is_some(),
+                    "the rebuilt agent must include the write tool while features.write_file is true"
+                );
+            }
+            assert!(actor.goal_enabled_setting());
+            let built = Arc::as_ptr(actor.agent.borrow().tool_bridge());
+
+            let unchanged = request_session_settings_reload(&h, &mut child_rx).await;
+            actor.handle_reload_session_settings(unchanged).await;
+            assert_eq!(
+                built,
+                Arc::as_ptr(actor.agent.borrow().tool_bridge()),
+                "a reload that changes nothing baked into the agent must not rebuild it"
+            );
+
+            write_config(false, false);
+            let disabled = request_session_settings_reload(&h, &mut child_rx).await;
+            assert!(
+                disabled
+                    .build_settings
+                    .as_ref()
+                    .is_some_and(|build| !build.write_file_enabled)
+            );
+            actor.handle_reload_session_settings(disabled).await;
+            {
+                let bridge = actor.agent.borrow().tool_bridge().clone();
+                assert!(
+                    bridge.tool_for_kind(ToolKind::Write).await.is_none(),
+                    "the rebuilt agent must drop the write tool after features.write_file turns false"
+                );
+            }
+            assert!(!actor.goal_enabled_setting());
+        })
+        .await;
 }
 /// A model reload sends the models of the aux slots to a running subagent session. The
 /// `dense_summarization` group model is the image description model there.

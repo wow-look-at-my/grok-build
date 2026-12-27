@@ -1853,6 +1853,7 @@ impl Config {
                 self.sandbox = parsed_config.sandbox;
                 self.subagents = parsed_config.subagents;
                 self.tools = parsed_config.tools;
+                self.file_acceleration = parsed_config.file_acceleration;
                 self.storage = parsed_config.storage;
             }
             Err(error) => {

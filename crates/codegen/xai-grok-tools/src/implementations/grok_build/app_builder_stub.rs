@@ -1,7 +1,7 @@
 //! Stub surface when the app-builder feature is off.
 
 /// Placeholder config — app-builder tools are unavailable in this build.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub enum AppBuilderDeployerConfig {
     #[default]
     Disabled,

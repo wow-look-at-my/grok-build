@@ -124,7 +124,7 @@ impl SessionActor {
 
     /// The config is read the way the spawn reads it. A config that does not
     /// load keeps the map.
-    fn reload_model_slots(&self) {
+    pub(super) fn reload_model_slots(&self) {
         let config = match crate::config::load_effective_config()
             .map_err(|e| e.to_string())
             .and_then(|raw| crate::agent::config::Config::new_from_toml_cfg(&raw))
@@ -141,7 +141,7 @@ impl SessionActor {
         };
         self.harness_models.reload(&config);
         *self.goal_role_models.borrow_mut() =
-            GoalRoleModelConfig::resolve(&config, self.goal_use_current_model_only);
+            GoalRoleModelConfig::resolve(&config, self.goal_use_current_model_only_setting());
     }
 
     pub(super) async fn handle_set_session_model(
@@ -591,7 +591,7 @@ impl SessionActor {
                         cwd: session_cwd,
                         parent_cwd: self.startup_hints.parent_cwd.as_deref(),
                         plugin_registry: plugin_registry.as_deref(),
-                        compat: &self.rebuild_spec.compat,
+                        compat: &self.rebuild_spec.compat(),
                         definition: &overlay_definition,
                     },
                 ),

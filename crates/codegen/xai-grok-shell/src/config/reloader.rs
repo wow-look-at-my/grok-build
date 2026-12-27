@@ -483,6 +483,7 @@ const SESSION_SETTING_PATHS: &[&str] = &[
     "features.dock",
     "features.terminal_theme",
     "features.file_acceleration",
+    "file_acceleration.routes",
     "tools.respect_gitignore",
     "tools.disable_zdr_incompatible_tools",
     "tools.media_gen.max_parallel_image_gen_calls",

@@ -94,8 +94,8 @@ async fn first_k_tail_rejects_get_pending_then_failed() {
             // With max_image at 0 the first-K gate admits no image_gen calls, so ImageGen never runs
             std::sync::Arc::get_mut(&mut actor.rebuild_spec)
                 .expect("test rebuild_spec is uniquely owned")
-                .media_gen_batch_limits
-                .max_image = 0;
+                .build_settings
+                .update(|build| build.media_gen_batch_limits.max_image = 0);
             *actor.agent.borrow_mut() = test_agent_with_tools(vec![
                 ToolConfig::for_tool::<ImageGenTool>(),
                 ToolConfig::from_id("GrokBuild:read_file"),

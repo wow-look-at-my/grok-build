@@ -440,6 +440,10 @@ const CONFIG_ROWS: &[(&str, StaticRuntime)] = &[
         Watched(SESSION, "[features]\nfile_acceleration = true"),
     ),
     (
+        "file_acceleration.routes",
+        Watched(SESSION, "[file_acceleration]\nroutes = \"x\""),
+    ),
+    (
         "tools.respect_gitignore",
         Watched(SESSION, "[tools]\nrespect_gitignore = true"),
     ),

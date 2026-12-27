@@ -16,7 +16,26 @@ impl SessionActor {
         let spec = &self.rebuild_spec;
         self.permissions
             .set_remember_tool_approvals(settings.remember_tool_approvals);
-        let mut rebuild = settings.rebuild_config;
+        let mut rebuild = false;
+        if let Some(build) = settings.build_settings.as_ref() {
+            if spec.build_settings.get() != *build {
+                spec.build_settings
+                    .update(|current| *current = build.clone());
+                if build.lsp_tools_enabled && spec.lsp.get().is_none() {
+                    if let Some(backend) = crate::session::lsp_setup::build_lsp_backend(
+                        &spec.working_directory,
+                        self.tool_context.process_scope.clone(),
+                        spec.plugin_registry.as_ref(),
+                    ) {
+                        spec.lsp.update(|slot| *slot = Some(backend));
+                    }
+                }
+                rebuild = true;
+            }
+        }
+        if let Some(runtime) = settings.runtime_settings.as_ref() {
+            self.apply_runtime_settings(runtime);
+        }
         if spec.reads_ui_config {
             spec.reminder_policy.update(|policy| {
                 policy.stop_gate_unfinished_todos = settings.stop_gate_unfinished_todos;
@@ -144,15 +163,15 @@ impl SessionActor {
                 }
             }
             WebSearchConfig::Disabled => {
-                let domains = spec.web_search_domains.as_ref();
+                let domains = spec.build_settings.get().web_search_domains;
                 *config = WebSearchConfig::Enabled {
                     api_key: new_key,
                     base_url: new.base_url.clone(),
                     model: new.model.clone(),
                     extra_headers: new.extra_headers.clone(),
                     alpha_test_key,
-                    allowed_domains: domains.and_then(|d| d.allowed_domains.clone()),
-                    excluded_domains: domains.and_then(|d| d.excluded_domains.clone()),
+                    allowed_domains: domains.as_ref().and_then(|d| d.allowed_domains.clone()),
+                    excluded_domains: domains.as_ref().and_then(|d| d.excluded_domains.clone()),
                 };
                 rebuild = true;
             }
@@ -168,6 +187,157 @@ impl SessionActor {
             self.settings_rebuild_pending.store(true, Ordering::Relaxed);
             self.apply_pending_settings_rebuild().await;
         }
+    }
+
+    /// Apply the config-file values the session actor holds directly.
+    fn apply_runtime_settings(
+        &self,
+        settings: &crate::session::session_runtime_settings::SessionRuntimeSettings,
+    ) {
+        self.rebuild_spec
+            .runtime_settings
+            .update(|slot| *slot = Some(settings.clone()));
+        self.sync_goal_harness();
+        self.reload_model_slots();
+    }
+
+    fn runtime_settings(
+        &self,
+    ) -> Option<crate::session::session_runtime_settings::SessionRuntimeSettings> {
+        self.rebuild_spec.runtime_settings.get()
+    }
+
+    pub(crate) fn goal_enabled_setting(&self) -> bool {
+        self.runtime_settings()
+            .map_or(self.goal_enabled, |settings| settings.goal_enabled)
+    }
+
+    pub(crate) fn goal_classifier_enabled_setting(&self) -> bool {
+        self.runtime_settings()
+            .map_or(self.goal_classifier_enabled, |settings| {
+                settings.goal_classifier_enabled
+            })
+    }
+
+    pub(crate) fn goal_planner_enabled_setting(&self) -> bool {
+        self.runtime_settings()
+            .map_or(self.goal_planner_enabled, |settings| {
+                settings.goal_planner_enabled
+            })
+    }
+
+    pub(crate) fn goal_summary_enabled_setting(&self) -> bool {
+        self.runtime_settings()
+            .map_or(self.goal_summary_enabled, |settings| {
+                settings.goal_summary_enabled
+            })
+    }
+
+    pub(crate) fn goal_use_current_model_only_setting(&self) -> bool {
+        self.runtime_settings()
+            .map_or(self.goal_use_current_model_only, |settings| {
+                settings.goal_use_current_model_only
+            })
+    }
+
+    pub(crate) fn goal_verifier_skeptic_count_setting(&self) -> u32 {
+        self.runtime_settings()
+            .map_or(self.goal_verifier_skeptic_count, |settings| {
+                settings.goal_verifier_skeptic_count
+            })
+    }
+
+    pub(crate) fn goal_classifier_max_runs_setting(&self) -> u32 {
+        self.runtime_settings()
+            .map_or(self.goal_classifier_max_runs, |settings| {
+                settings.goal_classifier_max_runs
+            })
+    }
+
+    pub(crate) fn goal_strategist_every_setting(&self) -> u32 {
+        self.runtime_settings()
+            .map_or(self.goal_strategist_every, |settings| {
+                settings.goal_strategist_every
+            })
+    }
+
+    pub(crate) fn goal_reverify_after_setting(&self) -> u32 {
+        self.runtime_settings()
+            .map_or(self.goal_reverify_after, |settings| {
+                settings.goal_reverify_after
+            })
+    }
+
+    pub(crate) fn background_workflows_enabled_setting(&self) -> bool {
+        self.runtime_settings()
+            .map_or(self.background_workflows_enabled, |settings| {
+                settings.background_workflows_enabled
+            })
+    }
+
+    pub(crate) fn turn_summary_enabled_setting(&self) -> bool {
+        self.runtime_settings()
+            .map_or(self.turn_summary_enabled, |settings| {
+                settings.turn_summary_enabled
+            })
+    }
+
+    pub(crate) fn title_refresh_enabled_setting(&self) -> bool {
+        self.runtime_settings()
+            .map_or(self.title_refresh_enabled, |settings| {
+                settings.title_refresh_enabled
+            })
+    }
+
+    pub(crate) fn compaction_mode_setting(&self) -> xai_chat_state::CompactionMode {
+        self.runtime_settings()
+            .map_or(self.compaction.compaction_mode, |settings| {
+                settings.compaction_mode
+            })
+    }
+
+    pub(crate) fn compaction_verbatim_input_setting(&self) -> bool {
+        self.runtime_settings()
+            .map_or(self.compaction.verbatim_input, |settings| {
+                settings.compaction_verbatim_input
+            })
+    }
+
+    pub(crate) fn compaction_tool_choice_setting(
+        &self,
+    ) -> crate::util::config::CompactionToolChoice {
+        self.runtime_settings()
+            .map_or(self.compaction.tool_choice, |settings| {
+                settings.compaction_tool_choice
+            })
+    }
+
+    pub(crate) fn long_reasoning_reminder_setting(
+        &self,
+    ) -> crate::session::long_reasoning_reminder::LongReasoningReminder {
+        self.runtime_settings()
+            .map_or(self.long_reasoning_reminder, |settings| {
+                settings.long_reasoning_reminder
+            })
+    }
+
+    pub(crate) fn doom_loop_recovery_setting(
+        &self,
+    ) -> Option<xai_grok_sampling_types::DoomLoopRecoveryPolicy> {
+        self.runtime_settings()
+            .map_or(self.doom_loop_recovery, |settings| {
+                settings.doom_loop_recovery
+            })
+    }
+
+    pub(crate) fn transient_retry_enabled_setting(&self) -> bool {
+        if self.startup_hints.is_subagent {
+            return self.transient_retry_enabled;
+        }
+        self.runtime_settings()
+            .map_or(self.transient_retry_enabled, |settings| {
+                settings.transient_retry_enabled
+            })
     }
 
     /// Copy the rebuild slot's gates onto the live agent. A task on this thread can hold the

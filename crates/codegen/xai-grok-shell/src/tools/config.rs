@@ -280,7 +280,7 @@ impl ShellToolsetConfig {
 // ---------------------------------------------------------------------------
 
 /// Configurable in `config.json` under `tools.hashline`:
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
 pub struct HashlineSchemeConfig {
     /// Active scheme: `"chunk"` (default) or `"content_only"`.

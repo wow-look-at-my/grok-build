@@ -166,6 +166,7 @@ pub fn config_row_defs() -> Vec<ConfigRowDef> {
     sandbox_rows(&mut rows);
     worktree_rows(&mut rows);
     compat_rows(&mut rows);
+    file_acceleration_rows(&mut rows);
     rows
 }
 
@@ -3092,6 +3093,22 @@ fn worktree_rows(rows: &mut Vec<ConfigRowDef>) {
         },
     ));
 }
+fn file_acceleration_rows(rows: &mut Vec<ConfigRowDef>) {
+    use SettingCategory as C;
+    rows.push(row(
+        "file_acceleration.routes",
+        "file_acceleration.routes",
+        C::Advanced,
+        "File acceleration routes",
+        "Route override passed to the installed file accelerator.",
+        &["file", "acceleration", "routes", "speed"],
+        RowKindDef::Text {
+            default: "",
+            validator: StringValidator::Any,
+        },
+    ));
+}
+
 fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
     use SettingCategory as C;
     rows.push(row(

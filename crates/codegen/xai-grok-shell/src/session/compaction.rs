@@ -197,7 +197,7 @@ impl SessionActor {
             sampling_config,
             self.inference_idle_timeout,
             wall_clock_budget_secs,
-            self.compaction.tool_choice,
+            self.compaction_tool_choice_setting(),
             &cancel,
         )
         .await;
@@ -632,7 +632,7 @@ impl SessionActor {
     }
     /// Tag the current `session.compact` span with `mode` (and `detail`, for `segments`), the A/B variant key for grouping outcomes in telemetry.
     fn record_compaction_variant(&self) {
-        let mode = self.compaction.compaction_mode;
+        let mode = self.compaction_mode_setting();
         let span = tracing::Span::current();
         span.record("mode", tracing::field::display(mode));
         if let Some(detail) = mode.segment_detail() {
@@ -1128,7 +1128,7 @@ impl SessionActor {
                 context_window,
                 model_id: model_id.clone(),
                 user_context_provided: user_context.is_some(),
-                compaction_mode: match self.compaction.compaction_mode {
+                compaction_mode: match self.compaction_mode_setting() {
                     xai_chat_state::CompactionMode::Summary => {
                         xai_grok_telemetry::events::CompactionModeLabel::Summary
                     }
@@ -1161,14 +1161,14 @@ impl SessionActor {
             self.chat_state_handle.get_conversation(),
         );
         let assembly_start = std::time::Instant::now();
-        let segment_messages = if self.compaction.compaction_mode.writes_segments() {
+        let segment_messages = if self.compaction_mode_setting().writes_segments() {
             xai_chat_state::compaction_utils::prepare_conversation_for_segment(
                 full_conversation.clone(),
             )
         } else {
             Vec::new()
         };
-        let verbatim_input_enabled = self.compaction.verbatim_input && !lossy_input;
+        let verbatim_input_enabled = self.compaction_verbatim_input_setting() && !lossy_input;
         let mut simplified_messages = if verbatim_input_enabled {
             xai_chat_state::compaction_utils::prepare_conversation_for_verbatim_summarization(
                 full_conversation,
@@ -1292,7 +1292,7 @@ impl SessionActor {
             sampling_config.clone(),
             self.inference_idle_timeout,
             wall_clock_budget_secs,
-            self.compaction.tool_choice,
+            self.compaction_tool_choice_setting(),
             cancel.clone(),
         );
         let observer =
