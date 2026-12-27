@@ -8,7 +8,7 @@
 # cargo check --all-targets --workspace
 # cargo clippy --all-targets --workspace
 # ```
-channel = "1.94.1"
+channel = "1.95.0"
 components = ["rustfmt", "clippy"]
 profile = "default"
 targets = [

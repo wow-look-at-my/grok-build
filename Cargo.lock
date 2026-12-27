@@ -10980,7 +10980,7 @@ dependencies = [
  "grep-searcher",
  "ignore",
  "memchr",
- "parking_lot",
+ "parking_lot 0.13.0",
  "rayon",
  "regex",
  "serde",
