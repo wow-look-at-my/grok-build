@@ -1,3 +1,5 @@
+// code_nav_tests.rs holds LONG.
+
 use std::fs;
 
 use super::*;
@@ -67,9 +69,130 @@ async fn searched(resources: &SharedResources, pattern: &str) -> Vec<String> {
         .get_or_default::<CodeNavHints>()
         .searched
         .push(pattern.to_owned());
-    CodeNavReminder
-        .collect_reminders(resources.clone(), &grep_output())
+    collect(resources, &grep_output(), LONG).await
+}
+
+/// Long enough for a lookup on a loaded machine to end inside the call that started it.
+const LONG: Duration = Duration::from_secs(60);
+
+fn edit_output(path: PathBuf) -> ToolOutput {
+    ToolOutput::SearchReplace(SearchReplaceOutput::EditsApplied(
+        crate::types::output::SearchReplaceEditsApplied {
+            old_string: String::new(),
+            new_string: String::new(),
+            tool_output_for_prompt: String::new(),
+            tool_output_for_prompt_concise: None,
+            absolute_path: path,
+            edits: Default::default(),
+            patch: None,
+            unicode_normalized: false,
+        },
+    ))
+}
+
+/// One function of more than `DUP_MIN_TOKENS` tokens.
+fn long_function(name: &str) -> String {
+    let mut text = format!("pub fn {name}(a: u32) -> u32 {{\n    let mut t = a;\n");
+    for n in 0..20 {
+        text.push_str(&format!("    t = t * {n} + a;\n"));
+    }
+    text.push_str("    t\n}\n");
+    text
+}
+
+async fn warm(dir: &Path) {
+    let dir = dir.to_path_buf();
+    tokio::task::spawn_blocking(move || Index::open(&dir).warm(&[], &dir).map(|_| ()))
         .await
+        .expect("join")
+        .expect("warm");
+}
+
+fn repo_with_a_copy() -> (tempfile::TempDir, PathBuf) {
+    let dir = repo();
+    fs::write(dir.path().join("src/old.rs"), long_function("first")).expect("write");
+    let edited = dir.path().join("src/new.rs");
+    fs::write(&edited, long_function("second")).expect("write");
+    (dir, edited)
+}
+
+#[tokio::test]
+async fn an_edit_that_adds_a_copy_is_told_one_time() {
+    let (dir, edited) = repo_with_a_copy();
+    warm(dir.path()).await;
+    let mut resources = Resources::new();
+    resources.insert(Cwd(dir.path().to_path_buf()));
+    let resources = resources.into_shared();
+
+    let told = collect(&resources, &edit_output(edited.clone()), LONG).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0]
+            .contains("fn second (src/new.rs:1-24) has the same shape as first at src/old.rs:1-24"),
+        "{}",
+        told[0]
+    );
+    assert!(
+        collect(&resources, &edit_output(edited), LONG)
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_copy_in_a_read_denied_file_is_not_named() {
+    let (dir, edited) = repo_with_a_copy();
+    warm(dir.path()).await;
+    let mut resources = Resources::new();
+    resources.insert(Cwd(dir.path().to_path_buf()));
+    resources.insert(DenyReadGlobs(vec!["**/old.rs".to_owned()]));
+    let resources = resources.into_shared();
+    assert!(
+        collect(&resources, &edit_output(edited), LONG)
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn an_edit_before_the_index_is_warm_is_checked_later() {
+    let (dir, edited) = repo_with_a_copy();
+    let mut resources = Resources::new();
+    resources.insert(Cwd(dir.path().to_path_buf()));
+    let resources = resources.into_shared();
+
+    // The edit starts the warm-up and does not wait for it.
+    let first = collect(&resources, &edit_output(edited), Duration::ZERO).await;
+    assert!(first.is_empty(), "{first:?}");
+    warm(dir.path()).await;
+
+    // Any later tool result carries the warning.
+    let mut told = Vec::new();
+    for _ in 0..10 {
+        told.extend(collect(&resources, &grep_output(), LONG).await);
+        if !told.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("fn second"), "{}", told[0]);
+}
+
+#[tokio::test]
+async fn a_result_that_is_late_goes_out_with_a_later_call() {
+    let dir = repo();
+    let mut resources = Resources::new();
+    resources.insert(Cwd(dir.path().to_path_buf()));
+    let resources = resources.into_shared();
+    let work = Arc::clone(&resources.lock().await.get_or_default::<CodeNavHints>().work);
+
+    // A lookup that still runs holds nobody up, and no second one starts beside it.
+    work.lock().searching = true;
+    assert!(searched(&resources, "split_call").await.is_empty());
+    work.lock().declared = Some("late".to_owned());
+    let edit = edit_output(dir.path().join("src/lib.rs"));
+    assert_eq!(collect(&resources, &edit, LONG).await, ["late"]);
 }
 
 #[tokio::test]

@@ -31,7 +31,12 @@ pub fn acp_channels() -> (AcpClientChannel, AcpAgentChannel) {
     (AcpChannel::new(rx1, tx2), AcpChannel::new(rx2, tx1))
 }
 
-pub async fn acp_send<R, T>(request: T, tx: &mpsc::UnboundedSender<R>) -> AcpResult<T::Response>
+/// Send `request` and wait for its response.
+/// The call itself puts the request on the channel. The future only waits, so requests go out in the order of the calls.
+pub fn acp_send<R, T>(
+    request: T,
+    tx: &mpsc::UnboundedSender<R>,
+) -> impl Future<Output = AcpResult<T::Response>> + use<R, T>
 where
     T: AcpRequest,
     R: From<AcpArgs<T>> + fmt::Debug,
@@ -43,19 +48,22 @@ where
         response_tx,
     };
 
-    tx.send(args.into()).map_err(|_| {
+    let sent = tx.send(args.into()).map_err(|_| {
         acp_channel_failure_error(
             format!("unable to send '{method}' request, channel closed"),
             AcpChannelFailure::SendFailed,
         )
-    })?;
+    });
 
-    response_rx.await.map_err(|_| {
-        acp_channel_failure_error(
-            format!("unable to receive '{method}' response, channel closed"),
-            AcpChannelFailure::RecvFailed,
-        )
-    })?
+    async move {
+        sent?;
+        response_rx.await.map_err(|_| {
+            acp_channel_failure_error(
+                format!("unable to receive '{method}' response, channel closed"),
+                AcpChannelFailure::RecvFailed,
+            )
+        })?
+    }
 }
 
 #[cfg(test)]

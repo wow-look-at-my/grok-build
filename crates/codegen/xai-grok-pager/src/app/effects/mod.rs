@@ -1322,31 +1322,31 @@ pub(crate) fn execute(
             prompt_id,
             skill_token_ranges,
         } => {
-            let tx = acp_tx.clone();
             let screen_mode = session_flags.screen_mode_label;
             let is_api_key_auth = session_flags.is_api_key_auth;
+            ulog::info(
+                "prompt.acp_send.start",
+                Some(&session_id.0),
+                Some(
+                    serde_json::json!({
+                "kind": "text",
+                "len": text.len(),
+                "prompt_id": prompt_id,
+            }),
+                ),
+            );
+            let send_start = std::time::Instant::now();
+            let prompt = vec![plain_prompt_content_block(text, &skill_token_ranges)];
+            let req = acp::PromptRequest::new(session_id.clone(), prompt)
+                .meta(
+                    prompt_request_meta(&prompt_id, screen_mode)
+                        .as_object()
+                        .cloned(),
+                );
+            let sent = acp_send(req, acp_tx);
             tasks
                 .spawn(async move {
-                    ulog::info(
-                        "prompt.acp_send.start",
-                        Some(&session_id.0),
-                        Some(
-                            serde_json::json!({
-                        "kind": "text",
-                        "len": text.len(),
-                        "prompt_id": prompt_id,
-                    }),
-                        ),
-                    );
-                    let send_start = std::time::Instant::now();
-                    let prompt = vec![plain_prompt_content_block(text, &skill_token_ranges)];
-                    let req = acp::PromptRequest::new(session_id.clone(), prompt)
-                        .meta(
-                            prompt_request_meta(&prompt_id, screen_mode)
-                                .as_object()
-                                .cloned(),
-                        );
-                    let result = acp_send(req, &tx).await;
+                    let result = sent.await;
                     let send_elapsed_ms = send_start.elapsed().as_millis() as u64;
                     ulog::info(
                         "prompt.acp_send.done",
@@ -1381,37 +1381,37 @@ pub(crate) fn execute(
             plan_file_content,
             plan_file_uri,
         } => {
-            let tx = acp_tx.clone();
             let screen_mode = session_flags.screen_mode_label;
             let is_api_key_auth = session_flags.is_api_key_auth;
+            let prompt = vec![acp::ContentBlock::Text(acp::TextContent::new(String::new()))];
+            let mut meta = prompt_request_meta(&prompt_id, screen_mode);
+            if let Some(map) = meta.as_object_mut() {
+                let mut execute_plan = serde_json::Map::new();
+                execute_plan
+                    .insert(
+                        "planFileContent".into(),
+                        serde_json::Value::String(plan_file_content),
+                    );
+                if let Some(uri) = plan_file_uri
+                    .filter(|uri| !uri.trim().is_empty())
+                {
+                    execute_plan
+                        .insert(
+                            "planFileUri".into(),
+                            serde_json::Value::String(uri),
+                        );
+                }
+                map.insert(
+                    "executePlan".into(),
+                    serde_json::Value::Object(execute_plan),
+                );
+            }
+            let req = acp::PromptRequest::new(session_id.clone(), prompt)
+                .meta(meta.as_object().cloned());
+            let sent = acp_send(req, acp_tx);
             tasks
                 .spawn(async move {
-                    let prompt = vec![acp::ContentBlock::Text(acp::TextContent::new(String::new()))];
-                    let mut meta = prompt_request_meta(&prompt_id, screen_mode);
-                    if let Some(map) = meta.as_object_mut() {
-                        let mut execute_plan = serde_json::Map::new();
-                        execute_plan
-                            .insert(
-                                "planFileContent".into(),
-                                serde_json::Value::String(plan_file_content),
-                            );
-                        if let Some(uri) = plan_file_uri
-                            .filter(|uri| !uri.trim().is_empty())
-                        {
-                            execute_plan
-                                .insert(
-                                    "planFileUri".into(),
-                                    serde_json::Value::String(uri),
-                                );
-                        }
-                        map.insert(
-                            "executePlan".into(),
-                            serde_json::Value::Object(execute_plan),
-                        );
-                    }
-                    let req = acp::PromptRequest::new(session_id.clone(), prompt)
-                        .meta(meta.as_object().cloned());
-                    let result = acp_send(req, &tx).await;
+                    let result = sent.await;
                     log_prompt_result(&session_id, &result);
                     let http_status = result
                         .as_ref()
@@ -1429,31 +1429,31 @@ pub(crate) fn execute(
         Effect::SendPromptBlocks { agent_id, session_id, blocks, prompt_id }
         | Effect::SendPromptNow { agent_id, session_id, blocks, prompt_id } => {
             let send_now = effect_is_send_now;
-            let tx = acp_tx.clone();
             let screen_mode = session_flags.screen_mode_label;
             let is_api_key_auth = session_flags.is_api_key_auth;
+            ulog::info(
+                "prompt.acp_send.start",
+                Some(&session_id.0),
+                Some(
+                    serde_json::json!({
+                "kind": if send_now { "send_now" } else { "blocks" },
+                "block_count": blocks.len(),
+                "prompt_id": prompt_id,
+            }),
+                ),
+            );
+            let send_start = std::time::Instant::now();
+            let mut meta = prompt_request_meta(&prompt_id, screen_mode);
+            if send_now && let Some(map) = meta.as_object_mut() {
+                map.insert("sendNow".into(), serde_json::Value::Bool(true));
+            }
+            let requeue_blocks = send_now.then(|| blocks.clone());
+            let req = acp::PromptRequest::new(session_id.clone(), blocks)
+                .meta(meta.as_object().cloned());
+            let sent = acp_send(req, acp_tx);
             tasks
                 .spawn(async move {
-                    ulog::info(
-                        "prompt.acp_send.start",
-                        Some(&session_id.0),
-                        Some(
-                            serde_json::json!({
-                        "kind": if send_now { "send_now" } else { "blocks" },
-                        "block_count": blocks.len(),
-                        "prompt_id": prompt_id,
-                    }),
-                        ),
-                    );
-                    let send_start = std::time::Instant::now();
-                    let mut meta = prompt_request_meta(&prompt_id, screen_mode);
-                    if send_now && let Some(map) = meta.as_object_mut() {
-                        map.insert("sendNow".into(), serde_json::Value::Bool(true));
-                    }
-                    let requeue_blocks = send_now.then(|| blocks.clone());
-                    let req = acp::PromptRequest::new(session_id.clone(), blocks)
-                        .meta(meta.as_object().cloned());
-                    let result = acp_send(req, &tx).await;
+                    let result = sent.await;
                     let send_elapsed_ms = send_start.elapsed().as_millis() as u64;
                     ulog::info(
                         "prompt.acp_send.done",
@@ -1491,40 +1491,40 @@ pub(crate) fn execute(
                 });
         }
         Effect::SendBashCommand { agent_id, session_id, command, prompt_id } => {
-            let tx = acp_tx.clone();
             let screen_mode = session_flags.screen_mode_label;
             let is_api_key_auth = session_flags.is_api_key_auth;
+            use xai_grok_shell::extensions::prompt_meta::PromptBlockMeta;
+            ulog::info(
+                "prompt.acp_send.start",
+                Some(&session_id.0),
+                Some(
+                    serde_json::json!({
+                "kind": "bash",
+                "len": command.len(),
+                "prompt_id": prompt_id,
+            }),
+                ),
+            );
+            let send_start = std::time::Instant::now();
+            let meta = PromptBlockMeta::bash(&command);
+            let prompt = vec![acp::ContentBlock::Text(
+            acp::TextContent::new(command).meta(
+                serde_json::to_value(&meta)
+                    .expect("PromptBlockMeta serializes")
+                    .as_object()
+                    .cloned(),
+            ),
+        )];
+            let req = acp::PromptRequest::new(session_id.clone(), prompt)
+                .meta(
+                    prompt_request_meta(&prompt_id, screen_mode)
+                        .as_object()
+                        .cloned(),
+                );
+            let sent = acp_send(req, acp_tx);
             tasks
                 .spawn(async move {
-                    use xai_grok_shell::extensions::prompt_meta::PromptBlockMeta;
-                    ulog::info(
-                        "prompt.acp_send.start",
-                        Some(&session_id.0),
-                        Some(
-                            serde_json::json!({
-                        "kind": "bash",
-                        "len": command.len(),
-                        "prompt_id": prompt_id,
-                    }),
-                        ),
-                    );
-                    let send_start = std::time::Instant::now();
-                    let meta = PromptBlockMeta::bash(&command);
-                    let prompt = vec![acp::ContentBlock::Text(
-                    acp::TextContent::new(command).meta(
-                        serde_json::to_value(&meta)
-                            .expect("PromptBlockMeta serializes")
-                            .as_object()
-                            .cloned(),
-                    ),
-                )];
-                    let req = acp::PromptRequest::new(session_id.clone(), prompt)
-                        .meta(
-                            prompt_request_meta(&prompt_id, screen_mode)
-                                .as_object()
-                                .cloned(),
-                        );
-                    let result = acp_send(req, &tx).await;
+                    let result = sent.await;
                     let send_elapsed_ms = send_start.elapsed().as_millis() as u64;
                     ulog::info(
                         "prompt.acp_send.done",

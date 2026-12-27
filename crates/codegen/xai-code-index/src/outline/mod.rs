@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::lang::Lang;
 
-pub use print::BodyPrint;
+pub use print::{BodyPrint, SKETCH_SIZE};
 
 /// Bump when a change makes the stored outlines of older builds wrong.
 pub const OUTLINE_VERSION: u32 = 1;

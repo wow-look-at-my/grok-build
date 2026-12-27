@@ -1,4 +1,5 @@
 //! In-process code navigation.
+mod background;
 pub mod catalog;
 pub mod index;
 pub mod lang;

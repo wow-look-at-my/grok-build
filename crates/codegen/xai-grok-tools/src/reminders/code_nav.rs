@@ -3,12 +3,14 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
+use parking_lot::Mutex;
 use regex::Regex;
 use xai_code_index::catalog::WalkSpec;
 use xai_code_index::index::Index;
-use xai_code_index::query::{self, FindRequest};
+use xai_code_index::query::{self, DupGroup, FindRequest};
 use xai_code_index::render::{self, View};
 
 use crate::types::output::{SearchReplaceOutput, ToolOutput};
@@ -28,6 +30,9 @@ const DUP_SIMILARITY: u32 = 90;
 /// A function with fewer tokens is too small to report.
 const DUP_MIN_TOKENS: u32 = 60;
 
+/// A tool result waits this long for its own hint. A later hint goes out with a later tool result.
+const WAIT: Duration = Duration::from_millis(20);
+
 /// What the hints of one session already said.
 #[derive(Debug, Default)]
 pub struct CodeNavHints {
@@ -36,6 +41,31 @@ pub struct CodeNavHints {
     search_hints_sent: u32,
     /// The copies already reported, as `function@file -> other@file`.
     reported_dups: HashSet<String>,
+    work: Arc<Mutex<Work>>,
+}
+
+/// The lookups of one session. They run on the blocking pool, one of each kind at a time.
+#[derive(Debug, Default)]
+struct Work {
+    /// Edited files with no check yet.
+    edited: Vec<PathBuf>,
+    checking: bool,
+    searching: bool,
+    /// Results that no tool result carried yet.
+    declared: Option<String>,
+    copies: Vec<DupGroup>,
+}
+
+/// Clears the flag of a lookup that ends, also when it panics.
+struct Running {
+    work: Arc<Mutex<Work>>,
+    flag: fn(&mut Work) -> &mut bool,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        *(self.flag)(&mut self.work.lock()) = false;
+    }
 }
 
 pub struct CodeNavReminder;
@@ -65,20 +95,35 @@ pub(crate) fn symbol_in_pattern(pattern: &str) -> Option<String> {
     looks_like_a_name.then(|| name.to_owned())
 }
 
-/// True when a read-deny glob covers `path`.
-fn is_denied(path: &Path, cwd: &Path, deny: &[String]) -> bool {
-    if deny.is_empty() {
-        return false;
+/// The read-deny globs of a session, built one time for many paths.
+enum DenyGlobs {
+    Nothing,
+    Some(ignore::overrides::Override),
+    /// A glob is not valid, so no path is safe to name.
+    All,
+}
+
+impl DenyGlobs {
+    fn new(cwd: &Path, deny: &[String]) -> DenyGlobs {
+        if deny.is_empty() {
+            return DenyGlobs::Nothing;
+        }
+        let mut builder = ignore::overrides::OverrideBuilder::new(cwd);
+        for glob in deny {
+            if builder.add(glob).is_err() {
+                return DenyGlobs::All;
+            }
+        }
+        builder.build().map_or(DenyGlobs::All, DenyGlobs::Some)
     }
-    let mut builder = ignore::overrides::OverrideBuilder::new(cwd);
-    for glob in deny {
-        if builder.add(glob).is_err() {
-            return true;
+
+    fn covers(&self, path: &Path) -> bool {
+        match self {
+            DenyGlobs::Nothing => false,
+            DenyGlobs::Some(globs) => globs.matched(path, false).is_whitelist(),
+            DenyGlobs::All => true,
         }
     }
-    builder
-        .build()
-        .map_or(true, |globs| globs.matched(path, false).is_whitelist())
 }
 
 #[async_trait::async_trait]
@@ -92,16 +137,7 @@ impl Reminder for CodeNavReminder {
         resources: SharedResources,
         tool_output: &ToolOutput,
     ) -> Vec<String> {
-        match tool_output {
-            ToolOutput::GrepSearch(_) => search_hint(&resources).await.into_iter().collect(),
-            ToolOutput::SearchReplace(SearchReplaceOutput::EditsApplied(edits)) => {
-                dup_warning(&resources, edits.absolute_path.clone())
-                    .await
-                    .into_iter()
-                    .collect()
-            }
-            _ => Vec::new(),
-        }
+        collect(&resources, tool_output, WAIT).await
     }
 }
 
@@ -111,52 +147,161 @@ struct Session {
     tool: String,
 }
 
-async fn session(resources: &SharedResources) -> Option<Session> {
-    let res = resources.lock().await;
-    Some(Session {
-        cwd: res.get::<Cwd>()?.0.clone(),
-        deny: res
-            .get::<DenyReadGlobs>()
-            .map(|d| d.0.clone())
-            .unwrap_or_default(),
-        tool: res
-            .get::<TemplateRenderer>()
-            .and_then(|r| r.tool_for_kind(ToolKind::CodeNav))
-            .unwrap_or(crate::implementations::grok_build::CODE_NAV_TOOL_NAME)
-            .to_owned(),
-    })
-}
-
-/// After a grep whose pattern names a symbol: where that symbol is declared,
-/// and the call that prints it.
-async fn search_hint(resources: &SharedResources) -> Option<String> {
-    let name = {
+/// Start the lookups this tool result asks for, wait for them at most `wait`, and take what is ready.
+async fn collect(
+    resources: &SharedResources,
+    tool_output: &ToolOutput,
+    wait: Duration,
+) -> Vec<String> {
+    let (work, session, search) = {
         let mut res = resources.lock().await;
         let hints = res.get_or_default::<CodeNavHints>();
-        let patterns = std::mem::take(&mut hints.searched);
-        if hints.search_hints_sent >= MAX_SEARCH_HINTS {
+        let work = Arc::clone(&hints.work);
+        let patterns = match tool_output {
+            ToolOutput::GrepSearch(_) => std::mem::take(&mut hints.searched),
+            _ => Vec::new(),
+        };
+        let search = (hints.search_hints_sent < MAX_SEARCH_HINTS)
+            .then(|| patterns.iter().find_map(|p| symbol_in_pattern(p)))
+            .flatten();
+        let Some(cwd) = res.get::<Cwd>().map(|cwd| cwd.0.clone()) else {
+            return Vec::new();
+        };
+        let session = Session {
+            cwd,
+            deny: res
+                .get::<DenyReadGlobs>()
+                .map(|d| d.0.clone())
+                .unwrap_or_default(),
+            tool: res
+                .get::<TemplateRenderer>()
+                .and_then(|r| r.tool_for_kind(ToolKind::CodeNav))
+                .unwrap_or(crate::implementations::grok_build::CODE_NAV_TOOL_NAME)
+                .to_owned(),
+        };
+        (work, session, search)
+    };
+    if let ToolOutput::SearchReplace(SearchReplaceOutput::EditsApplied(edits)) = tool_output {
+        let mut work = work.lock();
+        if !work.edited.contains(&edits.absolute_path) {
+            work.edited.push(edits.absolute_path.clone());
+        }
+    }
+    let session = Arc::new(session);
+    let started = [
+        search.and_then(|name| start_search(&work, &session, name)),
+        start_check(&work, &session),
+    ];
+    let _ = tokio::time::timeout(wait, async {
+        for lookup in started.into_iter().flatten() {
+            if let Err(error) = lookup.await {
+                tracing::warn!(%error, "a code index lookup failed");
+            }
+        }
+    })
+    .await;
+
+    let (declared, copies) = {
+        let mut work = work.lock();
+        (work.declared.take(), std::mem::take(&mut work.copies))
+    };
+    if declared.is_none() && copies.is_empty() {
+        return Vec::new();
+    }
+    let mut res = resources.lock().await;
+    let hints = res.get_or_default::<CodeNavHints>();
+    let mut out = Vec::new();
+    if let Some(text) = declared
+        && hints.search_hints_sent < MAX_SEARCH_HINTS
+    {
+        hints.search_hints_sent += 1;
+        out.push(text);
+    }
+    out.extend(dup_warning(&session, hints, copies));
+    out
+}
+
+/// Look up `name` on the blocking pool. A search that still runs is not joined by a second one.
+fn start_search(
+    work: &Arc<Mutex<Work>>,
+    session: &Arc<Session>,
+    name: String,
+) -> Option<tokio::task::JoinHandle<()>> {
+    if std::mem::replace(&mut work.lock().searching, true) {
+        return None;
+    }
+    let running = Running {
+        work: Arc::clone(work),
+        flag: |work| &mut work.searching,
+    };
+    let session = Arc::clone(session);
+    Some(tokio::task::spawn_blocking(move || {
+        let text = search_hint(&session, &name);
+        if text.is_some() {
+            running.work.lock().declared = text;
+        }
+    }))
+}
+
+/// Check the edited files on the blocking pool. One check reads every file that waits.
+fn start_check(
+    work: &Arc<Mutex<Work>>,
+    session: &Arc<Session>,
+) -> Option<tokio::task::JoinHandle<()>> {
+    {
+        let mut work = work.lock();
+        if work.edited.is_empty() || std::mem::replace(&mut work.checking, true) {
             return None;
         }
-        patterns.iter().find_map(|p| symbol_in_pattern(p))?
+    }
+    let running = Running {
+        work: Arc::clone(work),
+        flag: |work| &mut work.checking,
     };
-    let session = session(resources).await?;
-    let (cwd, deny, wanted) = (session.cwd.clone(), session.deny.clone(), name.clone());
-    let found = tokio::task::spawn_blocking(move || {
-        let index = Index::open(&cwd);
-        let mut scope = WalkSpec::new(&cwd);
-        scope.globs = deny.iter().map(|d| format!("!{d}")).collect();
-        query::find(
-            &index,
-            &FindRequest {
-                name: wanted,
-                scope,
-                kinds: Vec::new(),
-            },
-        )
-        .ok()
-    })
-    .await
-    .ok()??;
+    let session = Arc::clone(session);
+    Some(tokio::task::spawn_blocking(move || {
+        let index = Index::open(&session.cwd);
+        // The files wait for the warm-up. Each later tool result looks here again.
+        if !index.is_warm() {
+            let excludes: Vec<String> = session.deny.iter().map(|d| format!("!{d}")).collect();
+            index.warm_in_background(&excludes, &session.cwd);
+            return;
+        }
+        let deny = DenyGlobs::new(&session.cwd, &session.deny);
+        loop {
+            let files = std::mem::take(&mut running.work.lock().edited);
+            if files.is_empty() {
+                return;
+            }
+            for file in files {
+                let copies =
+                    query::dups_of_file(&index, &file, DUP_SIMILARITY, DUP_MIN_TOKENS, &|other| {
+                        !deny.covers(other)
+                    });
+                let mut work = running.work.lock();
+                // An older result for this file describes text that is gone.
+                work.copies
+                    .retain(|group| group.members.first().is_none_or(|own| own.path != file));
+                work.copies.extend(copies);
+            }
+        }
+    }))
+}
+
+/// Where the symbol `name` is declared, and the call that prints it.
+fn search_hint(session: &Session, name: &str) -> Option<String> {
+    let index = Index::open(&session.cwd);
+    let mut scope = WalkSpec::new(&session.cwd);
+    scope.globs = session.deny.iter().map(|d| format!("!{d}")).collect();
+    let found = query::find(
+        &index,
+        &FindRequest {
+            name: name.to_owned(),
+            scope,
+            kinds: Vec::new(),
+        },
+    )
+    .ok()?;
     let exact: Vec<_> = found.found.iter().filter(|f| f.tier.is_exact()).collect();
     // A name with no declaration here is not a symbol of this tree. Say nothing.
     if exact.is_empty() {
@@ -184,53 +329,28 @@ async fn search_hint(resources: &SharedResources) -> Option<String> {
         "`{tool}` with action \"find\" and query \"{name}\" returns the declaration with its source in one call. Action \"refs\" lists every use of it, grouped by function.",
         tool = session.tool
     ));
-    resources
-        .lock()
-        .await
-        .get_or_default::<CodeNavHints>()
-        .search_hints_sent += 1;
     Some(text)
 }
 
-/// After an edit: the functions of the edited file that repeat a function elsewhere.
-async fn dup_warning(resources: &SharedResources, path: PathBuf) -> Option<String> {
-    let session = session(resources).await?;
-    let (cwd, deny, file) = (session.cwd.clone(), session.deny.clone(), path.clone());
-    let groups = tokio::task::spawn_blocking(move || {
-        let index = Index::open(&cwd);
-        let excludes: Vec<String> = deny.iter().map(|d| format!("!{d}")).collect();
-        // The first edit of a session starts the index. Its copies are reported from the next edit on.
-        if !index.is_warm() {
-            index.warm_in_background(&excludes, &cwd);
-            return Vec::new();
-        }
-        query::dups_of_file(&index, &file, DUP_SIMILARITY, DUP_MIN_TOKENS, &|other| {
-            other.exists() && !is_denied(other, &cwd, &deny)
+/// The functions of the edited files that repeat a function elsewhere. Each copy is reported one time in a session.
+fn dup_warning(
+    session: &Session,
+    hints: &mut CodeNavHints,
+    groups: Vec<DupGroup>,
+) -> Option<String> {
+    let fresh: Vec<_> = groups
+        .into_iter()
+        .filter(|group| {
+            let key = group
+                .members
+                .iter()
+                .take(2)
+                .map(|m| format!("{}@{}", m.symbol.qualified, m.path.display()))
+                .collect::<Vec<_>>()
+                .join(" -> ");
+            hints.reported_dups.insert(key)
         })
-    })
-    .await
-    .ok()?;
-    if groups.is_empty() {
-        return None;
-    }
-    // Each copy is reported one time in a session.
-    let fresh: Vec<_> = {
-        let mut res = resources.lock().await;
-        let hints = res.get_or_default::<CodeNavHints>();
-        groups
-            .into_iter()
-            .filter(|group| {
-                let key = group
-                    .members
-                    .iter()
-                    .take(2)
-                    .map(|m| format!("{}@{}", m.symbol.qualified, m.path.display()))
-                    .collect::<Vec<_>>()
-                    .join(" -> ");
-                hints.reported_dups.insert(key)
-            })
-            .collect()
-    };
+        .collect();
     let view = View::new(&session.cwd, 2000);
     let mut text = render::dup_warning(&view, &fresh, MAX_DUP_LINES)?;
     text.push_str(&format!(
