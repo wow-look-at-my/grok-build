@@ -13,7 +13,8 @@ use xai_code_index::search::{SearchMode, SearchSpec};
 
 const USAGE: &str = "usage: code-index <outline|tree> <file>
        code-index <find|refs|search|files> <root> <query> [times]
-       code-index <warm|dups> <root>";
+       code-index <warm|dups> <root>
+       code-index edit <root> <file> [times]";
 
 /// Run one query against the workspace at `root`, `times` times, and print the last answer with each duration.
 fn run_query(command: &str, root: &str, query_text: &str, times: usize) {
@@ -68,6 +69,20 @@ fn run_query(command: &str, root: &str, query_text: &str, times: usize) {
                 },
             )
             .map(|output| render::dups(&view, &output, 15)),
+            // The check that runs after an edit of one file.
+            "edit" => {
+                if !index.is_warm()
+                    && let Err(error) = index.warm(&[], &root)
+                {
+                    eprintln!("{error}");
+                    std::process::exit(1);
+                }
+                let file = root.join(query_text);
+                let started = Instant::now();
+                let groups = query::dups_of_file(&index, &file, 90, 60, &|p| p.exists());
+                eprintln!("round {round}: the check took {:?}", started.elapsed());
+                Ok(render::dup_warning(&view, &groups, 1000).unwrap_or_default())
+            }
             "warm" => index
                 .warm(&[], &root)
                 .map(|report| format!("{report:?}"))
