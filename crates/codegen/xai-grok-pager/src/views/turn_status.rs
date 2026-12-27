@@ -1073,7 +1073,7 @@ mod tests {
         assert_eq!(text(&shown), text(reason));
     }
 
-    /// A reason with more rows than the cap marks the cut with `…`.
+    /// A reason with more rows than the cap says how to read the rest.
     #[test]
     fn a_capped_retry_reason_says_it_was_cut() {
         let activity = retrying(&"word ".repeat(200));
@@ -1083,7 +1083,7 @@ mod tests {
         );
         let area = Rect::new(0, 0, 40, 4);
         let buf = render_retry(&activity, area);
-        assert!(row_text(&buf, 3).trim_end().ends_with('…'));
+        assert!(row_text(&buf, 3).trim_end().ends_with(RETRY_REASON_MORE));
     }
 
     /// Only a running turn carries the reason rows. A cancel reads `Cancelling…` alone.
