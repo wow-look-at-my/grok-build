@@ -182,6 +182,14 @@ impl Store {
             .collect()
     }
 
+    /// Parse each path whose kept outline does not match the file on disk.
+    pub fn warm(&self, paths: &[PathBuf]) {
+        paths.par_iter().for_each(|path| {
+            // A file that cannot be read gets no outline.
+            let _ = self.outline(path);
+        });
+    }
+
     /// Every outline held now.
     pub fn snapshot(&self) -> Vec<(PathBuf, Arc<Outline>)> {
         self.files

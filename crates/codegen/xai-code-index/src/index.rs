@@ -140,11 +140,22 @@ impl Index {
         self.wait_loaded();
         let list = self.source_files(excludes, glob_base)?;
         let (_, parsed_before, _) = self.store.stats();
-        self.store.outlines(&list.files);
+        match crate::background::pool() {
+            Ok(pool) => pool.install(|| self.store.warm(&list.files)),
+            Err(error) => {
+                tracing::warn!(%error, "no thread pool for the code index warm-up; it uses one thread");
+                for file in &list.files {
+                    let _ = self.store.outline(file);
+                }
+            }
+        }
         self.store.prune(&self.root, &list.files);
+        self.store.build_bodies();
         let (_, parsed_after, _) = self.store.stats();
         self.warmed.store(true, Ordering::Release);
-        self.save_if_dirty(1);
+        // A few changed files are cheaper to parse again than a large file is to write again.
+        let saved = self.cache_file.as_deref().is_some_and(Path::exists);
+        self.save_if_dirty(if saved { SAVE_AFTER } else { 1 });
         Ok(WarmReport {
             files: list.files.len(),
             parsed: parsed_after.saturating_sub(parsed_before),
@@ -162,6 +173,7 @@ impl Index {
         let spawned = std::thread::Builder::new()
             .name("code-index-warm".to_owned())
             .spawn(move || {
+                crate::background::lower_thread_priority();
                 match index.warm(&excludes, &glob_base) {
                     Ok(report) => tracing::debug!(?report, "code index is warm"),
                     Err(error) => tracing::warn!(%error, "code index warm-up failed"),

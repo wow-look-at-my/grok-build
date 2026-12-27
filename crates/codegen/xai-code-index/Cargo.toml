@@ -44,6 +44,9 @@ parking_lot = { workspace = true }
 tracing = { workspace = true }
 xai-dirs = { path = "../xai-dirs" }
 
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }
 
