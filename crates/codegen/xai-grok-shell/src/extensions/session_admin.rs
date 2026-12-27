@@ -762,6 +762,9 @@ const SETTINGS_FEATURES: [crate::agent::config::Feature; 3] = [
 fn handle_reload_session_settings(agent: &MvpAgent) -> ExtResult {
     let loaded = crate::config::load_effective_config_with_layers()
         .map_err(|e| acp::Error::internal_error().data(e.to_string()))?;
+    agent.re_resolve_runtime_fields_and_sync_memory(&loaded.effective);
+    let build_settings = agent.session_agent_build_settings();
+    let runtime_settings = agent.session_runtime_settings();
     {
         let mut cfg = agent.cfg.borrow_mut();
         for feature in SETTINGS_FEATURES {
@@ -791,6 +794,14 @@ fn handle_reload_session_settings(agent: &MvpAgent) -> ExtResult {
         Ok(serde_json::Value::Object(map)) => Some(map),
         _ => None,
     };
+    let bash = crate::agent::config::Config::new_from_toml_cfg(&loaded.effective)
+        .ok()
+        .map(|parsed| {
+            parsed
+                .toolset
+                .bash
+                .to_bash_params_json_with_remote(cfg.remote_settings.as_ref())
+        });
     let settings = crate::session::commands::ReloadedSessionSettings {
         stop_gate_unfinished_todos: ui_bool("stop_gate_unfinished_todos", true),
         stop_gate_ci_failing: ui_bool("stop_gate_ci_failing", true),
@@ -800,10 +811,13 @@ fn handle_reload_session_settings(agent: &MvpAgent) -> ExtResult {
         ),
         remember_tool_approvals: crate::util::config::remember_tool_approvals_from_disk(),
         ask_user_question,
+        bash,
         subagent_model_inheritance: cfg.feature_from_layers(
             crate::agent::config::Feature::SubagentModelInheritance,
             &loaded,
         ),
+        build_settings: Some(build_settings),
+        runtime_settings: Some(runtime_settings),
     };
     drop(cfg);
     send_reload_to_residents(agent, "session settings", || {

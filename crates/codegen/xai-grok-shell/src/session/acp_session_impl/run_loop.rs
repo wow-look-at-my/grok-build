@@ -1372,7 +1372,7 @@ pub(super) async fn run_session(
                                     Some(&cwd),
                                     &skills_config,
                                     pr.as_deref(),
-                                    s.rebuild_spec.compat,
+                                    s.rebuild_spec.compat(),
                                     crate::agent::folder_trust::project_scope_allowed(
                                         s.tool_context.cwd.as_path(),
                                     ),

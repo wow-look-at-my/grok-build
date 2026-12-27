@@ -7,8 +7,8 @@ use std::sync::Arc;
 use xai_grok_pager::app::actions::Action;
 use xai_grok_pager::settings::model_groups::{ModelGroupRow, group_holding_slot, model_groups};
 use xai_grok_pager::settings::{
-    EnumChoice, PagerLocalSnapshot, SettingCategory, SettingKind, SettingMeta, SettingOwner,
-    SettingValue, SettingsRegistry,
+    EnumChoice, PagerLocalSnapshot, SettingCategory, SettingKey, SettingKind, SettingMeta,
+    SettingOwner, SettingValue, SettingsRegistry,
 };
 use xai_grok_pager::views::settings_modal::{
     RowEntry, SettingsKeyOutcome, SettingsModalMode, SettingsModalState, handle_settings_key,
@@ -103,6 +103,10 @@ fn every_registered_setting_is_exercised() {
         if xai_grok_models::slot_for_setting_key(meta.key).is_some()
             || xai_grok_pager::settings::model_groups::group_for_setting_key(meta.key).is_some()
             || xai_grok_pager::settings::subagent_models::is_setting_key(meta.key)
+            || xai_grok_pager::settings::config_rows::is_generic_row(meta.key)
+            || xai_grok_pager::settings::config_rows::group_rows()
+                .iter()
+                .any(|group| group.key == meta.key)
         {
             continue;
         }
@@ -115,6 +119,173 @@ fn every_registered_setting_is_exercised() {
         "settings registered but not exercised in tests/it/settings_e2e.rs: {missing:?}\n\
          Add a row to ALL_SETTINGS_EXERCISED + a keyboard test + a mouse test."
     );
+}
+
+/// The keyboard and the mouse reach every row of the generic config table, directly
+/// or inside its family sub-sheet. Each commit emits its own row action.
+#[test]
+fn every_generic_config_row_is_exercised_by_keyboard_and_mouse() {
+    use xai_grok_pager::settings::config_rows::{CONFIG_ROWS, RowKindDef};
+    let reg = SettingsRegistry::defaults();
+    let parent_of = |key: &str| -> Option<(SettingKey, usize)> {
+        reg.all().iter().find_map(|meta| match &meta.kind {
+            SettingKind::Group { children } => children
+                .iter()
+                .position(|child| *child == key)
+                .map(|idx| (meta.key, idx)),
+            _ => None,
+        })
+    };
+    let focus_generic = |s: &mut SettingsModalState, key: &str| -> Option<SettingKey> {
+        match parent_of(key) {
+            None => {
+                navigate_to(s, key);
+                None
+            }
+            Some((group, idx)) => {
+                navigate_to(s, group);
+                let out = handle_settings_key(s, &press(KeyCode::Enter));
+                assert!(matches!(out, SettingsKeyOutcome::Changed));
+                for _ in 0..idx {
+                    let out = handle_settings_key(s, &press(KeyCode::Char('j')));
+                    assert!(matches!(out, SettingsKeyOutcome::Changed));
+                }
+                assert!(
+                    matches!(s.mode(), SettingsModalMode::PickingGroup { child_idx, .. } if child_idx == idx),
+                    "`{key}`: the sheet of `{group}` did not reach the row, got {:?}",
+                    s.mode()
+                );
+                Some(group)
+            }
+        }
+    };
+    let assert_row_action = |key: &str, out: SettingsKeyOutcome| match out {
+        SettingsKeyOutcome::Action(Action::SetConfigValue { key: k, .. }) if k == key => {}
+        other => panic!("`{key}`: expected its own config-row action, got {other:?}"),
+    };
+
+    for def in CONFIG_ROWS.iter() {
+        let parent = parent_of(def.key);
+        // Keyboard: the row's commit key emits its own action.
+        let mut s = make_state();
+        let _ = focus_generic(&mut s, def.key);
+        match &def.kind {
+            RowKindDef::Bool { .. } => {
+                let out = handle_settings_key(&mut s, &press(KeyCode::Char(' ')));
+                assert_row_action(def.key, out);
+            }
+            RowKindDef::Int { .. }
+            | RowKindDef::Number { .. }
+            | RowKindDef::Text { .. }
+            | RowKindDef::OptionalInt { .. } => {
+                let out = handle_settings_key(&mut s, &press(KeyCode::Enter));
+                assert!(matches!(out, SettingsKeyOutcome::Changed));
+                assert!(
+                    matches!(s.mode(), SettingsModalMode::EditingValue { key } if key == def.key),
+                    "`{}`: Enter did not open its editor, got {:?}",
+                    def.key,
+                    s.mode()
+                );
+                let out = handle_settings_key(&mut s, &press(KeyCode::Enter));
+                assert_row_action(def.key, out);
+            }
+            RowKindDef::Enum { .. } | RowKindDef::NullableBool { .. } => {
+                let out = handle_settings_key(&mut s, &press(KeyCode::Enter));
+                assert!(matches!(out, SettingsKeyOutcome::Changed));
+                assert!(
+                    matches!(s.mode(), SettingsModalMode::PickingEnum { key, .. } if key == def.key),
+                    "`{}`: Enter did not open its picker, got {:?}",
+                    def.key,
+                    s.mode()
+                );
+                let out = handle_settings_key(&mut s, &press(KeyCode::Enter));
+                assert_row_action(def.key, out);
+            }
+        }
+
+        // Mouse: a click on the row's value column (or its sub-sheet row) reaches the row.
+        let mut s = make_state();
+        synth_rects(&mut s);
+        let out = match parent {
+            None => {
+                let row_y = row_idx_for(&s, def.key) as u16;
+                handle_settings_mouse(
+                    &mut s,
+                    MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                    72,
+                    row_y,
+                )
+            }
+            Some((group, idx)) => {
+                let group_row = row_idx_for(&s, group) as u16;
+                let out = handle_settings_mouse(
+                    &mut s,
+                    MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                    72,
+                    group_row,
+                );
+                assert!(matches!(out, SettingsKeyOutcome::Changed));
+                assert!(matches!(s.mode(), SettingsModalMode::PickingGroup { .. }));
+                let count = match &reg.find(group).expect("group registered").kind {
+                    SettingKind::Group { children } => children.len(),
+                    _ => unreachable!("a group row"),
+                };
+                s.picker_choice_rects = (0..count)
+                    .map(|i| Rect {
+                        x: 0,
+                        y: i as u16,
+                        width: 80,
+                        height: 1,
+                    })
+                    .collect();
+                handle_settings_mouse(
+                    &mut s,
+                    MouseEventKind::Down(crossterm::event::MouseButton::Left),
+                    1,
+                    idx as u16,
+                )
+            }
+        };
+        match &def.kind {
+            RowKindDef::Bool { .. } => assert_row_action(def.key, out),
+            RowKindDef::Enum { .. } | RowKindDef::NullableBool { .. } => assert!(
+                matches!(out, SettingsKeyOutcome::Changed)
+                    && matches!(s.mode(), SettingsModalMode::PickingEnum { key, .. } if key == def.key),
+                "`{}`: click did not open its picker, got {out:?}",
+                def.key
+            ),
+            _ => assert!(
+                matches!(out, SettingsKeyOutcome::Changed)
+                    && matches!(s.mode(), SettingsModalMode::EditingValue { key } if key == def.key),
+                "`{}`: click did not open its editor, got {out:?}",
+                def.key
+            ),
+        }
+    }
+
+    // Each generic group row opens its sub-sheet by keyboard and by mouse.
+    for group in xai_grok_pager::settings::config_rows::group_rows() {
+        let mut s = make_state();
+        navigate_to(&mut s, group.key);
+        let out = handle_settings_key(&mut s, &press(KeyCode::Enter));
+        assert!(matches!(out, SettingsKeyOutcome::Changed));
+        assert!(
+            matches!(s.mode(), SettingsModalMode::PickingGroup { key, .. } if key == group.key)
+        );
+        let mut s = make_state();
+        synth_rects(&mut s);
+        let row_y = row_idx_for(&s, group.key) as u16;
+        let out = handle_settings_mouse(
+            &mut s,
+            MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            72,
+            row_y,
+        );
+        assert!(matches!(out, SettingsKeyOutcome::Changed));
+        assert!(
+            matches!(s.mode(), SettingsModalMode::PickingGroup { key, .. } if key == group.key)
+        );
+    }
 }
 
 #[test]
@@ -198,9 +369,12 @@ fn make_state() -> SettingsModalState {
     xai_grok_pager::app::set_voice_mode_enabled_for_test(true);
     // The probe rows are listed only on a host that has the probe.
     set_host_probes(true);
+    let ui = UiConfig::default();
+    // Seed the appearance caches from the fixture's config, not the developer's config.json.
+    xai_grok_pager::appearance::cache::prime(&ui);
     SettingsModalState::new(
         Arc::new(SettingsRegistry::defaults()),
-        UiConfig::default(),
+        ui,
         // auto_mode_gate on so the permission_mode picker shows the full catalog (including Auto)
         // The gate-off filtering is covered by a dedicated test
         PagerLocalSnapshot {
@@ -267,7 +441,7 @@ fn navigate_to(state: &mut SettingsModalState, target: &str) {
             );
         }
         guard += 1;
-        if guard > 100 {
+        if guard > state.rows.len() + 10 {
             panic!("navigate_to(`{target}`): runaway navigation (100+ keystrokes)");
         }
     }
@@ -2281,6 +2455,13 @@ fn registry_kind_membership_through_pr_14() {
     let mut by_kind: std::collections::BTreeMap<&str, Vec<&str>> =
         std::collections::BTreeMap::new();
     for meta in reg.all() {
+        if xai_grok_pager::settings::config_rows::is_generic_row(meta.key)
+            || xai_grok_pager::settings::config_rows::group_rows()
+                .iter()
+                .any(|group| group.key == meta.key)
+        {
+            continue;
+        }
         let kind_tag = match &meta.kind {
             SettingKind::Bool { .. } => "Bool",
             SettingKind::String { .. } => "String",
@@ -2442,6 +2623,28 @@ fn registry_kind_membership_through_pr_14() {
         by_kind.is_empty(),
         "registry contains unexpected SettingKind variants: {by_kind:?}",
     );
+
+    // Every row of the generic config table carries the kind its entry names.
+    use xai_grok_pager::settings::config_rows::RowKindDef;
+    for def in xai_grok_pager::settings::config_rows::CONFIG_ROWS.iter() {
+        let meta = reg.find(def.key).expect("a generic row is registered");
+        let kind_tag = match &meta.kind {
+            SettingKind::Bool { .. } => "Bool",
+            SettingKind::String { .. } => "String",
+            SettingKind::Enum { .. } => "Enum",
+            SettingKind::Int { .. } => "Int",
+            other => panic!("`{}` has unexpected kind {other:?}", def.key),
+        };
+        let expected = match def.kind {
+            RowKindDef::Bool { .. } => "Bool",
+            RowKindDef::Int { .. } => "Int",
+            RowKindDef::Number { .. }
+            | RowKindDef::Text { .. }
+            | RowKindDef::OptionalInt { .. } => "String",
+            RowKindDef::Enum { .. } | RowKindDef::NullableBool { .. } => "Enum",
+        };
+        assert_eq!(kind_tag, expected, "`{}` kind drift", def.key);
+    }
 }
 
 /// Pins the set of Enum-kind settings (sorted, order-independent).
@@ -2451,7 +2654,10 @@ fn enum_settings_membership_through_pr_14() {
     let mut enum_keys: Vec<&str> = reg
         .all()
         .iter()
-        .filter(|m| matches!(m.kind, SettingKind::Enum { .. }))
+        .filter(|m| {
+            matches!(m.kind, SettingKind::Enum { .. })
+                && !xai_grok_pager::settings::config_rows::is_generic_row(m.key)
+        })
         .map(|m| m.key)
         .collect();
     enum_keys.sort();
@@ -2592,6 +2798,11 @@ fn defaults_round_trip_through_registry() {
             {
                 SettingValue::String(String::new())
             }
+            key if xai_grok_pager::settings::config_rows::is_generic_row(key) => {
+                let def =
+                    xai_grok_pager::settings::config_rows::row_def(key).expect("guard matched");
+                xai_grok_pager::settings::config_rows::default_value(def)
+            }
             other => panic!("test must list expected default for `{other}`"),
         }
     };
@@ -2674,7 +2885,8 @@ fn settings_value_payload_matches_kind() {
             | SettingsKeyOutcome::Action(Action::SetCollapsedEditBlocks(_))
             | SettingsKeyOutcome::Action(Action::SetInvertScroll(_))
             | SettingsKeyOutcome::Action(Action::SetDisplayRefreshAutoCadence(_))
-            | SettingsKeyOutcome::Action(Action::SetVoiceKeybindEnabled(_)) => {}
+            | SettingsKeyOutcome::Action(Action::SetVoiceKeybindEnabled(_))
+            | SettingsKeyOutcome::Action(Action::SetConfigValue { .. }) => {}
             other => panic!(
                 "expected a typed bool setter for `{}`, got {:?}",
                 meta.key, other
@@ -4668,7 +4880,7 @@ fn pr14_mouse_click_on_dynamic_enum_row_opens_picker() {
         x: 0,
         y: 0,
         width: 80,
-        height: 80,
+        height: s.rows.len() as u16,
     };
     s.row_rects.resize(s.rows.len(), Rect::default());
     let row_idx = row_idx_for(&s, "default_model");
@@ -4772,7 +4984,7 @@ fn mouse_click_on_context_window_limit_row_opens_the_chooser() {
         x: 0,
         y: 0,
         width: 80,
-        height: 80,
+        height: s.rows.len() as u16,
     };
     s.row_rects.resize(s.rows.len(), Rect::default());
     let row_idx = row_idx_for(&s, "model_context_window");
@@ -4802,7 +5014,7 @@ fn pr8_mouse_click_on_int_row_opens_editor() {
         x: 0,
         y: 0,
         width: 80,
-        height: 80,
+        height: s.rows.len() as u16,
     };
     s.row_rects.resize(s.rows.len(), Rect::default());
     let row_idx = row_idx_for(&s, "max_thoughts_width");
@@ -6217,7 +6429,7 @@ fn mouse_click_on_a_harness_model_slot_row_opens_the_picker() {
             x: 0,
             y: 0,
             width: 80,
-            height: 200,
+            height: s.rows.len() as u16,
         };
         s.row_rects.resize(s.rows.len(), Rect::default());
         let row_idx = row_idx_for(&s, key);

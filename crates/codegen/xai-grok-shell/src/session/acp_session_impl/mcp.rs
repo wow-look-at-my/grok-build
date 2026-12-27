@@ -430,7 +430,7 @@ impl SessionActor {
         cwd: &std::path::Path,
     ) -> crate::util::config::McpOAuthConfigMap {
         let (_, mut oauth_config_map) =
-            crate::util::config::load_mcp_servers_with_oauth(cwd, &self.rebuild_spec.compat);
+            crate::util::config::load_mcp_servers_with_oauth(cwd, &self.rebuild_spec.compat());
         let plugin_registry_snapshot = self.plugin_registry.borrow().clone();
         let plugin_oauth = crate::session::managed_mcp::collect_plugin_oauth_configs(
             plugin_registry_snapshot.as_deref(),
@@ -1021,7 +1021,7 @@ impl SessionActor {
         let cwd = std::path::Path::new(&self.session_info.cwd);
         let session_id = self.session_info.id.0.as_ref();
         let (_, oauth_config_map) =
-            crate::util::config::load_mcp_servers_with_oauth(cwd, &self.rebuild_spec.compat);
+            crate::util::config::load_mcp_servers_with_oauth(cwd, &self.rebuild_spec.compat());
         let byo_config = oauth_config_map.get(server).cloned();
         let event_writer = self.events.writer();
         let ctx = crate::session::mcp_servers::McpSpawnCtx::for_session(

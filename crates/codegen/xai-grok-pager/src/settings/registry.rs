@@ -362,6 +362,8 @@ pub enum StringValidator {
     Any,
     /// A token count. Empty, `0` and `none` remove the value.
     TokenAmount,
+    /// A decimal number. Empty removes the value.
+    Number,
 }
 
 /// Value-kind metadata, including per-kind defaults.
@@ -601,6 +603,8 @@ pub struct PagerLocalSnapshot {
     pub model_tree: Option<Arc<ModelTree>>,
     /// The service tiers of the selected model. `None` when no listing names its endpoints.
     pub model_tiers: Option<ModelTiers>,
+    /// The values of the generic config-file rows, read from `config.json`.
+    pub config_values: std::collections::BTreeMap<SettingKey, SettingValue>,
 }
 
 /// The service tiers that the endpoints of one model offer.
@@ -653,6 +657,7 @@ impl Default for PagerLocalSnapshot {
             embedding: Default::default(),
             model_tree: None,
             model_tiers: None,
+            config_values: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -1141,6 +1146,10 @@ pub fn current_value_for(
                 None => String::new(),
                 Some(id) => pager.model_setting_value(id),
             }))
+        }
+        // Every generic config-file row reads its own key.
+        key if crate::settings::config_rows::is_generic_row(key) => {
+            crate::settings::config_rows::current_value(key, ui, pager)
         }
 
         _ => None,
@@ -1770,12 +1779,31 @@ mod tests {
                     assert!(PagerLocalSnapshot::default().context_limits.is_empty());
                 }
                 // The memory options live outside `UiConfig`: an absent key reads as the row default.
-                (key, _) if key.starts_with("memory.") => {
+                (key, _)
+                    if key.starts_with("memory.")
+                        && !crate::settings::config_rows::is_generic_row(key) =>
+                {
                     let value = current_value_for(key, &ui, &PagerLocalSnapshot::default());
                     assert_eq!(
                         value,
                         Some(default_value_for(meta)),
                         "`{key}` default drifts from the value an empty config reads as"
+                    );
+                }
+                // A generic config-file row: the registry default is the table default, and an
+                // empty config reads that same value.
+                (key, _) if crate::settings::config_rows::is_generic_row(key) => {
+                    let def = crate::settings::config_rows::row_def(key).expect("guard matched");
+                    let expected = crate::settings::config_rows::default_value(def);
+                    assert_eq!(
+                        default_value_for(meta),
+                        expected,
+                        "`{key}` default drifts from its config-row default"
+                    );
+                    assert_eq!(
+                        current_value_for(key, &ui, &PagerLocalSnapshot::default()),
+                        Some(expected),
+                        "`{key}` reads another value than its default from an empty config"
                     );
                 }
                 _ => panic!(
@@ -1884,13 +1912,14 @@ mod tests {
             read("memory.embedding.model", &empty),
             Some(SettingValue::String(String::new()))
         );
-        for key in [
-            "memory.embedding.base_url",
-            "memory.embedding.api_key_env",
-            "memory.embedding.dimensions",
-        ] {
+        for key in ["memory.embedding.base_url", "memory.embedding.api_key_env"] {
             assert_eq!(read(key, &empty), None, "`{key}` must have no row");
         }
+        assert_eq!(
+            read("memory.embedding.dimensions", &empty),
+            Some(SettingValue::String(String::new())),
+            "memory.embedding.dimensions has a row with no value set"
+        );
 
         let pager = PagerLocalSnapshot {
             memory_settings: xai_grok_shell::util::config::MemorySettingsMirror {

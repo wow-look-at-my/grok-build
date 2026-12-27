@@ -19,7 +19,7 @@ impl SessionActor {
         simplified_messages: &[ConversationItem],
         summary: &str,
     ) -> bool {
-        let Some(detail) = self.compaction.compaction_mode.segment_detail() else {
+        let Some(detail) = self.compaction_mode_setting().segment_detail() else {
             return false;
         };
         let cleaned_summary = format_compact_summary(summary);
@@ -37,7 +37,7 @@ impl SessionActor {
     /// Pointer appended to the summary: where pre-compaction history lives (`updates.jsonl` for `Transcript`, the `compaction/` store otherwise).
     /// No writes; pair with [`SessionActor::persist_compaction_segment`].
     pub(crate) fn transcript_hint(&self) -> Option<String> {
-        let mode = self.compaction.compaction_mode;
+        let mode = self.compaction_mode_setting();
         let location = match mode {
             CompactionMode::Summary => None,
             CompactionMode::Transcript => self.get_transcript_path(),

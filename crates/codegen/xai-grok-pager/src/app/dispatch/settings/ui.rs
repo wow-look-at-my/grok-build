@@ -67,6 +67,7 @@ pub(crate) fn refresh_open_settings_modals(app: &mut AppView) {
     let keep_awake_from_app = app.notification_service.sleep_inhibitor.mode();
     let context_limits_from_app = app.model_context_limits.clone();
     let memory_settings_from_app = app.memory_settings.clone();
+    let config_values_from_app = app.config_values.clone();
     let default_permission_mode_from_app = app.new_session_permission_mode().as_canonical();
     for agent in app.agents.values_mut() {
         // Walk both `Settings` and `ResetSettingsConfirm`
@@ -122,6 +123,7 @@ pub(crate) fn refresh_open_settings_modals(app: &mut AppView) {
                 embedding: agent.session.models.embedding.clone(),
                 model_tree: Some(agent.session.models.tree()),
                 model_tiers: agent.session.models.current_tiers(),
+                config_values: config_values_from_app.clone(),
             };
         }
     }
@@ -200,6 +202,9 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(app: &mut AppView) -> Vec
     };
     // Snapshot the registry, UiConfig, and pager-local state before the mutable borrow on `agent` so the borrow checker is happy
     let registry = app.settings_registry.clone();
+    if !cfg!(test) {
+        app.config_values = crate::settings::config_rows::load_config_values();
+    }
     let ui_snapshot = app.current_ui.clone();
     // Read the limits again, so a hand edit of config.json shows in the modal.
     if !cfg!(test) {
@@ -218,6 +223,7 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(app: &mut AppView) -> Vec
     let session_recap_from_app = app.session_recap;
     let keep_awake_from_app = app.notification_service.sleep_inhibitor.mode();
     let memory_settings_from_app = app.memory_settings.clone();
+    let config_values_from_app = app.config_values.clone();
     let default_permission_mode_from_app = app.new_session_permission_mode().as_canonical();
 
     let Some(agent) = app.agents.get_mut(&id) else {
@@ -277,6 +283,7 @@ pub(in crate::app::dispatch) fn dispatch_open_settings(app: &mut AppView) -> Vec
         embedding: agent.session.models.embedding.clone(),
         model_tree: Some(agent.session.models.tree()),
         model_tiers: agent.session.models.current_tiers(),
+        config_values: config_values_from_app,
     };
     let state = Box::new(SettingsModalState::new(
         registry,
@@ -627,6 +634,7 @@ pub(crate) fn build_pager_snapshot(app: &AppView) -> crate::settings::PagerLocal
             _ => None,
         }
         .and_then(|agent| agent.session.models.current_tiers()),
+        config_values: app.config_values.clone(),
     }
 }
 
@@ -920,6 +928,13 @@ pub(in crate::app::dispatch) fn action_for_reset(
                 );
                 None
             }
+        }
+
+        (key, value) if crate::settings::config_rows::is_generic_row(key) => {
+            Some(Action::SetConfigValue {
+                key,
+                value: value.clone(),
+            })
         }
 
         _ => None,
@@ -1268,6 +1283,9 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
             let agent_type = crate::settings::subagent_models::type_for_setting_key(key)
                 .expect("guard above matched this key");
             set_subagent_model_inner(app, agent_type, s.clone());
+        }
+        (key, value) if crate::settings::config_rows::is_generic_row(key) => {
+            super::setters::apply_config_value_live(app, key, value);
         }
         _ => {
             tracing::error!(

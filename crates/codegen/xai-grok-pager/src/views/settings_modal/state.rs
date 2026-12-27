@@ -1005,10 +1005,10 @@ pub(super) fn setting_row_visible(meta: &SettingMeta, gates: RowGates) -> bool {
 /// Pure for unit tests.
 fn key_visible(key: &str, gates: RowGates) -> bool {
     if !gates.voice_mode
-        && matches!(
+        && (matches!(
             key,
-            "voice_keybind_enabled" | "voice_capture_mode" | "voice_stt_language"
-        )
+            "voice_keybind_enabled" | "voice_capture_mode" | "voice_stt_language" | "voice_details"
+        ) || key.starts_with("voice."))
     {
         return false;
     }
@@ -1108,7 +1108,19 @@ pub(super) fn action_for_bool(key: SettingKey, new: bool) -> Option<Action> {
         "invert_scroll" => Some(Action::SetInvertScroll(new)),
         "show_tips" => Some(Action::SetShowTips(new)),
         "display_refresh_auto_cadence" => Some(Action::SetDisplayRefreshAutoCadence(new)),
-        _ => None,
+        _ => {
+            let def = crate::settings::config_rows::row_def(key)?;
+            if !matches!(
+                def.kind,
+                crate::settings::config_rows::RowKindDef::Bool { .. }
+            ) {
+                return None;
+            }
+            Some(Action::SetConfigValue {
+                key,
+                value: SettingValue::Bool(new),
+            })
+        }
     }
 }
 
@@ -1184,7 +1196,20 @@ pub(super) fn action_for_enum_commit(key: SettingKey, choice: &'static str) -> O
         "default_selected_permission" => {
             Some(Action::SetDefaultSelectedPermission(choice.to_string()))
         }
-        _ => None,
+        _ => {
+            let def = crate::settings::config_rows::row_def(key)?;
+            if !matches!(
+                def.kind,
+                crate::settings::config_rows::RowKindDef::Enum { .. }
+                    | crate::settings::config_rows::RowKindDef::NullableBool { .. }
+            ) {
+                return None;
+            }
+            Some(Action::SetConfigValue {
+                key,
+                value: SettingValue::Enum(choice),
+            })
+        }
     }
 }
 
@@ -1246,9 +1271,20 @@ pub(super) fn action_for_string(
             }
         }
         _ => {
-            let _ = value;
+            let def = crate::settings::config_rows::row_def(key)?;
+            if !matches!(
+                def.kind,
+                crate::settings::config_rows::RowKindDef::Text { .. }
+                    | crate::settings::config_rows::RowKindDef::Number { .. }
+                    | crate::settings::config_rows::RowKindDef::OptionalInt { .. }
+            ) {
+                return None;
+            }
             let _ = snapshot;
-            None
+            Some(Action::SetConfigValue {
+                key,
+                value: SettingValue::String(value),
+            })
         }
     }
 }
@@ -1270,7 +1306,19 @@ pub(super) fn action_for_int(key: SettingKey, value: i64) -> Option<Action> {
         "thinking_summary_history_min_count" => {
             Some(Action::SetThinkingSummaryHistoryMinCount(value))
         }
-        _ => None,
+        _ => {
+            let def = crate::settings::config_rows::row_def(key)?;
+            if !matches!(
+                def.kind,
+                crate::settings::config_rows::RowKindDef::Int { .. }
+            ) {
+                return None;
+            }
+            Some(Action::SetConfigValue {
+                key,
+                value: SettingValue::Int(value),
+            })
+        }
     }
 }
 
@@ -1283,6 +1331,15 @@ pub(super) fn validate_string(
 ) -> Option<String> {
     match validator {
         StringValidator::Any => None,
+        StringValidator::Number => {
+            if buffer.trim().is_empty() {
+                return None;
+            }
+            match buffer.trim().parse::<f64>() {
+                Ok(value) if value.is_finite() => None,
+                _ => Some("Enter a number".to_string()),
+            }
+        }
         StringValidator::TokenAmount => context_limits::parse_token_amount(buffer).err(),
         StringValidator::NonEmptyToken => {
             if buffer.is_empty() {

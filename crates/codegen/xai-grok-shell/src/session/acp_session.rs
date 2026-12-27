@@ -1340,7 +1340,7 @@ impl SessionActor {
             }),
             hooks: self.hook_registry.borrow().is_some(),
             plugins: self.plugin_registry.borrow().is_some(),
-            goal: self.goal_enabled,
+            goal: self.goal_enabled_setting(),
             workflows: tool_names.iter().any(|n| {
                 n == xai_grok_tools::implementations::grok_build::workflow::WORKFLOW_TOOL_NAME
             }),
@@ -1543,6 +1543,8 @@ mod split_chain_tests;
 #[cfg(test)]
 #[path = "acp_session_tests/support.rs"]
 mod support;
+#[cfg(test)]
+pub(crate) use support::create_test_actor_ex;
 #[cfg(test)]
 #[path = "acp_session_tests/usage_categories_tests.rs"]
 mod usage_categories_tests;

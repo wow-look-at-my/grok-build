@@ -167,6 +167,22 @@ impl StatusLineConfig {
         self.kind
     }
 
+    pub fn raw_command(&self) -> Option<&str> {
+        self.command.as_deref()
+    }
+
+    pub fn raw_items(&self) -> Option<&[StatusLineItem]> {
+        self.items.as_deref()
+    }
+
+    pub fn raw_padding(&self) -> Option<u16> {
+        self.padding
+    }
+
+    pub fn raw_refresh_interval(&self) -> Option<u64> {
+        self.refresh_interval
+    }
+
     pub fn has_custom_items(&self) -> bool {
         self.items.is_some()
     }

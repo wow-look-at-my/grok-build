@@ -368,7 +368,7 @@ const VOICE_CAPTURE_MODE_CHOICES: &[EnumChoice] = &[
 // Voice STT language choices for the settings modal. Concrete codes must match `xai_grok_voice::STT_LANGUAGES`,
 // the official Grok STT catalog. `auto` is client-only; the voice crate resolves it to a concrete code before the
 // STT handshake.
-const VOICE_STT_LANGUAGE_CHOICES: &[EnumChoice] = &[
+pub(crate) const VOICE_STT_LANGUAGE_CHOICES: &[EnumChoice] = &[
     EnumChoice {
         canonical: "en",
         display: "English",
@@ -2054,6 +2054,7 @@ pub(crate) fn default_settings_with_subagent_rows(
     .into_iter()
     .chain(harness_model_settings())
     .chain(subagent_model_settings(subagent_rows))
+    .chain(crate::settings::config_rows::generic_config_rows())
     .collect()
 }
 

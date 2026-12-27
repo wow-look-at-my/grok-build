@@ -16,6 +16,9 @@
 //! The registry is built once in `main` and threaded through `AppView::settings_registry: Arc<SettingsRegistry>`.
 //! This mirrors the `ActionRegistry` pattern. No `LazyLock`, no global state.
 
+#[cfg(test)]
+mod config_coverage_tests;
+pub mod config_rows;
 pub mod context_limits;
 pub mod defs;
 pub mod model_groups;

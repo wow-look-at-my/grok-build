@@ -14,7 +14,7 @@ pub const USER_AGENT_STRING: &str =
 
 /// Runtime-configurable parameters for the `web_fetch` tool. Injected via `Params<WebFetchParams>`
 /// in `SharedResources`. All fields are optional — `None` means "use built-in default."
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebFetchParams {
     /// Cache time-to-live in seconds. Default: 900 (15 minutes).
