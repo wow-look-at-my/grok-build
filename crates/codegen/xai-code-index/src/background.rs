@@ -6,7 +6,7 @@ pub(crate) fn lower_thread_priority() {
     #[cfg(target_os = "linux")]
     // SAFETY: gettid and setpriority read no memory; they only change this thread's nice value.
     let rc = unsafe {
-        let tid = libc::gettid() as libc::id_t;
+        let tid = libc::gettid().cast_unsigned();
         libc::setpriority(libc::PRIO_PROCESS, tid, 19)
     };
     #[cfg(target_os = "macos")]
