@@ -191,6 +191,10 @@ fn seed_session(args: &Args, content: &ContentController, timeout: Duration) -> 
         seeder
             .inject_keys(format!("seed turn {turn}\r").as_bytes())
             .with_context(|| format!("submit seed turn {turn}"))?;
+        let last_word = format!("t{turn}w{}", args.seed_response_words.saturating_sub(1));
+        seeder
+            .wait_for_text(&last_word, timeout)
+            .with_context(|| format!("seed turn {turn} response rendered"))?;
         seeder
             .wait_for_turn_idle(timeout)
             .with_context(|| format!("seed turn {turn} settled"))?;
