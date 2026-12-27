@@ -23,9 +23,26 @@ runs:
         branch=$(jq -rn --arg b "$BRANCH" '$b|@uri')
         # A dropped connection must not fail the job. --max-time bounds one transfer; --retry-max-time bounds only the retries. Without it a buildhost that accepts the connection and then stalls holds the step open until the job's ceiling.
         retry=(--max-time 600 --retry 20 --retry-delay 30 --retry-max-time 600 --retry-all-errors)
+        probe() {
+          local url="$1" code attempt
+          for attempt in 1 2 3 4 5; do
+            code=$(curl -sS "${retry[@]}" -o /dev/null -w '%{http_code}' "$url")
+            case "$code" in
+              5??)
+                echo "::warning::dl.pazer.build answered ${code} for ${url} (attempt ${attempt}/5)" >&2
+                if [ "$attempt" -lt 5 ]; then sleep 30; fi
+                ;;
+              *)
+                printf '%s' "$code"
+                return 0
+                ;;
+            esac
+          done
+          printf '%s' "$code"
+        }
         for tool in $TOOLS; do
           url="https://dl.pazer.build/${tool}?branch=${branch}&os=${os}&arch=${arch}"
-          code=$(curl -sS "${retry[@]}" -o /dev/null -w '%{http_code}' "$url")
+          code=$(probe "$url")
           case "$code" in
             302) echo "::notice::${tool} follows its branch ${BRANCH}" ;;
             404)
