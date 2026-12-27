@@ -129,6 +129,7 @@ mod role;
 pub(crate) use role::{AgentRole, ChildLink, ComposerRoute, ViewSurface};
 mod hops_overlay;
 mod peer_board_overlay;
+mod retry_error_overlay;
 mod selection;
 mod session;
 mod session_mode;
@@ -810,6 +811,12 @@ pub struct AgentView {
     /// The todo detail popup, opened by a double-click or `Enter` on a todo pane row.
     pub todo_detail: Option<crate::views::todo_detail::TodoDetailState>,
     pub hit_todo_detail_close: HitArea,
+    /// The retry error popup, opened by a double-click on the retry row.
+    pub retry_error_detail: Option<crate::views::retry_error_detail::RetryErrorDetail>,
+    pub hit_retry_error_close: HitArea,
+    /// The rows of the turn status that report a retry error.
+    pub hit_retry_error: HitArea,
+    pub last_retry_error_click: Option<std::time::Instant>,
     /// The board view, opened by `/board`.
     pub peer_board: Option<crate::views::peer_board::PeerBoardState>,
     pub hit_peer_board_close: HitArea,

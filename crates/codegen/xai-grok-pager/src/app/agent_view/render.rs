@@ -2116,6 +2116,7 @@ impl AgentView {
         {
             self.hovered_link_idx = None;
         }
+        self.hit_retry_error.clear();
         if turn_status_height > 0 {
             let pad_left = turn_status_pad_left;
             let turn_area = Rect {
@@ -2267,6 +2268,10 @@ impl AgentView {
                     .set_unless_dropdown(turn_output.bg_button, dropdown_open);
                 self.hit_watching_cue
                     .set_unless_dropdown(turn_output.watching_cue, dropdown_open);
+                self.hit_retry_error.set_unless_dropdown(
+                    turn_status::retry_reason(&status_state, &activity).map(|_| turn_area),
+                    dropdown_open,
+                );
             }
         } else {
             self.hit_cancel_button.clear();
@@ -4439,6 +4444,13 @@ impl AgentView {
                 detail.scroll,
                 self.hit_todo_detail_close.hovered,
             );
+            self.frame_occluder_rects.push(rect);
+        }
+        self.hit_retry_error_close.rect = None;
+        if let Some(detail) = self.retry_error_detail.as_mut() {
+            let rect = detail.area(area);
+            self.hit_retry_error_close.rect =
+                detail.render(buf, rect, self.hit_retry_error_close.hovered);
             self.frame_occluder_rects.push(rect);
         }
         self.hit_peer_board_close.rect = None;

@@ -307,7 +307,8 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Effort fallback
 
-- A 400 or 422 that names an effort (`is_reasoning_effort_rejected_error`) sends the request again at the next level (`xai-grok-sampler/src/effort_fallback.rs`): weaker levels nearest first, then stronger. No level falls to `none`. A rejected `none` goes up to the weakest level the model takes. Every `conversation*` method runs it, outside the tool-schema fallback.
+- An effort rejection (`is_reasoning_effort_rejected_error`) sends the request again at the next level (`xai-grok-sampler/src/effort_fallback.rs`). A 400 or 422 counts when it names an effort. A 500 counts when it names the reasoning effort, which is how llama.cpp answers.
+- The order of the levels is: weaker levels nearest first, then stronger. No level falls to `none`. A rejected `none` goes up to the weakest level the model takes. Every `conversation*` method runs it, outside the tool-schema fallback.
 - Each (base URL, model) keeps the levels it rejected and took, process-wide. A rejected level is skipped on later requests. A level it took is sent with no copy kept for a resend.
 - A listing row with only `capabilities.supports_reasoning: true` offers the whole minimal..max ladder and relies on this fallback (`parse_remote_model_value`).
 
