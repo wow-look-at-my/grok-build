@@ -1,5 +1,4 @@
-//! Config-file settings that a running session reads directly from its own
-//! fields rather than from the built agent. A config reload applies these.
+//! Config-file settings that a running session reads directly from its own fields rather than from the built agent.
 
 use std::collections::HashMap;
 
