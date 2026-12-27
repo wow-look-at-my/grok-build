@@ -1,7 +1,7 @@
 name: Dependabot auto-merge
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
 
 permissions:
@@ -16,7 +16,6 @@ concurrency:
 jobs:
   enable-auto-merge:
     name: Enable auto-merge
-    # The Dependabot condition sits on the step rather than on the job. A run whose only job is skipped concludes "skipped", and the org's all-builds gate counts that conclusion as a failed build. Every pull request that is not Dependabot's carried a red "Dependabot auto-merge" build. The job now answers for every pull request and only the merge step is Dependabot's.
     runs-on: ${{ github.event.repository.visibility == 'public' && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}
     steps:
       - name: Enable native auto-merge
