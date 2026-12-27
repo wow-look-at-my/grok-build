@@ -152,17 +152,32 @@ pub struct UserContext {
 }
 impl UserContext {
     pub fn collect() -> Self {
-        let default_language = whoami::Language::En(whoami::Country::Any);
-        let lang = whoami::langs()
-            .ok()
-            .and_then(|mut langs| langs.next())
-            .unwrap_or(default_language);
+        let (language, country) = locale_from_env();
         Self {
-            country: lang.country().to_string(),
-            language: lang.to_string(),
+            country,
+            language,
             timestamp: Local::now().to_rfc3339_opts(SecondsFormat::Millis, true),
         }
     }
+}
+/// Preferred language and country of the process, from the locale environment it runs under.
+/// whoami 2.x no longer exposes a language iterator or a country type, so the locale is the source.
+fn locale_from_env() -> (String, String) {
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|key| std::env::var(key).ok().filter(|value| !value.is_empty()))
+        .unwrap_or_default();
+    // The tag is what precedes the encoding suffix: `en_US` in `en_US.UTF-8`.
+    let tag = locale.split(['.', '@']).next().unwrap_or("");
+    let mut subtags = tag.split(['_', '-']).filter(|subtag| !subtag.is_empty());
+    let primary = subtags.next().unwrap_or("en");
+    // A bare `C` or `POSIX` locale names no language, only a character encoding.
+    let language = match primary {
+        "C" | "POSIX" => String::from("en"),
+        _ => primary.to_lowercase(),
+    };
+    let country = subtags.next().unwrap_or_default().to_uppercase();
+    (language, country)
 }
 static IS_CI: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 fn is_ci_env() -> bool {
