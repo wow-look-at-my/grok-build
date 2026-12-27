@@ -1,3 +1,5 @@
+// tests.rs holds many_functions.
+
 use std::fs;
 
 use super::*;
@@ -338,6 +340,102 @@ fn a_renamed_copy_is_a_duplicate_and_other_code_is_not() {
             .ends_with("a.rs"))
         .is_empty()
     );
+}
+
+/// `count` functions. `swapped` statements of each differ from the ones another `swapped` gives.
+fn many_functions(count: usize, swapped: usize) -> String {
+    let mut text = String::new();
+    for n in 0..count {
+        text.push_str(&format!(
+            "fn work_{n}(a: u32, b: u32) -> u32 {{\n    let mut t = {n};\n"
+        ));
+        for line in 0..24 {
+            let op =
+                ["+", "*", "^", "|", "&", "-", "%"][(n / 7usize.pow(line % 4) + line as usize) % 7];
+            if (line as usize) < swapped {
+                text.push_str(&format!("    if t {op} {line} > b {{ t = a {op} b; }}\n"));
+            } else {
+                text.push_str(&format!("    t = t {op} (a {op} {line}) + b;\n"));
+            }
+        }
+        text.push_str("    t\n}\n");
+    }
+    text
+}
+
+/// What `dups_of_file` found: each function with its percent and the copies it names.
+fn found(index: &Index, path: &Path) -> Vec<(String, u32, Vec<(PathBuf, u32)>)> {
+    dups_of_file(index, path, 90, 30, &|_| true)
+        .into_iter()
+        .map(|group| {
+            let own = group.members[0].symbol.name.clone();
+            let copies = group.members[1..]
+                .iter()
+                .map(|m| (m.path.clone(), m.symbol.start_line))
+                .collect();
+            (own, group.similarity, copies)
+        })
+        .collect()
+}
+
+#[test]
+fn the_body_table_finds_what_a_comparison_with_every_body_finds() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    for swapped in 0..12 {
+        write(
+            root,
+            &format!("m{swapped}.rs"),
+            &many_functions(60, swapped),
+        );
+    }
+    write(root, "same.rs", &many_functions(30, 1));
+    let edited = root.join("m1.rs");
+    let table = Index::with_cache_file(root, None);
+    table.warm(&[], root).expect("warm");
+    // This index has no table, so it compares each held body.
+    let every = Index::with_cache_file(root, None);
+    let files = every.source_files(&[], root).expect("files");
+    every.store.outlines(&files.files);
+
+    let want = found(&every, &edited);
+    assert!(want.iter().any(|(_, percent, _)| *percent == 100));
+    assert!(want.iter().any(|(_, percent, _)| *percent < 100));
+    assert_eq!(found(&table, &edited), want);
+}
+
+#[test]
+fn a_warm_index_follows_edits_new_files_and_files_that_go() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write(root, "a.rs", DUPLICATES);
+    write(root, "z.rs", "fn small() {}\n");
+    let index = Index::with_cache_file(root, None);
+    index.warm(&[], root).expect("warm");
+    let copy = root.join("z.rs");
+    assert!(found(&index, &copy).is_empty());
+
+    // An edit adds a copy.
+    write(root, "z.rs", COPY);
+    assert_eq!(found(&index, &copy).len(), 1);
+
+    // A file this process did not write itself: the copy in it is found at its new place.
+    write(root, "a.rs", &format!("// one more line\n{DUPLICATES}"));
+    let moved = found(&index, &copy);
+    assert_eq!(moved[0].2, [(root.join("a.rs"), 3)]);
+
+    // The table is built again after many changes, and still knows them.
+    for n in 0..300 {
+        write(root, &format!("n{n}.rs"), "fn small() {}\n");
+        index
+            .store
+            .outline(&root.join(format!("n{n}.rs")))
+            .expect("outline");
+    }
+    assert_eq!(found(&index, &copy), moved);
+
+    fs::remove_file(root.join("a.rs")).expect("remove");
+    assert!(found(&index, &copy).is_empty());
 }
 
 #[test]
