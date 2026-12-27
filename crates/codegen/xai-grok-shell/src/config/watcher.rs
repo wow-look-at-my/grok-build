@@ -1302,7 +1302,9 @@ mod tests {
         let mut debouncer = new_filtered_debouncer(
             Duration::from_millis(50),
             move |res: DebounceEventResult| {
-                let Ok(DebouncedEventBatch::Events(events)) = res else { return };
+                let Ok(DebouncedEventBatch::Events(events)) = res else {
+                    return;
+                };
                 if events
                     .iter()
                     .any(|event| discovery_change_for_path(&event.path).is_some())
@@ -1358,7 +1360,9 @@ mod tests {
         let mut debouncer = new_filtered_debouncer(
             Duration::from_millis(50),
             move |res: DebounceEventResult| {
-                let Ok(DebouncedEventBatch::Events(events)) = res else { return };
+                let Ok(DebouncedEventBatch::Events(events)) = res else {
+                    return;
+                };
                 if events
                     .iter()
                     .any(|event| discovery_change_for_path(&event.path).is_some())
@@ -1485,7 +1489,9 @@ mod tests {
         let mut debouncer = new_filtered_debouncer(
             Duration::from_millis(50),
             move |result: DebounceEventResult| {
-                let Ok(DebouncedEventBatch::Events(events)) = result else { return };
+                let Ok(DebouncedEventBatch::Events(events)) = result else {
+                    return;
+                };
                 if events
                     .iter()
                     .any(|event| event.path.starts_with(&root_for_handler))
@@ -1548,7 +1554,9 @@ mod tests {
         let mut debouncer = new_filtered_debouncer(
             Duration::from_millis(50),
             move |result: DebounceEventResult| {
-                let Ok(DebouncedEventBatch::Events(events)) = result else { return };
+                let Ok(DebouncedEventBatch::Events(events)) = result else {
+                    return;
+                };
                 if events
                     .iter()
                     .any(|event| discovery_change_for_path(&event.path).is_some())
