@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use notify::{RecursiveMode, Watcher};
-use notify_debouncer_mini::{DebounceEventResult, Debouncer, new_debouncer_opt};
+use notify_debouncer_mini::{
+    DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer_opt,
+};
 use tokio::sync::mpsc;
 
 const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(1000);
@@ -115,30 +117,38 @@ impl ConfigFileWatcher {
 
         let dest_watch_for_events = dest_watch.clone();
         let mut debouncer = new_filtered_debouncer(debounce, move |res: DebounceEventResult| {
-            let Ok(events) = res else { return };
-
             let mut saw_slot = false;
             let mut batch_events: Vec<ConfigChangeEvent> = Vec::new();
-            let live_dest = resolve_global_config_dest(&grok_home_buf);
-            for event in events {
-                if event
-                    .path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(is_config_file_name)
-                    && event.path.parent() == Some(grok_home_buf.as_path())
-                {
+            match res {
+                Ok(DebouncedEventBatch::Events(events)) => {
+                    let live_dest = resolve_global_config_dest(&grok_home_buf);
+                    for event in events {
+                        if event
+                            .path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(is_config_file_name)
+                            && event.path.parent() == Some(grok_home_buf.as_path())
+                        {
+                            saw_slot = true;
+                        }
+                        if let Some(evt) = classify_watched_path(
+                            &event.path,
+                            &grok_home_buf,
+                            live_dest.as_deref(),
+                            user_home_buf.as_deref(),
+                        ) && !batch_events.contains(&evt)
+                        {
+                            batch_events.push(evt);
+                        }
+                    }
+                }
+                Ok(DebouncedEventBatch::Rescan) => {
+                    // A rescan carries no paths and applies to every watched path: re-advertise the config classes this watcher owns.
                     saw_slot = true;
+                    batch_events.extend(rescan_config_changes(&grok_home_buf, &user_home_buf));
                 }
-                if let Some(evt) = classify_watched_path(
-                    &event.path,
-                    &grok_home_buf,
-                    live_dest.as_deref(),
-                    user_home_buf.as_deref(),
-                ) && !batch_events.contains(&evt)
-                {
-                    batch_events.push(evt);
-                }
+                _ => return,
             }
             if saw_slot && let Some(dest_watch) = &dest_watch_for_events {
                 dest_watch.refresh();
@@ -238,6 +248,23 @@ fn resolve_global_config_dest(grok_home: &Path) -> Option<PathBuf> {
     xai_grok_config::fs_atomic::resolve_atomic_destination(&slot)
         .ok()
         .map(|p| dunce::canonicalize(&p).unwrap_or(p))
+}
+
+/// Config changes to re-advertise after a backend rescan, which can drop events for any watched path.
+/// The rescan names no paths, so every config class this watcher follows is re-read from disk instead.
+fn rescan_config_changes(grok_home: &Path, user_home: &Option<PathBuf>) -> Vec<ConfigChangeEvent> {
+    let mut changes = vec![
+        ConfigChangeEvent::GlobalConfigChanged,
+        ConfigChangeEvent::ModelsCacheChanged,
+    ];
+    // An unreadable `auth.json` logs an auth-reload error, so only re-read it when it exists
+    if grok_home.join("auth.json").exists() {
+        changes.push(ConfigChangeEvent::AuthChanged);
+    }
+    if user_home.is_some() {
+        changes.push(ConfigChangeEvent::HomeClaudeJsonChanged);
+    }
+    changes
 }
 
 /// External dest-parent watch that retargets when the slot is rewritten A→B.
@@ -612,18 +639,28 @@ impl ProjectDiscoveryWatcher {
         let project_grok_for_events = project_grok.clone();
         let mut debouncer =
             new_filtered_debouncer(SKILLS_DEBOUNCE, move |res: DebounceEventResult| {
-                let Ok(events) = res else { return };
                 let mut change = None;
-                for next in events
-                    .iter()
-                    .filter(|event| event.path.starts_with(&project_grok_for_events))
-                    .filter_map(|event| discovery_change_for_path(&event.path))
-                {
-                    if next == DiscoveryChange::Skills {
-                        change = Some(next);
-                        break;
+                match res {
+                    Ok(DebouncedEventBatch::Events(events)) => {
+                        for next in events
+                            .iter()
+                            .filter(|event| event.path.starts_with(&project_grok_for_events))
+                            .filter_map(|event| discovery_change_for_path(&event.path))
+                        {
+                            if next == DiscoveryChange::Skills {
+                                change = Some(next);
+                                break;
+                            }
+                            change = Some(next);
+                        }
                     }
-                    change = Some(next);
+                    Ok(DebouncedEventBatch::Rescan) => {
+                        // Missed events can hide a change in any watched discovery dir, so re-run both scans
+                        let _ = tx.send(DiscoveryChange::Skills);
+                        let _ = tx.send(DiscoveryChange::Workflows);
+                        return;
+                    }
+                    _ => return,
                 }
                 if let Some(change) = change {
                     let _ = tx.send(change);
@@ -727,17 +764,27 @@ impl SkillsFileWatcher {
 
         let mut debouncer =
             new_filtered_debouncer(SKILLS_DEBOUNCE, move |res: DebounceEventResult| {
-                let Ok(events) = res else { return };
                 let mut change = None;
-                for next in events
-                    .iter()
-                    .filter_map(|event| discovery_change_for_path(&event.path))
-                {
-                    if next == DiscoveryChange::Skills {
-                        change = Some(next);
-                        break;
+                match res {
+                    Ok(DebouncedEventBatch::Events(events)) => {
+                        for next in events
+                            .iter()
+                            .filter_map(|event| discovery_change_for_path(&event.path))
+                        {
+                            if next == DiscoveryChange::Skills {
+                                change = Some(next);
+                                break;
+                            }
+                            change = Some(next);
+                        }
                     }
-                    change = Some(next);
+                    Ok(DebouncedEventBatch::Rescan) => {
+                        // Missed events can hide a change in any watched discovery dir, so re-run both scans
+                        let _ = tx.send(DiscoveryChange::Skills);
+                        let _ = tx.send(DiscoveryChange::Workflows);
+                        return;
+                    }
+                    _ => return,
                 }
                 if let Some(change) = change {
                     let _ = tx.send(change);
@@ -1255,7 +1302,9 @@ mod tests {
         let mut debouncer = new_filtered_debouncer(
             Duration::from_millis(50),
             move |res: DebounceEventResult| {
-                let Ok(events) = res else { return };
+                let Ok(DebouncedEventBatch::Events(events)) = res else {
+                    return;
+                };
                 if events
                     .iter()
                     .any(|event| discovery_change_for_path(&event.path).is_some())
@@ -1311,7 +1360,9 @@ mod tests {
         let mut debouncer = new_filtered_debouncer(
             Duration::from_millis(50),
             move |res: DebounceEventResult| {
-                let Ok(events) = res else { return };
+                let Ok(DebouncedEventBatch::Events(events)) = res else {
+                    return;
+                };
                 if events
                     .iter()
                     .any(|event| discovery_change_for_path(&event.path).is_some())
@@ -1438,7 +1489,9 @@ mod tests {
         let mut debouncer = new_filtered_debouncer(
             Duration::from_millis(50),
             move |result: DebounceEventResult| {
-                let Ok(events) = result else { return };
+                let Ok(DebouncedEventBatch::Events(events)) = result else {
+                    return;
+                };
                 if events
                     .iter()
                     .any(|event| event.path.starts_with(&root_for_handler))
@@ -1501,7 +1554,9 @@ mod tests {
         let mut debouncer = new_filtered_debouncer(
             Duration::from_millis(50),
             move |result: DebounceEventResult| {
-                let Ok(events) = result else { return };
+                let Ok(DebouncedEventBatch::Events(events)) = result else {
+                    return;
+                };
                 if events
                     .iter()
                     .any(|event| discovery_change_for_path(&event.path).is_some())
