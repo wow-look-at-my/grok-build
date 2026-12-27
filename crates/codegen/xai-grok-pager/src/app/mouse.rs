@@ -113,6 +113,12 @@ impl AgentView {
                     self.cancel_trigger_hint = Some(crate::app::actions::CancelTrigger::Mouse);
                     return InputOutcome::Action(Action::CancelTurn);
                 }
+                if self.hit_retry_error.contains(mouse.column, mouse.row)
+                    && !self.pos_occluded(mouse.column, mouse.row)
+                {
+                    self.click_retry_error();
+                    return InputOutcome::Changed;
+                }
                 if self
                     .privacy_banner
                     .hit_opt_in

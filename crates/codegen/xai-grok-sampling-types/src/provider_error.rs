@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use crate::error::MAX_USER_ERROR_BODY_CHARS;
+use crate::error::user_error_text;
 
 /// Everything salvageable from an upstream error body.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -57,9 +57,9 @@ impl ProviderError {
                 if !message_already_says(&self.message, slug)
                     && !slug.chars().all(|c| c.is_ascii_digit()) =>
             {
-                truncate_provider_message(&format!("{slug}: {}", self.message))
+                user_error_text(&format!("{slug}: {}", self.message))
             }
-            _ => truncate_provider_message(&self.message),
+            _ => user_error_text(&self.message),
         }
     }
 }
@@ -233,16 +233,6 @@ fn walk_object(obj: &Value) -> Option<ProviderError> {
             })
         }
     }
-}
-
-fn truncate_provider_message(s: &str) -> String {
-    let s = s.trim();
-    if s.chars().count() <= MAX_USER_ERROR_BODY_CHARS {
-        return s.to_owned();
-    }
-    let mut out: String = s.chars().take(MAX_USER_ERROR_BODY_CHARS).collect();
-    out.push('\u{2026}');
-    out
 }
 
 #[cfg(test)]
@@ -440,13 +430,11 @@ mod tests {
     }
 
     #[test]
-    fn display_message_is_length_capped_on_a_char_boundary() {
-        let long = "é".repeat(MAX_USER_ERROR_BODY_CHARS + 50);
+    fn display_message_is_whole() {
+        let long = "é".repeat(20_000);
         let body = serde_json::json!({ "error": { "message": long } }).to_string();
         let parsed = parse_provider_error(body.as_bytes()).expect("parses");
-        let shown = parsed.display_message();
-        assert_eq!(shown.chars().count(), MAX_USER_ERROR_BODY_CHARS + 1);
-        assert!(shown.ends_with('\u{2026}'));
+        assert_eq!(parsed.display_message(), long);
     }
 
     #[test]

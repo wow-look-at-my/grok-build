@@ -153,7 +153,7 @@ fn classified_retry_headline(reason: &str, error_type: Option<&str>) -> Option<S
 
 /// Otherwise the status is recovered from the message text.
 /// Server text is kept only when it adds information.
-/// A status-level next step is always kept when we have one.
+/// A status-level next step is kept, except beside a server fault that names its own cause.
 pub(crate) fn format_request_failure(
     status: Option<u16>,
     error_type: Option<WireErrorType>,
@@ -175,10 +175,13 @@ pub(crate) fn format_request_failure(
     let wire = refine_untyped_wire(wire, untyped, status, raw);
     let extracted = extract_error_detail(raw);
     let class = classify(status, wire);
-    let why = extracted
-        .filter(|d| !is_server_fault(status, wire) && !is_headline_echo(d, &class.headline))
-        .or_else(|| class.default_why.map(str::to_string));
-    let detail = compose_detail(why.as_deref(), class.action);
+    let said = extracted.filter(|d| !is_headline_echo(d, &class.headline));
+    // "Wait a minute" is wrong advice once the server has named the cause.
+    let action = class
+        .action
+        .filter(|_| said.is_none() || !is_server_fault(status, wire));
+    let why = said.or_else(|| class.default_why.map(str::to_string));
+    let detail = compose_detail(why.as_deref(), action);
     FormattedRequestFailure {
         status,
         headline: class.headline,
@@ -362,8 +365,7 @@ fn compose_detail(why: Option<&str>, action: Option<&str>) -> String {
     }
 }
 
-/// Server-fault responses (5xx and their wire equivalents) carry internal detail ("upstream exploded") users can't act on, so always use our copy.
-/// 429 stays client-side: its body may explain plan limits.
+/// A 5xx and its wire equivalents.
 fn is_server_fault(status: Option<u16>, wire: WireErrorType) -> bool {
     match status {
         Some(code) => code >= 500,
@@ -659,15 +661,17 @@ mod tests {
         );
         assert_eq!(formatted.status, Some(500));
         assert_eq!(formatted.headline, "Server error (500)");
+        assert_eq!(formatted.message(), "Server error (500): upstream exploded");
+    }
+
+    #[test]
+    fn a_500_that_names_no_cause_gets_the_generic_copy() {
+        let formatted =
+            format_request_failure(Some(500), Some(WireErrorType::Api), "Internal Server Error");
         assert_eq!(
             formatted.detail,
             "Something went wrong on our side. Wait a minute and send again."
         );
-        assert_eq!(
-            formatted.message(),
-            "Server error (500): Something went wrong on our side. Wait a minute and send again."
-        );
-        assert!(!formatted.message().contains("exploded"));
     }
 
     /// A parsed provider reason on a 4xx survives the banner formatting end-to-end.

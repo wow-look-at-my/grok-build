@@ -647,21 +647,27 @@ fn retry_label(
 /// Columns the reason rows are indented by, so they line up under the label.
 const RETRY_REASON_INDENT: u16 = 2;
 
-/// The error that caused a retry, wrapped to `width`. It is never cut: an
-/// error that makes the prompt go out again must be readable in full.
+/// Ends the last drawn row of a reason that has more rows than fit.
+const RETRY_REASON_MORE: &str = "… double-click for all";
+
+/// The error that the row reports while a retry runs.
+pub fn retry_reason<'a>(state: &AgentState, activity: &'a Option<TurnActivity>) -> Option<&'a str> {
+    let (AgentState::TurnRunning, Some(TurnActivity::Retrying { reason, .. })) = (state, activity)
+    else {
+        return None;
+    };
+    Some(reason.trim()).filter(|reason| !reason.is_empty())
+}
+
+/// The error that caused a retry, wrapped to `width`.
 fn retry_reason_lines(
     state: &AgentState,
     activity: &Option<TurnActivity>,
     width: u16,
 ) -> Vec<String> {
-    let (AgentState::TurnRunning, Some(TurnActivity::Retrying { reason, .. })) = (state, activity)
-    else {
+    let Some(reason) = retry_reason(state, activity) else {
         return Vec::new();
     };
-    let reason = reason.trim();
-    if reason.is_empty() {
-        return Vec::new();
-    }
     let wrap_width = width.saturating_sub(RETRY_REASON_INDENT).max(1) as usize;
     textwrap::wrap(reason, wrap_width)
         .into_iter()
@@ -671,7 +677,7 @@ fn retry_reason_lines(
 
 /// Rows the turn status needs at `width`: one, plus the wrapped retry reason.
 /// `max_rows` keeps the prompt on screen. A reason with more rows than that
-/// ends its last row in `…`.
+/// ends its last row in [`RETRY_REASON_MORE`].
 pub fn desired_height(
     state: &AgentState,
     activity: &Option<TurnActivity>,
@@ -703,10 +709,13 @@ fn render_retry_reason(
     if lines.len() > rows {
         lines.truncate(rows);
         if let Some(last) = lines.last_mut() {
-            if last.width() >= width as usize {
-                last.pop();
-            }
-            last.push('…');
+            let more = if width as usize > RETRY_REASON_MORE.width() {
+                RETRY_REASON_MORE
+            } else {
+                "…"
+            };
+            while last.width() + more.width() > width as usize && last.pop().is_some() {}
+            last.push_str(more);
         }
     }
     for (y, line) in (area.y + 1..).zip(lines) {
@@ -1064,7 +1073,7 @@ mod tests {
         assert_eq!(text(&shown), text(reason));
     }
 
-    /// A reason with more rows than the cap marks the cut with `…`.
+    /// A reason with more rows than the cap says how to read the rest.
     #[test]
     fn a_capped_retry_reason_says_it_was_cut() {
         let activity = retrying(&"word ".repeat(200));
@@ -1074,7 +1083,7 @@ mod tests {
         );
         let area = Rect::new(0, 0, 40, 4);
         let buf = render_retry(&activity, area);
-        assert!(row_text(&buf, 3).trim_end().ends_with('…'));
+        assert!(row_text(&buf, 3).trim_end().ends_with(RETRY_REASON_MORE));
     }
 
     /// Only a running turn carries the reason rows. A cancel reads `Cancelling…` alone.

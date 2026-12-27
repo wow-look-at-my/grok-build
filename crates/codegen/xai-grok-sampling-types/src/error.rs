@@ -572,6 +572,7 @@ impl SamplingError {
 
     /// The provider rejected the effort level the request carried, e.g.
     /// "reasoning_effort must be one of [minimal, low, medium]".
+    /// llama.cpp answers a refusal by the model's chat template with a.
     pub fn is_reasoning_effort_rejected_error(&self) -> bool {
         let SamplingError::Api {
             status, message, ..
@@ -579,13 +580,30 @@ impl SamplingError {
         else {
             return false;
         };
-        if *status != StatusCode::BAD_REQUEST && *status != StatusCode::UNPROCESSABLE_ENTITY {
-            return false;
-        }
         if self.is_reasoning_mandatory_error() || self.is_unsupported_backend_error() {
             return false;
         }
-        message.to_ascii_lowercase().contains("effort")
+        // The trace quotes template source, which can name the effort in any failure. Only the reason counts.
+        let reason = chat_template_refusal(message)
+            .unwrap_or(message)
+            .to_ascii_lowercase();
+        match *status {
+            StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY => reason.contains("effort"),
+            StatusCode::INTERNAL_SERVER_ERROR => {
+                reason.contains("reasoning effort") || reason.contains("reasoning_effort")
+            }
+            _ => false,
+        }
+    }
+
+    /// The model's chat template refused the request. The same request fails every time.
+    pub fn is_chat_template_error(&self) -> bool {
+        match self {
+            SamplingError::Api { message, .. } | SamplingError::StreamError { message, .. } => {
+                chat_template_refusal(message).is_some()
+            }
+            _ => false,
+        }
     }
 
     /// The server refused the service tier or the fast mode of the request.
@@ -908,9 +926,11 @@ impl SamplingError {
 
     /// Retry vetoes shared by every retry loop: the sampler actor's `classify_error` and one-shot callers like `/btw`.
     /// `x-should-retry: false`: the server says the request content caused the failure, not something transient;
-    /// Context-length overflow: deterministic; re-sending the same payload always fails.
+    /// Context-length overflow or a chat-template refusal: deterministic. Re-sending the same payload always fails.
     pub fn is_retry_vetoed(&self) -> bool {
-        self.should_retry_header() == Some(false) || self.is_context_length_error()
+        self.should_retry_header() == Some(false)
+            || self.is_context_length_error()
+            || self.is_chat_template_error()
     }
 }
 
@@ -1010,8 +1030,32 @@ pub fn parse_error_code(bytes: &[u8]) -> Option<ApiErrorCode> {
         .code
 }
 
-/// Max chars of a structured (JSON) error message shown to users.
-pub const MAX_USER_ERROR_BODY_CHARS: usize = 280;
+/// The reason in a llama.cpp chat-template trace, which reads
+/// "While executing <node> at line N in source: <source> Error: <reason>".
+fn chat_template_refusal(message: &str) -> Option<&str> {
+    let (_, trace) = message.split_once("While executing ")?;
+    let (_, reason) = trace
+        .rsplit_once("\nError: ")
+        .or_else(|| trace.rsplit_once("Error: "))?;
+    let reason = reason.trim();
+    let reason = reason
+        .strip_prefix("Jinja Exception:")
+        .unwrap_or(reason)
+        .trim();
+    (!reason.is_empty()).then_some(reason)
+}
+
+/// The whole error text a user gets. A chat-template trace ends with its
+/// reason, so the reason is repeated in front of the trace.
+pub(crate) fn user_error_text(message: &str) -> String {
+    let message = message.trim();
+    match chat_template_refusal(message) {
+        Some(reason) => {
+            format!("The model's chat template refused the request: {reason}\n{message}")
+        }
+        None => message.to_owned(),
+    }
+}
 
 /// Short status-based copy when the body is not a structured JSON error.
 ///
@@ -1050,17 +1094,6 @@ fn status_copy(status: StatusCode, subject: &str, service: &str) -> String {
     }
 }
 
-fn truncate_user_error(s: &str) -> String {
-    let s = s.trim();
-    let count = s.chars().count();
-    if count <= MAX_USER_ERROR_BODY_CHARS {
-        return s.to_owned();
-    }
-    let mut out: String = s.chars().take(MAX_USER_ERROR_BODY_CHARS).collect();
-    out.push('\u{2026}');
-    out
-}
-
 /// Format a known JSON error envelope; `None` if the body is not structured.
 fn structured_error_message(bytes: &[u8]) -> Option<String> {
     let rigid = std::str::from_utf8(bytes).ok().and_then(try_parse_error);
@@ -1082,14 +1115,14 @@ fn structured_error_message(bytes: &[u8]) -> Option<String> {
         } else {
             format!("{error_type}: {message}")
         };
-        return Some(truncate_user_error(&msg));
+        return Some(user_error_text(&msg));
     }
     if let Some(parsed) = parse_provider_error(bytes)
         && !parsed.message_is_markup()
     {
         return Some(parsed.display_message());
     }
-    rigid.map(|parsed| truncate_user_error(&parsed.message))
+    rigid.map(|parsed| user_error_text(&parsed.message))
 }
 
 /// Parse an API error body into a short string.
@@ -1097,14 +1130,14 @@ pub fn parse_error_bytes(bytes: &[u8]) -> String {
     structured_error_message(bytes).unwrap_or_else(|| "upstream error".into())
 }
 
-/// A plain-text error body, trimmed and capped. `None` for an empty body or
+/// A plain-text error body, trimmed. `None` for an empty body or
 /// markup. A gateway or an inference server often answers in plain text.
 fn plain_text_error_message(bytes: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(bytes).ok()?.trim();
     if text.is_empty() || text.starts_with('<') {
         return None;
     }
-    Some(truncate_user_error(text))
+    Some(user_error_text(text))
 }
 
 /// User-facing message for a failed API call. A structured JSON error
@@ -2017,12 +2050,54 @@ mod tests {
     }
 
     #[test]
-    fn structured_error_message_is_length_capped() {
-        let long_msg = "x".repeat(MAX_USER_ERROR_BODY_CHARS + 50);
+    fn a_long_error_message_is_not_cut() {
+        let long_msg = "x".repeat(20_000);
         let bytes = format!(r#"{{"error":{{"message":"{long_msg}","type":"server_error"}}}}"#);
-        let msg = parse_error_bytes(bytes.as_bytes());
-        assert!(msg.chars().count() <= MAX_USER_ERROR_BODY_CHARS + 1);
-        assert!(msg.ends_with('\u{2026}'));
+        assert_eq!(parse_error_bytes(bytes.as_bytes()), long_msg);
+    }
+
+    /// The error a llama.cpp chat-template trace becomes. Its source names the effort, as a real template does.
+    fn template_refusal(reason: &str) -> SamplingError {
+        let source = "{%- if reasoning_effort not in levels %}\n".repeat(20);
+        let trace = format!(
+            "\n------------\nWhile executing CallExpression at line 9, column 20 in source:\n{source}\nError: Jinja Exception: {reason}"
+        );
+        let body = serde_json::json!({
+            "type": "error",
+            "error": { "type": "api_error", "message": trace },
+        });
+        let status = StatusCode::INTERNAL_SERVER_ERROR;
+        SamplingError::Api {
+            status,
+            message: api_error_message_for_endpoint(
+                status,
+                body.to_string().as_bytes(),
+                "http://127.0.0.1:8080/v1/messages",
+            ),
+            model_metadata: None,
+            retry_after_secs: None,
+            should_retry: None,
+            error_code: None,
+        }
+    }
+
+    #[test]
+    fn a_template_refusal_of_the_effort_is_an_effort_rejection() {
+        let err = template_refusal("Unexpected reasoning effort: xhigh");
+        assert!(err.is_reasoning_effort_rejected_error(), "{err}");
+        let text = err.to_string();
+        assert!(
+            text.contains("refused the request: Unexpected reasoning effort: xhigh\n"),
+            "the reason comes first: {text}"
+        );
+        assert!(text.contains("While executing"), "the trace stays: {text}");
+    }
+
+    #[test]
+    fn another_template_refusal_is_no_effort_rejection_and_is_not_retried() {
+        let err = template_refusal("No user query found in messages.");
+        assert!(!err.is_reasoning_effort_rejected_error(), "{err}");
+        assert!(err.is_retry_vetoed(), "{err}");
     }
 
     /// Regression test: 403 Forbidden must NOT be classified as an auth error. Those cover content-safety blocks, ZDR-gated
@@ -2326,7 +2401,7 @@ mod tests {
     }
 
     #[test]
-    fn reasoning_effort_rejection_is_detected_only_on_a_400_or_422_naming_effort() {
+    fn reasoning_effort_rejection_is_detected_by_its_status_and_the_words_it_uses() {
         let api = |status, message: &str| SamplingError::Api {
             status,
             message: message.into(),
@@ -2338,7 +2413,12 @@ mod tests {
         let bad = "reasoning_effort must be one of [minimal, low, medium]";
         assert!(api(StatusCode::BAD_REQUEST, bad).is_reasoning_effort_rejected_error());
         assert!(api(StatusCode::UNPROCESSABLE_ENTITY, bad).is_reasoning_effort_rejected_error());
-        assert!(!api(StatusCode::INTERNAL_SERVER_ERROR, bad).is_reasoning_effort_rejected_error());
+        assert!(api(StatusCode::INTERNAL_SERVER_ERROR, bad).is_reasoning_effort_rejected_error());
+        assert!(!api(StatusCode::BAD_GATEWAY, bad).is_reasoning_effort_rejected_error());
+        assert!(
+            !api(StatusCode::INTERNAL_SERVER_ERROR, "best effort failed")
+                .is_reasoning_effort_rejected_error()
+        );
         assert!(
             !api(StatusCode::BAD_REQUEST, "context length exceeded")
                 .is_reasoning_effort_rejected_error()

@@ -846,10 +846,7 @@
             }) => {
                 assert_eq!(status, Some(500));
                 assert_eq!(headline, "Server error (500)");
-                assert_eq!(
-                    detail,
-                    "Something went wrong on our side. Wait a minute and send again."
-                );
+                assert_eq!(detail, "upstream exploded");
             }
             other => panic!("expected RequestFailed, got {other:?}"),
         }
