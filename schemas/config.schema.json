@@ -2294,7 +2294,7 @@
 						"boolean",
 						"null"
 					],
-					"description": "Startup cursor style: `None` (default) inherits the terminal's own style.\n`Some(true)` forces the legacy blinking block, `Some(false)` a steady block.\nConfig-file-only knob (no /settings row)."
+					"description": "Startup cursor style: `None` (default) inherits the terminal's own style.\n`Some(true)` forces the legacy blinking block, `Some(false)` a steady block.\nWritten by the pager's settings modal."
 				},
 				"screen_mode": {
 					"type": [

@@ -1347,6 +1347,27 @@ fn cursor_style_policy(cursor_blink: Option<bool>) -> CursorStylePolicy {
         Some(false) => CursorStylePolicy::ForceSteady,
     }
 }
+
+/// Apply a changed `[ui].cursor_blink` to the open terminal at once.
+pub(crate) fn apply_cursor_style_live(
+    writer: &crate::render::draw::EscapeWriter,
+    cursor_blink: Option<bool>,
+) {
+    match cursor_style_policy(cursor_blink) {
+        CursorStylePolicy::Inherit => {
+            writer.emit_command(SetCursorStyle::DefaultUserShape);
+        }
+        CursorStylePolicy::ForceBlinking => {
+            writer.emit_command(cursor::EnableBlinking);
+            writer.emit_command(SetCursorStyle::BlinkingBlock);
+        }
+        CursorStylePolicy::ForceSteady => {
+            writer.emit_command(cursor::DisableBlinking);
+            writer.emit_command(SetCursorStyle::SteadyBlock);
+        }
+    }
+    CURSOR_STYLE_FORCED.store(cursor_blink.is_some(), Ordering::Release);
+}
 /// Outcome of [`init_terminal`]: the live terminal and any startup type-ahead captured after raw mode was enabled.
 pub(crate) struct TerminalInit {
     pub terminal: PagerTerminal,

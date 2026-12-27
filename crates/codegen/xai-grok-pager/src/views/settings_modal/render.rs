@@ -1762,6 +1762,7 @@ pub(super) fn render_editing_value(
                 StringValidator::Any => "<type a value>",
                 StringValidator::HttpUrlOrEmpty => "<http://host/v1>",
                 StringValidator::TokenAmount => "<empty: no limit>",
+                StringValidator::Number => "<number>",
             },
             SettingKind::ModelContextLimits => "<empty: no limit, e.g. 350k>",
             _ => "",

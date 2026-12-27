@@ -26,8 +26,8 @@ A session over SSH lists neither row. A stored value still loads while its row i
 
 ## The session reload
 
-- `session_setting_inputs` (`config/reloader.rs`) lists the keys. A change to one sends `ConfigUpdate::SessionSettingsChanged`.
-- `handle_reload_session_settings` (`extensions/session_admin.rs`) resolves the values from the config on disk. It also writes the `[features]` rows into the agent's own config, because a new session and a new subagent read them from there.
+- `session_setting_inputs` (`config/reloader.rs`) lists the keys from `SESSION_SETTING_PATHS`: the session policy keys and the internal path of every config-file row in `CONFIG_ROWS` (`config/settings_runtime.rs`). A change to one sends `ConfigUpdate::SessionSettingsChanged`.
+- `handle_reload_session_settings` (`extensions/session_admin.rs`) resolves the values from the config on disk and re-resolves the agent's runtime fields (`Config::re_resolve_runtime_fields`). It also writes the `[features]` rows into the agent's own config, because a new session and a new subagent read them from there. A bash parameter the row carries goes in the reloaded settings.
 - `SessionActor::handle_reload_session_settings` (`acp_session_impl/settings_reload.rs`) takes them. The stop gates, split mode and the approval gate change at once. Bash stage capture, the ask-question timeout and subagent model inheritance are part of the built agent. A change to one sets `settings_rebuild_pending`.
 - `apply_pending_settings_rebuild` rebuilds the agent with its current definition. A running turn keeps its agent. The run loop calls it again at turn end, next to `apply_pending_mode_agent`.
 - A session that started with no `[ui]` config (no local terminal) keeps its start values for the `[ui]` keys (`reads_ui_config`).

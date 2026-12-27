@@ -1822,9 +1822,38 @@ impl Config {
     pub(crate) fn re_resolve_runtime_fields(&mut self, raw_config: &toml::Value) {
         match Self::new_from_toml_cfg(raw_config) {
             Ok(parsed_config) => {
+                self.features = parsed_config.features;
+                self.feature_values = parsed_config.feature_values;
+                self.goal = parsed_config.goal;
+                self.workflows = parsed_config.workflows;
+                self.doom_loop_recovery = parsed_config.doom_loop_recovery;
+                self.output_rate_floor = parsed_config.output_rate_floor;
+                self.long_reasoning_reminder = parsed_config.long_reasoning_reminder;
+                self.auto_mode = parsed_config.auto_mode;
+                self.prompt_suggestions = parsed_config.prompt_suggestions;
+                self.worktree = parsed_config.worktree;
                 self.memory = parsed_config.memory;
                 self.memory_v2 = parsed_config.memory_v2;
                 self.compaction = parsed_config.compaction;
+                self.toolset = parsed_config.toolset;
+                self.session = parsed_config.session;
+                self.agent = parsed_config.agent;
+                self.repo_changes_dedup = parsed_config.repo_changes_dedup;
+                self.skills = parsed_config.skills;
+                self.compat = parsed_config.compat;
+                self.plugins = parsed_config.plugins;
+                self.paths = parsed_config.paths;
+                self.cli = parsed_config.cli;
+                self.models = parsed_config.models;
+                self.config_models = parsed_config.config_models;
+                self.model_groups = parsed_config.model_groups;
+                self.harness = parsed_config.harness;
+                self.relay = parsed_config.relay;
+                self.cursor_worker = parsed_config.cursor_worker;
+                self.sandbox = parsed_config.sandbox;
+                self.subagents = parsed_config.subagents;
+                self.tools = parsed_config.tools;
+                self.storage = parsed_config.storage;
             }
             Err(error) => {
                 tracing::warn!(%error, "config parse failed during runtime re-resolution");

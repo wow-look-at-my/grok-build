@@ -310,7 +310,18 @@ fn commit_row(
         SettingKind::String { .. } => {
             focus_row(app, key);
             press(app, KeyCode::Enter, effects);
-            press(app, KeyCode::Char('x'), effects);
+            let digit = if matches!(
+                meta.kind,
+                SettingKind::String {
+                    validator: crate::settings::StringValidator::Number,
+                    ..
+                }
+            ) {
+                '1'
+            } else {
+                'x'
+            };
+            press(app, KeyCode::Char(digit), effects);
             let typed = settings_state(app)
                 .editing_buffer()
                 .map(str::to_owned)
@@ -533,6 +544,239 @@ fn the_walk_fails_on_a_row_with_no_runtime_support() {
             no_action.contains("the commit did not change the value"),
             "{no_action}"
         );
+    });
+}
+
+/// The process marker of the config round-trip walk; it sets `GROK_HOME` for its own process.
+const ROUND_TRIP_HOME: &str = "GROK_TEST_SETTINGS_ROUND_TRIP_HOME";
+
+fn insert_json_path(root: &mut serde_json::Value, path: &str, value: serde_json::Value) {
+    let segments: Vec<&str> = path.split('.').collect();
+    let mut cur = root;
+    for segment in &segments[..segments.len() - 1] {
+        cur = cur
+            .as_object_mut()
+            .expect("a config object")
+            .entry((*segment).to_owned())
+            .or_insert_with(|| serde_json::json!({}));
+    }
+    cur.as_object_mut()
+        .expect("a config object")
+        .insert(segments[segments.len() - 1].to_owned(), value);
+}
+
+fn get_json_path<'a>(root: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
+    let mut cur = root;
+    for segment in path.split('.') {
+        cur = cur.as_object()?.get(segment)?;
+    }
+    Some(cur)
+}
+
+fn sample_json_value(def: &crate::settings::config_rows::ConfigRowDef) -> serde_json::Value {
+    use crate::settings::SettingValue;
+    use crate::settings::config_rows::RowKindDef;
+    match def.kind {
+        RowKindDef::Bool { default } => serde_json::json!(!default),
+        RowKindDef::Int { default, min, max } => {
+            let sample = if default < max {
+                default + 1
+            } else {
+                default - 1
+            };
+            debug_assert!(sample >= min);
+            serde_json::json!(sample)
+        }
+        RowKindDef::Number { default } => {
+            let sample = if default.is_empty() {
+                1.5
+            } else {
+                default.parse::<f64>().expect("a numeric default") + 1.5
+            };
+            serde_json::json!(sample)
+        }
+        RowKindDef::Text { default, .. } => {
+            serde_json::json!(if default == "x" { "y" } else { "x" })
+        }
+        RowKindDef::OptionalInt { .. } => serde_json::json!(3),
+        RowKindDef::NullableBool { default, .. } => serde_json::json!(default != Some(true)),
+        RowKindDef::Enum {
+            default, choices, ..
+        } => {
+            let pick = choices
+                .iter()
+                .find(|choice| choice.canonical != default && !choice.canonical.is_empty())
+                .unwrap_or_else(|| panic!("`{}` has a non-default choice", def.key));
+            serde_json::json!(pick.canonical)
+        }
+    }
+}
+
+fn committed_json_value(
+    def: &crate::settings::config_rows::ConfigRowDef,
+    value: &crate::settings::SettingValue,
+) -> serde_json::Value {
+    use crate::settings::SettingValue;
+    use crate::settings::config_rows::RowKindDef;
+    match (def.kind, value) {
+        (RowKindDef::Bool { .. }, SettingValue::Bool(b)) => serde_json::json!(b),
+        (RowKindDef::Int { .. }, SettingValue::Int(i)) => serde_json::json!(i),
+        (RowKindDef::Number { .. }, SettingValue::String(s)) => {
+            serde_json::json!(s.parse::<f64>().expect("a numeric value"))
+        }
+        (RowKindDef::OptionalInt { .. }, SettingValue::String(s)) => {
+            serde_json::json!(s.parse::<i64>().expect("a whole-number value"))
+        }
+        (RowKindDef::Text { .. }, SettingValue::String(s)) => serde_json::json!(s),
+        (RowKindDef::NullableBool { .. }, SettingValue::Enum(s)) => {
+            serde_json::json!(*s == "true")
+        }
+        (RowKindDef::Enum { .. }, SettingValue::Enum(s)) => serde_json::json!(s),
+        (_, other) => panic!("`{}` cannot hold {other:?}", def.key),
+    }
+}
+
+/// A config file with every generic config row set to a non-default value is
+/// shown by the rows. A commit through the sheet writes the committed value at
+/// the same JSON key of `config.json` while sibling keys stay.
+#[test]
+fn config_rows_round_trip_from_config_json_through_the_sheet() {
+    let Some(home) = std::env::var_os(ROUND_TRIP_HOME) else {
+        let home = tempfile::TempDir::new().expect("temp home");
+        let test = format!(
+            "{}::config_rows_round_trip_from_config_json_through_the_sheet",
+            module_path!()
+                .split_once("::")
+                .map_or("", |(_, module)| module)
+        );
+        #[allow(clippy::disallowed_methods)]
+        let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .env("GROK_HOME", home.path())
+            .env(ROUND_TRIP_HOME, home.path())
+            .args(["--exact", "--nocapture", test.as_str()])
+            .output()
+            .expect("the test binary starts again");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            output.status.success() && text.contains("1 passed"),
+            "the round trip failed in its own process:\n{text}"
+        );
+        return;
+    };
+    let home = std::path::PathBuf::from(home);
+    let _gates = RowGates::open();
+    let config_path = home.join("config.json");
+    let rows = crate::settings::config_rows::CONFIG_ROWS.as_slice();
+    assert!(!rows.is_empty(), "the config table has rows");
+
+    let mut document = serde_json::json!({
+        "ui": { "hints": { "keep": true } },
+        "customSibling": { "keep": "yes" }
+    });
+    for def in rows {
+        insert_json_path(&mut document, def.json_path, sample_json_value(def));
+    }
+    std::fs::write(
+        &config_path,
+        serde_json::to_string_pretty(&document).unwrap(),
+    )
+    .expect("config written");
+    let tree = xai_grok_config::read_config_tree(&config_path).expect("config parses");
+    let expected = crate::settings::config_rows::config_values_from_root(&tree);
+
+    let mut app = running_app();
+    app.config_values = expected.clone();
+    let _ = dispatch(Action::OpenSettings, &mut app);
+    for def in rows {
+        let want = expected
+            .get(def.key)
+            .unwrap_or_else(|| panic!("`{}` has a value", def.key));
+        assert_ne!(
+            *want,
+            crate::settings::config_rows::default_value(def),
+            "`{}` fixture must be non-default",
+            def.key
+        );
+        assert_eq!(
+            live_value(&app, def.key),
+            Some(want.clone()),
+            "`{}` row reads the hand-set config value",
+            def.key
+        );
+        assert_eq!(
+            settings_state(&app).value_for(def.key),
+            Some(want.clone()),
+            "`{}` open sheet shows the hand-set config value",
+            def.key
+        );
+    }
+
+    std::fs::write(
+        &config_path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "ui": { "hints": { "keep": true } },
+            "customSibling": { "keep": "yes" }
+        }))
+        .unwrap(),
+    )
+    .expect("config reset");
+    let mut app = running_app();
+    let _ = dispatch(Action::OpenSettings, &mut app);
+    let runtime = tokio::runtime::Runtime::new().expect("tokio runtime");
+    runtime.block_on(async {
+        for def in rows {
+            let meta = app
+                .settings_registry
+                .find(def.key)
+                .cloned()
+                .unwrap_or_else(|| panic!("`{}` is registered", def.key));
+            let mut effects = Vec::new();
+            let _ = commit_row(&mut app, &meta, &mut effects);
+            let after = live_value(&app, def.key)
+                .unwrap_or_else(|| panic!("`{}` has a value after the commit", def.key));
+            assert_ne!(
+                after,
+                crate::settings::config_rows::default_value(def),
+                "`{}` commit lands on a non-default value",
+                def.key
+            );
+            assert_eq!(
+                settings_state(&app).value_for(def.key),
+                Some(after.clone()),
+                "`{}` open sheet shows the committed value",
+                def.key
+            );
+            crate::app::effects::persist_setting(def.key, after.clone())
+                .await
+                .unwrap_or_else(|error| panic!("`{}` persists: {error}", def.key));
+            let written: serde_json::Value = serde_json::from_str(
+                &std::fs::read_to_string(&config_path).expect("config readable"),
+            )
+            .expect("config is JSON");
+            assert_eq!(
+                get_json_path(&written, def.json_path),
+                Some(&committed_json_value(def, &after)),
+                "`{}` is written at `{}` in config.json",
+                def.key,
+                def.json_path
+            );
+            assert_eq!(
+                get_json_path(&written, "customSibling.keep"),
+                Some(&serde_json::json!("yes")),
+                "`{}`: a sibling key stays",
+                def.key
+            );
+            assert_eq!(
+                get_json_path(&written, "ui.hints.keep"),
+                Some(&serde_json::json!(true)),
+                "`{}`: a sibling ui key stays",
+                def.key
+            );
+        }
     });
 }
 

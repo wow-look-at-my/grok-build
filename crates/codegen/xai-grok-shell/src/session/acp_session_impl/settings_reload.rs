@@ -16,7 +16,7 @@ impl SessionActor {
         let spec = &self.rebuild_spec;
         self.permissions
             .set_remember_tool_approvals(settings.remember_tool_approvals);
-        let mut rebuild = false;
+        let mut rebuild = settings.rebuild_config;
         if spec.reads_ui_config {
             spec.reminder_policy.update(|policy| {
                 policy.stop_gate_unfinished_todos = settings.stop_gate_unfinished_todos;
@@ -26,7 +26,16 @@ impl SessionActor {
             self.apply_reminder_policy_when_free();
         }
         spec.tool_params_json.update(|params| {
-            if spec.reads_ui_config
+            if let Some(mut bash) = settings.bash.clone() {
+                bash.insert(
+                    CAPTURE_PIPELINE_STAGES.to_owned(),
+                    serde_json::Value::Bool(settings.split_and_tee_commands),
+                );
+                if params.bash.as_ref() != Some(&bash) {
+                    params.bash = Some(bash);
+                    rebuild = true;
+                }
+            } else if spec.reads_ui_config
                 && let Some(bash) = params.bash.as_mut()
             {
                 let capture = serde_json::Value::Bool(settings.split_and_tee_commands);

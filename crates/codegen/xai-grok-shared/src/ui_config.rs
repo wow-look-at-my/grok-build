@@ -201,7 +201,7 @@ pub struct UiConfig {
     pub prompt_suggestions: Option<bool>,
     /// Startup cursor style: `None` (default) inherits the terminal's own style.
     /// `Some(true)` forces the legacy blinking block, `Some(false)` a steady block.
-    /// Config-file-only knob (no /settings row).
+    /// Written by the pager's settings modal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor_blink: Option<bool>,
     /// `"fullscreen"` | `"minimal"`; unset uses the product default, fullscreen.

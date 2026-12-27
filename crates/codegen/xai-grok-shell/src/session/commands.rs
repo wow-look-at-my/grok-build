@@ -32,7 +32,11 @@ pub struct ReloadedSessionSettings {
     pub remember_tool_approvals: bool,
     /// `[toolset.ask_user_question]` as the ask tool's parameters.
     pub ask_user_question: Option<serde_json::Map<String, serde_json::Value>>,
+    /// `[toolset.bash]` as the bash tool's parameters.
+    pub bash: Option<serde_json::Map<String, serde_json::Value>>,
     pub subagent_model_inheritance: crate::agent::config::Resolved<bool>,
+    /// Any config-file setting changed: rebuild the built agent at the next idle point.
+    pub rebuild_config: bool,
 }
 /// The parent's exact tool schema paired with the selection mode it advertised.
 #[derive(Debug, Clone)]

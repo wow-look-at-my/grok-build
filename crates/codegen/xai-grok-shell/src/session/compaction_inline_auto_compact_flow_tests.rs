@@ -1657,7 +1657,9 @@ async fn a_settings_reload_applies_to_a_running_session_and_rebuilds_its_tools()
                 split_and_tee_commands: split,
                 remember_tool_approvals: true,
                 ask_user_question: None,
+                bash: None,
                 subagent_model_inheritance: Resolved::new(inheritance, ConfigSource::Config),
+                rebuild_config: false,
             };
             let bridge = |actor: &SessionActor| Arc::as_ptr(actor.agent.borrow().tool_bridge());
 
@@ -1758,7 +1760,9 @@ async fn a_settings_reload_rebuilds_the_tools_of_a_verbatim_fork_and_keeps_its_p
                     split_and_tee_commands: true,
                     remember_tool_approvals: true,
                     ask_user_question: None,
+                    bash: None,
                     subagent_model_inheritance: Resolved::new(true, ConfigSource::Config),
+                    rebuild_config: false,
                 })
                 .await;
             assert_ne!(
