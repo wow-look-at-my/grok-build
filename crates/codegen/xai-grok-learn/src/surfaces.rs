@@ -290,7 +290,8 @@ pub fn collect(home: &Path, sessions: &[SessionRecord]) -> Result<Surfaces> {
 
     let user_skills_dir = home.join("skills");
     let mut skills = skills_in(&user_skills_dir, Source::User, None, true);
-    let mut seen_dirs: BTreeSet<PathBuf> = dunce::canonicalize(&user_skills_dir).into_iter().collect();
+    let mut seen_dirs: BTreeSet<PathBuf> =
+        dunce::canonicalize(&user_skills_dir).into_iter().collect();
     if let Some(agents) = xai_dirs::home_dir().map(|dir| dir.join(".agents").join("skills"))
         && let Ok(real) = dunce::canonicalize(&agents)
         && seen_dirs.insert(real)
@@ -421,7 +422,11 @@ pub fn collect(home: &Path, sessions: &[SessionRecord]) -> Result<Surfaces> {
         plugins,
         plugins_enabled_but_not_installed: enabled
             .into_iter()
-            .filter(|entry| !installed.keys().any(|name| lists(std::slice::from_ref(entry), name)))
+            .filter(|entry| {
+                !installed
+                    .keys()
+                    .any(|name| lists(std::slice::from_ref(entry), name))
+            })
             .collect(),
         mcp_servers,
         hooks: entries(&home.join("hooks"))
@@ -441,16 +446,16 @@ mod tests {
     #[test]
     fn frontmatter_reads_plain_and_block_values() {
         let plain = "---\nname: \"ship\"\ndescription: Ship it\n---\nbody";
-        assert_eq!(
-            frontmatter(plain, "dir"),
-            ("ship".into(), "Ship it".into())
-        );
+        assert_eq!(frontmatter(plain, "dir"), ("ship".into(), "Ship it".into()));
         let block = "---\ndescription: >-\n  Line one\n  line two\nother: x\n---\n";
         assert_eq!(
             frontmatter(block, "dir"),
             ("dir".into(), "Line one line two".into())
         );
-        assert_eq!(frontmatter("no header", "dir"), ("dir".into(), String::new()));
+        assert_eq!(
+            frontmatter("no header", "dir"),
+            ("dir".into(), String::new())
+        );
     }
 
     #[test]

@@ -213,9 +213,21 @@ fn run_estimate(home: &Path, args: &CollectArgs, root: &Path) -> Result<i32> {
     let last = state::last_completed(home)?;
     let mut scopes: Vec<(&str, usize, Vec<&str>)> = vec![
         ("all", kept.len(), vec![]),
-        ("30d", since(kept, now - Duration::days(30)), vec!["--days", "30"]),
-        ("14d", since(kept, now - Duration::days(14)), vec!["--days", "14"]),
-        ("quick", kept.len().min(QUICK_SESSIONS), vec!["--limit", "25"]),
+        (
+            "30d",
+            since(kept, now - Duration::days(30)),
+            vec!["--days", "30"],
+        ),
+        (
+            "14d",
+            since(kept, now - Duration::days(14)),
+            vec!["--days", "14"],
+        ),
+        (
+            "quick",
+            kept.len().min(QUICK_SESSIONS),
+            vec!["--limit", "25"],
+        ),
     ];
     let new_sessions = last.map(|time| since(kept, time));
     if let Some(count) = new_sessions {
@@ -284,8 +296,7 @@ pub fn run(home: &Path, args: &CollectArgs) -> Result<i32> {
     if let Some(limit) = args.limit
         && scan.kept.len() > limit
     {
-        scan.dropped
-            .insert("beyond_limit", scan.kept.len() - limit);
+        scan.dropped.insert("beyond_limit", scan.kept.len() - limit);
         scan.kept.truncate(limit);
     }
 
@@ -365,7 +376,12 @@ pub fn run(home: &Path, args: &CollectArgs) -> Result<i32> {
         }),
     )?;
     if !scan.kept.is_empty() {
-        state::mark(home, &out, state::Status::Collected, state::Notes::default())?;
+        state::mark(
+            home,
+            &out,
+            state::Status::Collected,
+            state::Notes::default(),
+        )?;
     }
     crate::print_json(&json!({
         "run_dir": out,

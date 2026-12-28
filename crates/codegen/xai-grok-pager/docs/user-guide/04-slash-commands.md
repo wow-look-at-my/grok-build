@@ -305,6 +305,17 @@ The command returns right away — follow progress in `/workflow runs`, and the 
 
 Workflows use an absolute cumulative `agent_budget` cap on logical child-agent calls: every `agent()` call and every item in a `parallel()` panel spends one slot, while schema-correction retries don't. The default is 128, explicit values run 1–1,024, and a panel that would cross the remaining budget is rejected before any of its children launch. Model-launched workflows set `agent_budget` on the `workflow` tool; named slash launches accept `--agent-budget N` or an `agent_budget` field in their JSON args. Named launches can also set child reasoning effort with `--effort LEVEL` or JSON `effort`, without changing the current session's `/effort`; a child script's own `effort` option takes precedence. Separately, a host-configured cap (32 by default) bounds how many children run at a time per run; larger panels queue and still act as a barrier. `budget()` reports the cap as `total`, admitted calls as `spent`, `reserved` (always zero), and `remaining`.
 
+### `/learn`
+
+Read your own past sessions and tune your setup from them. It finds instructions you keep typing, skill lines that are incorrect, and skills, plugins or MCP servers you never use. It shows the price before it starts, and it changes nothing until you read the report and pick the actions.
+
+```
+/learn
+/learn --mode report --days 14
+```
+
+`grok learn` runs the steps behind it. It needs no other program. `grok learn collect --estimate` prints the price of each scope without a model call. Everything a run retires goes to `~/.grok/learn/trash/`.
+
 ### `/workflow`
 
 Launch a saved workflow, or manage a running one by its session-unique display name. Launch the same workflow twice and the display names are numbered (`review-changes`, `review-changes-2`); you never need the internal run IDs. Bare `/workflow` prints a text overview of this session's runs.
