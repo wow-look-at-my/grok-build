@@ -760,11 +760,13 @@ const SETTINGS_FEATURES: [crate::agent::config::Feature; 3] = [
 /// Resolve the settings a session reads at start from the config on disk, and send them to every session.
 /// The agent's own config takes the `[features]` rows too, so the next session starts with them.
 fn handle_reload_session_settings(agent: &MvpAgent) -> ExtResult {
+    let was_disable_web_search = agent.cfg.borrow().disable_web_search;
     let loaded = crate::config::load_effective_config_with_layers()
         .map_err(|e| acp::Error::internal_error().data(e.to_string()))?;
     agent.re_resolve_runtime_fields_and_sync_memory(&loaded.effective);
     let build_settings = agent.session_agent_build_settings();
     let runtime_settings = agent.session_runtime_settings();
+    let web_search_reenabled = was_disable_web_search && !build_settings.disable_web_search;
     {
         let mut cfg = agent.cfg.borrow_mut();
         for feature in SETTINGS_FEATURES {
@@ -820,9 +822,13 @@ fn handle_reload_session_settings(agent: &MvpAgent) -> ExtResult {
         runtime_settings: Some(runtime_settings),
     };
     drop(cfg);
-    send_reload_to_residents(agent, "session settings", || {
+    let result = send_reload_to_residents(agent, "session settings", || {
         SessionCommand::ReloadSessionSettings(Box::new(settings.clone()))
-    })
+    });
+    if web_search_reenabled {
+        let _ = send_aux_models_to_residents(agent);
+    }
+    result
 }
 
 /// Send the command from `command` to every resident session. `what` names the reload in the log.

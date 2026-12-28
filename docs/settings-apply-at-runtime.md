@@ -8,6 +8,8 @@ The app starts the watch at startup. With the row off the watch runs only that c
 
 A session over SSH lists neither row. A stored value still loads while its row is hidden.
 
+Keys read only at process or session start, keys that load with no effect. List, map, connection, definition and policy keys are excluded from the sheet.
+
 ## Where a change is applied
 
 | The value lives in | What applies a change |

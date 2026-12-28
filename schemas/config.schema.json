@@ -1883,7 +1883,7 @@
 				},
 				"disable_web_search": {
 					"type": "boolean",
-					"description": "Whether web search is force-disabled via `--disable-web-search` CLI flag.\nWhen true, the web search tool is never added to the agent toolset regardless of available credentials.",
+					"description": "Whether web search is disabled by config or `--disable-web-search`.\nWhen true, the web search tool is never added to the agent toolset regardless of available credentials.",
 					"default": false
 				},
 				"path_not_found_hints": {

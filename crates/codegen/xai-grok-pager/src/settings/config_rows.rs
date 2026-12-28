@@ -78,24 +78,6 @@ const CURSOR_BLINK_CHOICES: &[EnumChoice] = &[
     },
 ];
 
-const STREAM_TOOL_CALLS_CHOICES: &[EnumChoice] = &[
-    EnumChoice {
-        canonical: "",
-        display: "Inherit",
-        description: "Use the model's default.",
-    },
-    EnumChoice {
-        canonical: "true",
-        display: "On",
-        description: "Ask for streamed tool calls.",
-    },
-    EnumChoice {
-        canonical: "false",
-        display: "Off",
-        description: "Do not ask for streamed tool calls.",
-    },
-];
-
 const CANCEL_SUBAGENTS_CHOICES: &[EnumChoice] = &[
     EnumChoice {
         canonical: "ask",
@@ -161,12 +143,10 @@ pub fn config_row_defs() -> Vec<ConfigRowDef> {
     model_rows(&mut rows);
     session_rows(&mut rows);
     cli_rows(&mut rows);
-    memory_rows(&mut rows);
     mcp_rows(&mut rows);
     sandbox_rows(&mut rows);
     worktree_rows(&mut rows);
     compat_rows(&mut rows);
-    file_acceleration_rows(&mut rows);
     rows
 }
 
@@ -1051,15 +1031,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
 fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     use SettingCategory as C;
     rows.push(row(
-        "features.support_permission",
-        "features.support_permission",
-        C::Agent,
-        "Tool permission prompts",
-        "Allow the agent to ask permission before tool executions.",
-        &["permission", "approve", "prompt"],
-        RowKindDef::Bool { default: false },
-    ));
-    rows.push(row(
         "features.non_git_warning",
         "features.non_git_warning",
         C::Agent,
@@ -1396,15 +1367,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
         RowKindDef::Bool { default: true },
     ));
     rows.push(row(
-        "features.auto_wake",
-        "features.auto_wake",
-        C::Agent,
-        "Auto wake",
-        "Continue the conversation as soon as a background task or subagent finishes.",
-        &["wake", "background", "task"],
-        RowKindDef::Bool { default: true },
-    ));
-    rows.push(row(
         "features.subagent_worktree_snapshot",
         "features.subagent_worktree_snapshot",
         C::Agent,
@@ -1438,15 +1400,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
         "Terminal color theme",
         "Reveal the terminal-native theme during its rollout.",
         &["theme", "terminal", "color"],
-        RowKindDef::Bool { default: false },
-    ));
-    rows.push(row(
-        "features.file_acceleration",
-        "features.file_acceleration",
-        C::Agent,
-        "File acceleration",
-        "Hand local session files to an installed file accelerator.",
-        &["file", "acceleration", "speed"],
         RowKindDef::Bool { default: false },
     ));
 }
@@ -1683,45 +1636,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
         "Enrich path-not-found errors with the current directory and similar names.",
         &["path", "not", "found", "hint"],
         RowKindDef::Bool { default: false },
-    ));
-    const TOOLS_SHELL_ENVIRONMENT_POLICY_INHERIT_CHOICES: &[EnumChoice] = &[
-        EnumChoice {
-            canonical: "all",
-            display: "All",
-            description: "Inherit every parent variable.",
-        },
-        EnumChoice {
-            canonical: "core",
-            display: "Core",
-            description: "Core platform variables (PATH, HOME, SHELL, ...).",
-        },
-        EnumChoice {
-            canonical: "none",
-            display: "None",
-            description: "Inherit no variables.",
-        },
-    ];
-    rows.push(row(
-        "tools.shell_environment_policy.inherit",
-        "tools.shell_environment_policy.inherit",
-        C::Agent,
-        "Inherited environment",
-        "Which parent environment variables bash inherits.",
-        &["env", "inherit", "shell"],
-        RowKindDef::Enum {
-            default: "all",
-            choices: TOOLS_SHELL_ENVIRONMENT_POLICY_INHERIT_CHOICES,
-            aliases: &[],
-        },
-    ));
-    rows.push(row(
-        "tools.shell_environment_policy.ignore_default_excludes",
-        "tools.shell_environment_policy.ignore_default_excludes",
-        C::Agent,
-        "Skip default env excludes",
-        "Skip the built-in secret excludes (*KEY*, *SECRET*, *TOKEN*).",
-        &["env", "exclude", "secrets"],
-        RowKindDef::Bool { default: true },
     ));
 }
 fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
@@ -2457,97 +2371,7 @@ fn model_rows(rows: &mut Vec<ConfigRowDef>) {
             validator: StringValidator::Any,
         },
     ));
-    rows.push(row(
-        "models.temperature",
-        "models.temperature",
-        C::Models,
-        "Default temperature",
-        "Global sampling temperature when a model leaves it unset.",
-        &["model", "temperature", "sampling"],
-        RowKindDef::Number { default: "" },
-    ));
-    rows.push(row(
-        "models.top_p",
-        "models.top_p",
-        C::Models,
-        "Default top_p",
-        "Global top_p when a model leaves it unset.",
-        &["model", "top", "p", "sampling"],
-        RowKindDef::Number { default: "" },
-    ));
-    rows.push(row(
-        "models.max_completion_tokens",
-        "models.max_completion_tokens",
-        C::Models,
-        "Default max completion tokens",
-        "Global max completion tokens when a model leaves it unset.",
-        &["model", "tokens", "completion"],
-        RowKindDef::OptionalInt {
-            min: 0,
-            max: 4294967295,
-        },
-    ));
-    rows.push(row(
-        "models.max_retries",
-        "models.max_retries",
-        C::Models,
-        "Default max retries",
-        "Global inference retry default when a model leaves it unset.",
-        &["model", "retries", "inference"],
-        RowKindDef::OptionalInt {
-            min: 0,
-            max: 4294967295,
-        },
-    ));
-    rows.push(row(
-        "models.rate_limit_retry_threshold",
-        "models.rate_limit_retry_threshold",
-        C::Models,
-        "Rate-limit retry threshold",
-        "Total-attempt ceiling for rate-limited requests when a model leaves it unset.",
-        &["model", "rate", "limit", "retry"],
-        RowKindDef::OptionalInt {
-            min: 0,
-            max: 4294967295,
-        },
-    ));
-    rows.push(row(
-        "models.inference_idle_timeout_secs",
-        "models.inference_idle_timeout_secs",
-        C::Models,
-        "Inference idle timeout (s)",
-        "Global idle timeout for streaming inference when a model leaves it unset.",
-        &["model", "idle", "timeout"],
-        RowKindDef::OptionalInt {
-            min: 0,
-            max: 9000000000000000,
-        },
-    ));
-    rows.push(row(
-        "models.subagent_rate_limit_max_attempts",
-        "models.subagent_rate_limit_max_attempts",
-        C::Models,
-        "Subagent 429 attempts",
-        "Global subagent 429 wait-loop attempts (0-32); 0 disables the wait loop.",
-        &["model", "subagent", "rate", "limit"],
-        RowKindDef::Int {
-            default: 8,
-            min: 0,
-            max: 32,
-        },
-    ));
-    rows.push(row(
-        "models.stream_tool_calls",
-        "models.stream_tool_calls",
-        C::Models,
-        "Stream tool calls",
-        "Global tool-call streaming request shape; Inherit leaves the model's default.",
-        &["model", "stream", "tool", "calls"],
-        RowKindDef::NullableBool {
-            default: None,
-            choices: STREAM_TOOL_CALLS_CHOICES,
-        },
-    ));
+
     rows.push(row(
         "models.pricing.lookup_enabled",
         "models.pricing.lookup_enabled",
@@ -2573,151 +2397,7 @@ fn session_rows(rows: &mut Vec<ConfigRowDef>) {
             max: 100,
         },
     ));
-    rows.push(row(
-        "session.load_envrc",
-        "session.load_envrc",
-        C::Session,
-        "Load .envrc",
-        "Inject .envrc variables into bash.",
-        &["envrc", "env", "bash"],
-        RowKindDef::Bool { default: true },
-    ));
-    rows.push(row(
-        "session.compaction.pruning.enabled",
-        "session.compaction.pruning.enabled",
-        C::Session,
-        "Tool-result pruning",
-        "Trim old tool results from the conversation.",
-        &["pruning", "tool", "result"],
-        RowKindDef::Bool { default: true },
-    ));
-    rows.push(row(
-        "session.compaction.pruning.keep_last_n_turns",
-        "session.compaction.pruning.keep_last_n_turns",
-        C::Session,
-        "Pruning keep turns",
-        "Recent turns whose tool results are never pruned.",
-        &["pruning", "turns", "keep"],
-        RowKindDef::Int {
-            default: 3,
-            min: 0,
-            max: 1000000,
-        },
-    ));
-    rows.push(row(
-        "session.compaction.pruning.soft_trim_threshold",
-        "session.compaction.pruning.soft_trim_threshold",
-        C::Session,
-        "Soft trim threshold",
-        "Character threshold above which old tool results are soft-trimmed.",
-        &["pruning", "trim", "threshold"],
-        RowKindDef::Int {
-            default: 4000,
-            min: 0,
-            max: 1000000000,
-        },
-    ));
-    rows.push(row(
-        "session.compaction.pruning.soft_trim_head",
-        "session.compaction.pruning.soft_trim_head",
-        C::Session,
-        "Soft trim head",
-        "Characters kept from the start of a soft-trimmed result.",
-        &["pruning", "trim", "head"],
-        RowKindDef::Int {
-            default: 1500,
-            min: 0,
-            max: 1000000000,
-        },
-    ));
-    rows.push(row(
-        "session.compaction.pruning.soft_trim_tail",
-        "session.compaction.pruning.soft_trim_tail",
-        C::Session,
-        "Soft trim tail",
-        "Characters kept from the end of a soft-trimmed result.",
-        &["pruning", "trim", "tail"],
-        RowKindDef::Int {
-            default: 1500,
-            min: 0,
-            max: 1000000000,
-        },
-    ));
-    rows.push(row(
-        "session.compaction.pruning.hard_clear_age_turns",
-        "session.compaction.pruning.hard_clear_age_turns",
-        C::Session,
-        "Hard clear age",
-        "Turn age after which old tool results are replaced with a placeholder.",
-        &["pruning", "clear", "age"],
-        RowKindDef::Int {
-            default: 10,
-            min: 0,
-            max: 1000000,
-        },
-    ));
-    rows.push(row(
-        "session.repo_changes_dedup.enabled",
-        "session.repo_changes_dedup.enabled",
-        C::Session,
-        "Deduplicate repo changes",
-        "Deduplicate repo-changes output across turns.",
-        &["repo", "changes", "dedup"],
-        RowKindDef::Bool { default: true },
-    ));
-    rows.push(row(
-        "session.repo_changes_dedup.include_inline_fallback",
-        "session.repo_changes_dedup.include_inline_fallback",
-        C::Session,
-        "Inline fallback",
-        "Include inline content even when references exist.",
-        &["repo", "changes", "inline"],
-        RowKindDef::Bool { default: false },
-    ));
-    rows.push(row(
-        "session.repo_changes_dedup.max_inline_bytes",
-        "session.repo_changes_dedup.max_inline_bytes",
-        C::Session,
-        "Inline byte limit",
-        "Omit inline content larger than this; 0 means no limit.",
-        &["repo", "changes", "bytes"],
-        RowKindDef::Int {
-            default: 0,
-            min: 0,
-            max: 1000000000,
-        },
-    ));
-    rows.push(row(
-        "session.repo_changes_dedup.dedup_untracked",
-        "session.repo_changes_dedup.dedup_untracked",
-        C::Session,
-        "Deduplicate untracked",
-        "Deduplicate untracked files in repo-changes output.",
-        &["repo", "changes", "untracked"],
-        RowKindDef::Bool { default: true },
-    ));
-    rows.push(row(
-        "session.repo_changes_dedup.dedup_binary",
-        "session.repo_changes_dedup.dedup_binary",
-        C::Session,
-        "Deduplicate binary files",
-        "Deduplicate binary files in repo-changes output.",
-        &["repo", "changes", "binary"],
-        RowKindDef::Bool { default: true },
-    ));
-    rows.push(row(
-        "session.repo_changes_dedup.untracked_max_bytes",
-        "session.repo_changes_dedup.untracked_max_bytes",
-        C::Session,
-        "Untracked byte limit",
-        "Skip untracked files larger than this; 0 means no limit.",
-        &["repo", "changes", "untracked", "bytes"],
-        RowKindDef::Int {
-            default: 0,
-            min: 0,
-            max: 1000000000,
-        },
-    ));
+
     rows.push(row(
         "session.storage.cleanup_ttl_days",
         "session.storage.cleanup_ttl_days",
@@ -2753,27 +2433,9 @@ fn session_rows(rows: &mut Vec<ConfigRowDef>) {
             max: 9000000000000000,
         },
     ));
-    rows.push(row(
-        "session.relay.enabled",
-        "session.relay.enabled",
-        C::Session,
-        "Session relay sync",
-        "Enable session relay sync.",
-        &["relay", "sync", "session"],
-        RowKindDef::Bool { default: false },
-    ));
 }
 fn cli_rows(rows: &mut Vec<ConfigRowDef>) {
     use SettingCategory as C;
-    rows.push(row(
-        "cli.use_leader",
-        "cli.use_leader",
-        C::Advanced,
-        "Share one agent process",
-        "Share one agent process between every session on this machine.",
-        &["leader", "process", "agent"],
-        RowKindDef::Bool { default: true },
-    ));
     const CLI_WORKTREE_TYPE_CHOICES: &[EnumChoice] = &[
         EnumChoice {
             canonical: "linked",
@@ -2803,15 +2465,6 @@ fn cli_rows(rows: &mut Vec<ConfigRowDef>) {
             choices: CLI_WORKTREE_TYPE_CHOICES,
             aliases: &[],
         },
-    ));
-    rows.push(row(
-        "cli.session_registry",
-        "cli.session_registry",
-        C::Advanced,
-        "Session registry",
-        "Participate in the cross-process session registry.",
-        &["session", "registry", "process"],
-        RowKindDef::Bool { default: true },
     ));
     rows.push(row(
         "cli.session_picker_grouped",
@@ -2906,42 +2559,6 @@ fn cli_rows(rows: &mut Vec<ConfigRowDef>) {
             choices: CLI_GROVE_WORKTREE_CHOICES,
             aliases: &[],
         },
-    ));
-}
-fn memory_rows(rows: &mut Vec<ConfigRowDef>) {
-    use SettingCategory as C;
-    rows.push(row(
-        "memory.embedding.provider",
-        "memory.embedding.provider",
-        C::Agent,
-        "Embedding provider",
-        "Provider id for embedding calls.",
-        &["memory", "embedding", "provider"],
-        RowKindDef::Text {
-            default: "",
-            validator: StringValidator::Any,
-        },
-    ));
-    rows.push(row(
-        "memory.embedding.dimensions",
-        "memory.embedding.dimensions",
-        C::Agent,
-        "Embedding dimensions",
-        "Vector size to ask the embedding model for (empty uses the model's own).",
-        &["memory", "embedding", "dimensions"],
-        RowKindDef::OptionalInt {
-            min: 0,
-            max: 1000000,
-        },
-    ));
-    rows.push(row(
-        "memory.v2.capture_status_enabled",
-        "memory.v2.capture_status_enabled",
-        C::Agent,
-        "Memory capture status",
-        "Show memory-v2 capture lifecycle messages in the UI for debugging.",
-        &["memory", "capture", "status"],
-        RowKindDef::Bool { default: false },
     ));
 }
 fn mcp_rows(rows: &mut Vec<ConfigRowDef>) {
@@ -3093,22 +2710,6 @@ fn worktree_rows(rows: &mut Vec<ConfigRowDef>) {
         },
     ));
 }
-fn file_acceleration_rows(rows: &mut Vec<ConfigRowDef>) {
-    use SettingCategory as C;
-    rows.push(row(
-        "file_acceleration.routes",
-        "file_acceleration.routes",
-        C::Advanced,
-        "File acceleration routes",
-        "Route override passed to the installed file accelerator.",
-        &["file", "acceleration", "routes", "speed"],
-        RowKindDef::Text {
-            default: "",
-            validator: StringValidator::Any,
-        },
-    ));
-}
-
 fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
     use SettingCategory as C;
     rows.push(row(
