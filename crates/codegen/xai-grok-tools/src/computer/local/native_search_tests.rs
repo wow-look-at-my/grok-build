@@ -219,7 +219,7 @@ async fn the_served_search_reports_what_rg_reports() {
 async fn a_grep_opens_no_code_index() {
     let dir = tree();
     let input = serde_json::json!({"pattern": "fn", "path": dir.path()});
-    let (_, ended) = run(dir.path(), true, &[], &input).await;
+    let (_, ended) = run(dir.path(), &input, true, &[]).await;
     assert_eq!(ended, [Ok(())], "the search was served in process");
     assert!(!xai_code_index::index::Index::is_open(dir.path()));
 }
