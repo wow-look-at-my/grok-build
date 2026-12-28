@@ -4063,7 +4063,7 @@ mod tests {
         [
           {
             "name": "todo_write",
-            "description": "Create and manage a structured task list. The user sees this list live — it is your primary way to show progress.\n\nAdd as many items as the work needs — a small task may be one or two, a large one many more. Do not pad a small job into a fake checklist, and do not crush a large job into a handful of vague items. Skip for trivial single-step work. Check items off as you go; keep roughly one in_progress.\n\nWrites merge by id, so send only the items you are changing. An item you leave out is kept exactly as it was: there is no way to remove one. Work leaves the list by status only — completed when it is done, cancelled when it will not be done. Reword an item by sending its id with new content.\n\nAn item may carry a `verification` prompt. Marking such an item `completed` runs an independent verifier subagent against that condition first, passing the `verificationContext` the completion call supplies. The item is marked done only if the verifier reports the condition satisfied; otherwise it stays open and the failure is returned to you.\n\nEvery call returns the whole list with each item's id. Items can appear that you did not write (the user and the goal planner add them), so call with an empty `todos` array to read the current list and its ids before you update them.",
+            "description": "Create and manage a structured task list. The user sees this list live — it is your primary way to show progress.\n\nAdd as many items as the work needs — a small task may be one or two, a large one many more. Do not pad a small job into a fake checklist, and do not crush a large job into a handful of vague items. Skip for trivial single-step work. Check items off as you go; keep roughly one in_progress.\n\nWrites merge by id, so send only the items you are changing. An item you leave out is kept exactly as it was: there is no way to remove one. Work leaves the list by status only — completed when it is done, cancelled when it will not be done. Reword an item by sending its id with new content.\n\nAn item can wait for other items. Send `dependsOn` with the ids it waits for. The list draws it indented under them, and it cannot be in_progress until they are all finished. Finishing an item does not finish the items that wait for it: it makes them startable, and they move to the top level. A top-level item is one that can start now. Put work that cannot start yet under the item it waits for, and leave at the top level only what can run in parallel now.\n\nAn item may carry a `verification` prompt. Marking such an item `completed` runs an independent verifier subagent against that condition first, passing the `verificationContext` the completion call supplies. The item is marked done only if the verifier reports the condition satisfied; otherwise it stays open and the failure is returned to you.\n\nEvery call returns the whole list with each item's id. Items can appear that you did not write (the user and the goal planner add them), so call with an empty `todos` array to read the current list and its ids before you update them.",
             "parameters": {
               "$schema": "http://json-schema.org/draft-07/schema#",
               "required": [
@@ -4115,6 +4115,16 @@ mod tests {
                           "string",
                           "null"
                         ]
+                      },
+                      "dependsOn": {
+                        "description": "Ids of the items that must finish before this item can start. The list draws this item indented under them, and it cannot be `in_progress` until they are all finished. Omit to leave the dependencies unchanged. Send an empty array to clear them.",
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string"
+                        }
                       }
                     },
                     "required": [
