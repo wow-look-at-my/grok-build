@@ -15,7 +15,7 @@ ignore = { workspace = true }
 globset = { workspace = true }
 # ripgrep's own search libraries, so a served search reports what `rg` reports.
 # Pinned: the next release of each needs a newer rustc than rust-toolchain.toml names.
-grep-matcher = "=0.1.10"
+grep-matcher = "=0.1.9"
 grep-regex = "=0.1.14"
 grep-searcher = "=0.1.17"
 regex = { workspace = true }
