@@ -16,7 +16,7 @@ mod manager;
 use xai_grok_permission_rules::policy;
 mod prompter;
 mod read_only_script;
-pub use read_only_script::{ScriptSleep, bash_script_is_read_only, bash_script_sleep};
+pub use read_only_script::bash_script_is_read_only;
 pub use xai_grok_permission_rules::reasons;
 pub mod resolution {
     pub use crate::permission::managed_hooks::disabled_hooks_snapshot;
