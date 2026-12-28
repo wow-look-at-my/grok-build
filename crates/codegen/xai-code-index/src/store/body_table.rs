@@ -558,7 +558,8 @@ impl BodyTable {
         let len = usize::try_from(file.path_len).map_err(|_| damaged("a path is too long"))?;
         let mut raw = vec![0u8; len];
         read_at(&self.file, &mut raw, self.trailer.paths_at + file.path_at)?;
-        String::from_utf8(raw)
+        // A damaged path must not name some other file, so no byte is replaced.
+        std::str::from_utf8(&raw)
             .map(PathBuf::from)
             .map_err(|_| damaged("a path is not text"))
     }
