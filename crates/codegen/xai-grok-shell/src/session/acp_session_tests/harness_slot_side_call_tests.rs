@@ -494,6 +494,38 @@ async fn compaction_uses_a_dense_model_that_has_no_static_key() {
         .await;
 }
 
+/// The dense model's catalog key can equal the id the session sends to its own provider.
+/// The key still names the dense model's block, with its own id and endpoint.
+#[tokio::test(flavor = "current_thread")]
+async fn a_dense_model_key_that_equals_the_session_model_id_keeps_its_own_route() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _grx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, _prx) = tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let mut actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            let session = actor.reconstruct_full_config().await;
+            let key: &'static str = Box::leak(session.model.clone().into_boxed_str());
+            let tmp = tempfile::TempDir::new().unwrap();
+            actor.models_manager = crate::agent::remote_config::ModelsManager::new(
+                None,
+                indexmap::IndexMap::from([(key.to_string(), catalog_entry("dense-wire"))]),
+                agent_client_protocol::ModelId::new("default"),
+                std::sync::Arc::new(xai_grok_login::AuthManager::new(
+                    tmp.path(),
+                    Default::default(),
+                )),
+                crate::agent::config::Config::default(),
+            );
+            actor.harness_models = ResolvedHarnessModels::from_pairs(&[("compaction", key)]);
+            let (_, cfg) = actor.compaction_sampler().await.expect("sampler");
+            assert_eq!(cfg.model, "dense-wire");
+            assert_eq!(cfg.base_url, "http://127.0.0.1:9/v1");
+        })
+        .await;
+}
+
 /// Each compaction that switches to the session model says why. Another slot says it one time,
 /// and again after a `[models]` reload.
 #[tokio::test(flavor = "current_thread")]

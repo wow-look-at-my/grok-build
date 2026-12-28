@@ -1071,7 +1071,8 @@ impl SessionActor {
     )> {
         let slug = slug.to_string();
         let active_session_config = self.reconstruct_full_config().await;
-        if slug == active_session_config.model {
+        if slug == active_session_config.model && !self.names_another_route(&active_session_config)
+        {
             return None;
         }
         let mut cfg = match self.resolve_aux_sampler_config(&slug).await {
@@ -1098,6 +1099,20 @@ impl SessionActor {
                 None
             }
         }
+    }
+
+    /// True when the id the session sends is also the catalog key of another model or endpoint.
+    fn names_another_route(&self, session: &xai_grok_sampler::SamplerConfig) -> bool {
+        use xai_grok_sampling_types::model_endpoint::endpoint_url_key;
+        let models = self.models_manager.models();
+        let Some(entry) = models.get(&session.model) else {
+            return false;
+        };
+        let session_url = endpoint_url_key(&session.base_url);
+        let same_url = std::iter::once(entry.info.base_url.as_str())
+            .chain(entry.api_base_url.as_deref())
+            .any(|url| endpoint_url_key(url) == session_url);
+        !entry.info.has_model_id(&session.model) || !same_url
     }
 
     /// Tell the user that a call uses the session model, not the model they set, and why.
