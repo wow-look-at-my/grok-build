@@ -374,6 +374,8 @@ fn baseline_env_from_parent(
         ("GROK_DEFAULT_PERMISSION_MODE", "ask"),
         // The post-turn summary would send unscripted requests to the mock server and break exact wire-traffic assertions
         ("GROK_TURN_SUMMARY", "0"),
+        // A scripted model calls its tools with no todo list. A test of the structured-todo rules turns them on.
+        ("GROK_TODO_STRUCTURE", "0"),
         ("NO_PROXY", "127.0.0.1,localhost,::1"),
         ("no_proxy", "127.0.0.1,localhost,::1"),
         ("GIT_CONFIG_NOSYSTEM", "1"),

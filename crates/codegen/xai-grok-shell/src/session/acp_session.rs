@@ -2116,6 +2116,9 @@ mod rate_limit_backoff_tests;
 #[path = "acp_session_tests/turn/required_answer_tests.rs"]
 mod required_answer_tests;
 #[cfg(test)]
+#[path = "acp_session_tests/turn/todo_structure_tests.rs"]
+mod todo_structure_tests;
+#[cfg(test)]
 #[path = "acp_session_tests/turn/sampling_trace_tests.rs"]
 mod sampling_trace_tests;
 #[cfg(test)]

@@ -793,7 +793,8 @@ pub(crate) fn default_settings_with_subagent_rows(
                           moves to the background, and the model is told to start that item \
                           with a subagent or to put it under the item it waits for. An item \
                           that depends on another is drawn indented under it. Turn off to \
-                          remove both rules.",
+                          remove both rules. The GROK_TODO_STRUCTURE environment variable \
+                          wins over this row.",
             keywords: &[
                 "todo",
                 "todos",

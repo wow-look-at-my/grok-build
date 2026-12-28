@@ -190,6 +190,24 @@ pub(super) fn idle_items_stop_feedback(waiting_on: &str, directive: &str) -> Str
     )
 }
 
+/// Opens the rules reminder. A conversation that holds this line was told the rules.
+pub(super) const RULES_MARKER: &str = "Structured todos are on for this session.";
+
+/// The rules, told to the model before its first call so that the call is not a refused one.
+pub(super) fn rules_reminder(todo_tool: &str) -> String {
+    format!(
+        "{RULES_MARKER}\n\
+         - A call that changes something fails while no todo item is in_progress: an edit, a \
+         command that does more than read, an MCP call, a subagent that is not `explore`. \
+         Start an item with {todo_tool} first. A call that only reads always runs.\n\
+         - A top-level item is one that can start now. While one is still pending, a call that \
+         runs longer than a moment moves to the background, and you cannot end the turn to wait \
+         on background work. Give that item a dependsOn that names the item it waits for, or \
+         set it to in_progress and start a background subagent for it.\n\
+         - Finishing an item does not finish the items that wait for it. It makes them top-level."
+    )
+}
+
 /// The list as the `todo_write` calls of one response would leave it.
 pub(super) fn project_todo_writes<'a>(
     state: &TodoState,
@@ -221,6 +239,28 @@ impl SessionActor {
                 .toolset()
                 .tool_name_for_kind(ToolKind::Plan)
                 .is_some()
+    }
+
+    /// Tell the model the rules, unless the conversation already holds them. A compaction drops them, and the next turn tells them again.
+    pub(super) async fn maybe_inject_todo_structure_rules(&self) {
+        if !self.todo_structure_applies() {
+            return;
+        }
+        let told = self
+            .chat_state_handle
+            .get_conversation()
+            .await
+            .iter()
+            .any(|item| {
+                matches!(item, ConversationItem::User(_))
+                    && item.text_content().contains(RULES_MARKER)
+            });
+        if told {
+            return;
+        }
+        self.push_system_reminder(&rules_reminder(
+            &self.tool_name_for_kind_or(ToolKind::Plan, "todo_write"),
+        ));
     }
 
     fn tool_name_for_kind_or(&self, kind: ToolKind, fallback: &str) -> String {

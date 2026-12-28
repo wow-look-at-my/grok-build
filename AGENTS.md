@@ -372,6 +372,10 @@ Every one of those is the test doing its job. Making them pass there means weake
 - While the answer is owed, `execute_tool_calls_with_chains` fails every call and runs none. A reply with text and no tool call is the answer. The turn loop then sends `RESUME_WORK_REMINDER` and makes another request. The answer does not end the turn. A question that arrives after the model's last reply gets its answer and no order to continue.
 - `asks_question` reads a sentence that ends with `?`, or with `/` when its last clause starts like a question. It skips code spans, fenced blocks and `>` quotes, so a query string, a path and a ternary do not count. The shell reads the setting through a cache keyed on the `config.json` mtime, so a change reaches a running session.
 
+## Structured-todo notes
+
+[docs/todo-structure-notes.md](docs/todo-structure-notes.md) holds this section. A call that changes something needs a todo item in progress. An item can wait for other items and is drawn under them. No call waits while a top-level item is still pending. `[ui].todo_structure` turns the rules off.
+
 ## Todo-stop-gate notes
 
 [docs/todo-stop-gate-notes.md](docs/todo-stop-gate-notes.md) holds this section.
