@@ -320,7 +320,7 @@ vte = "0.15.0"
 wait-timeout = "0.2"
 walkdir = "2"
 webbrowser = { version = "1.0.4" }
-webpki-roots = "0.26"
+webpki-roots = "1.0"
 which = "8"
 whoami = "2.1"
 wildmatch = "2"
