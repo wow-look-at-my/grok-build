@@ -27,6 +27,18 @@
 - `Catalog::set_change_source` takes a counter of file events. While the count stands still, the directory check is skipped.
 - No file text is kept. The next search reads an edit of a listed file.
 
+## Memory is bounded
+
+One process serves every session. A repository can hold millions of files. Never add a cache here with no byte limit.
+
+- A `grep` opens no index. It can name any folder of the machine, and a warm-up of each one held the symbols of every repository a session looked at. It uses `catalog::shared()`, which keeps file lists only.
+- `Store` holds outlines up to `MAX_HELD_BYTES`. `find` and `refs` parse the files they name. The duplicate check reads the body table. A full store costs time and no answer.
+- The registry keeps `MAX_INDEXES` workspaces.
+- The cache file is written and read as a stream, up to the same limit.
+- The kept file lists share `MAX_LISTS_BYTES`. A tree with more than `MAX_FILES` files is an error that asks for a smaller folder, and `grep` then runs `rg`.
+- A search takes no more than `max_results` match lines from one file.
+- `code-index warm <root>` prints what the store holds.
+
 ## Outlines
 
 - `outline/rules.rs` has one `visit_*` function for each grammar: Rust, Go, Python, TypeScript and TSX, JavaScript, C, C++, Java, C#, Bash and Ruby. `outline/text.rs` reads Markdown headings, and gives every other text file an outline from the shape of its lines.
@@ -37,12 +49,15 @@
 
 ## Lookups need no current index
 
-`find` and `refs` first search the file text for the name, then parse only the files that hold it. So the answer is right from the first call, and a file that changed is parsed again. The warm-up that parses every file runs on its own thread and makes later lookups cheaper. `dups` and the edit warning are the callers that need every outline. The warm-up uses half of the cores at the lowest priority (`background.rs`).
+`find` and `refs` first search the file text for the name, then parse only the files that hold it. So the answer is right from the first call, and a file that changed is parsed again. The warm-up that parses every file runs on its own thread and makes later lookups cheaper. `dups` and the edit warning are the callers that need every outline. The warm-up uses half of the cores, up to `MAX_WARM_THREADS`, at the lowest priority (`background.rs`).
 
 ## The duplicate check must not cost what the repository costs
 
-- `store/bodies.rs` keeps a sorted table of the first sketch values of each body. Similar sketches share one of those values, so a lookup compares a body only with the bodies under its own values. `the_body_table_finds_what_a_comparison_with_every_body_finds` proves the answers equal.
-- A file that changed after the table was built is compared directly. The table is built again after `REBUILD_AFTER` such files.
+- `store/body_table.rs` keeps every function body of the workspace in one file on disk, next to the saved outlines. It covers a repository of any size, whatever the outline store has room for. Reads go to the file, so memory does not follow the number of functions.
+- The file has a sorted section with the first sketch values of each body. Similar sketches share one of those values, so a lookup compares a body only with the bodies under its own values. `the_body_table_finds_what_a_comparison_with_every_body_finds` proves the answers equal.
+- The warm-up writes a new table. It copies the bodies of each file that kept its size and time, and parses the others. The walk makes no list of files.
+- A file that changed after the table was written is compared directly. The table is written again in the background after `REBUILD_AFTER` such files.
+- `dups` compares a small scope in memory, and a larger one (`MAX_DUP_FUNCTIONS`) through the table. `a_scope_too_large_for_memory_gives_the_same_groups` proves the answers equal.
 - `dups_of_file` reads from disk only the files it is about to name. Never add a check that touches each held file, such as `exists` or a glob match.
 - `code-index edit <root> <file>` times the check of one edit.
 

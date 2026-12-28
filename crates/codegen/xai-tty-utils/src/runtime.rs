@@ -46,6 +46,66 @@ pub fn capped_worker_threads() -> NonZeroUsize {
     cap_worker_threads(std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN))
 }
 
+/// How many heaps glibc may open.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const MAX_MALLOC_ARENAS: libc::c_int = 8;
+
+/// A freed block of this size or more goes back to the kernel at once.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const MALLOC_MMAP_THRESHOLD: libc::c_int = 1024 * 1024;
+
+/// A heap keeps at most this much free memory at its top.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const MALLOC_TRIM_THRESHOLD: libc::c_int = 4 * 1024 * 1024;
+
+/// Bound what the allocator keeps for its threads. Call it first in `main`, before any thread starts.
+pub fn bound_malloc() {
+    bound_glibc();
+}
+
+/// Size the pool that every parallel iterator of the process shares. rayon starts one thread for each core by default.
+/// Call it after the sandbox is applied: a thread that exists before is not confined.
+pub fn bound_rayon_pool() {
+    let threads = capped_worker_threads().get();
+    if let Err(error) = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .thread_name(|n| format!("rayon-{n}"))
+        .build_global()
+    {
+        // The parallel work still runs. It starts the default pool or uses the one that exists.
+        eprintln!("grok: cannot size the thread pool: {error}");
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn bound_glibc() {
+    for (name, option, value) in [
+        ("MALLOC_ARENA_MAX", libc::M_ARENA_MAX, MAX_MALLOC_ARENAS),
+        (
+            "MALLOC_MMAP_THRESHOLD_",
+            libc::M_MMAP_THRESHOLD,
+            MALLOC_MMAP_THRESHOLD,
+        ),
+        (
+            "MALLOC_TRIM_THRESHOLD_",
+            libc::M_TRIM_THRESHOLD,
+            MALLOC_TRIM_THRESHOLD,
+        ),
+    ] {
+        // The user's own setting wins.
+        if std::env::var_os(name).is_some() {
+            continue;
+        }
+        // SAFETY: mallopt takes integers and only changes the allocator's own settings.
+        if unsafe { libc::mallopt(option, value) } == 0 {
+            eprintln!("grok: the allocator refused {name}={value}");
+        }
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn bound_glibc() {}
+
 /// Cap the blocking pool and keep idle workers for the process lifetime.
 pub fn apply_blocking_pool(builder: &mut tokio::runtime::Builder) -> &mut tokio::runtime::Builder {
     builder

@@ -241,6 +241,7 @@ struct Capabilities {
 }
 const CAPABILITIES: Capabilities = Capabilities { diag: true };
 fn main() -> anyhow::Result<()> {
+    xai_tty_utils::runtime::bound_malloc();
     if !cfg!(debug_assertions) {
         xai_spawn::panic_isolation::abort_on_unisolated_panic();
     }
@@ -289,6 +290,7 @@ fn main() -> anyhow::Result<()> {
         .worker_threads(xai_tty_utils::runtime::capped_worker_threads().get())
         .enable_all();
     let rt = xai_tty_utils::runtime::build_with_blocking_pool(&mut builder)?;
+    xai_tty_utils::runtime::bound_rayon_pool();
     rt.block_on(run(args, cwd, oom_protection, oom_protect_applied))
 }
 /// The same binary serves sandbox containers and headless user machines.

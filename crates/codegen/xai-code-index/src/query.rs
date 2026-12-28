@@ -3,16 +3,17 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
-use crate::catalog::{WalkError, WalkSpec};
+use crate::catalog::{FileList, SpecFilter, WalkError, WalkSpec};
 use crate::index::Index;
 use crate::lang::Lang;
 use crate::outline::{Outline, Role, Symbol, SymbolKind, roles};
 use crate::search::{Outcome, SearchError, SearchMode, SearchOutput, SearchSpec, search_files};
-use crate::store::{MAX_PARSE_BYTES, comparable, copy_similarity};
+use crate::store::{MAX_PARSE_BYTES, MIN_TABLE_SIMILARITY, comparable, copy_similarity};
 
 /// A lookup parses at most this many files that hold the name.
 const MAX_CANDIDATES: usize = 4000;
@@ -52,12 +53,12 @@ impl From<SearchError> for QueryError {
 }
 
 /// The files of `scope`, and whether the walk named them (false for one file the caller named).
-fn scope_files(index: &Index, scope: &WalkSpec) -> Result<(Arc<Vec<PathBuf>>, bool), QueryError> {
+fn scope_files(index: &Index, scope: &WalkSpec) -> Result<(Arc<FileList>, bool), QueryError> {
     if scope.root.is_file() {
-        return Ok((Arc::new(vec![scope.root.clone()]), false));
+        return Ok((Arc::new(FileList::one(scope.root.clone())), false));
     }
     let (list, _) = index.catalog.list(scope)?;
-    Ok((Arc::new(list.files.clone()), true))
+    Ok((list, true))
 }
 
 /// `scope` with the size limit an outline has.
@@ -218,7 +219,8 @@ pub fn find(index: &Index, request: &FindRequest) -> Result<FindOutput, QueryErr
     let query = name_parts(name);
     let word = search_word(name);
     let scope = parse_scope(&request.scope);
-    let (files, walked) = scope_files(index, &scope)?;
+    let (list, walked) = scope_files(index, &scope)?;
+    let files = &list.files;
 
     let mut capped = false;
     let candidates: Vec<PathBuf> = if !walked || !is_wordy(&word) {
@@ -230,12 +232,12 @@ pub fn find(index: &Index, request: &FindRequest) -> Result<FindOutput, QueryErr
         spec.case_insensitive = true;
         spec.mode = SearchMode::Files;
         spec.max_file_bytes = Some(MAX_PARSE_BYTES);
-        let mut hits = search_files(&files, walked, &spec)?;
+        let mut hits = search_files(files, walked, &spec)?;
         if hits.files.len() > MAX_CANDIDATES {
             // Too many files: keep those that hold the word whole, in its own case.
             spec.case_insensitive = false;
             spec.word = true;
-            hits = search_files(&files, walked, &spec)?;
+            hits = search_files(files, walked, &spec)?;
         }
         capped = hits.files.len() > MAX_CANDIDATES;
         hits.files
@@ -336,14 +338,14 @@ pub fn refs(index: &Index, request: &RefsRequest) -> Result<RefsOutput, QueryErr
     let started = Instant::now();
     let word = search_word(&request.name);
     let scope = parse_scope(&request.scope);
-    let (files, walked) = scope_files(index, &scope)?;
+    let (list, walked) = scope_files(index, &scope)?;
     let mut spec = SearchSpec::new(word.clone());
     spec.fixed = true;
     spec.word = is_wordy(&word);
     spec.max_file_bytes = Some(MAX_PARSE_BYTES);
     spec.max_results = request.max_lines;
     spec.max_line_bytes = 400;
-    let hits = search_files(&files, walked, &spec)?;
+    let hits = search_files(&list.files, walked, &spec)?;
     let outcome = hits.outcome;
 
     let per_file: Vec<(RefFile, usize, usize, usize)> = hits
@@ -459,13 +461,13 @@ pub fn search(
     spec: &SearchSpec,
     with_outlines: bool,
 ) -> Result<SearchResult, QueryError> {
-    let (files, walked, list_cached) = if scope.root.is_file() {
-        (Arc::new(vec![scope.root.clone()]), false, false)
+    let (list, walked, list_cached) = if scope.root.is_file() {
+        (Arc::new(FileList::one(scope.root.clone())), false, false)
     } else {
         let (list, cached) = index.catalog.list(scope)?;
-        (Arc::new(list.files.clone()), true, cached)
+        (list, true, cached)
     };
-    let output = search_files(&files, walked, spec)?;
+    let output = search_files(&list.files, walked, spec)?;
     let outlines = if with_outlines {
         output
             .files
@@ -479,7 +481,7 @@ pub fn search(
         output,
         outlines,
         list_cached,
-        files_in_scope: files.len(),
+        files_in_scope: list.files.len(),
     })
 }
 
@@ -506,7 +508,8 @@ pub struct FilesOutput {
 /// The files whose path fits `pattern`.
 pub fn files(index: &Index, request: &FilesRequest) -> Result<FilesOutput, QueryError> {
     let started = Instant::now();
-    let (list, _) = scope_files(index, &request.scope)?;
+    let (held, _) = scope_files(index, &request.scope)?;
+    let list = &held.files;
     let pattern = request.pattern.trim();
     let base = &request.scope.root;
     let relative = |path: &Path| -> String {
@@ -591,30 +594,183 @@ pub struct DupGroup {
     pub similarity: u32,
     pub tokens: u32,
     pub members: Vec<DupMember>,
+    /// Copies that are not in `members`.
+    pub more: usize,
 }
 
 #[derive(Debug)]
 pub struct DupsOutput {
     /// The group that repeats the most code comes first.
     pub groups: Vec<DupGroup>,
+    /// How many groups there are. `groups` can hold fewer.
+    pub total: usize,
     pub functions: usize,
     pub files: usize,
     pub elapsed: Duration,
 }
 
-/// Functions whose bodies repeat, in the files of `scope`.
+/// A comparison in memory takes at most this many functions. A larger scope is compared through the body table.
+const MAX_DUP_FUNCTIONS: usize = 100_000;
+
+/// Groups read back from the body table, and the functions named in each.
+const MAX_TABLE_GROUPS: usize = 500;
+const MAX_TABLE_MEMBERS: usize = 50;
+
+/// Functions whose bodies repeat, in the files of `scope`. Every function is compared, whatever the size of the scope.
 pub fn dups(index: &Index, request: &DupsRequest) -> Result<DupsOutput, QueryError> {
-    let started = Instant::now();
-    index.wait_loaded();
+    dups_with_limit(index, request, MAX_DUP_FUNCTIONS)
+}
+
+fn dups_with_limit(
+    index: &Index,
+    request: &DupsRequest,
+    max_functions: usize,
+) -> Result<DupsOutput, QueryError> {
     let scope = parse_scope(&request.scope);
-    let (files, _) = scope_files(index, &scope)?;
-    let outlines = index.store.outlines(&files);
-    let members: Vec<DupMember> = outlines
+    let in_memory = match scope_files(index, &scope) {
+        Ok((list, _)) => dups_in_memory(index, request, &list, max_functions),
+        Err(QueryError::Walk(WalkError::TooManyFiles { .. })) => None,
+        Err(error) => return Err(error),
+    };
+    match in_memory {
+        Some(output) => Ok(output),
+        None => dups_in_table(index, request, &scope),
+    }
+}
+
+/// The groups of a scope of any size, from the body table.
+fn dups_in_table(
+    index: &Index,
+    request: &DupsRequest,
+    scope: &WalkSpec,
+) -> Result<DupsOutput, QueryError> {
+    let started = Instant::now();
+    let io = |error: std::io::Error| QueryError::Io(error.to_string());
+    if !scope.root.starts_with(index.root()) {
+        return Err(QueryError::Io(format!(
+            "{} is too large to compare from another workspace. Name a smaller folder",
+            scope.root.display()
+        )));
+    }
+    if request.min_similarity < MIN_TABLE_SIMILARITY {
+        return Err(QueryError::Io(format!(
+            "a scope this large needs a similarity of {MIN_TABLE_SIMILARITY} or more"
+        )));
+    }
+    let excludes: Vec<String> = scope
+        .globs
         .iter()
-        .flat_map(|(path, outline)| {
-            outline
-                .symbols
+        .filter(|glob| glob.starts_with('!'))
+        .cloned()
+        .collect();
+    index.warm(&excludes, &scope.glob_base)?;
+    let filter = SpecFilter::new(scope)?;
+    let found = index
+        .store
+        .table_groups(
+            request.min_similarity,
+            request.min_tokens,
+            MAX_TABLE_GROUPS,
+            MAX_TABLE_MEMBERS,
+            &|path| filter.has(path).then(|| is_test_path(path)),
+        )
+        .map_err(io)?;
+    let groups = found
+        .groups
+        .par_iter()
+        .filter_map(|group| {
+            let mut members: Vec<DupMember> = group
+                .places
                 .iter()
+                .filter_map(|(path, line)| {
+                    let outline = index.store.outline(path).ok()?;
+                    let symbol = outline
+                        .symbols
+                        .iter()
+                        .find(|s| s.start_line == *line && s.print.is_some())?;
+                    Some(DupMember {
+                        path: path.clone(),
+                        symbol: symbol.clone(),
+                    })
+                })
+                .collect();
+            sort_members(&mut members);
+            let similarity = weakest_link(&members);
+            // A file can change between the table and this read.
+            (members.len() > 1).then(|| DupGroup {
+                similarity: similarity.max(request.min_similarity),
+                tokens: group.tokens,
+                more: group.size.saturating_sub(members.len()),
+                members,
+            })
+        })
+        .collect();
+    Ok(DupsOutput {
+        groups,
+        total: found.total,
+        functions: found.functions,
+        files: found.files,
+        elapsed: started.elapsed(),
+    })
+}
+
+/// How well the member that fits worst repeats its best partner, in percent.
+fn weakest_link(members: &[DupMember]) -> u32 {
+    let prints = || members.iter().filter_map(|m| m.symbol.print.as_ref());
+    prints()
+        .enumerate()
+        .map(|(at, print)| {
+            prints()
+                .enumerate()
+                .filter(|(other, _)| *other != at)
+                .map(|(_, other)| {
+                    if other.hash == print.hash {
+                        100
+                    } else {
+                        print.similarity(other)
+                    }
+                })
+                .max()
+                .unwrap_or(0)
+        })
+        .min()
+        .unwrap_or(0)
+}
+
+fn sort_members(members: &mut [DupMember]) {
+    members.sort_by(|a, b| {
+        (is_test_path(&a.path), &a.path, a.symbol.start_line).cmp(&(
+            is_test_path(&b.path),
+            &b.path,
+            b.symbol.start_line,
+        ))
+    });
+}
+
+/// Compare the functions of `list` in memory. `None` when there are more than `max_functions`.
+fn dups_in_memory(
+    index: &Index,
+    request: &DupsRequest,
+    list: &FileList,
+    max_functions: usize,
+) -> Option<DupsOutput> {
+    let started = Instant::now();
+    index.load_saved();
+    let functions = AtomicUsize::new(0);
+    let is_too_many = AtomicBool::new(false);
+    // Each outline goes as soon as its functions are taken, so the scope can be larger than the store.
+    let members: Vec<DupMember> = list
+        .files
+        .par_iter()
+        .flat_map_iter(|path| {
+            let outline = if is_too_many.load(Ordering::Relaxed) {
+                None
+            } else {
+                index.store.outline(path).ok()
+            };
+            let found: Vec<DupMember> = outline
+                .iter()
+                .flat_map(|outline| &outline.symbols)
                 .filter(|s| {
                     s.print
                         .as_ref()
@@ -624,13 +780,23 @@ pub fn dups(index: &Index, request: &DupsRequest) -> Result<DupsOutput, QueryErr
                     path: path.clone(),
                     symbol: s.clone(),
                 })
+                .collect();
+            let before = functions.fetch_add(found.len(), Ordering::Relaxed);
+            if before + found.len() > max_functions {
+                is_too_many.store(true, Ordering::Relaxed);
+            }
+            found
         })
         .collect();
+    if is_too_many.into_inner() {
+        return None;
+    }
     let groups = group_duplicates(&members, request.min_similarity);
-    Ok(DupsOutput {
+    Some(DupsOutput {
+        total: groups.len(),
         groups,
         functions: members.len(),
-        files: files.len(),
+        files: list.files.len(),
         elapsed: started.elapsed(),
     })
 }
@@ -639,7 +805,7 @@ pub fn dups(index: &Index, request: &DupsRequest) -> Result<DupsOutput, QueryErr
 const MAX_COPIES: usize = 4;
 
 /// The functions elsewhere in the index that repeat a function of `path`.
-/// It looks them up in outlines the index already holds. Only a file it is about to name is read from disk.
+/// It looks them up in the body table, which holds every function. Only a file it is about to name is read from disk.
 /// `visible` says which of those files the caller may hear about.
 pub fn dups_of_file(
     index: &Index,
@@ -659,7 +825,6 @@ pub fn dups_of_file(
     if mine.is_empty() {
         return Vec::new();
     }
-    index.store.refresh_bodies();
     let prints: Vec<&crate::outline::BodyPrint> = mine.iter().map(|(_, print)| *print).collect();
     let copies = index.store.copies_of(&prints, min_similarity);
     let real_path = dunce::canonicalize(path).ok();
@@ -672,11 +837,11 @@ pub fn dups_of_file(
             .map(|copy| (is_test_path(&copy.path), copy))
             .collect();
         found.sort_by(|(a_test, a), (b_test, b)| {
-            (std::cmp::Reverse(a.similarity), a_test, &a.path, a.symbol).cmp(&(
+            (std::cmp::Reverse(a.similarity), a_test, &a.path, a.line).cmp(&(
                 std::cmp::Reverse(b.similarity),
                 b_test,
                 &b.path,
-                b.symbol,
+                b.line,
             ))
         });
         let mut similarity = 0;
@@ -705,12 +870,16 @@ pub fn dups_of_file(
                 }
                 copy_similarity(print, other, min_similarity)
             };
-            // The file can differ from the outline that matched: then any copy in its new text counts.
-            let matched = if Arc::ptr_eq(now, &copy.outline) {
-                now.symbols
-                    .get(copy.symbol)
-                    .and_then(|other| Some((fits(other)?, other)))
-            } else {
+            if same_file && copy.line == symbol.start_line {
+                continue;
+            }
+            // The file can differ from the text that matched: then any copy in its new text counts.
+            let at_line = now
+                .symbols
+                .iter()
+                .filter(|other| other.start_line == copy.line)
+                .find_map(|other| Some((fits(other)?, other)));
+            let matched = at_line.or_else(|| {
                 now.symbols
                     .iter()
                     .filter(|other| {
@@ -719,7 +888,7 @@ pub fn dups_of_file(
                         })
                     })
                     .find_map(|other| Some((fits(other)?, other)))
-            };
+            });
             if let Some((percent, other)) = matched {
                 similarity = similarity.max(percent);
                 members.push(DupMember {
@@ -733,6 +902,7 @@ pub fn dups_of_file(
                 similarity,
                 tokens: print.tokens,
                 members,
+                more: 0,
             });
         }
     }
@@ -804,8 +974,9 @@ fn group_duplicates(members: &[DupMember], min_similarity: u32) -> Vec<DupGroup>
                 } else {
                     0
                 };
-                pair_similarity.insert(key, similarity);
+                // Only a pair of copies is kept. The other pairs are many times more.
                 if similarity >= min_similarity {
+                    pair_similarity.insert(key, similarity);
                     join(&mut parent, a, b);
                 }
             }
@@ -846,16 +1017,11 @@ fn group_duplicates(members: &[DupMember], min_similarity: u32) -> Vec<DupGroup>
                 .iter()
                 .filter_map(|i| members.get(*i).cloned())
                 .collect();
-            group_members.sort_by(|a, b| {
-                (is_test_path(&a.path), &a.path, a.symbol.start_line).cmp(&(
-                    is_test_path(&b.path),
-                    &b.path,
-                    b.symbol.start_line,
-                ))
-            });
+            sort_members(&mut group_members);
             DupGroup {
                 similarity,
                 tokens,
+                more: 0,
                 members: group_members,
             }
         })
