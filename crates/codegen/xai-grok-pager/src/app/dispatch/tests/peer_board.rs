@@ -101,6 +101,18 @@ fn the_command_opens_the_view_at_once_and_asks_for_the_list() {
 }
 
 #[test]
+fn the_dashboard_popup_opens_the_view_on_its_own_agent() {
+    let mut app = test_app_with_agent();
+    let mut dashboard = crate::views::dashboard::DashboardState::new();
+    dashboard.attached_agent = Some(ID);
+    app.dashboard = Some(dashboard);
+    app.active_view = ActiveView::AgentDashboard;
+    let effects = dispatch(Action::PeerBoard(PeerBoardOp::List), &mut app);
+    assert_eq!(asked(&effects), [PeerBoardOp::List]);
+    assert!(test_agent(&app, ID).peer_board.is_some());
+}
+
+#[test]
 fn a_post_asked_for_by_its_id_also_reads_the_list() {
     let mut app = test_app_with_agent();
     let effects = dispatch(Action::PeerBoard(read("b")), &mut app);
