@@ -33,7 +33,10 @@ One process serves every session. A repository can hold millions of files. Never
 
 - A `grep` opens no index. It can name any folder of the machine, and a warm-up of each one held the symbols of every repository a session looked at. It uses `catalog::shared()`, which keeps file lists only.
 - `Store` holds outlines up to `MAX_HELD_BYTES`. `find` and `refs` parse the files they name. The duplicate check reads the body table. A full store costs time and no answer.
+- An index covers one checkout. A session can work in a folder that holds dozens of repositories. An edit warms the index of the repository of the edited file (`Index::open_for_file`), not the session folder. The walk leaves out other clones and worktrees below its root, and `dups` names what it left out. A submodule stays in.
+- A folder that is no repository can be a whole drive. Its warm-up stops after `MAX_LOOSE_ENTRIES`, and the edit check then compares only the outlines in memory.
 - The registry keeps `MAX_INDEXES` workspaces.
+- A save removes cache files older than `MAX_CACHE_AGE`.
 - The cache file is written and read as a stream, up to the same limit.
 - The kept file lists share `MAX_LISTS_BYTES`. A tree with more than `MAX_FILES` files is an error that asks for a smaller folder, and `grep` then runs `rg`.
 - A search takes no more than `max_results` match lines from one file.

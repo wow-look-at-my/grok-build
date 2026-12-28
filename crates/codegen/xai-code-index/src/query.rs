@@ -606,6 +606,8 @@ pub struct DupsOutput {
     pub total: usize,
     pub functions: usize,
     pub files: usize,
+    /// Other checkouts below the scope that a comparison this large leaves out.
+    pub left_out: Vec<PathBuf>,
     pub elapsed: Duration,
 }
 
@@ -663,7 +665,9 @@ fn dups_in_table(
         .filter(|glob| glob.starts_with('!'))
         .cloned()
         .collect();
-    index.warm(&excludes, &scope.glob_base)?;
+    let mut left_out = index.warm(&excludes, &scope.glob_base)?.other_checkouts;
+    left_out.retain(|dir| dir.starts_with(&scope.root));
+    left_out.sort();
     let filter = SpecFilter::new(scope)?;
     let found = index
         .store
@@ -710,6 +714,7 @@ fn dups_in_table(
         total: found.total,
         functions: found.functions,
         files: found.files,
+        left_out,
         elapsed: started.elapsed(),
     })
 }
@@ -797,6 +802,7 @@ fn dups_in_memory(
         groups,
         functions: members.len(),
         files: list.files.len(),
+        left_out: Vec::new(),
         elapsed: started.elapsed(),
     })
 }

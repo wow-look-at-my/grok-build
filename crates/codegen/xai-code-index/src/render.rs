@@ -570,6 +570,13 @@ pub fn files(view: &View, output: &FilesOutput, pattern: &str) -> String {
 #[must_use]
 pub fn dups(view: &View, output: &DupsOutput, max_groups: usize) -> String {
     let mut out = Out::new(view.max_bytes);
+    if let Some(first) = output.left_out.first() {
+        out.line(&format!(
+            "{} other checkouts below the scope were not compared, such as {}. Give one as `scope` to compare it.",
+            output.left_out.len(),
+            view.show(first)
+        ));
+    }
     if output.groups.is_empty() {
         out.line(&format!(
             "No repeated function among {} functions in {} files ({} ms).",
