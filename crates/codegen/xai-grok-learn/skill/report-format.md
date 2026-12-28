@@ -68,7 +68,7 @@ The sessions seen, kept and dropped by reason. The human prompts read. The notes
 - A delete of a skill that another skill names is an `ask`.
 - `requires_confirmation` is true for `ask`, for `propose`, for a delete of the only copy of a job, and for an unverified claim.
 - For a plugin or an MCP server, `path` is the config file. Write names and never values.
-- `edit` is present when the action is `create`, `edit` or `propose`.
+- An action that writes text to a file needs `edit`. The other actions have no `edit`.
 - A `create` holds a complete `SKILL.md`. Its body has short imperative steps. It starts with this header:
 
 ```yaml

@@ -89,7 +89,7 @@ The collector drops subagent sessions, headless sessions, sessions in a temporar
 
 When the output has `enough_sessions: false`, do not launch the workflow. Offer a wider scope.
 
-Before the launch, tell the user in one message what the run costs and reads: the sessions seen, kept and dropped, the price, and that the prompts of those sessions go to the model.
+Before the launch, tell the user what the run costs and reads. Give the sessions seen, kept and dropped, and the price. Say that the prompts of those sessions go to the model.
 
 ## Run the workflow
 
