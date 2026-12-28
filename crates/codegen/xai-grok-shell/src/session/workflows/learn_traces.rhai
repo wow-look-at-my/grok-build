@@ -67,7 +67,7 @@ loop {
 }
 let needed = mappers + reducers + 4;
 let remaining = budget().remaining;
-if needed > remaining {
+if remaining != () && needed > remaining {
     pause("verification", "This run needs " + needed.to_string() + " agents and the budget has " + remaining.to_string() + ". Launch it again with agent_budget " + needed.to_string() + ", or with a larger args.batch.");
 }
 log("Plan: " + count.to_string() + " sessions, " + mappers.to_string() + " mappers, " + reducers.to_string() + " reducers, three verifiers, one reporter");

@@ -15,7 +15,7 @@ Read the sessions the user sat at. Find what the user repeats, corrects and neve
 
 Every deterministic step is a `grok learn` command. Run the commands in this file as they are written, with the quotes. Each one prints JSON on stdout. Do not write a script to replace one.
 
-`<RUN>` is the `run_dir` that the collector prints. `<HOME>` is its `grok_home`. `${SKILL_DIR}` holds `signals.md` (what to look for) and `report-format.md` (the shape of the results).
+`<RUN>` is the `run_dir` that the collector prints. `<RUN_NAME>` is its last part. `<HOME>` is its `grok_home`. `${SKILL_DIR}` holds `signals.md` (what to look for) and `report-format.md` (the shape of the results).
 
 If the user wants to save a note or a memory, stop and use the memory tools.
 
@@ -105,10 +105,10 @@ Record the launch:
 "${GROK_BIN}" learn mark --run-dir "<RUN>" --status running --mode step --scope 14d
 ```
 
-Then run the next command as a background command, and end the turn. Its end wakes you. `<WORKFLOW DIR>` is the directory of the `script_path` that the workflow call returned:
+Then run the next command as a background command, and end the turn. Its end wakes you. `<WORKFLOW_DIR>` is the directory of the `script_path` that the workflow call returned:
 
 ```bash
-"${GROK_BIN}" learn wait --run-dir "<RUN>" --workflow-state "<WORKFLOW DIR>/state.json" --timeout-min 120
+"${GROK_BIN}" learn wait --run-dir "<RUN>" --workflow-state "<WORKFLOW_DIR>/state.json" --timeout-min 120
 ```
 
 Its exit code says what happened:
@@ -149,24 +149,24 @@ When `disuse_evidence.sufficient` is false, retire nothing. Say that the window 
 How to apply each action:
 
 - `create`: write `edit.replacement` to `path`.
-- `edit`: copy the original file to `<HOME>/learn/trash/<run name>/originals/` first. Then use `search_replace` with `edit.anchor`. When the anchor is absent, read the file again. Never write the whole file.
+- `edit`: copy the original file to `<HOME>/learn/trash/<RUN_NAME>/originals/` first. Then use `search_replace` with `edit.anchor`. When the anchor is absent, read the file again. Never write the whole file.
 - `propose`: the target is protected, so do not edit it. For a plugin or a bundled skill, write the complete changed skill to the user skills directory under the same name. For a file that git tracks, write a patch to `<RUN>/patches/`, and tell the user that it needs a pull request.
 - `enable` or `disable`: change only the plugin lists in the `config_file` that `surfaces.json` names. In `config.json` they are `extensions.plugins.enabled` and `extensions.plugins.disabled`.
 - `delete` of a skill, a workflow or a hook: use the command below. When `referenced_by` has names, ask first.
-- `delete` of an MCP server: write its config entry to `<HOME>/learn/trash/<run name>/mcp-<name>.json`, run `learn restrict` on that file, then remove the entry. In `config.json` it is `mcp.servers.<name>`. Never print the entry.
+- `delete` of an MCP server: write its config entry to `<HOME>/learn/trash/<RUN_NAME>/mcp-<name>.json`, run `learn restrict` on that file, then remove the entry. In `config.json` it is `mcp.servers.<name>`. Never print the entry.
 
 ```bash
 "${GROK_BIN}" learn trash --run-dir "<RUN>" "<HOME>/skills/<name>"
 ```
 
 ```bash
-"${GROK_BIN}" learn restrict "<HOME>/learn/trash/<run name>/mcp-<name>.json"
+"${GROK_BIN}" learn restrict "<HOME>/learn/trash/<RUN_NAME>/mcp-<name>.json"
 ```
 
 Read each changed file again to confirm the change. Record every decision, also the deferred ones:
 
 ```bash
-"${GROK_BIN}" learn decide --run-dir "<RUN>" --id A3 --kind skill --action delete --target "<name>" --path "<path>" --decision applied --undo "<trash path>"
+"${GROK_BIN}" learn decide --run-dir "<RUN>" --id A3 --kind skill --action delete --target "<name>" --path "<path>" --decision applied --undo "<TRASH_PATH>"
 ```
 
 When the last group closes, or the user stops, mark the run. `--since-last` counts from this time:

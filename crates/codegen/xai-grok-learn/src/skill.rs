@@ -9,7 +9,10 @@ use sha2::{Digest, Sha256};
 pub(crate) const FILES: &[(&str, &str)] = &[
     ("SKILL.md", include_str!("../skill/SKILL.md")),
     ("signals.md", include_str!("../skill/signals.md")),
-    ("report-format.md", include_str!("../skill/report-format.md")),
+    (
+        "report-format.md",
+        include_str!("../skill/report-format.md"),
+    ),
 ];
 
 /// The checksums of the files this module wrote.
@@ -34,17 +37,25 @@ pub fn install_skill(home: &Path) -> Result<()> {
         .map(serde_json::from_value)
         .transpose()
         .with_context(|| format!("parse {}", manifest_path.display()))?;
-    if written.is_none() && dir.exists() {
+    if written.is_none() {
         let trash = home.join("learn").join("trash");
         std::fs::create_dir_all(&trash)?;
-        let to = crate::state::free_name(&trash, "server-learn-skill");
-        match std::fs::rename(&dir, &to) {
-            Ok(()) => {
-                tracing::info!(to = %to.display(), "moved the server copy of /learn to the trash");
+        let workflow = bundled.join("workflows").join("learn-traces.rhai");
+        for (from, name) in [
+            (&dir, "server-learn-skill"),
+            (&workflow, "server-learn-traces.rhai"),
+        ] {
+            let to = crate::state::free_name(&trash, name);
+            match std::fs::rename(from, &to) {
+                Ok(()) => {
+                    tracing::info!(to = %to.display(), "moved the server copy of /learn to the trash");
+                }
+                // There is no server copy, or another grok process moved it first.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error).with_context(|| format!("move {}", from.display()));
+                }
             }
-            // Another grok process moved it first.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error).with_context(|| format!("move {}", dir.display())),
         }
     }
     std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
@@ -112,7 +123,8 @@ mod tests {
                 continue;
             };
             let words = rest.split_whitespace().map(|word| word.trim_matches('"'));
-            let result = <Cli as clap::Parser>::try_parse_from(std::iter::once("learn").chain(words));
+            let result =
+                <Cli as clap::Parser>::try_parse_from(std::iter::once("learn").chain(words));
             if let Err(error) = result {
                 panic!("{line}\n{error}");
             }

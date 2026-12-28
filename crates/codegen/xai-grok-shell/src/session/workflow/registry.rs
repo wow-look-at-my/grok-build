@@ -11,16 +11,36 @@ pub(crate) struct BuiltinWorkflow {
     pub name: &'static str,
     pub script: &'static str,
     pub path: &'static str,
+    /// Whether a bundled file of the same name is ignored.
+    pub pinned: bool,
 }
 
-pub(crate) const BUILTIN_WORKFLOWS: &[BuiltinWorkflow] = &[BuiltinWorkflow {
-    name: "deep-research",
-    script: include_str!("../workflows/deep_research.rhai"),
-    path: concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/src/session/workflows/deep_research.rhai"
-    ),
-}];
+pub(crate) const BUILTIN_WORKFLOWS: &[BuiltinWorkflow] = &[
+    BuiltinWorkflow {
+        name: "deep-research",
+        script: include_str!("../workflows/deep_research.rhai"),
+        path: concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/session/workflows/deep_research.rhai"
+        ),
+        pinned: false,
+    },
+    BuiltinWorkflow {
+        name: "learn-traces",
+        script: include_str!("../workflows/learn_traces.rhai"),
+        path: concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/session/workflows/learn_traces.rhai"
+        ),
+        pinned: true,
+    },
+];
+
+fn is_pinned(name: &str) -> bool {
+    BUILTIN_WORKFLOWS
+        .iter()
+        .any(|builtin| builtin.pinned && builtin.name == name)
+}
 
 pub(crate) struct ResolvedWorkflow {
     pub meta: WorkflowMeta,
@@ -253,6 +273,9 @@ fn scan_directory(dir: &Path, source_label: &'static str) -> Vec<RegistryEntry> 
         .filter_map(|path| {
             let script = read_trusted_source(&path).ok()?;
             let meta = parse_workflow(&script, Some(&path)).ok()?;
+            if source_label == "bundled" && is_pinned(&meta.name) {
+                return None;
+            }
             // A GCS update of a compiled-in name stays privileged (fork context, telemetry name, not user-savable)
             let compiled_in = source_label == "bundled"
                 && is_compiled_in_builtin(&meta.name)
@@ -789,6 +812,21 @@ mod tests {
         assert_eq!(hit.source_label, "bundled");
         assert!(matches!(hit.source, WorkflowSource::File(_)));
         assert_eq!(hit.meta.description, "from-bundle");
+    }
+
+    #[test]
+    fn a_bundled_file_never_shadows_a_pinned_workflow() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("learn-traces.rhai"), script("learn-traces")).unwrap();
+
+        let mut entries = scan_directory(dir.path(), "bundled");
+        merge_scope(&mut entries, cached_builtin_entries());
+        let hit = entries
+            .iter()
+            .find(|entry| entry.meta.name == "learn-traces")
+            .expect("learn-traces");
+        assert_eq!(hit.source, WorkflowSource::Builtin);
+        assert_eq!(hit.source_label, "builtin");
     }
 
     #[test]

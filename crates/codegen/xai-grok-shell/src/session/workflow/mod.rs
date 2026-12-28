@@ -35,6 +35,44 @@ mod builtin_tests {
         }
     }
 
+    fn learn_traces(args: serde_json::Value) -> xai_workflow::ValidationReport {
+        let script = super::registry::BUILTIN_WORKFLOWS
+            .iter()
+            .find(|builtin| builtin.name == "learn-traces")
+            .map(|builtin| builtin.script)
+            .expect("learn-traces builtin registered");
+        assert!(!script.to_lowercase().contains("python"));
+        xai_workflow::validate_script(script, Some(args)).expect("the dry run finishes")
+    }
+
+    /// The dry run answers every agent call, so the script walks all of its phases.
+    #[test]
+    fn learn_traces_runs_from_map_to_report() {
+        for (count, batch) in [(1, 10), (25, 10), (120, 10), (12, 1)] {
+            let report = learn_traces(serde_json::json!({
+                "run_dir": "/r", "skill_dir": "/s", "count": count, "batch": batch,
+            }));
+            assert_eq!(report.phases, 4);
+            assert!(report.outcome_ok, "{count}/{batch}: {report:?}");
+            assert!(
+                report.outcome_summary.contains("/r/report.md"),
+                "{count}/{batch}: {report:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn learn_traces_without_a_collected_run_names_the_skill() {
+        for args in [
+            serde_json::json!("{\"run_dir\": \"/r\"}"),
+            serde_json::json!({}),
+            serde_json::json!({ "run_dir": "/r", "skill_dir": "/s", "count": 0 }),
+        ] {
+            let report = learn_traces(args);
+            assert!(report.outcome_summary.contains("/learn"), "{report:?}");
+        }
+    }
+
     #[test]
     fn deep_research_binds_shards_and_renders_verified_claims() {
         let script = super::registry::BUILTIN_WORKFLOWS

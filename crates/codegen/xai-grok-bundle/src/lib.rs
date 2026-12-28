@@ -400,7 +400,15 @@ fn sanitize_manifest(manifest: BundleManifest) -> BundleManifest {
     }
 }
 
+/// The binary carries its own `/learn` skill and `learn-traces` workflow.
+fn is_compiled_in(relative_path: &str) -> bool {
+    relative_path.starts_with("skills/learn/") || relative_path == "workflows/learn-traces.rhai"
+}
+
 fn sanitize_relative_path(relative_path: &str) -> Option<String> {
+    if is_compiled_in(relative_path) {
+        return None;
+    }
     if relative_path.is_empty() || relative_path.starts_with('/') || relative_path.contains('\\') {
         return None;
     }
