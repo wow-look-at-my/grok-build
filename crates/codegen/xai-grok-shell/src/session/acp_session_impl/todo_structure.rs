@@ -252,8 +252,11 @@ impl SessionActor {
             .await
             .iter()
             .any(|item| {
-                matches!(item, ConversationItem::User(_))
-                    && item.text_content().contains(RULES_MARKER)
+                matches!(
+                    item,
+                    ConversationItem::User(user)
+                        if user.synthetic_reason == crate::sampling::SyntheticReason::SystemReminder
+                ) && item.text_content().contains(RULES_MARKER)
             });
         if told {
             return;

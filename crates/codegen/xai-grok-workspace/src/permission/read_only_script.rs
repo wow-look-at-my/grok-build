@@ -85,7 +85,7 @@ fn words_only_read(words: &[String]) -> bool {
     };
     match head.as_str() {
         "find" => find_is_read_only(words),
-        "gh" => gh_subcommand_is_read_only(words.get(1..).unwrap_or_default()),
+        "gh" => gh_subcommand_is_read_only(words),
         head => READ_ONLY_PROGRAMS.contains(&head),
     }
 }
