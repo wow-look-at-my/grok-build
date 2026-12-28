@@ -763,7 +763,11 @@ mod tests {
             eprintln!("skipping: proxy environment set");
             return;
         }
-        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).expect("cert");
+        let key = rcgen::KeyPair::generate().expect("key");
+        let cert = rcgen::CertificateParams::new(vec!["localhost".into()])
+            .expect("cert params")
+            .self_signed(&key)
+            .expect("cert");
         let server_config = rustls::ServerConfig::builder_with_provider(
             rustls::crypto::ring::default_provider().into(),
         )
@@ -771,8 +775,8 @@ mod tests {
         .expect("protocol versions")
         .with_no_client_auth()
         .with_single_cert(
-            vec![cert.cert.der().clone()],
-            rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key_pair.serialize_der().into()),
+            vec![cert.der().clone()],
+            rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into()),
         )
         .expect("server config");
 
