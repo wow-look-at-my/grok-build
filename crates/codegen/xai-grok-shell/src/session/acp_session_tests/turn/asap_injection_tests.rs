@@ -56,6 +56,16 @@ pub(super) async fn actor_with_mock_sampler(
     persistence_tx: tokio::sync::mpsc::UnboundedSender<PersistenceMsg>,
     gateway_tx: tokio::sync::mpsc::UnboundedSender<xai_acp_lib::AcpClientMessage>,
 ) -> Arc<SessionActor> {
+    actor_with_mock_sampler_and_tools(server, persistence_tx, gateway_tx, Vec::new()).await
+}
+
+/// [`actor_with_mock_sampler`] with `extra_tools` registered beside the bash tool.
+pub(super) async fn actor_with_mock_sampler_and_tools(
+    server: &MockInferenceServer,
+    persistence_tx: tokio::sync::mpsc::UnboundedSender<PersistenceMsg>,
+    gateway_tx: tokio::sync::mpsc::UnboundedSender<xai_acp_lib::AcpClientMessage>,
+    extra_tools: Vec<xai_grok_tools::registry::types::ToolConfig>,
+) -> Arc<SessionActor> {
     use xai_grok_tools::implementations::grok_build::BashTool;
     use xai_grok_tools::implementations::grok_build::KillTaskTool;
     use xai_grok_tools::implementations::grok_build::TaskOutputTool;
@@ -70,7 +80,8 @@ pub(super) async fn actor_with_mock_sampler(
         ToolConfig::for_tool::<TaskOutputTool>().with_name("get_command_or_subagent_output");
     let kill_task_cfg =
         ToolConfig::for_tool::<KillTaskTool>().with_name("kill_command_or_subagent");
-    let tools = vec![bash_cfg, task_output_cfg, kill_task_cfg];
+    let mut tools = vec![bash_cfg, task_output_cfg, kill_task_cfg];
+    tools.extend(extra_tools);
 
     let sampling_cfg = xai_grok_sampler::SamplerConfig {
         api_key: Some("test-key".to_string()),

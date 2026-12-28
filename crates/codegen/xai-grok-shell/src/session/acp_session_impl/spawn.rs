@@ -922,6 +922,15 @@ pub(crate) async fn spawn_session_actor(
         .and_then(|ui| ui.get("stop_gate_ci_failing"))
         .and_then(toml::Value::as_bool)
         .unwrap_or(true);
+    // A session with no local config has no Settings row that can turn the rules off, so it runs without them.
+    reminder_policy.todo_structure = effective_cfg.as_ref().is_some_and(|cfg| {
+        crate::util::config::resolve_todo_structure(
+            cfg.get("ui")
+                .and_then(|ui| ui.get("todo_structure"))
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(xai_grok_shared::ui_config::UiConfig::TODO_STRUCTURE_DEFAULT),
+        )
+    });
     // Split-and-tee writes stage files next to the session's own logs, so it
     // needs a terminal on this machine. `effective_cfg` exists only for one.
     let split_and_tee = effective_cfg

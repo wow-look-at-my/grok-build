@@ -208,6 +208,19 @@ pub async fn set_required_answer(value: bool) -> Result<()> {
     update_config(|cfg| cfg.ui.required_answer = Some(value)).await
 }
 
+/// Env override for `[ui].todo_structure`. A session that runs with no Settings sheet has no other switch.
+pub const TODO_STRUCTURE_ENV: &str = "GROK_TODO_STRUCTURE";
+
+/// Whether structured todos are on, given the value `[ui].todo_structure` resolves to. [`TODO_STRUCTURE_ENV`] wins over the file.
+pub fn resolve_todo_structure(configured: bool) -> bool {
+    xai_grok_config::env_bool(TODO_STRUCTURE_ENV).unwrap_or(configured)
+}
+
+/// Persist `[ui].todo_structure` via `update_config`.
+pub async fn set_todo_structure(value: bool) -> Result<()> {
+    update_config(|cfg| cfg.ui.todo_structure = Some(value)).await
+}
+
 /// Persist `[ui].peer_messaging` via `update_config`.
 pub async fn set_peer_messaging(value: bool) -> Result<()> {
     update_config(|cfg| cfg.ui.peer_messaging = Some(value)).await

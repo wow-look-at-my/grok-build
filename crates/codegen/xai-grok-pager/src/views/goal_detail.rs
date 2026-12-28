@@ -682,10 +682,13 @@ pub fn render_goal_detail(
             };
             // Reserve space for the "  {icon} " prefix (~4 cols) plus content
             // Use display width (not char count) so CJK and emoji measure correctly
-            let content_budget = (w as usize).saturating_sub(5);
+            // An item that waits for unfinished work sits one step to the right for each level of it.
+            let indent = "  ".repeat(usize::from(item.indent));
+            let content_budget = (w as usize).saturating_sub(5 + indent.len());
             let content_display = truncate_to_width(&item.content, content_budget);
             let spans = vec![
                 Span::raw("  "),
+                Span::raw(indent),
                 Span::styled(icon, Style::default().fg(icon_color)),
                 Span::raw(" "),
                 Span::styled(content_display, Style::default().fg(theme.text_primary)),
@@ -1852,6 +1855,8 @@ mod tests {
             verification: None,
             verification_passed: false,
             archived: false,
+            depends_on: Vec::new(),
+            indent: 0,
         }
     }
 

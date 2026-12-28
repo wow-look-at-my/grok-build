@@ -1394,9 +1394,8 @@ impl SessionActor {
                 error.status_code,
                 SamplingErrorKind::MaxTokensTruncation,
             );
-            // Two populations for rollout sizing: either the continuation was unsalvageable at the cap, or the request no longer fit.
-            // Unsalvageable means empty or a truncated tool-call tail; the sampler folds both into `MaxTokensTruncation` `terminal_error_data` returns the object shape for `MaxTokensTruncation`.
-            // Guard rather than index-assign so a shape change cannot panic here.
+            // Populations for rollout sizing: either the continuation was unsalvageable at the cap, or the request no longer fit. Unsalvageable means empty or a truncated tool-call tail; the sampler folds both into `MaxTokensTruncation` `terminal_error_data` returns the
+            // object shape for `MaxTokensTruncation`.
             if let Some(obj) = data.as_object_mut() {
                 obj.insert(
                     crate::sampling::error::SALVAGE_CAUSE_KEY.to_owned(),
@@ -2386,7 +2385,7 @@ impl SessionActor {
                             creds.api_key = Some(key);
                             self.chat_state_handle.update_credentials(creds);
                         }
-                        // Re-enable auth-suppressed compact; waiting for a 200 deadlocks over-window
+                        // Re-enable auth-suppressed compact; waiting for a deadlocks over-window
                         self.clear_auth_compact_suppression();
                         return;
                     }

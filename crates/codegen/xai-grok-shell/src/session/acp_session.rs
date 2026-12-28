@@ -141,6 +141,8 @@ pub(crate) mod required_answer;
 mod sampling_events;
 #[path = "acp_session_impl/streamed_create.rs"]
 pub(crate) mod streamed_create;
+#[path = "acp_session_impl/todo_structure.rs"]
+mod todo_structure;
 #[path = "acp_session_impl/workflow_write_smoke_check.rs"]
 mod workflow_write_smoke_check;
 pub(crate) use interjection::*;
@@ -2128,6 +2130,9 @@ mod subagent_auto_compact_tests;
 #[cfg(test)]
 #[path = "acp_session_tests/todo_capture_e2e_tests.rs"]
 mod todo_capture_e2e_tests;
+#[cfg(test)]
+#[path = "acp_session_tests/turn/todo_structure_tests.rs"]
+mod todo_structure_tests;
 #[cfg(test)]
 #[path = "acp_session_tests/tool_call_telemetry_tests.rs"]
 mod tool_call_telemetry_tests;

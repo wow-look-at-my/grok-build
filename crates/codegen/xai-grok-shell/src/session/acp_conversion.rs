@@ -779,6 +779,8 @@ mod tests {
                 verification: None,
                 verification_passed: false,
                 archived: false,
+                depends_on: Vec::new(),
+                indent: 0,
             },
         );
         state.push(
@@ -791,6 +793,8 @@ mod tests {
                 verification: None,
                 verification_passed: false,
                 archived: false,
+                depends_on: Vec::new(),
+                indent: 0,
             },
         );
         state.push(
@@ -803,6 +807,8 @@ mod tests {
                 verification: None,
                 verification_passed: false,
                 archived: false,
+                depends_on: Vec::new(),
+                indent: 0,
             },
         );
 
@@ -865,6 +871,8 @@ mod tests {
                     verification: None,
                     verification_passed: false,
                     archived: false,
+                    depends_on: Vec::new(),
+                    indent: 0,
                 },
             ],
             state: xai_grok_tools::implementations::grok_build::todo::TodoState::default(),

@@ -55,6 +55,9 @@ impl Default for TodoPaneStyle {
 /// A `TodoItem` wrapped for display in a `ListPane`.
 ///
 /// Caches the styled `Line` for `content()` and generates a status-icon `prefix()` per frame.
+/// One level of indentation of a row that waits for another row.
+const INDENT_STEP: &str = "  ";
+
 #[derive(Debug, Clone)]
 pub struct TodoListEntry {
     /// Unique ID (index in the todo list, or a stable ID from the model).
@@ -111,7 +114,10 @@ impl ListItem for TodoListEntry {
 
     fn prefix(&self) -> Option<Line<'_>> {
         let icon = self.icon();
+        // An item that waits for unfinished work sits one step to the right for each level of it.
+        let indent = INDENT_STEP.repeat(usize::from(self.item.indent));
         Some(Line::from(vec![
+            Span::raw(indent),
             Span::styled(icon, Style::default().fg(self.status_style.icon_fg)),
             Span::raw(" "),
         ]))
@@ -620,6 +626,8 @@ mod tests {
             verification: None,
             verification_passed: false,
             archived: false,
+            depends_on: Vec::new(),
+            indent: 0,
         }
     }
 
@@ -668,6 +676,35 @@ mod tests {
         );
     }
 
+    /// An item that waits for unfinished work is drawn to the right of the item it waits for.
+    #[test]
+    fn an_item_that_waits_is_drawn_indented() {
+        let mut pane = TodoPane::new();
+        let waits = |content: &str, indent: u8| TodoItem {
+            depends_on: vec!["build".to_string()],
+            indent,
+            ..item(content, TodoStatus::Pending)
+        };
+        pane.update_todos(vec![
+            item("build", TodoStatus::InProgress),
+            waits("wire", 1),
+            waits("document", 2),
+            item("changelog", TodoStatus::Pending),
+        ]);
+
+        let lines = render_pane(&mut pane, 60, 8);
+        let column = |text: &str| {
+            lines
+                .iter()
+                .find_map(|line| line.find(text))
+                .unwrap_or_else(|| panic!("no {text:?} row in {lines:?}"))
+        };
+        let step = INDENT_STEP.len();
+        assert_eq!(column("wire"), column("build") + step, "{lines:?}");
+        assert_eq!(column("document"), column("build") + 2 * step, "{lines:?}");
+        assert_eq!(column("changelog"), column("build"), "{lines:?}");
+    }
+
     #[test]
     fn a_new_pane_is_open_and_hides_finished_items_until_h_is_pressed() {
         let mut pane = TodoPane::new();
@@ -701,6 +738,8 @@ mod tests {
     fn archived(content: &str) -> TodoItem {
         TodoItem {
             archived: true,
+            depends_on: Vec::new(),
+            indent: 0,
             ..item(content, TodoStatus::Completed)
         }
     }

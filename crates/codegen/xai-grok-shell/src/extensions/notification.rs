@@ -835,7 +835,6 @@ pub enum SessionUpdate {
     /// The `example.invalid/recap` ext method emits it: `/recap` sets `auto = false`, and returning to the terminal after being away sets `auto = true`.
     /// The pager renders it as an informational scrollback line; it is never added to the model conversation.
     SessionRecap {
-        /// The one-line recap text (roughly 25 to 40 words; capped at a generous safety limit, so a normal recap is shown in full).
         summary: String,
         /// `true` when generated automatically because the user returned after being away, `false` for an explicit `/recap`.
         #[serde(default)]
@@ -857,7 +856,6 @@ pub enum SessionUpdate {
     /// Transient (never persisted to `updates.jsonl`): the durable copy lives in `summary.json` and reaches non-attached clients via the roster.
     /// Generation is serialized shell-side (one in-flight call, aborted by newer turns) and gateway delivery is ordered. So the latest delivery is the latest summary, and clients may apply deliveries directly.
     LastTurnSummary {
-        /// One-line fragment (roughly 5 to 12 words, capped at a safety limit).
         summary: String,
         /// Prompt id of the turn this summary describes (provenance; also persisted as `Summary::last_turn_summary_prompt_id`).
         #[serde(default)]
@@ -1273,11 +1271,9 @@ pub enum SessionUpdate {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         last_classifier_details_path: Option<String>,
         /// `Some(true)` while a classifier run is in flight. Set only by the dedicated "verifying" notification path.
-        /// `build_goal_updated` always emits `None` because this flag is not persisted state.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         verifying_completion: Option<bool>,
-        /// `Some(true)` while the goal planner subagent is running. Set only by the dedicated "planning" notification path.
-        /// `build_goal_updated` always emits `None` because this flag is not persisted state.
+        /// `Some(true)` while the goal planner subagent is running.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         planning: Option<bool>,
     },
@@ -1377,8 +1373,6 @@ pub enum SessionUpdate {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         signature: Option<String>,
         /// The provider's matched stop sequence (Messages API `message.stop_sequence`).
-        /// Present only when the model stopped on a configured stop sequence; `None` otherwise.
-        /// Headless `streaming-messages-json` stamps it onto the assistant frame.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stop_sequence: Option<String>,
         /// THIS response's cost in USD ticks.
@@ -1413,12 +1407,9 @@ pub enum SessionUpdate {
     RequestQueued { ahead: u64, limit: u32 },
     /// The queued request got its slot and is on its way to the model.
     RequestDequeued { waited_ms: u64 },
-    /// Token counts for a whole turn, summed across every model call.
-    /// The streaming-json `usage` line prints them. They are not one response, so the Messages reducer must not copy them onto an assistant message.
+    /// Token counts for a whole turn, summed across every model call. The streaming-json `usage` line prints them.
     TurnUsage { usage: ResponseUsage },
     /// Catch-all for unrecognized session update types.
-    /// Allows forward/backward compatibility when variants are added or removed.
-    /// All fields from the unrecognized variant are discarded during deserialization.
     #[serde(other)]
     Unknown,
 }
@@ -1804,7 +1795,6 @@ pub struct CompactionRequestFile {
     /// Schema version for forward compatibility.
     pub schema_version: u32,
     /// Unique artifact identifier (filename stem).
-    /// This is a per-artifact ID, not the model API's `x_grok_req_id` (which is generated per-attempt inside the sampling layer).
     pub request_id: String,
     /// ISO 8601 timestamp of when the compaction call started.
     pub created_at: String,

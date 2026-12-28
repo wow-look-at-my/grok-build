@@ -27,6 +27,7 @@ const ALL_SETTINGS_EXERCISED: &[&str] = &[
     "stop_gate_unfinished_todos",
     "stop_gate_ci_failing",
     "required_answer",
+    "todo_structure",
     "peer_messaging",
     "split_and_tee_commands",
     "combine_queued_prompts",
@@ -493,6 +494,9 @@ fn assert_set_bool_action(outcome: SettingsKeyOutcome, key: &str, expected: bool
         }
         ("required_answer", Action::SetRequiredAnswer(b)) => {
             assert_eq!(b, expected, "SetRequiredAnswer value differs from expected")
+        }
+        ("todo_structure", Action::SetTodoStructure(b)) => {
+            assert_eq!(b, expected, "SetTodoStructure value differs from expected")
         }
         ("peer_messaging", Action::SetPeerMessaging(b)) => {
             assert_eq!(b, expected, "SetPeerMessaging value differs from expected")
@@ -2505,6 +2509,7 @@ fn registry_kind_membership_through_pr_14() {
             "stop_gate_unfinished_todos",
             "stop_gate_ci_failing",
             "required_answer",
+            "todo_structure",
             "peer_messaging",
             "split_and_tee_commands",
             "combine_queued_prompts",
@@ -2727,6 +2732,7 @@ fn defaults_round_trip_through_registry() {
             "stop_gate_unfinished_todos" => SettingValue::Bool(true),
             "stop_gate_ci_failing" => SettingValue::Bool(true),
             "required_answer" => SettingValue::Bool(true),
+            "todo_structure" => SettingValue::Bool(true),
             "peer_messaging" => SettingValue::Bool(true),
             "split_and_tee_commands" => SettingValue::Bool(false),
             "combine_queued_prompts" => SettingValue::Bool(false),
@@ -2866,6 +2872,7 @@ fn settings_value_payload_matches_kind() {
             | SettingsKeyOutcome::Action(Action::SetStopGateUnfinishedTodos(_))
             | SettingsKeyOutcome::Action(Action::SetStopGateCiFailing(_))
             | SettingsKeyOutcome::Action(Action::SetRequiredAnswer(_))
+            | SettingsKeyOutcome::Action(Action::SetTodoStructure(_))
             | SettingsKeyOutcome::Action(Action::SetPeerMessaging(_))
             | SettingsKeyOutcome::Action(Action::SetSplitAndTeeCommands(_))
             | SettingsKeyOutcome::Action(Action::SetCombineQueuedPrompts(_))

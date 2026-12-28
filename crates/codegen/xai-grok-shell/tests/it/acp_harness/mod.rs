@@ -394,6 +394,8 @@ fn set_test_env(grok_home: &std::path::Path, server_url: &str) {
         std::env::set_var("GROK_TRACE_UPLOAD", "false");
         // Turn summaries fire one more request to the same mock endpoint after the turn.
         std::env::set_var("GROK_TURN_SUMMARY", "false");
+        // A scripted model calls its tools with no todo list.
+        std::env::set_var("GROK_TODO_STRUCTURE", "false");
     }
 }
 

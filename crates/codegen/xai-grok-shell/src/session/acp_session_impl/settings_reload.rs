@@ -40,6 +40,7 @@ impl SessionActor {
             spec.reminder_policy.update(|policy| {
                 policy.stop_gate_unfinished_todos = settings.stop_gate_unfinished_todos;
                 policy.stop_gate_ci_failing = settings.stop_gate_ci_failing;
+                policy.todo_structure = settings.todo_structure;
                 policy.split_joined_commands = settings.split_and_tee_commands;
             });
             self.apply_reminder_policy_when_free();
@@ -397,6 +398,7 @@ impl SessionActor {
         let policy = agent.reminder_policy_mut();
         policy.stop_gate_unfinished_todos = latest.stop_gate_unfinished_todos;
         policy.stop_gate_ci_failing = latest.stop_gate_ci_failing;
+        policy.todo_structure = latest.todo_structure;
         policy.split_joined_commands = latest.split_joined_commands;
         true
     }

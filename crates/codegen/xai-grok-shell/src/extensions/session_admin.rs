@@ -807,6 +807,10 @@ fn handle_reload_session_settings(agent: &MvpAgent) -> ExtResult {
     let settings = crate::session::commands::ReloadedSessionSettings {
         stop_gate_unfinished_todos: ui_bool("stop_gate_unfinished_todos", true),
         stop_gate_ci_failing: ui_bool("stop_gate_ci_failing", true),
+        todo_structure: crate::util::config::resolve_todo_structure(ui_bool(
+            "todo_structure",
+            xai_grok_shared::ui_config::UiConfig::TODO_STRUCTURE_DEFAULT,
+        )),
         split_and_tee_commands: ui_bool(
             "split_and_tee_commands",
             xai_grok_shared::ui_config::UiConfig::SPLIT_AND_TEE_COMMANDS_DEFAULT,
@@ -1030,8 +1034,7 @@ async fn handle_commands_list(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtRe
         )));
     }
 
-    // For a given cwd, compute the plugin registry the same way a session would at spawn time (via build_for_cwd) That is also how reload_plugins_impl computes it (ancestor project config walk and vendor compat merge)
-    // This makes `example.invalid/commands/list` (the pull grok-desktop uses after session start) return plugin-provided slash commands for the target cwd
+    // For a given cwd, compute the plugin registry the same way a session would at spawn time (via build_for_cwd). That is also how reload_plugins_impl computes it (ancestor project config walk and vendor compat merge) This makes `example.invalid/commands/list` (the pull grok-desktop uses after session start) return plugin-provided slash commands for the target cwd
     // In desktop-to-docker (and ssh) setups the agent's launch CWD is unrelated to the user's chosen workspace dir; without a cwd the shared launch-dir snapshot serves the pre-session case
     let plugin_reg = agent
         .plugin_registry_for_cwd(req.cwd.as_deref().map(Path::new))

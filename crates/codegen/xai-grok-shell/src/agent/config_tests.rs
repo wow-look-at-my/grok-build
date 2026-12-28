@@ -1650,9 +1650,9 @@ fn enforce_disable_api_key_auth_blocks_first_party_only() {
     enforce_disable_api_key_auth(&mut creds, true, Some("session-jwt"));
     assert_eq!(creds.auth_type, AuthType::SessionToken);
 }
-/// Regression for the OVERRIDE_MODEL kill-switch bypass. A first-party model with its own api_key resolves to `ApiKey` (priority 1, beating the session).
+/// Regression for the OVERRIDE_MODEL kill-switch bypass. A first-party model with its own api_key resolves to `ApiKey` (one priority, beating the
 /// session). session). session). session). session). session). session). session). session). session). session). session). session). session). session).
-/// (`try_resolve_model_credentials` loads global config, so this exercises its resolve and enforce core.)
+/// session). (`try_resolve_model_credentials` loads global config, so this exercises its resolve and enforce core.)
 #[test]
 fn try_resolve_model_credentials_swaps_first_party_own_key_under_kill_switch() {
     use xai_chat_state::AuthType;
@@ -8741,7 +8741,7 @@ fn slug_inherited_unmarked_capabilities_menu_takes_the_default_tier() {
     );
 }
 /// An explicit `supports_reasoning_effort = false` in config discards the menu whether it arrives through the
-/// same-key base (wire-id key) or through slug propagation (alias key), and the scalar whether it came from the
+/// same-key base (wire-id key) or through slug propagation (alias key). The scalar whether it came from the
 /// catalog row or from the config row itself, so nothing reaches the wire.
 #[test]
 fn explicit_supports_reasoning_effort_false_discards_inherited_menu() {

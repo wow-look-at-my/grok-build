@@ -2013,6 +2013,13 @@
 					],
 					"description": "A question asked mid-turn fails every tool call until the model replies in text."
 				},
+				"todo_structure": {
+					"type": [
+						"boolean",
+						"null"
+					],
+					"description": "A call that changes something needs a todo item in progress, and no call waits while a startable item is idle."
+				},
 				"peer_messaging": {
 					"type": [
 						"boolean",

@@ -729,7 +729,7 @@ fn nonflag_tokens(inner: &[String], n: usize) -> Vec<&str> {
 }
 
 /// Read-only `gh` invocations, exact-matched; anything else (`pr merge`, `api`, aliases) fails closed to the model.
-fn gh_subcommand_is_read_only(inner: &[String]) -> bool {
+pub(crate) fn gh_subcommand_is_read_only(inner: &[String]) -> bool {
     let toks = nonflag_tokens(inner, 2);
     match toks.as_slice() {
         [group, sub] => matches!(
@@ -1023,7 +1023,7 @@ fn is_lone_wrapper(words: &[String]) -> bool {
 
 /// `find` is routine ONLY when it has no action primary that deletes, executes, or writes files.
 /// Operates on the already-unwrapped command words.
-fn find_is_read_only(words: &[String]) -> bool {
+pub(crate) fn find_is_read_only(words: &[String]) -> bool {
     const ACTIONS: [&str; 9] = [
         "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls",
     ];

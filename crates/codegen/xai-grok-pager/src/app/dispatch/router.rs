@@ -98,8 +98,8 @@ use super::settings::setters::{
     set_stop_gate_ci_failing, set_stop_gate_unfinished_todos, set_subagent_model,
     set_subagent_model_inheritance, set_theme, set_thinking_summaries,
     set_thinking_summary_history_min_count, set_thinking_summary_history_window_secs, set_timeline,
-    set_timestamps, set_ttft_timeout_secs, set_two_pass_compaction, set_voice_capture_mode,
-    set_voice_keybind_enabled, set_voice_stt_language,
+    set_timestamps, set_todo_structure, set_ttft_timeout_secs, set_two_pass_compaction,
+    set_voice_capture_mode, set_voice_keybind_enabled, set_voice_stt_language,
 };
 use super::settings::ui::{
     dispatch_confirm_reset_setting, dispatch_open_command_palette, dispatch_open_howto_guides,
@@ -1212,6 +1212,7 @@ fn dispatch_inner(action: Action, app: &mut AppView) -> Vec<Effect> {
         Action::SetStopGateUnfinishedTodos(v) => set_stop_gate_unfinished_todos(app, v),
         Action::SetStopGateCiFailing(v) => set_stop_gate_ci_failing(app, v),
         Action::SetRequiredAnswer(v) => set_required_answer(app, v),
+        Action::SetTodoStructure(v) => set_todo_structure(app, v),
         Action::SetPeerMessaging(v) => set_peer_messaging(app, v),
         Action::SetSplitAndTeeCommands(v) => set_split_and_tee_commands(app, v),
         Action::SetCombineQueuedPrompts(v) => set_combine_queued_prompts(app, v),

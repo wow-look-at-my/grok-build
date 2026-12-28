@@ -90,6 +90,18 @@ pub fn todo_detail_lines(item: &TodoItem, width: u16) -> Vec<Line<'static>> {
     ];
     lines.extend(wrapped(&item.content, body));
 
+    if !item.depends_on.is_empty() {
+        lines.push(Line::default());
+        lines.push(Line::from(Span::styled("Waits for", heading)));
+        lines.extend(wrapped(&item.depends_on.join(", "), body));
+        let note = if item.indent > 0 {
+            "Cannot start yet: an item it waits for is not finished."
+        } else {
+            "Every item it waits for is finished. It can start now."
+        };
+        lines.extend(wrapped(note, dim));
+    }
+
     lines.push(Line::default());
     lines.push(Line::from(Span::styled("Completion requirement", heading)));
     match item.verification.as_deref() {
@@ -275,6 +287,8 @@ mod tests {
             verification: verification.map(str::to_owned),
             verification_passed: passed,
             archived: false,
+            depends_on: Vec::new(),
+            indent: 0,
         }
     }
 
@@ -290,6 +304,25 @@ mod tests {
                     .collect::<String>()
             })
             .collect()
+    }
+
+    #[test]
+    fn popup_names_the_items_a_todo_waits_for() {
+        let mut waiting = item("Wire the parser into the CLI", None, false);
+        waiting.status = TodoStatus::Pending;
+        waiting.depends_on = vec!["build".to_string(), "schema".to_string()];
+        waiting.indent = 1;
+        let text = render(&waiting, 1, 3).join("\n");
+        for want in ["Waits for", "build, schema", "Cannot start yet"] {
+            assert!(text.contains(want), "missing {want:?} in:\n{text}");
+        }
+
+        waiting.indent = 0;
+        let text = render(&waiting, 1, 3).join("\n");
+        assert!(text.contains("It can start now"), "{text}");
+
+        let free = render(&item("Ship the parser", None, false), 1, 3).join("\n");
+        assert!(!free.contains("Waits for"), "{free}");
     }
 
     #[test]

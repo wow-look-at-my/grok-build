@@ -28,6 +28,7 @@ pub struct CancellationContext {
 pub struct ReloadedSessionSettings {
     pub stop_gate_unfinished_todos: bool,
     pub stop_gate_ci_failing: bool,
+    pub todo_structure: bool,
     pub split_and_tee_commands: bool,
     pub remember_tool_approvals: bool,
     /// `[toolset.ask_user_question]` as the ask tool's parameters.

@@ -1400,6 +1400,27 @@ pub(in crate::app::dispatch) fn set_required_answer(app: &mut AppView, new: bool
     }]
 }
 
+pub(in crate::app::dispatch) fn set_todo_structure_inner(app: &mut AppView, new: bool) {
+    app.current_ui.todo_structure = Some(new);
+}
+
+/// SHARED: `[ui].todo_structure` via `Effect::PersistSetting`.
+pub(in crate::app::dispatch) fn set_todo_structure(app: &mut AppView, new: bool) -> Vec<Effect> {
+    let prev = app.current_ui.todo_structure_enabled();
+    if prev == new {
+        return vec![];
+    }
+    set_todo_structure_inner(app, new);
+    refresh_open_settings_modals(app);
+    tracing::info!(target: "settings", key = "todo_structure", value = new, "setting changed");
+    app.show_toast(&save_success_toast("Structured todos", new));
+    vec![Effect::PersistSetting {
+        key: "todo_structure",
+        value: crate::settings::SettingValue::Bool(new),
+        rollback_value: crate::settings::SettingValue::Bool(prev),
+    }]
+}
+
 pub(in crate::app::dispatch) fn set_peer_messaging_inner(app: &mut AppView, new: bool) {
     app.current_ui.peer_messaging = Some(new);
 }

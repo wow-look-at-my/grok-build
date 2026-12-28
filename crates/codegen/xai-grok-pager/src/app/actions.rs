@@ -556,6 +556,8 @@ pub enum Action {
     SetStopGateCiFailing(bool),
     /// Set `[ui].required_answer` (default ON). Persists via `Effect::PersistSetting`.
     SetRequiredAnswer(bool),
+    /// Set `[ui].todo_structure` (default ON). Persists via `Effect::PersistSetting`.
+    SetTodoStructure(bool),
     /// Set `[ui].peer_messaging` (default ON). Persists via `Effect::PersistSetting`.
     SetPeerMessaging(bool),
     /// Set `[ui].split_and_tee_commands` (default OFF). Persists via `Effect::PersistSetting`.

@@ -20,8 +20,8 @@ use super::setters::{
     set_stop_gate_unfinished_todos_inner, set_subagent_model_inner, set_theme_inner,
     set_thinking_summaries_inner, set_thinking_summary_history_min_count_inner,
     set_thinking_summary_history_window_secs_inner, set_timeline_inner, set_timestamps,
-    set_timestamps_inner, set_ttft_timeout_secs_inner, set_voice_capture_mode_inner,
-    set_voice_keybind_enabled_inner, set_voice_stt_language_inner,
+    set_timestamps_inner, set_todo_structure_inner, set_ttft_timeout_secs_inner,
+    set_voice_capture_mode_inner, set_voice_keybind_enabled_inner, set_voice_stt_language_inner,
 };
 use crate::app::actions::{Action, Effect, ModelChoice};
 use crate::app::app_view::{ActiveView, AppView};
@@ -701,6 +701,7 @@ pub(in crate::app::dispatch) fn action_for_reset(
         }
         ("stop_gate_ci_failing", SettingValue::Bool(b)) => Some(Action::SetStopGateCiFailing(*b)),
         ("required_answer", SettingValue::Bool(b)) => Some(Action::SetRequiredAnswer(*b)),
+        ("todo_structure", SettingValue::Bool(b)) => Some(Action::SetTodoStructure(*b)),
         ("peer_messaging", SettingValue::Bool(b)) => Some(Action::SetPeerMessaging(*b)),
         ("split_and_tee_commands", SettingValue::Bool(b)) => {
             Some(Action::SetSplitAndTeeCommands(*b))
@@ -972,6 +973,7 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         }
         ("stop_gate_ci_failing", SettingValue::Bool(b)) => set_stop_gate_ci_failing_inner(app, *b),
         ("required_answer", SettingValue::Bool(b)) => set_required_answer_inner(app, *b),
+        ("todo_structure", SettingValue::Bool(b)) => set_todo_structure_inner(app, *b),
         ("peer_messaging", SettingValue::Bool(b)) => set_peer_messaging_inner(app, *b),
         ("split_and_tee_commands", SettingValue::Bool(b)) => {
             set_split_and_tee_commands_inner(app, *b)

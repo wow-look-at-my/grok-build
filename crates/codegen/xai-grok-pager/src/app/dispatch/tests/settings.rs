@@ -499,6 +499,28 @@ fn set_required_answer_emits_persist_setting_with_correct_payload() {
     assert_eq!(app.current_ui.required_answer, Some(!default_on));
 }
 #[test]
+fn set_todo_structure_emits_persist_setting_with_correct_payload() {
+    use crate::settings::SettingValue;
+    let mut app = test_app_with_agent();
+    let default_on = app.current_ui.todo_structure_enabled();
+    assert!(default_on, "structured todos ship ON");
+    let effects = dispatch(Action::SetTodoStructure(!default_on), &mut app);
+    assert_eq!(effects.len(), 1);
+    match &effects[0] {
+        Effect::PersistSetting {
+            key,
+            value,
+            rollback_value,
+        } => {
+            assert_eq!(*key, "todo_structure");
+            assert_eq!(value, &SettingValue::Bool(!default_on));
+            assert_eq!(rollback_value, &SettingValue::Bool(default_on));
+        }
+        other => panic!("expected PersistSetting, got {other:?}"),
+    }
+    assert_eq!(app.current_ui.todo_structure, Some(!default_on));
+}
+#[test]
 fn set_peer_messaging_emits_persist_setting_with_correct_payload() {
     use crate::settings::SettingValue;
     let mut app = test_app_with_agent();
@@ -1529,6 +1551,10 @@ fn move_setting_away_from_default(app: &mut AppView, key: crate::settings::Setti
         "required_answer" => {
             let away = !app.current_ui.required_answer_enabled();
             let _ = dispatch(Action::SetRequiredAnswer(away), app);
+        }
+        "todo_structure" => {
+            let away = !app.current_ui.todo_structure_enabled();
+            let _ = dispatch(Action::SetTodoStructure(away), app);
         }
         "peer_messaging" => {
             let away = !app.current_ui.peer_messaging_enabled();

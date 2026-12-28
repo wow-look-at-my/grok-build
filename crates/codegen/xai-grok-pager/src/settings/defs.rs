@@ -783,6 +783,38 @@ pub(crate) fn default_settings_with_subagent_rows(
             },
         },
         SettingMeta {
+            key: "todo_structure",
+            category: SettingCategory::Agent,
+            owner: SettingOwner::Shared,
+            label: "Structured todos",
+            description: "The model needs a todo item in progress before any call that \
+                          changes something. Calls that only read still run. While a \
+                          top-level todo item is not in progress, a call that would wait \
+                          moves to the background, and the model is told to start that item \
+                          with a subagent or to put it under the item it waits for. An item \
+                          that depends on another is drawn indented under it. Turn off to \
+                          remove both rules. The GROK_TODO_STRUCTURE environment variable \
+                          wins over this row.",
+            keywords: &[
+                "todo",
+                "todos",
+                "structure",
+                "structured",
+                "dependency",
+                "dependencies",
+                "in progress",
+                "gate",
+                "parallel",
+                "subagent",
+                "background",
+                "wait",
+                "block",
+            ],
+            kind: SettingKind::Bool {
+                default: ui_default.todo_structure_enabled(),
+            },
+        },
+        SettingMeta {
             key: "peer_messaging",
             category: SettingCategory::Agent,
             owner: SettingOwner::Shared,

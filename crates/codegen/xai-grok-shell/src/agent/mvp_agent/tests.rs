@@ -8987,8 +8987,8 @@ async fn polled_settings_apply_touches_announcements_only() {
         "default_model must be untouched by a poll apply"
     );
 }
-/// The request-encoding advertisement is read per turn, so a poll must carry it:
-/// turning the proxy flag off has to stop compression before the next `/new` or restart.
+/// The request-encoding advertisement is read per turn. A poll must carry it: turning
+/// the proxy flag off has to stop compression before the next `/new` or restart.
 #[tokio::test]
 #[serial_test::serial]
 #[serial_test::serial(remote_sig_disarm)]

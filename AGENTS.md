@@ -235,12 +235,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Thinking-summary notes
 
-- Every non-empty thinking block gets a summary, subagents included (`acp_session_impl/thinking_summary.rs`). Thinking is drawn collapsed. As a result, the summary is the only part of a short block anyone reads.
-- It arrives after its model call ends, keyed by `stream_start_ms`. The root agent and the child-session handler both route it to `set_thinking_summary` on their own tracker.
-- A summarized thought is `RunStep::Transparent` in a verb-group run. It keeps its row rather than fold to height 0.
-- The summary is strictly async: nothing waits for it. The row redraws when the summary lands.
-- `[ui].thinking_summaries` and `[ui].thinking_summary_history_*` apply to a session that already runs. The config watcher sends `ReloadThinkingSummaries` to every resident session, the same path as the output-rate floor.
-- Headless `streaming-json` emits a `thinking_summary` line. The Messages format has no field for it and drops it.
+[docs/thinking-summary-notes.md](docs/thinking-summary-notes.md) holds this section.
 
 ## "Sent to the model" summaries
 
@@ -369,6 +364,10 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 - `[ui].required_answer`, default on, Settings › "Required answer". A user message that a running turn takes in (`drain_pending_interjections`) and that asks a question owes an answer (`acp_session_impl/required_answer.rs`). A prompt that starts a turn owes none.
 - While the answer is owed, `execute_tool_calls_with_chains` fails every call and runs none. A reply with text and no tool call is the answer. The turn loop then sends `RESUME_WORK_REMINDER` and makes another request. The answer does not end the turn. A question that arrives after the model's last reply gets its answer and no order to continue.
 - `asks_question` reads a sentence that ends with `?`, or with `/` when its last clause starts like a question. It skips code spans, fenced blocks and `>` quotes, so a query string, a path and a ternary do not count. The shell reads the setting through a cache keyed on the `config.json` mtime, so a change reaches a running session.
+
+## Structured-todo notes
+
+[docs/todo-structure-notes.md](docs/todo-structure-notes.md) holds this section. A call that changes something needs a todo item in progress. An item can wait for other items and is drawn under them. No call waits while a top-level item is still pending. `[ui].todo_structure` turns the rules off.
 
 ## Todo-stop-gate notes
 
