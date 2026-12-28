@@ -223,6 +223,18 @@ pub struct SubstitutionContext<'a> {
     pub plugin_data: Option<&'a str>,
 }
 
+/// The grok binary for a skill to run (`GROK_BIN`): the running one, because it matches the bundled skills.
+/// An update can delete that file. The installed binary then takes its place.
+pub fn grok_binary() -> String {
+    let name = if cfg!(windows) { "grok.exe" } else { "grok" };
+    let installed = crate::util::grok_home::grok_home().join("bin").join(name);
+    [std::env::current_exe().ok(), Some(installed)]
+        .into_iter()
+        .flatten()
+        .find(|path| path.is_file())
+        .map_or_else(|| name.to_owned(), |path| path.display().to_string())
+}
+
 /// Apply variable substitutions to skill content. The body is treated as argument-aware only when it contains an *argument* token
 /// (`$ARGUMENTS`, `$ARGUMENTS[N]`, or `$N`); in that case the args are expanded inline and the `**ARGUMENTS:** ...` suffix is **not** appended.
 /// If no argument token is present, arguments are appended as a suffix in the traditional format for backward compatibility.
@@ -292,6 +304,10 @@ pub fn apply_substitutions(content: &mut String, args: Option<&str>, ctx: &Subst
         if content.contains("${CLAUDE_SKILL_DIR}") {
             *content = content.replace("${CLAUDE_SKILL_DIR}", dir);
         }
+    }
+
+    if content.contains("${GROK_BIN}") {
+        *content = content.replace("${GROK_BIN}", &grok_binary());
     }
 
     // ${SESSION_ID} and compat alias ${CLAUDE_SESSION_ID}
@@ -915,6 +931,24 @@ Step 2: Check for bugs.
         assert_eq!(
             content,
             "Config at /home/user/.grok/skills/deploy/config.json"
+        );
+    }
+
+    #[test]
+    fn grok_bin_is_the_running_binary_and_keeps_the_arguments() {
+        let mut content = "\"${GROK_BIN}\" learn status".to_string();
+        apply_substitutions(
+            &mut content,
+            Some("--resume"),
+            &SubstitutionContext::default(),
+        );
+        let exe = std::env::current_exe().unwrap();
+        assert_eq!(
+            content,
+            format!(
+                "\"{}\" learn status\n\n**ARGUMENTS:** --resume",
+                exe.display()
+            )
         );
     }
 

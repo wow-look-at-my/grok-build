@@ -326,6 +326,10 @@ impl AgentRebuildSpec {
         let session_env = {
             let mut env = session_env.as_ref().clone();
             env.insert("GROK_SESSION_ID".to_string(), session_id_str.clone());
+            env.insert(
+                "GROK_BIN".to_string(),
+                xai_grok_tools::implementations::skills::skill::grok_binary(),
+            );
             Arc::new(env)
         };
         let task_model_policy = &task_model_policy.get();
