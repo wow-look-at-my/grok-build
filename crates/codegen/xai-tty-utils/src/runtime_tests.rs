@@ -26,6 +26,70 @@ fn capped_worker_threads_stays_in_bounds() {
     assert!(n <= MAX_WORKER_THREADS, "got {n}");
 }
 
+/// How many heaps glibc has open.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn open_arenas() -> usize {
+    let mut text: *mut libc::c_char = std::ptr::null_mut();
+    let mut len = 0usize;
+    // SAFETY: open_memstream sets `text` and `len` when the stream closes, and `free` gets that same pointer.
+    unsafe {
+        let stream = libc::open_memstream(&mut text, &mut len);
+        assert!(!stream.is_null());
+        assert_eq!(libc::malloc_info(0, stream), 0);
+        assert_eq!(libc::fclose(stream), 0);
+        let report = std::ffi::CStr::from_ptr(text)
+            .to_string_lossy()
+            .into_owned();
+        libc::free(text.cast());
+        report.matches("<heap nr=").count()
+    }
+}
+
+/// Runs in a child, because the limits hold for a whole process and only before its threads start.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn many_threads_share_a_few_heaps_and_a_small_pool() {
+    const CHILD: &str = "XAI_TEST_BOUND_MEMORY_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let name = std::thread::current().name().expect("a name").to_owned();
+        let mut cmd = std::process::Command::new(std::env::current_exe().expect("current_exe"));
+        cmd.args(["--exact", &name, "--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            .env_remove("MALLOC_ARENA_MAX")
+            .stdin(std::process::Stdio::null());
+        crate::detach_std_command(&mut cmd);
+        let out = cmd.output().expect("spawn child");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains(BEHAVIOR_PASS_MARK),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    bound_malloc();
+    bound_rayon_pool();
+    let threads = 64;
+    let all_hold = std::sync::Barrier::new(threads);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                let held = std::hint::black_box(vec![1u8; 4096]);
+                all_hold.wait();
+                drop(held);
+            });
+        }
+    });
+    let limit = usize::try_from(MAX_MALLOC_ARENAS).expect("fits");
+    assert!(open_arenas() <= limit, "{} heaps", open_arenas());
+    assert_eq!(
+        rayon::current_num_threads(),
+        capped_worker_threads().get(),
+        "the shared pool follows the worker cap"
+    );
+    println!("{BEHAVIOR_PASS_MARK}");
+}
+
 #[test]
 fn keep_alive_overflows_instant_add() {
     assert!(

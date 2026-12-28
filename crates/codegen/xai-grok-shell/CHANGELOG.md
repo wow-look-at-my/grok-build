@@ -2,6 +2,11 @@
 
 # Unreleased
 
+## Bug Fixes
+
+- A search in another repository no longer makes the process grow by gigabytes. The search started an index of the whole repository, which held every symbol until the process ended. A search now starts no index. An index has a memory limit
+- A process on a machine with many cores runs far fewer threads and gives freed memory back to the system
+
 ## Features
 
 - A local model that refuses the reasoning effort with "Unexpected reasoning effort" gets the nearest effort it takes. The session used to repeat the refused request until its retries ran out

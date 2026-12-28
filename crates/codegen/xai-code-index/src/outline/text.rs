@@ -37,7 +37,7 @@ pub(super) fn markdown(text: &[u8]) -> Vec<Symbol> {
             headings.push((
                 line_no,
                 level,
-                rest.trim().trim_end_matches('#').trim().to_owned(),
+                one_line(rest.trim().trim_end_matches('#').trim()),
             ));
         }
     }

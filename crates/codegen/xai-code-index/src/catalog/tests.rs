@@ -143,6 +143,46 @@ fn a_list_is_kept_until_a_directory_changes() {
     );
 }
 
+#[test]
+fn the_kept_lists_stay_under_their_memory_limit() {
+    let dir = repo();
+    let one = Catalog::default()
+        .list(&WalkSpec::new(dir.path()))
+        .expect("list")
+        .0
+        .heap_bytes();
+    let catalog = Catalog::with_limits(one * 3, MAX_FILES);
+    for n in 0..20 {
+        let mut spec = WalkSpec::new(dir.path());
+        // Each spec is new and names the same files.
+        spec.globs = vec![format!("!none-{n}")];
+        let _ = catalog.list(&spec).expect("list");
+        assert!(catalog.lists.lock().bytes() <= one * 3);
+    }
+    assert_eq!(catalog.lists.lock().kept.len(), 3);
+
+    let catalog = Catalog::with_limits(one - 1, MAX_FILES);
+    let (list, _) = catalog.list(&WalkSpec::new(dir.path())).expect("list");
+    assert_eq!(
+        list.files.len(),
+        3,
+        "a list too large to keep still answers"
+    );
+    assert!(catalog.lists.lock().kept.is_empty());
+}
+
+#[test]
+fn a_tree_with_too_many_files_is_an_error_and_is_not_walked_again() {
+    let dir = repo();
+    let catalog = Catalog::with_limits(MAX_LISTS_BYTES, 2);
+    let spec = WalkSpec::new(dir.path());
+    let error = catalog.list(&spec).expect_err("too many files");
+    assert!(matches!(error, WalkError::TooManyFiles { limit: 2, .. }));
+    assert!(error.to_string().contains("Name a smaller folder"));
+    assert!(catalog.lists.lock().refused.contains_key(&spec));
+    assert_eq!(catalog.list(&spec).expect_err("still refused"), error);
+}
+
 #[cfg(unix)]
 #[test]
 fn an_edited_ignore_file_makes_a_new_walk() {

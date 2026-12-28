@@ -233,3 +233,20 @@ fn an_unreadable_file_is_an_error_line_and_not_a_failed_search() {
     assert_eq!(output.errors.len(), 1);
     assert!(output.errors[0].contains("missing.txt"));
 }
+
+#[test]
+fn a_file_that_matches_everywhere_gives_no_more_than_the_limit() {
+    let (_dir, paths) = tree(&[("a.txt", "x\n".repeat(10_000).as_bytes())]);
+    let mut spec = SearchSpec::new("x");
+    spec.max_results = 5;
+    spec.after = 1;
+    let output = search_files(&paths, true, &spec).expect("search");
+    assert_eq!(output.files[0].lines.len(), 5);
+    assert_eq!(output.outcome, Outcome::Truncated);
+
+    // Exactly as many hits as the limit is a whole answer.
+    spec.max_results = 10_000;
+    let output = search_files(&paths, true, &spec).expect("search");
+    assert_eq!(output.files[0].matches, 10_000);
+    assert_eq!(output.outcome, Outcome::Complete);
+}

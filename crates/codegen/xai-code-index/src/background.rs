@@ -22,12 +22,11 @@ pub(crate) fn lower_thread_priority() {
     }
 }
 
-/// A pool of low-priority threads on half of the cores. It ends with the value.
-pub(crate) fn pool() -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
+/// Each parser thread holds a syntax tree many times the size of its file.
+const MAX_WARM_THREADS: usize = 4;
+
+/// How many threads a warm-up uses: half of the cores, up to [`MAX_WARM_THREADS`].
+pub(crate) fn threads() -> usize {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    rayon::ThreadPoolBuilder::new()
-        .num_threads((cores / 2).max(1))
-        .thread_name(|n| format!("code-index-warm-{n}"))
-        .start_handler(|_| lower_thread_priority())
-        .build()
+    (cores / 2).clamp(1, MAX_WARM_THREADS)
 }
