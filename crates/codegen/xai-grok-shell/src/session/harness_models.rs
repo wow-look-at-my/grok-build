@@ -2,7 +2,7 @@
 //! again on every `[models]` or `[model_groups]` change.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The count of `[models]` reloads in this process.
@@ -20,15 +20,25 @@ pub struct ResolvedHarnessModels {
     by_slot: RefCell<HashMap<&'static str, String>>,
     /// The generation this map was resolved at. `None` never goes stale, which keeps a test's pinned map in place.
     resolved_at: Cell<Option<u64>>,
+    /// The slot, the configured model and the reason of each fallback this session reported.
+    reported_fallbacks: RefCell<HashSet<[String; 3]>>,
 }
 
 impl ResolvedHarnessModels {
+    /// Record a fallback. True the first time, and again after a `[models]` reload.
+    pub(crate) fn note_fallback(&self, slot: &str, configured: &str, reason: &str) -> bool {
+        self.reported_fallbacks
+            .borrow_mut()
+            .insert([slot, configured, reason].map(str::to_owned))
+    }
+
     /// Resolve every slot in [`xai_grok_models::HARNESS_MODEL_SLOTS`].
     pub(crate) fn resolve(config: &crate::agent::config::Config) -> Self {
         let resolved_at = CONFIG_GENERATION.load(Ordering::Relaxed);
         Self {
             by_slot: RefCell::new(resolve_map(config)),
             resolved_at: Cell::new(Some(resolved_at)),
+            reported_fallbacks: RefCell::default(),
         }
     }
 
@@ -58,6 +68,7 @@ impl ResolvedHarnessModels {
             );
         }
         *current = next;
+        self.reported_fallbacks.borrow_mut().clear();
     }
 
     /// The model for one slot, or `None` when it inherits the session model.
@@ -71,6 +82,7 @@ impl ResolvedHarnessModels {
         Self {
             by_slot: RefCell::new(pairs.iter().map(|(k, v)| (*k, (*v).to_string())).collect()),
             resolved_at: Cell::new(None),
+            reported_fallbacks: RefCell::default(),
         }
     }
 }

@@ -610,9 +610,17 @@ pub enum SessionUpdate {
     CompactionModel {
         /// The model id of the compaction request.
         model: String,
-        /// The configured compaction model, when this session cannot use it. `model` is then the session's own model.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        unusable: Option<String>,
+    },
+    /// A call the harness makes used the session model, not the model the user set for it.
+    ModelFallback {
+        /// The settings label of the model, such as "Compaction model".
+        role: String,
+        /// The model the user set.
+        configured: String,
+        /// The model the call uses.
+        used: String,
+        /// Why the configured model was not usable. It completes "cannot be used: ".
+        reason: String,
     },
     /// Auto-compact completed successfully
     AutoCompactCompleted {

@@ -337,6 +337,7 @@ pub(super) fn handle_session_notification_with_origin(
     let changed = match session_notif.update {
         ref update @ (XaiSessionUpdate::AutoCompactStarted { .. }
         | XaiSessionUpdate::CompactionModel { .. }
+        | XaiSessionUpdate::ModelFallback { .. }
         | XaiSessionUpdate::AutoCompactCompleted { .. }
         | XaiSessionUpdate::AutoCompactFailed { .. }
         | XaiSessionUpdate::AutoCompactCancelled { .. }
@@ -1767,6 +1768,7 @@ pub(super) fn handle_child_session_notification(
     match update {
         XaiSessionUpdate::AutoCompactStarted { .. }
         | XaiSessionUpdate::CompactionModel { .. }
+        | XaiSessionUpdate::ModelFallback { .. }
         | XaiSessionUpdate::AutoCompactCompleted { .. }
         | XaiSessionUpdate::AutoCompactFailed { .. }
         | XaiSessionUpdate::AutoCompactCancelled { .. }
@@ -2200,16 +2202,21 @@ pub(super) fn apply_session_event(
             ));
             true
         }
-        XaiSessionUpdate::CompactionModel { model, unusable } => {
+        XaiSessionUpdate::CompactionModel { model } => {
             session.compaction_model = Some(model.clone());
             session.tracker.set_compaction_model(model);
             scrollback.set_compaction_start_model(model);
-            if let Some(configured) = unusable {
-                scrollback.push_block(RenderBlock::system(format!(
-                    "The compaction model `{configured}` is not in the model list, or its credentials are missing. \
-                     This compaction uses the session model `{model}`."
-                )));
-            }
+            true
+        }
+        XaiSessionUpdate::ModelFallback {
+            role,
+            configured,
+            used,
+            reason,
+        } => {
+            scrollback.push_block(RenderBlock::system(format!(
+                "{role} `{configured}` cannot be used: {reason}. The session model `{used}` runs instead."
+            )));
             true
         }
         XaiSessionUpdate::AutoCompactCompleted {

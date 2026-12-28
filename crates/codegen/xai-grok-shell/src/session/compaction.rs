@@ -160,29 +160,13 @@ impl SessionActor {
         ),
         acp::Error,
     > {
-        let (client, config, _) = self.compaction_sampler_or_fallback().await?;
-        Ok((client, config))
-    }
-    /// [`Self::compaction_sampler`], plus the configured model when this session cannot use it.
-    pub(crate) async fn compaction_sampler_or_fallback(
-        &self,
-    ) -> Result<
-        (
-            xai_grok_sampler::SamplingClient,
-            xai_grok_sampler::SamplerConfig,
-            Option<String>,
-        ),
-        acp::Error,
-    > {
-        if let Some((client, config)) = self.resolve_slot_sampler(COMPACTION_SLOT).await {
-            return Ok((client, config, None));
+        if let Some(pair) = self.resolve_slot_sampler(COMPACTION_SLOT).await {
+            return Ok(pair);
         }
-        let client = self.prepare_chat_completion(false).await?;
-        let config = self.reconstruct_full_config().await;
-        let unusable = self
-            .harness_model(COMPACTION_SLOT)
-            .filter(|configured| *configured != config.model);
-        Ok((client, config, unusable))
+        Ok((
+            self.prepare_chat_completion(false).await?,
+            self.reconstruct_full_config().await,
+        ))
     }
     /// The prompt is already embedded, so this bypasses the single-pass sampler and calls `generate_session_compact` directly.
     /// Agent `RefCell` borrows are only taken for synchronous snapshots (never held across `.await`).
@@ -1127,12 +1111,10 @@ impl SessionActor {
             span.record("compaction_trigger", trigger_str);
         }
         let model_id = sampling_config.map(|c| c.model).unwrap_or_default();
-        let (sampling_client, sampling_config, unusable) =
-            self.compaction_sampler_or_fallback().await?;
+        let (sampling_client, sampling_config) = self.compaction_sampler().await?;
         self.send_xai_notification(
             crate::extensions::notification::SessionUpdate::CompactionModel {
                 model: sampling_config.model.to_string(),
-                unusable,
             },
         )
         .await;

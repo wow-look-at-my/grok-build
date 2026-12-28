@@ -5355,9 +5355,23 @@ pub(crate) fn provider_embedding_route(
         api_key_auth_disabled: cfg.grok_com_config.api_key_auth_disabled(),
     })
 }
+/// Why a configured helper model cannot serve a call. The text is shown to the user.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum AuxModelUnusable {
+    #[error("it is not in the model list")]
+    NotListed,
+    #[error("the token command of its auth provider `{0}` gave no token")]
+    NoToken(String),
+    #[error("its `env_key` ({0}) is not set in this session's environment")]
+    EnvKeyUnset(String),
+    #[error("it is on an xAI endpoint, and there is no xAI login or `XAI_API_KEY`")]
+    NoXaiLogin,
+    #[error("its client could not be built: {0}")]
+    ClientBuild(String),
+}
 /// Resolve a standalone `SamplerConfig` for an auxiliary model slug (image description, session summary, ...).
 /// Resolved through the catalog so a `[model.*]` override redirects it to its own endpoint, credentials, and routing `model`.
-/// On `None` the caller falls back to the active session's model.
+/// On an error the caller falls back to the active session's model.
 pub(crate) fn resolve_aux_model_sampling_config(
     model_id: &str,
     models: &IndexMap<String, ModelEntry>,
@@ -5366,7 +5380,7 @@ pub(crate) fn resolve_aux_model_sampling_config(
     disable_api_key_auth: bool,
     alpha_test_key: Option<String>,
     client_version: Option<String>,
-) -> Option<SamplerConfig> {
+) -> Result<SamplerConfig, AuxModelUnusable> {
     let catalog_entry = find_model_by_id(models, model_id).cloned();
     if let Some(entry) = &catalog_entry {
         let credentials = resolve_credentials_enforced(entry, session_key, disable_api_key_auth);
@@ -5378,14 +5392,10 @@ pub(crate) fn resolve_aux_model_sampling_config(
             None,
         );
         if sampler.api_key.is_some() {
-            return Some(sampler);
+            return Ok(sampler);
         }
-        if entry.effective_auth_provider().is_some() {
-            tracing::warn!(
-                model = %model_id,
-                "aux model uses an auth provider with no cached token; the caller falls back to its session default"
-            );
-            return None;
+        if let Some(provider) = entry.effective_auth_provider() {
+            return Err(AuxModelUnusable::NoToken(provider.name.to_string()));
         }
         // A listed model keeps its own endpoint.
         let keyless = sampler.auth_scheme == AuthScheme::None;
@@ -5393,17 +5403,14 @@ pub(crate) fn resolve_aux_model_sampling_config(
             || !(crate::util::may_carry_xai_session(&sampler.base_url)
                 || sampler.base_url == endpoints.resolve_inference_base_url());
         if own_endpoint {
-            if !keyless && entry.env_key.is_some() {
-                tracing::warn!(
-                    model = %model_id,
-                    "aux model names an env_key that is not set; the caller falls back to its session default"
-                );
-                return None;
+            if !keyless && let Some(env_key) = &entry.env_key {
+                return Err(AuxModelUnusable::EnvKeyUnset(env_key.to_string()));
             }
             // No key is configured: a local server, a proxy, or auth in the headers.
-            return Some(sampler);
+            return Ok(sampler);
         }
     }
+    let listed = catalog_entry.is_some();
     let xai_bearer = session_key
         .map(|s| s.to_owned())
         .or_else(|| crate::agent::auth_method::read_xai_api_key_env().ok());
@@ -5473,13 +5480,13 @@ pub(crate) fn resolve_aux_model_sampling_config(
         let credentials = resolve_credentials_enforced(&entry, session_key, disable_api_key_auth);
         let sampler =
             sampling_config_for_model(&entry, credentials, alpha_test_key, client_version, None);
-        return Some(sampler);
+        return Ok(sampler);
     }
-    tracing::warn!(
-        aux_model = %model_id,
-        "no credentials for auxiliary model; falling back to active model",
-    );
-    None
+    Err(if listed {
+        AuxModelUnusable::NoXaiLogin
+    } else {
+        AuxModelUnusable::NotListed
+    })
 }
 /// Stamp the session-local identity, attribution, bearer resolver, and retries from the active session onto a routed aux `SamplerConfig`. A helper model then keeps the session's auth/attribution.
 /// Shared by image-describe and the auto-mode classifier so the two can't drift. The resolver gate is host-based, stricter than `session_token_auth_gate`.

@@ -438,7 +438,6 @@ async fn each_request_follows_the_priority_of_its_lane() {
 }
 
 /// The dense model compacts when it has no API key, and when only its token command can give one.
-/// A model that is not in the catalog leaves the session model in place, and the caller learns its name.
 #[tokio::test(flavor = "current_thread")]
 async fn compaction_uses_a_dense_model_that_has_no_static_key() {
     let local = tokio::task::LocalSet::new();
@@ -483,24 +482,86 @@ async fn compaction_uses_a_dense_model_that_has_no_static_key() {
                 ("prov/minted", "minted", Some("dense-token")),
             ] {
                 actor.harness_models = ResolvedHarnessModels::from_pairs(&[("compaction", pin)]);
-                let (_, cfg, unusable) = actor
-                    .compaction_sampler_or_fallback()
+                let (_, cfg) = actor
+                    .compaction_sampler()
                     .await
                     .expect("the compaction sampler resolves");
                 assert_eq!(cfg.model, wire_id);
                 assert_eq!(cfg.base_url, "http://127.0.0.1:9/v1");
                 assert_eq!(cfg.api_key.as_deref(), key);
-                assert_eq!(unusable, None);
+            }
+        })
+        .await;
+}
+
+/// Each compaction that switches to the session model says why. Another slot says it one time,
+/// and again after a `[models]` reload.
+#[tokio::test(flavor = "current_thread")]
+async fn a_slot_that_switches_model_reports_the_reason() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, mut gateway_rx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+            let sink = sent.clone();
+            tokio::task::spawn_local(async move {
+                while let Some(message) = gateway_rx.recv().await {
+                    if let xai_acp_lib::AcpClientMessage::ExtNotification(args) = message {
+                        let params = args.request.params.get().to_owned();
+                        if params.contains("model_fallback") {
+                            sink.borrow_mut().push(params);
+                        }
+                        let _ = args.response_tx.send(Ok(()));
+                    }
+                }
+            });
+            let (persistence_tx, _prx) = tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let mut actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            let mut no_key = catalog_entry("no-key");
+            no_key.api_key = None;
+            no_key.env_key = Some(crate::agent::config::EnvKeys::single(
+                "GROK_TEST_SLOT_KEY_THAT_IS_NEVER_SET",
+            ));
+            no_key.info.base_url = "https://vendor.example/v1".to_string();
+            let tmp = tempfile::TempDir::new().unwrap();
+            actor.models_manager = crate::agent::remote_config::ModelsManager::new(
+                None,
+                indexmap::IndexMap::from([("no-key".to_string(), no_key)]),
+                agent_client_protocol::ModelId::new("default"),
+                std::sync::Arc::new(xai_grok_login::AuthManager::new(
+                    tmp.path(),
+                    Default::default(),
+                )),
+                crate::agent::config::Config::default(),
+            );
+            actor.harness_models =
+                ResolvedHarnessModels::from_pairs(&[("compaction", "no-key"), ("recap", "no-key")]);
+            let expected = session_model(&actor).await;
+            let count = async || {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                sent.borrow().len()
+            };
+
+            for _ in 0..2 {
+                let (_, cfg) = actor.compaction_sampler().await.expect("session sampler");
+                assert_eq!(cfg.model, expected);
+            }
+            assert_eq!(count().await, 2, "every compaction reports its switch");
+            let first = sent.borrow()[0].clone();
+            for part in [
+                "Compaction model",
+                "no-key",
+                "GROK_TEST_SLOT_KEY_THAT_IS_NEVER_SET",
+                &expected,
+            ] {
+                assert!(first.contains(part), "`{part}` is missing in {first}");
             }
 
-            actor.harness_models = ResolvedHarnessModels::from_pairs(&[("compaction", "gone")]);
-            let expected = session_model(&actor).await;
-            let (_, cfg, unusable) = actor
-                .compaction_sampler_or_fallback()
-                .await
-                .expect("the session sampler resolves");
-            assert_eq!(cfg.model, expected);
-            assert_eq!(unusable.as_deref(), Some("gone"));
+            for _ in 0..2 {
+                assert!(actor.resolve_slot_sampler("recap").await.is_none());
+            }
+            assert_eq!(count().await, 3, "the same switch is reported one time");
         })
         .await;
 }

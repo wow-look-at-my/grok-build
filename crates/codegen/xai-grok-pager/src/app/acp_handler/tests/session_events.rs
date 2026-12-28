@@ -87,7 +87,6 @@
         assert_eq!(session.compaction_model, None);
         let named = XaiSessionUpdate::CompactionModel {
             model: "dense-model".into(),
-            unusable: None,
         };
         assert!(apply_session_event(&named, &mut session, &mut scrollback, false));
         assert_eq!(session.compaction_model.as_deref(), Some("dense-model"));
@@ -117,23 +116,25 @@
         );
     }
 
-    /// A compaction that cannot use the configured model must say so on screen.
+    /// A call that switches to the session model must say so on screen, with the reason.
     #[test]
-    fn an_unusable_compaction_model_is_reported() {
+    fn a_model_fallback_shows_both_models_and_the_reason() {
         let mut session = make_session(Some("s1"));
         let mut scrollback = ScrollbackState::new();
-        let update = XaiSessionUpdate::CompactionModel {
-            model: "session-model".into(),
-            unusable: Some("dense-model".into()),
+        let update = XaiSessionUpdate::ModelFallback {
+            role: "Compaction model".into(),
+            configured: "dense-model".into(),
+            used: "session-model".into(),
+            reason: "it is not in the model list".into(),
         };
         assert!(apply_session_event(&update, &mut session, &mut scrollback, false));
-        assert_eq!(session.compaction_model.as_deref(), Some("session-model"));
         let last = scrollback.len() - 1;
         match &scrollback.entry(last).expect("a system block").block {
-            RenderBlock::System(block) => {
-                assert!(block.text.contains("dense-model"), "{}", block.text);
-                assert!(block.text.contains("session-model"), "{}", block.text);
-            }
+            RenderBlock::System(block) => assert_eq!(
+                block.text,
+                "Compaction model `dense-model` cannot be used: it is not in the model list. \
+                 The session model `session-model` runs instead."
+            ),
             other => panic!("expected a system block, got {other:?}"),
         }
     }

@@ -568,8 +568,15 @@ fn aux_model_without_a_configured_key_never_reroutes_to_xai() {
         let resolved = resolve("proxied").expect("the proxy model is usable");
         assert_eq!(resolved.base_url, "https://proxy.example/v1");
         assert_eq!(resolved.api_key, None);
-        assert!(resolve("key-missing").is_none());
+        let missing = resolve("key-missing").expect_err("the key is not set");
+        assert_eq!(
+            missing,
+            AuxModelUnusable::EnvKeyUnset("GROK_TEST_AUX_KEY_THAT_IS_NEVER_SET".into())
+        );
     }
+    let unlisted =
+        resolve_aux_model_sampling_config("gone", &catalog, &endpoints, None, false, None, None);
+    assert_eq!(unlisted.err(), Some(AuxModelUnusable::NotListed));
 }
 /// Cold cache falls back to the session model, never the xAI proxy; warm cache serves the provider token at the provider endpoint.
 #[tokio::test]
@@ -599,7 +606,7 @@ async fn aux_model_with_auth_provider_never_reroutes() {
             None,
             None,
         )
-        .is_none(),
+        .is_err_and(|e| e == AuxModelUnusable::NoToken("aux-provider-test".into())),
         "cold provider cache must not reroute the aux model through the xAI proxy"
     );
     let _ = provider.ensure_fresh_token(None).await;
