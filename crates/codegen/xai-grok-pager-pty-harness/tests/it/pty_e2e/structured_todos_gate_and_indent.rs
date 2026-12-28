@@ -92,7 +92,9 @@ async fn structured_todos_refuse_a_change_and_indent_dependents() {
     );
     assert!(
         ran_marker.exists(),
-        "the same command must run once an item is in progress"
+        "the same command must run once an item is in progress; got:\n{}\n{}",
+        harness.screen_contents(),
+        dump_non_system_messages(&content.request_bodies())
     );
     let bodies: Vec<String> = content
         .request_bodies()
