@@ -151,6 +151,8 @@ fn clicking_the_unread_count_opens_the_message_board() {
             ),
             "column {x} of {mail:?}"
         );
+        let release = mouse(MouseEventKind::Up(MouseButton::Left), x, mail.y);
+        agent.handle_input(&release, &registry);
     }
 
     agent.handle_input(&mouse(MouseEventKind::Moved, mail.x, mail.y), &registry);
