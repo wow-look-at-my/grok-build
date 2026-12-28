@@ -5,6 +5,7 @@
 ## Bug Fixes
 
 - A search in another repository no longer makes the process grow by gigabytes. The search started an index of the whole repository, which held every symbol until the process ended. A search now starts no index. An index has a memory limit
+- A session in a folder that holds many repositories no longer reads all of them after one edit. The duplicate-code check reads the repository of the edited file. Old files of the code index cache are removed
 - A process on a machine with many cores runs far fewer threads and gives freed memory back to the system
 
 ## Features
