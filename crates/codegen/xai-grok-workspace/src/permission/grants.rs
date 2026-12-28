@@ -226,7 +226,7 @@ fn ps_dumps_environment(words: &[String]) -> bool {
 }
 
 /// Check whether the command words (already parsed by tree-sitter) match one of the known safe command prefixes.
-fn is_safe_command_words(words: &[String]) -> bool {
+pub(crate) fn is_safe_command_words(words: &[String]) -> bool {
     if words.is_empty() {
         return false;
     }
@@ -439,7 +439,7 @@ pub fn minimum_always_allow_scope(words: &[String]) -> usize {
 
 /// Check whether parsed command words begin with a known dangerous command. Applied per chained segment, not only the start of the script.
 /// A segment matching this check is NEVER auto-approved via a user whitelist; the user must always be prompted for it.
-fn is_dangerous_command_words(words: &[String]) -> bool {
+pub(crate) fn is_dangerous_command_words(words: &[String]) -> bool {
     // Match on the normalized basename so `/bin/rm`, `RM`, and `rm.exe` are all caught (consistent with `head_is_exec_vehicle` and the sed pin)
     let Some(head) = crate::permission::policy::normalized_command_head(words) else {
         return false;

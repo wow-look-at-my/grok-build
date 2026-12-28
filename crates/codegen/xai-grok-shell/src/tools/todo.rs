@@ -16,6 +16,11 @@ pub const VERIFICATION_PASSED_META_KEY: &str = "example.invalid/verificationPass
 /// `PlanEntry.meta` key that marks a finished item from an earlier goal.
 pub const ARCHIVED_META_KEY: &str = "example.invalid/archived";
 
+/// `PlanEntry.meta` key carrying the ids of the items this waits for.
+pub const DEPENDS_ON_META_KEY: &str = "example.invalid/dependsOn";
+/// `PlanEntry.meta` key carrying how far the list draws the item to the right.
+pub const INDENT_META_KEY: &str = "example.invalid/indent";
+
 /// ACP has no `Cancelled` status, so cancelled items are stored as `Completed` with `{"cancelled": true}` in meta.
 pub fn todo_item_from_plan_entry(entry: acp::PlanEntry) -> TodoItem {
     let status = match entry.status {
@@ -40,8 +45,19 @@ pub fn todo_item_from_plan_entry(entry: acp::PlanEntry) -> TodoItem {
     let mut verification = None;
     let mut verification_passed = false;
     let mut archived = false;
+    let mut depends_on = Vec::new();
+    let mut indent = 0u8;
     let mut meta = entry.meta.map(serde_json::Value::Object);
     if let Some(object) = meta.as_mut().and_then(|m| m.as_object_mut()) {
+        depends_on = object
+            .remove(DEPENDS_ON_META_KEY)
+            .and_then(|v| serde_json::from_value::<Vec<TodoId>>(v).ok())
+            .unwrap_or_default();
+        indent = object
+            .remove(INDENT_META_KEY)
+            .and_then(|v| v.as_u64())
+            .map(|v| u8::try_from(v).unwrap_or(u8::MAX))
+            .unwrap_or(0);
         verification = object
             .remove(VERIFICATION_META_KEY)
             .and_then(|v| v.as_str().map(str::to_owned));
@@ -71,6 +87,8 @@ pub fn todo_item_from_plan_entry(entry: acp::PlanEntry) -> TodoItem {
         verification,
         verification_passed,
         archived,
+        depends_on,
+        indent,
     }
 }
 
@@ -105,6 +123,18 @@ pub(crate) fn plan_entry_from_todo_item(item: TodoItem) -> acp::PlanEntry {
         let mut m = meta.unwrap_or_else(|| serde_json::json!({}));
         if let Some(obj) = m.as_object_mut() {
             obj.insert(ARCHIVED_META_KEY.into(), true.into());
+        }
+        meta = Some(m);
+    }
+    if !item.depends_on.is_empty() || item.indent > 0 {
+        let mut m = meta.unwrap_or_else(|| serde_json::json!({}));
+        if let Some(obj) = m.as_object_mut() {
+            if !item.depends_on.is_empty() {
+                obj.insert(DEPENDS_ON_META_KEY.into(), item.depends_on.into());
+            }
+            if item.indent > 0 {
+                obj.insert(INDENT_META_KEY.into(), item.indent.into());
+            }
         }
         meta = Some(m);
     }
@@ -171,6 +201,23 @@ mod tests {
                 .as_ref()
                 .is_none_or(|m| m.get(ARCHIVED_META_KEY).is_none()),
             "the archived key is lifted out of meta: {:?}",
+            back.meta
+        );
+    }
+
+    /// The dependencies and the indent survive the ACP round trip, so the pane can draw the item under the item it waits for.
+    #[test]
+    fn dependencies_survive_the_plan_entry_round_trip() {
+        let mut waiting = item(None, false);
+        waiting.status = TodoStatus::Pending;
+        waiting.depends_on = vec!["build".to_string(), "wire".to_string()];
+        waiting.indent = 2;
+        let back = todo_item_from_plan_entry(plan_entry_from_todo_item(waiting));
+        assert_eq!(back.depends_on, ["build", "wire"]);
+        assert_eq!(back.indent, 2);
+        assert!(
+            back.meta.is_none(),
+            "the dependency keys are lifted out of meta: {:?}",
             back.meta
         );
     }

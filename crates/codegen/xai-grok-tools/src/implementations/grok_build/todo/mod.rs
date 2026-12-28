@@ -252,6 +252,17 @@ fn project_merge(state: &TodoState, input: &TodoWriteInput) -> Result<TodoState,
     Ok(projected)
 }
 
+/// The list as a `todo_write` call with `input` would leave it, or `None` when the tool would refuse the call.
+/// A verifier can still hold an item back from completed. It never puts an item in progress.
+pub fn project_todo_write(state: &TodoState, input: &TodoWriteInput) -> Option<TodoState> {
+    validate_no_duplicate_ids(&input.todos).ok()?;
+    let projected = project_merge(state, input).ok()?;
+    if dependency_violation(&projected).is_some() || cap_violation_message(&projected).is_some() {
+        return None;
+    }
+    Some(projected)
+}
+
 /// The cap refusal for `projected`. The cap comes from the environment.
 fn cap_violation_message(projected: &TodoState) -> Option<String> {
     let cap = max_in_progress_cap(std::env::var(MAX_IN_PROGRESS_VAR).ok().as_deref());
@@ -2742,6 +2753,288 @@ mod tests {
             harness.requests.lock().unwrap().len(),
             2,
             "the reworded condition must be verified again"
+        );
+    }
+
+    // -- Dependencies --
+
+    fn dep_update(id: &str, status: Option<TodoStatus>, depends_on: Option<&[&str]>) -> TodoUpdate {
+        TodoUpdate {
+            id: id.to_owned(),
+            content: Some(format!("do {id}")),
+            status,
+            verification: None,
+            verification_context: None,
+            depends_on: depends_on.map(|ids| ids.iter().map(|id| (*id).to_owned()).collect()),
+        }
+    }
+
+    fn merged(state: &mut TodoState, updates: &[TodoUpdate]) {
+        apply_merge(state, updates, false).unwrap();
+    }
+
+    fn ids(state: &TodoState) -> Vec<&str> {
+        state
+            .todo_items_with_ids()
+            .map(|(id, _)| id.as_str())
+            .collect()
+    }
+
+    fn indent_of(state: &TodoState, id: &str) -> u8 {
+        state.item(&id.to_string()).unwrap().indent
+    }
+
+    #[test]
+    fn an_item_that_waits_is_listed_right_after_the_item_it_waits_for() {
+        let mut state = TodoState::default();
+        merged(
+            &mut state,
+            &[
+                dep_update("build", Some(TodoStatus::InProgress), None),
+                dep_update("changelog", None, None),
+                dep_update("wire", None, Some(&["build"])),
+                dep_update("document", None, Some(&["wire"])),
+            ],
+        );
+        assert_eq!(ids(&state), ["build", "wire", "document", "changelog"]);
+        assert_eq!(indent_of(&state, "build"), 0);
+        assert_eq!(indent_of(&state, "wire"), 1);
+        assert_eq!(indent_of(&state, "document"), 2);
+        assert_eq!(indent_of(&state, "changelog"), 0);
+    }
+
+    #[test]
+    fn the_echo_indents_an_item_under_the_item_it_waits_for() {
+        let mut state = TodoState::default();
+        merged(
+            &mut state,
+            &[
+                dep_update("build", Some(TodoStatus::InProgress), None),
+                dep_update("wire", None, Some(&["build"])),
+            ],
+        );
+        assert_eq!(
+            summarize_todo_state(&state),
+            "- [in_progress] build: do build\n  - [pending] wire: do wire (after: build)\n"
+        );
+    }
+
+    #[test]
+    fn finishing_an_item_leaves_its_dependents_open_and_moves_them_to_the_top_level() {
+        let mut state = TodoState::default();
+        merged(
+            &mut state,
+            &[
+                dep_update("build", Some(TodoStatus::InProgress), None),
+                dep_update("wire", None, Some(&["build"])),
+                dep_update("document", None, Some(&["wire"])),
+            ],
+        );
+        assert!(state.idle_startable().is_empty(), "wire waits for build");
+
+        merged(
+            &mut state,
+            &[TodoUpdate {
+                content: None,
+                ..dep_update("build", Some(TodoStatus::Completed), None)
+            }],
+        );
+        let wire = state.item(&"wire".to_string()).unwrap();
+        assert_eq!(
+            wire.status,
+            TodoStatus::Pending,
+            "a dependent is not finished with its dependency"
+        );
+        assert_eq!(wire.indent, 0, "wire can start now");
+        assert_eq!(indent_of(&state, "document"), 1);
+        let idle: Vec<&str> = state
+            .idle_startable()
+            .into_iter()
+            .map(|(id, _)| id.as_str())
+            .collect();
+        assert_eq!(idle, ["wire"]);
+    }
+
+    #[test]
+    fn an_item_with_two_dependencies_sits_under_the_deeper_one() {
+        let mut state = TodoState::default();
+        merged(
+            &mut state,
+            &[
+                dep_update("a", None, None),
+                dep_update("b", None, Some(&["a"])),
+                dep_update("c", None, Some(&["a", "b"])),
+            ],
+        );
+        assert_eq!(ids(&state), ["a", "b", "c"]);
+        assert_eq!(indent_of(&state, "c"), 2);
+        let echo = summarize_todo_state(&state);
+        assert!(
+            echo.contains("    - [pending] c: do c (after: a, b)"),
+            "{echo}"
+        );
+    }
+
+    #[test]
+    fn dependents_keep_the_order_of_the_items_that_do_not_wait() {
+        let mut state = TodoState::default();
+        merged(
+            &mut state,
+            &[
+                dep_update("first", None, None),
+                dep_update("second", None, None),
+                dep_update("third", None, None),
+                dep_update("under-second", None, Some(&["second"])),
+            ],
+        );
+        assert_eq!(ids(&state), ["first", "second", "under-second", "third"]);
+    }
+
+    #[test]
+    fn an_empty_depends_on_clears_the_dependencies_and_an_omitted_one_keeps_them() {
+        let mut state = TodoState::default();
+        merged(
+            &mut state,
+            &[
+                dep_update("a", None, None),
+                dep_update("b", None, Some(&["a"])),
+            ],
+        );
+        merged(&mut state, &[dep_update("b", None, None)]);
+        assert_eq!(state.item(&"b".to_string()).unwrap().depends_on, ["a"]);
+
+        merged(&mut state, &[dep_update("b", None, Some(&[]))]);
+        assert!(state.item(&"b".to_string()).unwrap().depends_on.is_empty());
+        assert_eq!(indent_of(&state, "b"), 0);
+    }
+
+    fn projected(state: &TodoState, updates: &[TodoUpdate]) -> TodoState {
+        let mut projected = state.clone();
+        merged(&mut projected, updates);
+        projected
+    }
+
+    #[test]
+    fn a_dependency_on_an_unknown_id_on_itself_or_in_a_cycle_is_refused() {
+        let state = TodoState::default();
+        let unknown = dependency_violation(&projected(
+            &state,
+            &[dep_update("a", None, Some(&["missing"]))],
+        ))
+        .expect("no item has the id");
+        assert!(unknown.contains("no item has that id"), "{unknown}");
+
+        let own = dependency_violation(&projected(&state, &[dep_update("a", None, Some(&["a"]))]))
+            .expect("an item cannot wait for itself");
+        assert!(own.contains("lists itself"), "{own}");
+
+        let cycle = dependency_violation(&projected(
+            &state,
+            &[
+                dep_update("a", None, Some(&["c"])),
+                dep_update("b", None, Some(&["a"])),
+                dep_update("c", None, Some(&["b"])),
+            ],
+        ))
+        .expect("a waits for c, c for b, b for a");
+        assert!(cycle.contains("leads back to"), "{cycle}");
+    }
+
+    #[test]
+    fn an_item_that_waits_cannot_be_in_progress() {
+        let state = TodoState::default();
+        let refusal = dependency_violation(&projected(
+            &state,
+            &[
+                dep_update("a", None, None),
+                dep_update("b", Some(TodoStatus::InProgress), Some(&["a"])),
+            ],
+        ))
+        .expect("b waits for a");
+        assert!(
+            refusal.contains("cannot be in_progress while it waits for `a`"),
+            "{refusal}"
+        );
+
+        // The same write is fine once `a` is finished.
+        assert!(
+            dependency_violation(&projected(
+                &state,
+                &[
+                    dep_update("a", Some(TodoStatus::Completed), None),
+                    dep_update("b", Some(TodoStatus::InProgress), Some(&["a"])),
+                ],
+            ))
+            .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_tool_refuses_a_bad_dependency_and_leaves_the_list_alone() {
+        let tool = TodoWriteTool;
+        let shared = Resources::new().into_shared();
+        let run = |todos: Vec<TodoUpdate>| {
+            xai_tool_runtime::Tool::run(
+                &tool,
+                test_ctx(shared.clone()),
+                TodoWriteInput {
+                    merge: true,
+                    prepend: false,
+                    todos,
+                },
+            )
+        };
+        expect_success(run(vec![dep_update("a", None, None)]).await.unwrap());
+
+        let refused = run(vec![dep_update("b", None, Some(&["nope"]))])
+            .await
+            .unwrap();
+        let TodoWriteOutput::InvalidArgument(message) = refused else {
+            panic!("expected a refusal, got {refused:?}");
+        };
+        assert!(message.contains("no item has that id"), "{message}");
+
+        let after = expect_success(run(vec![]).await.unwrap());
+        assert_eq!(after.todos.len(), 1, "the refused write added an item");
+
+        let ok = expect_success(
+            run(vec![dep_update("b", None, Some(&["a"]))])
+                .await
+                .unwrap(),
+        );
+        assert!(
+            ok.summary_for_prompt
+                .contains("  - [pending] b: do b (after: a)"),
+            "{}",
+            ok.summary_for_prompt
+        );
+    }
+
+    #[test]
+    fn depends_on_round_trips_and_an_item_without_one_serializes_as_before() {
+        let mut state = TodoState::default();
+        merged(
+            &mut state,
+            &[
+                dep_update("a", None, None),
+                dep_update("b", None, Some(&["a"])),
+            ],
+        );
+        let json = serde_json::to_value(&state).unwrap();
+        assert!(json["todos"]["a"].get("dependsOn").is_none());
+        assert!(json["todos"]["a"].get("indent").is_none());
+        assert_eq!(json["todos"]["b"]["dependsOn"], serde_json::json!(["a"]));
+        let back: TodoState = serde_json::from_value(json).unwrap();
+        assert_eq!(back.item(&"b".to_string()).unwrap().depends_on, ["a"]);
+        assert_eq!(indent_of(&back, "b"), 1);
+    }
+
+    #[test]
+    fn depends_on_is_in_the_advertised_schema() {
+        let schema = serde_json::to_value(schemars::schema_for!(TodoWriteInput)).unwrap();
+        assert!(
+            schema.to_string().contains("dependsOn"),
+            "the model must see the dependsOn argument: {schema}"
         );
     }
 }

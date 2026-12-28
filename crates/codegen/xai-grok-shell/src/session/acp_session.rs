@@ -137,6 +137,8 @@ mod interjection;
 pub(crate) mod peers;
 #[path = "acp_session_impl/required_answer.rs"]
 pub(crate) mod required_answer;
+#[path = "acp_session_impl/todo_structure.rs"]
+mod todo_structure;
 #[path = "acp_session_impl/sampling_events.rs"]
 mod sampling_events;
 #[path = "acp_session_impl/streamed_create.rs"]

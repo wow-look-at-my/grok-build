@@ -8,7 +8,7 @@ use xai_grok_hooks::result::HookDecision;
 use xai_grok_tools::implementations::grok_build::task::backend::ChannelBackend;
 #[path = "wait_interrupt.rs"]
 mod wait_interrupt;
-use wait_interrupt::wait_for_wait_interrupt;
+use wait_interrupt::{WaitInterruptCause, wait_for_handoff};
 #[derive(Default)]
 struct PreToolUseGate {
     hook_ask: Option<HookAsk>,
@@ -135,11 +135,17 @@ const COMMAND_HANDOFF_RETRY: std::time::Duration = std::time::Duration::from_mil
 /// The most of a detached call's result the completion message carries. The file holds all of it.
 const DETACHED_COMPLETION_OUTPUT_BYTES: usize = 16 * 1024;
 /// Model-facing result of a detached call that a queued user message moved to the background.
-fn detached_call_tool_result(task_id: &str) -> ToolRunResult {
-    let text = format!(
-        "The call was moved to the background because the user sent a message. \
-		 It keeps running, and its result arrives as a message when it finishes (task_id: {task_id})."
-    );
+fn detached_call_tool_result(task_id: &str, idle_directive: Option<&str>) -> ToolRunResult {
+    let text = match idle_directive {
+        Some(directive) => super::todo_structure::backgrounded_for_idle_items(
+            &format!("The call (task_id: {task_id})"),
+            directive,
+        ),
+        None => format!(
+            "The call was moved to the background because the user sent a message. \
+			 It keeps running, and its result arrives as a message when it finishes (task_id: {task_id})."
+        ),
+    };
     ToolRunResult {
         output: xai_grok_tools::types::output::ToolOutput::Text(
             xai_grok_tools::types::output::TextOutput {
@@ -215,10 +221,15 @@ async fn report_detached_call(
         .send(xai_grok_tools::notification::types::ToolNotification::TaskCompleted(snapshot));
 }
 /// Model-facing result of a foreground `task` call that a queued user message cut short.
-fn backgrounded_task_tool_result() -> ToolRunResult {
-    let text = "The subagent was moved to the background because the user sent a message. \
-                It keeps running and its result arrives when it finishes."
-        .to_string();
+fn backgrounded_task_tool_result(idle_directive: Option<&str>) -> ToolRunResult {
+    let text = match idle_directive {
+        Some(directive) => {
+            super::todo_structure::backgrounded_for_idle_items("The subagent", directive)
+        }
+        None => "The subagent was moved to the background because the user sent a message. \
+                 It keeps running and its result arrives when it finishes."
+            .to_string(),
+    };
     ToolRunResult {
         output: xai_grok_tools::types::output::ToolOutput::Text(
             xai_grok_tools::types::output::TextOutput {
@@ -229,6 +240,10 @@ fn backgrounded_task_tool_result() -> ToolRunResult {
         prompt_text: text,
         effective_tool_name: None,
     }
+}
+/// The idle-item directive, when that is why the call stepped aside.
+fn idle_directive_for(cause: WaitInterruptCause, directive: Option<&str>) -> Option<&str> {
+    directive.filter(|_| cause == WaitInterruptCause::IdleTodoItems)
 }
 fn should_flush_held_queue_before_wait(has_interruptible_wait: bool, steer: bool) -> bool {
     has_interruptible_wait && steer
@@ -507,6 +522,7 @@ impl SessionActor {
             return Ok(ToolLoop::Continue);
         };
         let tool_calls = self.fail_refused_creates(tool_calls).await?;
+        let tool_calls = self.fail_calls_without_item_in_progress(tool_calls).await?;
         let mut final_result: Option<ToolLoop> = None;
         let mut deferred_followups: Vec<ConversationItem> = Vec::new();
         let mut outcomes = std::collections::HashMap::new();
@@ -987,6 +1003,34 @@ impl SessionActor {
             *handoff != ForegroundHandoff::None
                 || is_foreground_task_call(&prepared.tool_name, prepared.authored_arguments())
         });
+        // While a startable todo item is not in progress, a call that runs past its grace moves to the background.
+        let idle_items_directive: Option<Arc<str>> = if has_interruptible_wait {
+            let todo_write_args: Vec<serde_json::Value> = {
+                let agent = self.agent.borrow();
+                let bridge = agent.tool_bridge();
+                approved
+                    .iter()
+                    .filter(|prepared| {
+                        bridge.tool_kind(&prepared.tool_name)
+                            == Some(xai_grok_tools::types::tool::ToolKind::Plan)
+                    })
+                    .map(|prepared| {
+                        bridge.toolset().remap_params(
+                            &prepared.tool_name,
+                            prepared.authored_arguments().clone(),
+                        )
+                    })
+                    .collect()
+            };
+            self.idle_items_directive_for_batch(&todo_write_args)
+                .await
+                .map(Arc::from)
+        } else {
+            None
+        };
+        let idle_grace = idle_items_directive
+            .is_some()
+            .then_some(super::todo_structure::WAIT_GRACE);
         let tool_bridge = self.tool_bridge_handle();
         let tool_notifications = self.rebuild_spec.tools_notification_handle.clone();
         if should_flush_held_queue_before_wait(
@@ -1043,6 +1087,7 @@ impl SessionActor {
                 let tool_bridge = Arc::clone(&tool_bridge);
                 let tool_notifications = tool_notifications.clone();
                 let detached_calls = Arc::clone(&self.goal_background.detached_calls);
+                let idle_items_directive = idle_items_directive.clone();
                 let prepared = Arc::new(prepared.clone());
                 let authored_tool_kind = self
                     .agent
@@ -1190,14 +1235,18 @@ impl SessionActor {
                                     &prepared.tool_name,
                                     run_tool,
                                 ) => result,
-                                () = async {
-                                    wait_for_wait_interrupt(
+                                cause = async {
+                                    let cause = wait_for_handoff(
                                         &pending_interjections,
                                         &parent_interject,
+                                        idle_grace,
                                     )
                                     .await;
                                     backend.hand_off_foreground_for_prompt(&prompt_id).await;
-                                } => Ok(backgrounded_task_tool_result()),
+                                    cause
+                                } => Ok(backgrounded_task_tool_result(
+                                    idle_directive_for(cause, idle_items_directive.as_deref()),
+                                )),
                             }
                         }
                         .instrument(tool_span)
@@ -1213,24 +1262,35 @@ impl SessionActor {
                         );
                         async {
                             tokio::pin!(call);
-                            tokio::select! {
+                            let cause = tokio::select! {
                                 biased;
                                 result = &mut call => return result,
-                                () = async {
-                                    wait_for_wait_interrupt(
+                                cause = async {
+                                    let cause = wait_for_handoff(
                                         &pending_interjections,
                                         &parent_interject,
+                                        idle_grace,
                                     )
                                     .await;
                                     background_command_for_queued_message(&tool_bridge, &call_id)
                                         .await;
-                                } => {}
-                            }
+                                    cause
+                                } => cause,
+                            };
                             tracing::info!(
                                 tool = %prepared.tool_name,
-                                "moved foreground command to background: queued message pending"
+                                ?cause,
+                                "moved foreground command to background"
                             );
-                            call.await
+                            let mut result = call.await;
+                            if let (Ok(tool_result), Some(directive)) = (
+                                &mut result,
+                                idle_directive_for(cause, idle_items_directive.as_deref()),
+                            ) {
+                                tool_result.prompt_text.push_str("\n\n");
+                                tool_result.prompt_text.push_str(directive);
+                            }
+                            result
                         }
                         .instrument(tool_span)
                         .await
@@ -1252,7 +1312,7 @@ impl SessionActor {
                             })
                         };
                         async {
-                            tokio::select! {
+                            let cause = tokio::select! {
                                 biased;
                                 joined = &mut call => return joined.unwrap_or_else(|join| {
                                     Err(xai_tool_runtime::ToolError::custom(
@@ -1260,16 +1320,18 @@ impl SessionActor {
                                         format!("the call ended without a result: {join}"),
                                     ))
                                 }),
-                                _ = wait_for_wait_interrupt(
+                                cause = wait_for_handoff(
                                     &pending_interjections,
                                     &parent_interject,
-                                ) => {}
-                            }
+                                    idle_grace,
+                                ) => cause,
+                            };
                             let task_id = format!("bg-{}", prepared.call_id);
                             tracing::info!(
                                 tool = %prepared.tool_name,
                                 %task_id,
-                                "moved tool call to background: queued message pending"
+                                ?cause,
+                                "moved tool call to background"
                             );
                             xai_spawn::spawn(report_detached_call(
                                 call,
@@ -1281,7 +1343,10 @@ impl SessionActor {
                                 started,
                                 super::goal_hold::DetachedCallGuard::enter(detached_calls),
                             ));
-                            Ok(detached_call_tool_result(&task_id))
+                            Ok(detached_call_tool_result(
+                                &task_id,
+                                idle_directive_for(cause, idle_items_directive.as_deref()),
+                            ))
                         }
                         .instrument(tool_span)
                         .await

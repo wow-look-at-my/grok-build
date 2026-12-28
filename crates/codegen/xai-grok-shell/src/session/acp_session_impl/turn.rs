@@ -1150,6 +1150,7 @@ impl SessionActor {
             }
             self.maybe_inject_mcp_reminder().await;
             self.maybe_inject_date_rollover_reminder().await;
+            self.maybe_inject_todo_structure_rules();
             self.inject_plan_mode_reminders().await;
             self.inject_fork_reminder().await;
             self.inject_resumed_tasks_reminder();
@@ -1437,6 +1438,15 @@ impl SessionActor {
                         // The built-in todo-stop gate is another stop hook.
                         if let Some(feedback) = self
                             .ci_stop_gate_feedback(prompt_id, stop_continuations_this_turn)
+                            .await
+                        {
+                            stop_continuations_this_turn += 1;
+                            self.push_model_input(ConversationItem::stop_hook_feedback(feedback));
+                            continue;
+                        }
+                        // Ending the turn is how a model waits on background work. It cannot wait while a todo item that can start is not in progress.
+                        if let Some(feedback) = self
+                            .idle_items_stop_gate_feedback(stop_continuations_this_turn)
                             .await
                         {
                             stop_continuations_this_turn += 1;
