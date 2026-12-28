@@ -992,13 +992,19 @@ impl SessionActor {
     pub(super) async fn resolve_aux_sampler_config(
         &self,
         slug: &str,
-    ) -> Option<xai_grok_sampler::SamplerConfig> {
+    ) -> Result<xai_grok_sampler::SamplerConfig, crate::agent::config::AuxModelUnusable> {
         let creds = self.chat_state_handle.get_credentials().await;
         let session_key = self
             .auth_manager
             .as_ref()
             .and_then(|am| am.current_or_expired().map(|a| a.key.clone()));
         let models = self.models_manager.models();
+        // The resolution below only reads the token cache, and no turn mints for this model.
+        if let Some(provider) = crate::agent::config::find_model_by_id(&models, slug)
+            .and_then(|entry| entry.effective_auth_provider())
+        {
+            let _ = provider.ensure_fresh_token(None).await;
+        }
         let endpoints = self.models_manager.endpoints();
         let disable_api_key_auth = self
             .auth_manager
@@ -1065,17 +1071,15 @@ impl SessionActor {
     )> {
         let slug = slug.to_string();
         let active_session_config = self.reconstruct_full_config().await;
-        if slug == active_session_config.model {
+        if slug == active_session_config.model && !self.names_another_route(&active_session_config)
+        {
             return None;
         }
         let mut cfg = match self.resolve_aux_sampler_config(&slug).await {
-            Some(cfg) => cfg,
-            None => {
-                tracing::warn!(
-                    slot = label,
-                    model = %slug,
-                    "harness model slot names a model this session cannot reach; using the session model"
-                );
+            Ok(cfg) => cfg,
+            Err(reason) => {
+                self.report_model_fallback(label, &slug, &active_session_config.model, &reason)
+                    .await;
                 return None;
             }
         };
@@ -1089,15 +1093,56 @@ impl SessionActor {
         match self.sampling_client(cfg.clone()) {
             Ok(client) => Some((client, cfg)),
             Err(e) => {
-                tracing::warn!(
-                    slot = label,
-                    model = %slug,
-                    error = %e,
-                    "harness model slot sampler build failed; using the session model"
-                );
+                let reason = crate::agent::config::AuxModelUnusable::ClientBuild(e.to_string());
+                self.report_model_fallback(label, &slug, &active_session_config.model, &reason)
+                    .await;
                 None
             }
         }
+    }
+
+    /// True when the id the session sends is also the catalog key of another model or endpoint.
+    fn names_another_route(&self, session: &xai_grok_sampler::SamplerConfig) -> bool {
+        use xai_grok_sampling_types::model_endpoint::endpoint_url_key;
+        let models = self.models_manager.models();
+        let Some(entry) = models.get(&session.model) else {
+            return false;
+        };
+        let session_url = endpoint_url_key(&session.base_url);
+        let same_url = std::iter::once(entry.info.base_url.as_str())
+            .chain(entry.api_base_url.as_deref())
+            .any(|url| endpoint_url_key(url) == session_url);
+        !entry.info.has_model_id(&session.model) || !same_url
+    }
+
+    /// Tell the user that a call uses the session model, not the model they set, and why.
+    /// Compaction says it each time. Another call says it one time for each reason, because
+    /// some of them run after every model response.
+    pub(super) async fn report_model_fallback(
+        &self,
+        slot: &str,
+        configured: &str,
+        used: &str,
+        reason: &crate::agent::config::AuxModelUnusable,
+    ) {
+        tracing::warn!(slot, configured, used, %reason, "harness model slot uses the session model");
+        let known = xai_grok_models::slot_by_id(slot);
+        // Nobody chose a compiled default, so its fallback is not a switch.
+        if known.and_then(|slot| slot.compiled_default()) == Some(configured) {
+            return;
+        }
+        let reason = reason.to_string();
+        let first = self.harness_models.note_fallback(slot, configured, &reason);
+        if !first && slot != crate::session::acp_session::compaction::COMPACTION_SLOT {
+            return;
+        }
+        self.send_xai_notification(XaiSessionUpdate::ModelFallback {
+            role: known.map_or(slot, |slot| slot.label).to_owned(),
+            configured: configured.to_owned(),
+            used: used.to_owned(),
+            reason,
+        })
+        .await;
     }
 
     /// Resolve a dedicated sampler for the Auto-mode classifier model `slug`, stamping session-local auth/attribution like image-describe.
@@ -1108,7 +1153,15 @@ impl SessionActor {
         slug: &str,
     ) -> Option<(xai_grok_sampler::SamplingClient, String, u64)> {
         let active_session_config = self.reconstruct_full_config().await;
-        let mut cfg = self.resolve_aux_sampler_config(slug).await?;
+        let session_model = active_session_config.model.clone();
+        let mut cfg = match self.resolve_aux_sampler_config(slug).await {
+            Ok(cfg) => cfg,
+            Err(reason) => {
+                self.report_model_fallback("permission_classifier", slug, &session_model, &reason)
+                    .await;
+                return None;
+            }
+        };
         crate::agent::config::stamp_session_local_sampler_fields(
             &mut cfg,
             &active_session_config,
@@ -1117,12 +1170,15 @@ impl SessionActor {
         );
         let model = cfg.model.clone();
         let context_window = cfg.context_window;
-        let client = self.sampling_client(cfg)
-            .map_err(
-                |e| tracing::warn!(error = %e, "auto classifier aux sampler build failed; using session model"),
-            )
-            .ok()?;
-        Some((client, model, context_window))
+        match self.sampling_client(cfg) {
+            Ok(client) => Some((client, model, context_window)),
+            Err(e) => {
+                let reason = crate::agent::config::AuxModelUnusable::ClientBuild(e.to_string());
+                self.report_model_fallback("permission_classifier", slug, &session_model, &reason)
+                    .await;
+                None
+            }
+        }
     }
 
     #[tracing::instrument(

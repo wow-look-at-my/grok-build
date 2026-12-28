@@ -11733,6 +11733,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "xai-grok-learn"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "dunce",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tracing",
+ "xai-dirs",
+ "xai-grok-config",
+ "xai-grok-secrets",
+ "xai-tty-utils",
+ "xai-workflow",
+]
+
+[[package]]
 name = "xai-grok-lifecycle"
 version = "0.1.0"
 dependencies = [
@@ -12086,6 +12110,7 @@ dependencies = [
  "xai-grok-foreign-sessions",
  "xai-grok-gboom",
  "xai-grok-hooks",
+ "xai-grok-learn",
  "xai-grok-login",
  "xai-grok-markdown",
  "xai-grok-mermaid",
@@ -12135,6 +12160,7 @@ dependencies = [
  "xai-grok-cloud-config",
  "xai-grok-config",
  "xai-grok-extra-ca",
+ "xai-grok-learn",
  "xai-grok-login",
  "xai-grok-pager",
  "xai-grok-sandbox",
@@ -12603,6 +12629,7 @@ dependencies = [
  "xai-grok-foreign-sessions",
  "xai-grok-hooks",
  "xai-grok-http",
+ "xai-grok-learn",
  "xai-grok-login",
  "xai-grok-mcp",
  "xai-grok-memory",
