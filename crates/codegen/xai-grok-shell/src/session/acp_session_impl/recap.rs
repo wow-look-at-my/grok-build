@@ -672,7 +672,12 @@ impl SessionActor {
         let routed = if model == session_config.model {
             None
         } else {
-            self.resolve_aux_sampler_config(model).await
+            self.resolve_aux_sampler_config(model)
+                .await
+                .inspect_err(|reason| {
+                    tracing::warn!(model, %reason, "the suggestion model goes to the session endpoint");
+                })
+                .ok()
         };
         let mut config = match routed {
             Some(mut config) => {

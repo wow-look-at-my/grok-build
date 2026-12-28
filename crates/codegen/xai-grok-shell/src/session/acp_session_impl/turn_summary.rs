@@ -157,8 +157,24 @@ impl SessionActor {
         self.refresh_token_if_expired().await;
         let session_config = self.reconstruct_full_config().await;
         // Resolve the helper's own endpoint and credentials; the session endpoint may not serve it.
-        let aux_config = if self.models_manager.model_in_catalog(&settings.model) {
-            self.resolve_aux_sampler_config(&settings.model).await
+        let slot_is_set = self.harness_model("turn_summary").is_some();
+        let aux_config = if !slot_is_set && self.models_manager.model_in_catalog(&settings.model) {
+            match self.resolve_aux_sampler_config(&settings.model).await {
+                Ok(cfg) => Some(cfg),
+                Err(reason) => {
+                    // Nobody chose the default, so its fallback is not a switch.
+                    if settings.model != crate::util::config::TURN_SUMMARY_MODEL_DEFAULT {
+                        self.report_model_fallback(
+                            "turn_summary",
+                            &settings.model,
+                            &session_config.model,
+                            &reason,
+                        )
+                        .await;
+                    }
+                    None
+                }
+            }
         } else {
             None
         };
