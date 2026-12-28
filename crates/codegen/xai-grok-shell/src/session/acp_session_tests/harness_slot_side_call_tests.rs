@@ -437,6 +437,167 @@ async fn each_request_follows_the_priority_of_its_lane() {
         .await;
 }
 
+/// The dense model compacts when it has no API key, and when only its token command can give one.
+#[tokio::test(flavor = "current_thread")]
+async fn compaction_uses_a_dense_model_that_has_no_static_key() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _grx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, _prx) = tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let mut actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            let tmp = tempfile::TempDir::new().unwrap();
+            let mut keyless = catalog_entry("keyless");
+            keyless.api_key = None;
+            keyless.info.auth_scheme = xai_grok_sampler::AuthScheme::None;
+            let mut minted = catalog_entry("minted");
+            minted.api_key = None;
+            minted.auth_provider = Some(xai_grok_login::AuthProviderRef::new(
+                "dense-slot-test".into(),
+                xai_grok_login::AuthProviderConfig {
+                    command: "printf dense-token".into(),
+                    args: None,
+                    token_ttl_secs: Some(3600),
+                    timeout_secs: None,
+                    cwd: None,
+                },
+            ));
+            let mut catalog = indexmap::IndexMap::new();
+            catalog.insert("prov/keyless".to_string(), keyless);
+            catalog.insert("prov/minted".to_string(), minted);
+            actor.models_manager = crate::agent::remote_config::ModelsManager::new(
+                None,
+                catalog,
+                agent_client_protocol::ModelId::new("default"),
+                std::sync::Arc::new(xai_grok_login::AuthManager::new(
+                    tmp.path(),
+                    Default::default(),
+                )),
+                crate::agent::config::Config::default(),
+            );
+
+            for (pin, wire_id, key) in [
+                ("prov/keyless", "keyless", None),
+                ("prov/minted", "minted", Some("dense-token")),
+            ] {
+                actor.harness_models = ResolvedHarnessModels::from_pairs(&[("compaction", pin)]);
+                let (_, cfg) = actor
+                    .compaction_sampler()
+                    .await
+                    .expect("the compaction sampler resolves");
+                assert_eq!(cfg.model, wire_id);
+                assert_eq!(cfg.base_url, "http://127.0.0.1:9/v1");
+                assert_eq!(cfg.api_key.as_deref(), key);
+            }
+        })
+        .await;
+}
+
+/// The dense model's catalog key can equal the id the session sends to its own provider.
+/// The key still names the dense model's block, with its own id and endpoint.
+#[tokio::test(flavor = "current_thread")]
+async fn a_dense_model_key_that_equals_the_session_model_id_keeps_its_own_route() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _grx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, _prx) = tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let mut actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            let session = actor.reconstruct_full_config().await;
+            let key: &'static str = Box::leak(session.model.clone().into_boxed_str());
+            let tmp = tempfile::TempDir::new().unwrap();
+            actor.models_manager = crate::agent::remote_config::ModelsManager::new(
+                None,
+                indexmap::IndexMap::from([(key.to_string(), catalog_entry("dense-wire"))]),
+                agent_client_protocol::ModelId::new("default"),
+                std::sync::Arc::new(xai_grok_login::AuthManager::new(
+                    tmp.path(),
+                    Default::default(),
+                )),
+                crate::agent::config::Config::default(),
+            );
+            actor.harness_models = ResolvedHarnessModels::from_pairs(&[("compaction", key)]);
+            let (_, cfg) = actor.compaction_sampler().await.expect("sampler");
+            assert_eq!(cfg.model, "dense-wire");
+            assert_eq!(cfg.base_url, "http://127.0.0.1:9/v1");
+        })
+        .await;
+}
+
+/// Each compaction that switches to the session model says why. Another slot says it one time,
+/// and again after a `[models]` reload.
+#[tokio::test(flavor = "current_thread")]
+async fn a_slot_that_switches_model_reports_the_reason() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, mut gateway_rx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+            let sink = sent.clone();
+            tokio::task::spawn_local(async move {
+                while let Some(message) = gateway_rx.recv().await {
+                    if let xai_acp_lib::AcpClientMessage::ExtNotification(args) = message {
+                        let params = args.request.params.get().to_owned();
+                        if params.contains("model_fallback") {
+                            sink.borrow_mut().push(params);
+                        }
+                        let _ = args.response_tx.send(Ok(()));
+                    }
+                }
+            });
+            let (persistence_tx, _prx) = tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let mut actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            let mut no_key = catalog_entry("no-key");
+            no_key.api_key = None;
+            no_key.env_key = Some(crate::agent::config::EnvKeys::single(
+                "GROK_TEST_SLOT_KEY_THAT_IS_NEVER_SET",
+            ));
+            no_key.info.base_url = "https://vendor.example/v1".to_string();
+            let tmp = tempfile::TempDir::new().unwrap();
+            actor.models_manager = crate::agent::remote_config::ModelsManager::new(
+                None,
+                indexmap::IndexMap::from([("no-key".to_string(), no_key)]),
+                agent_client_protocol::ModelId::new("default"),
+                std::sync::Arc::new(xai_grok_login::AuthManager::new(
+                    tmp.path(),
+                    Default::default(),
+                )),
+                crate::agent::config::Config::default(),
+            );
+            actor.harness_models =
+                ResolvedHarnessModels::from_pairs(&[("compaction", "no-key"), ("recap", "no-key")]);
+            let expected = session_model(&actor).await;
+            let count = async || {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                sent.borrow().len()
+            };
+
+            for _ in 0..2 {
+                let (_, cfg) = actor.compaction_sampler().await.expect("session sampler");
+                assert_eq!(cfg.model, expected);
+            }
+            assert_eq!(count().await, 2, "every compaction reports its switch");
+            let first = sent.borrow()[0].clone();
+            for part in [
+                "Compaction model",
+                "no-key",
+                "GROK_TEST_SLOT_KEY_THAT_IS_NEVER_SET",
+                &expected,
+            ] {
+                assert!(first.contains(part), "`{part}` is missing in {first}");
+            }
+
+            for _ in 0..2 {
+                assert!(actor.resolve_slot_sampler("recap").await.is_none());
+            }
+            assert_eq!(count().await, 3, "the same switch is reported one time");
+        })
+        .await;
+}
+
 /// With no dense model set, compaction keeps the session's model and window.
 #[tokio::test(flavor = "current_thread")]
 async fn compaction_without_a_dense_model_keeps_the_session_model() {

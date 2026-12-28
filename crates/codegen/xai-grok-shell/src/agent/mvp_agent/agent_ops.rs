@@ -177,7 +177,7 @@ impl MvpAgent {
             // The compiled default lives on the first-party endpoint. A session
             // on another endpoint titles itself with its own model, or the
             // title request carries the prompt somewhere the user never chose.
-            Some(mut cfg) if pinned || cfg.base_url == primary.base_url => {
+            Ok(mut cfg) if pinned || cfg.base_url == primary.base_url => {
                 crate::agent::config::stamp_session_local_sampler_fields(
                     &mut cfg,
                     primary,
@@ -186,7 +186,8 @@ impl MvpAgent {
                 );
                 cfg
             }
-            None if pinned => {
+            Err(reason) if pinned => {
+                tracing::warn!(model = %slug, %reason, "the title model goes to the session endpoint");
                 let mut fallback = primary.clone();
                 fallback.model = slug;
                 fallback

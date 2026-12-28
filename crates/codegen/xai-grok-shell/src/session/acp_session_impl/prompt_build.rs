@@ -844,14 +844,27 @@ impl SessionActor {
         );
         let active_session_config = self.reconstruct_full_config().await;
         let image_description_model = self.image_description_model.lock().clone();
-        let resolved_describe = self
+        let is_default =
+            image_description_model == crate::models::default_image_description_model();
+        let resolved_describe = match self
             .resolve_aux_sampler_config(&image_description_model)
             .await
+        {
             // The compiled default lives on the first-party endpoint.
-            .filter(|cfg| {
-                image_description_model != crate::models::default_image_description_model()
-                    || cfg.base_url == active_session_config.base_url
-            });
+            Ok(cfg) => {
+                Some(cfg).filter(|c| !is_default || c.base_url == active_session_config.base_url)
+            }
+            Err(reason) => {
+                self.report_model_fallback(
+                    "image_description",
+                    &image_description_model,
+                    &active_session_config.model,
+                    &reason,
+                )
+                .await;
+                None
+            }
+        };
         let (describe_model, sampler_config) =
             crate::agent::config::finalize_image_describe_sampler_config(
                 resolved_describe,
