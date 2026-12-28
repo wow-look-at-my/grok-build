@@ -24,10 +24,19 @@ fn list_effect(agent_id: AgentId, agent: &AgentView) -> Vec<Effect> {
         .collect()
 }
 
-/// Send `op` to the session of the active agent. A list or a read opens the view at once.
+/// The agent on screen: the active one, or the one in the popup of the dashboard.
+fn agent_on_screen(app: &AppView) -> Option<AgentId> {
+    match app.active_view {
+        ActiveView::Agent(id) => Some(id),
+        ActiveView::AgentDashboard => app.dashboard.as_ref()?.attached_agent,
+        _ => None,
+    }
+}
+
+/// Send `op` to the session of the agent on screen. A list or a read opens the view at once.
 /// A write opens it when the answer comes, so a refused text leaves no empty view.
 pub(super) fn start(app: &mut AppView, op: PeerBoardOp) -> Vec<Effect> {
-    let ActiveView::Agent(agent_id) = app.active_view else {
+    let Some(agent_id) = agent_on_screen(app) else {
         return vec![];
     };
     let Some(agent) = app.agents.get_mut(&agent_id) else {
