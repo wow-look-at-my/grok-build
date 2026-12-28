@@ -713,128 +713,141 @@ impl TodoState {
 
     /// The id of an item whose dependencies lead back to itself.
     pub fn dependency_cycle(&self) -> Option<TodoId> {
-        let mut marks = vec![0u8; self.todos.len()];
-        for start in 0..self.todos.len() {
-            if marks[start] != 0 {
+        use std::collections::HashMap;
+        // True while the item is on the path that the walk follows now.
+        let mut on_path: HashMap<&TodoId, bool> = HashMap::with_capacity(self.todos.len());
+        for (start, start_item) in &self.todos {
+            if on_path.contains_key(start) {
                 continue;
             }
-            // Each frame is an item and the next dependency of it to look at.
-            let mut path: Vec<(usize, usize)> = vec![(start, 0)];
-            marks[start] = 1;
-            while let Some((at, next)) = path.last_mut() {
-                let item = &self.todos[*at];
-                let Some(dep) = item.depends_on.get(*next) else {
-                    marks[*at] = 2;
+            // Each frame is an item and its dependencies that the walk has not followed yet.
+            let mut path: Vec<(&TodoId, std::slice::Iter<'_, TodoId>)> =
+                vec![(start, start_item.depends_on.iter())];
+            on_path.insert(start, true);
+            while let Some((at, rest)) = path.last_mut() {
+                let Some(dep) = rest.next() else {
+                    on_path.insert(*at, false);
                     path.pop();
                     continue;
                 };
-                *next += 1;
-                let Some(dep_index) = self.todos.get_index_of(dep) else {
+                let Some((dep_id, dep_item)) = self.todos.get_key_value(dep) else {
                     continue;
                 };
-                match marks[dep_index] {
-                    1 => return self.todos.get_index(dep_index).map(|(id, _)| id.clone()),
-                    0 => {
-                        marks[dep_index] = 1;
-                        path.push((dep_index, 0));
+                match on_path.get(dep_id) {
+                    Some(true) => return Some(dep_id.clone()),
+                    Some(false) => {}
+                    None => {
+                        on_path.insert(dep_id, true);
+                        path.push((dep_id, dep_item.depends_on.iter()));
                     }
-                    _ => {}
                 }
             }
         }
         None
     }
 
-    fn indents(&self) -> Vec<u8> {
-        fn visit(
-            state: &TodoState,
-            at: usize,
-            known: &mut [Option<u8>],
-            on_path: &mut [bool],
+    /// Each item's indent, by id: none with no unfinished dependency, else one more than its deepest one.
+    fn indents(&self) -> std::collections::HashMap<&TodoId, u8> {
+        use std::collections::{HashMap, HashSet};
+        fn visit<'a>(
+            state: &'a TodoState,
+            id: &'a TodoId,
+            item: &'a TodoItem,
+            known: &mut HashMap<&'a TodoId, u8>,
+            on_path: &mut HashSet<&'a TodoId>,
         ) -> u8 {
-            if let Some(indent) = known[at] {
-                return indent;
+            if let Some(indent) = known.get(id) {
+                return *indent;
             }
             // A cycle cannot pass `dependency_violation`. A stored state that holds one still gets a layout.
-            if on_path[at] {
+            if !on_path.insert(id) {
                 return 0;
             }
-            on_path[at] = true;
             let mut indent = 0u8;
-            for dep in &state.todos[at].depends_on {
-                let Some((dep_index, _, dep_item)) = state.todos.get_full(dep) else {
+            for dep in &item.depends_on {
+                let Some((dep_id, dep_item)) = state.todos.get_key_value(dep) else {
                     continue;
                 };
                 if dep_item.status.is_finished() {
                     continue;
                 }
-                indent = indent.max(visit(state, dep_index, known, on_path).saturating_add(1));
+                indent =
+                    indent.max(visit(state, dep_id, dep_item, known, on_path).saturating_add(1));
             }
-            on_path[at] = false;
-            known[at] = Some(indent);
+            on_path.remove(id);
+            known.insert(id, indent);
             indent
         }
-        let mut known = vec![None; self.todos.len()];
-        let mut on_path = vec![false; self.todos.len()];
-        (0..self.todos.len())
-            .map(|at| visit(self, at, &mut known, &mut on_path))
-            .collect()
+        let mut known = HashMap::with_capacity(self.todos.len());
+        let mut on_path = HashSet::new();
+        for (id, item) in &self.todos {
+            visit(self, id, item, &mut known, &mut on_path);
+        }
+        known
     }
 
     /// Set each item's indent, and put each item that waits right after the item it waits for.
     /// An item with no unfinished dependency keeps its place among the other such items.
     fn relayout(&mut self) {
-        let count = self.todos.len();
-        let indents = self.indents();
-        // The item a row is drawn under: its deepest unfinished dependency.
-        let mut children: Vec<Vec<usize>> = vec![Vec::new(); count];
-        let mut roots: Vec<usize> = Vec::new();
-        for (at, item) in self.todos.values().enumerate() {
-            let mut parent: Option<usize> = None;
-            for dep in &item.depends_on {
-                let Some((dep_index, _, dep_item)) = self.todos.get_full(dep) else {
-                    continue;
-                };
-                if dep_item.status.is_finished() || dep_index == at {
+        use std::collections::{HashMap, HashSet};
+        let (order, indents): (Vec<TodoId>, HashMap<TodoId, u8>) = {
+            let indents = self.indents();
+            let indent_of = |id: &TodoId| indents.get(id).copied().unwrap_or(0);
+            // The item a row is drawn under: its deepest unfinished dependency.
+            let mut children: HashMap<&TodoId, Vec<&TodoId>> = HashMap::new();
+            let mut roots: Vec<&TodoId> = Vec::new();
+            for (id, item) in &self.todos {
+                let mut parent: Option<&TodoId> = None;
+                for dep in &item.depends_on {
+                    let Some((dep_id, dep_item)) = self.todos.get_key_value(dep) else {
+                        continue;
+                    };
+                    if dep_item.status.is_finished() || dep_id == id {
+                        continue;
+                    }
+                    if parent.is_none_or(|current| indent_of(dep_id) > indent_of(current)) {
+                        parent = Some(dep_id);
+                    }
+                }
+                match parent {
+                    Some(parent) => children.entry(parent).or_default().push(id),
+                    None => roots.push(id),
+                }
+            }
+            let mut order: Vec<&TodoId> = Vec::with_capacity(self.todos.len());
+            let mut placed: HashSet<&TodoId> = HashSet::with_capacity(self.todos.len());
+            let mut stack: Vec<&TodoId> = roots.into_iter().rev().collect();
+            while let Some(id) = stack.pop() {
+                if !placed.insert(id) {
                     continue;
                 }
-                if parent.is_none_or(|current| indents[dep_index] > indents[current]) {
-                    parent = Some(dep_index);
+                order.push(id);
+                if let Some(waiting) = children.get(id) {
+                    stack.extend(waiting.iter().rev().copied());
                 }
             }
-            match parent {
-                Some(parent) => children[parent].push(at),
-                None => roots.push(at),
+            // Only the members of a cycle are not reached. They keep their order at the end, so no item is lost.
+            order.extend(self.todos.keys().filter(|id| !placed.contains(*id)));
+            (
+                order.into_iter().cloned().collect(),
+                indents
+                    .into_iter()
+                    .map(|(id, indent)| (id.clone(), indent))
+                    .collect(),
+            )
+        };
+        if !order.iter().eq(self.todos.keys()) {
+            let mut old = std::mem::take(&mut self.todos);
+            for id in order {
+                if let Some((id, todo)) = old.swap_remove_entry(&id) {
+                    self.todos.insert(id, todo);
+                }
             }
+            // `order` names every item, so `old` is empty here. An item is never dropped.
+            self.todos.extend(old);
         }
-        let mut order: Vec<usize> = Vec::with_capacity(count);
-        let mut placed = vec![false; count];
-        let mut stack: Vec<usize> = roots.into_iter().rev().collect();
-        while let Some(at) = stack.pop() {
-            if std::mem::replace(&mut placed[at], true) {
-                continue;
-            }
-            order.push(at);
-            stack.extend(children[at].iter().rev().copied());
-        }
-        // Only the members of a cycle are not reached. They keep their order at the end, so no item is lost.
-        order.extend((0..count).filter(|at| !placed[*at]));
-        let unchanged = order.iter().copied().eq(0..count);
-        if unchanged {
-            for (todo, indent) in self.todos.values_mut().zip(indents) {
-                todo.indent = indent;
-            }
-            return;
-        }
-        let mut slots: Vec<Option<(TodoId, TodoItem)>> = std::mem::take(&mut self.todos)
-            .into_iter()
-            .map(Some)
-            .collect();
-        for at in order {
-            if let Some((id, mut todo)) = slots[at].take() {
-                todo.indent = indents[at];
-                self.todos.insert(id, todo);
-            }
+        for (id, todo) in &mut self.todos {
+            todo.indent = indents.get(id).copied().unwrap_or(0);
         }
     }
 

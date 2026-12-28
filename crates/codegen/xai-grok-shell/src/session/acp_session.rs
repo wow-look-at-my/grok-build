@@ -137,12 +137,12 @@ mod interjection;
 pub(crate) mod peers;
 #[path = "acp_session_impl/required_answer.rs"]
 pub(crate) mod required_answer;
-#[path = "acp_session_impl/todo_structure.rs"]
-mod todo_structure;
 #[path = "acp_session_impl/sampling_events.rs"]
 mod sampling_events;
 #[path = "acp_session_impl/streamed_create.rs"]
 pub(crate) mod streamed_create;
+#[path = "acp_session_impl/todo_structure.rs"]
+mod todo_structure;
 #[path = "acp_session_impl/workflow_write_smoke_check.rs"]
 mod workflow_write_smoke_check;
 pub(crate) use interjection::*;
@@ -2116,9 +2116,6 @@ mod rate_limit_backoff_tests;
 #[path = "acp_session_tests/turn/required_answer_tests.rs"]
 mod required_answer_tests;
 #[cfg(test)]
-#[path = "acp_session_tests/turn/todo_structure_tests.rs"]
-mod todo_structure_tests;
-#[cfg(test)]
 #[path = "acp_session_tests/turn/sampling_trace_tests.rs"]
 mod sampling_trace_tests;
 #[cfg(test)]
@@ -2133,6 +2130,9 @@ mod subagent_auto_compact_tests;
 #[cfg(test)]
 #[path = "acp_session_tests/todo_capture_e2e_tests.rs"]
 mod todo_capture_e2e_tests;
+#[cfg(test)]
+#[path = "acp_session_tests/turn/todo_structure_tests.rs"]
+mod todo_structure_tests;
 #[cfg(test)]
 #[path = "acp_session_tests/tool_call_telemetry_tests.rs"]
 mod tool_call_telemetry_tests;
