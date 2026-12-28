@@ -265,11 +265,12 @@ dependencies = [
 
 [[package]]
 name = "anstyle-syntect"
-version = "1.0.4"
+version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf08c851f9ce7ba9aab16b149faa07530037174400fc1d8967c8ebeed4fcfb93"
+checksum = "13c40d3873171c954dbb00ee80cf624082c05b6bfac93f25465c602ea82a7ca1"
 dependencies = [
  "anstyle",
+ "same-file",
  "syntect",
  "thiserror 1.0.69",
 ]
