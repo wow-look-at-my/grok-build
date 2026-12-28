@@ -98,7 +98,42 @@ pub(super) fn pager_in_explore_mode(content: &ContentController) -> PtyHarness {
             )
             .unwrap_or_else(|e| panic!("the ring must reach {mode}: {e}"));
     }
+    wait_for_explore_agent(content, &mut harness);
     harness
+}
+
+/// A prompt whose request names the agent the session runs.
+const EXPLORE_PROBE: &str = "EXPLORE_MODE_PROBE";
+
+/// Send throwaway prompts until one reaches the model on explore's toolset.
+/// The "Switched to mode" banner is optimistic. The pager draws it before the
+/// session answers `session/set_mode`, and the mode requests are serialized,
+/// so the explore rebuild can still be in flight. A prompt sent then runs on
+/// the agent, and the goal planner forks that agent's toolset. Probe with a
+/// turn whose request offers no shell until the session is explore.
+fn wait_for_explore_agent(content: &ContentController, harness: &mut PtyHarness) {
+    for attempt in 0..3 {
+        let probe = format!("{EXPLORE_PROBE} {attempt}");
+        harness
+            .inject_keys(format!("{probe}\r").as_bytes())
+            .expect("submit explore probe");
+        let explore = wait_until(Duration::from_secs(10), || {
+            harness.update(Duration::from_millis(100));
+            content.request_bodies().iter().any(|body| {
+                let tools = tool_names(body);
+                body.to_string().contains(&probe)
+                    && !tools.is_empty()
+                    && !tools.iter().any(|tool| tool == "run_terminal_command")
+            })
+        });
+        if explore {
+            return;
+        }
+    }
+    panic!(
+        "the session must run the explore agent once the ring reaches Explore\n{}",
+        dump_non_system_messages(&content.request_bodies())
+    );
 }
 
 #[cfg(unix)]
