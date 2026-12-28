@@ -120,6 +120,49 @@ fn session_header_always_shortens_deep_cwd() {
         "middle components must not stay full, row = {row:?}"
     );
 }
+/// The unread count opens the message board and lights up under the pointer. With no unread post it is gone.
+#[test]
+fn clicking_the_unread_count_opens_the_message_board() {
+    use xai_grok_shell::extensions::peers::PeerBoardOp;
+    let _theme = crate::theme::cache::pin_theme();
+    let theme = crate::theme::Theme::current();
+    let registry = ActionRegistry::defaults();
+    let mut agent = agent_at(120);
+    let status = |unread_posts| {
+        Some(super::PeerStatus {
+            handle: "api-1111".into(),
+            peers: 1,
+            unread_posts,
+            board_size: (3, 0),
+        })
+    };
+    agent.peer_status = status(3);
+    let buf = draw(&mut agent, &registry, false, OverlayHeader::default());
+    let mail = agent.hit_peers.rect.expect("the count is a button");
+    assert_eq!(
+        text_at(&buf, mail),
+        format!("{} 3", crate::glyphs::envelope())
+    );
+    for x in mail.x..mail.right() {
+        assert!(
+            matches!(
+                agent.handle_input(&click(x, mail.y), &registry),
+                InputOutcome::Action(Action::PeerBoard(PeerBoardOp::List))
+            ),
+            "column {x} of {mail:?}"
+        );
+        let release = mouse(MouseEventKind::Up(MouseButton::Left), x, mail.y);
+        agent.handle_input(&release, &registry);
+    }
+
+    agent.handle_input(&mouse(MouseEventKind::Moved, mail.x, mail.y), &registry);
+    let buf = draw(&mut agent, &registry, false, OverlayHeader::default());
+    assert_eq!(fg(&buf, mail.x, mail.y), theme.text_primary);
+
+    agent.peer_status = status(0);
+    draw(&mut agent, &registry, false, OverlayHeader::default());
+    assert!(agent.hit_peers.rect.is_none());
+}
 /// `☰` opens the dashboard on click.
 #[test]
 fn plain_session_header_has_path_and_dashboard_button_only() {
