@@ -43,12 +43,10 @@ dunce = { workspace = true }
 parking_lot = { workspace = true }
 tracing = { workspace = true }
 xai-dirs = { path = "../xai-dirs" }
+tempfile = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
-
-[dev-dependencies]
-tempfile = { workspace = true }
 
 [lints]
 workspace = true

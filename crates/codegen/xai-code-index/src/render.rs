@@ -581,7 +581,7 @@ pub fn dups(view: &View, output: &DupsOutput, max_groups: usize) -> String {
     }
     out.line(&format!(
         "{} groups of repeated functions among {} functions in {} files ({} ms)",
-        output.groups.len(),
+        output.total,
         output.functions,
         output.files,
         elapsed_ms(output.elapsed)
@@ -605,12 +605,15 @@ pub fn dups(view: &View, output: &DupsOutput, max_groups: usize) -> String {
                 member.symbol.qualified
             ));
         }
+        if group.more > 0 {
+            out.line(&format!("  … and {} more", group.more));
+        }
         shown += 1;
     }
-    if shown < output.groups.len() {
+    if shown < output.total {
         out.note(&format!(
             "[{shown} of {} groups shown. Narrow `path` or raise `limit`]",
-            output.groups.len()
+            output.total
         ));
     }
     out.text

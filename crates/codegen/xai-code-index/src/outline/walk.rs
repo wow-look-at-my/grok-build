@@ -6,6 +6,9 @@ use super::print::body_print;
 use super::{Symbol, SymbolKind, one_line};
 use crate::lang::Lang;
 
+/// A longer name is generated text, not a name anybody looks up.
+const MAX_NAME_BYTES: usize = 1024;
+
 pub(super) struct Cx<'s> {
     pub(super) src: &'s [u8],
     pub(super) lang: Lang,
@@ -79,7 +82,8 @@ impl<'s> Cx<'s> {
             name_node,
         } = decl;
         let name = name.trim().to_owned();
-        if name.is_empty() {
+        // Every member repeats the names around it, so one huge name in generated code costs its square.
+        if name.is_empty() || name.len() > MAX_NAME_BYTES {
             return scope.clone();
         }
         if kind == SymbolKind::Function && scope.kind.is_some_and(SymbolKind::owns_methods) {

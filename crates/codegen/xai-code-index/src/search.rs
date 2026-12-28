@@ -179,13 +179,14 @@ pub fn search_files(
         elapsed: Duration::ZERO,
     };
     let mut results = 0usize;
+    let mut cut_a_file = false;
     let mut batches = files.chunks(BATCH).peekable();
     while let Some(batch) = batches.next() {
         if spec.deadline.is_some_and(|d| Instant::now() >= d) {
             output.outcome = Outcome::TimedOut;
             break;
         }
-        let found: Vec<Result<Option<FileHits>, String>> = batch
+        let found: Vec<Result<Option<(FileHits, bool)>, String>> = batch
             .par_iter()
             .map_init(
                 || build_searcher(spec),
@@ -195,7 +196,8 @@ pub fn search_files(
         output.searched += batch.len();
         for item in found {
             match item {
-                Ok(Some(hits)) => {
+                Ok(Some((hits, is_cut))) => {
+                    cut_a_file |= is_cut;
                     results += match spec.mode {
                         SearchMode::Lines => hits.lines.iter().filter(|l| l.is_match).count(),
                         SearchMode::Files | SearchMode::Count => 1,
@@ -211,17 +213,21 @@ pub fn search_files(
             break;
         }
     }
+    if cut_a_file && output.outcome == Outcome::Complete {
+        output.outcome = Outcome::Truncated;
+    }
     output.elapsed = started.elapsed();
     Ok(output)
 }
 
+/// The hits of one file. The flag says that `max_results` cut them short.
 fn search_one(
     searcher: &mut Searcher,
     matcher: &RegexMatcher,
     path: &Path,
     spec: &SearchSpec,
     max_bytes: Option<u64>,
-) -> Result<Option<FileHits>, String> {
+) -> Result<Option<(FileHits, bool)>, String> {
     if let Some(max) = max_bytes {
         match std::fs::metadata(path) {
             Ok(meta) if meta.len() > max => return Ok(None),
@@ -234,6 +240,7 @@ fn search_one(
         lines: Vec::new(),
         matches: 0,
         binary: false,
+        is_cut: false,
     };
     searcher
         .search_path(matcher, path, &mut sink)
@@ -241,12 +248,13 @@ fn search_one(
     if sink.matches == 0 {
         return Ok(None);
     }
-    Ok(Some(FileHits {
+    let hits = FileHits {
         path: path.to_path_buf(),
         lines: sink.lines,
         matches: sink.matches,
         binary_after_match: sink.binary,
-    }))
+    };
+    Ok(Some((hits, sink.is_cut)))
 }
 
 struct Collect<'a> {
@@ -254,6 +262,7 @@ struct Collect<'a> {
     lines: Vec<HitLine>,
     matches: u64,
     binary: bool,
+    is_cut: bool,
 }
 
 impl Collect<'_> {
@@ -288,6 +297,12 @@ impl Sink for Collect<'_> {
             SearchMode::Lines => {
                 let first = mat.line_number().unwrap_or(0);
                 for (offset, line) in (0u64..).zip(mat.lines()) {
+                    // No answer shows more lines than this, and a common pattern matches every line of a file.
+                    if usize::try_from(self.matches).unwrap_or(usize::MAX) >= self.spec.max_results
+                    {
+                        self.is_cut = true;
+                        return Ok(false);
+                    }
                     self.matches += 1;
                     self.push(first + offset, true, line);
                 }

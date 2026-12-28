@@ -395,7 +395,7 @@ fn the_body_table_finds_what_a_comparison_with_every_body_finds() {
     table.warm(&[], root).expect("warm");
     // This index has no table, so it compares each held body.
     let every = Index::with_cache_file(root, None);
-    let files = every.source_files(&[], root).expect("files");
+    let (files, _) = every.catalog.list(&WalkSpec::new(root)).expect("files");
     every.store.outlines(&files.files);
 
     let want = found(&every, &edited);
@@ -424,7 +424,8 @@ fn a_warm_index_follows_edits_new_files_and_files_that_go() {
     let moved = found(&index, &copy);
     assert_eq!(moved[0].2, [(root.join("a.rs"), 3)]);
 
-    // The table is built again after many changes, and still knows them.
+    // Many changes ask for a new table, and the new table knows them.
+    assert!(!index.store.needs_new_table());
     for n in 0..300 {
         write(root, &format!("n{n}.rs"), "fn small() {}\n");
         index
@@ -432,10 +433,97 @@ fn a_warm_index_follows_edits_new_files_and_files_that_go() {
             .outline(&root.join(format!("n{n}.rs")))
             .expect("outline");
     }
+    assert!(index.store.needs_new_table());
+    assert_eq!(found(&index, &copy), moved);
+    index.warm(&[], root).expect("warm");
+    assert!(!index.store.needs_new_table());
     assert_eq!(found(&index, &copy), moved);
 
     fs::remove_file(root.join("a.rs")).expect("remove");
     assert!(found(&index, &copy).is_empty());
+}
+
+#[test]
+fn an_edit_finds_copies_in_files_the_store_has_no_room_for() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    for swapped in 0..12 {
+        write(
+            root,
+            &format!("m{swapped}.rs"),
+            &many_functions(60, swapped),
+        );
+    }
+    let edited = root.join("m1.rs");
+    let large = Index::with_cache_file(root, None);
+    large.warm(&[], root).expect("warm");
+    let small = Index::with_max_bytes(root, None, 1);
+    let report = small.warm(&[], root).expect("warm");
+    assert_eq!((report.files, report.functions, report.held), (12, 720, 0));
+
+    let want = found(&large, &edited);
+    assert!(!want.is_empty());
+    assert_eq!(found(&small, &edited), want);
+
+    // An edit of a file that is not held is seen too.
+    write(root, "m1.rs", COPY);
+    write(root, "late.rs", DUPLICATES);
+    small.warm(&[], root).expect("warm");
+    let after = found(&small, &edited);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].2, [(root.join("late.rs"), 2)]);
+}
+
+/// Each group as its similarity, its size and its places.
+fn shapes(output: &DupsOutput) -> Vec<(u32, u32, Vec<(PathBuf, u32)>)> {
+    let mut all: Vec<_> = output
+        .groups
+        .iter()
+        .map(|group| {
+            let places = group
+                .members
+                .iter()
+                .map(|m| (m.path.clone(), m.symbol.start_line))
+                .collect();
+            (group.similarity, group.tokens, places)
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn a_scope_too_large_for_memory_gives_the_same_groups() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    write(root, "a.rs", DUPLICATES);
+    write(root, "sub/b.rs", COPY);
+    write(root, "sub/tests/c.rs", &format!("\n{COPY}"));
+    write(root, "sub/skipped/d.rs", COPY);
+    write(root, "e.go", OTHER);
+    for swapped in 0..3 {
+        write(root, &format!("m{swapped}.rs"), &many_functions(5, swapped));
+    }
+    let index = Index::with_cache_file(root, None);
+    let mut request = DupsRequest {
+        scope: WalkSpec::new(root),
+        min_similarity: 85,
+        min_tokens: 30,
+    };
+    request.scope.globs = vec!["!**/skipped".to_owned()];
+    for scope_root in [root.to_path_buf(), root.join("sub")] {
+        request.scope.root = scope_root;
+        let in_memory = dups_with_limit(&index, &request, usize::MAX).expect("dups");
+        let in_table = dups_with_limit(&index, &request, 0).expect("dups");
+        assert!(!in_memory.groups.is_empty());
+        assert_eq!(shapes(&in_table), shapes(&in_memory));
+        assert_eq!(in_table.functions, in_memory.functions);
+        assert_eq!(in_table.files, in_memory.files);
+        assert_eq!(in_table.total, in_memory.total);
+    }
+    request.scope.file_type = Some("go".to_owned());
+    let none = dups_with_limit(&index, &request, 0).expect("dups");
+    assert_eq!((none.files, none.total), (0, 0));
 }
 
 #[test]

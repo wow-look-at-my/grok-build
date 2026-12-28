@@ -214,6 +214,16 @@ async fn the_served_search_reports_what_rg_reports() {
     }
 }
 
+/// An index of each folder a grep names would hold the symbols of every repository on the machine.
+#[tokio::test]
+async fn a_grep_opens_no_code_index() {
+    let dir = tree();
+    let input = serde_json::json!({"pattern": "fn", "path": dir.path()});
+    let (_, ended) = run(dir.path(), &input, true, &[]).await;
+    assert_eq!(ended, [Ok(())], "the search was served in process");
+    assert!(!xai_code_index::index::Index::is_open(dir.path()));
+}
+
 #[tokio::test]
 async fn read_deny_globs_hold_for_the_served_search() {
     let dir = tree();
