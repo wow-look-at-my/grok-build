@@ -153,7 +153,7 @@ When `disuse_evidence.sufficient` is false, retire nothing. Say that the window 
 How to apply each action:
 
 - `create`: write `edit.replacement` to `path`.
-- `edit`: copy the original file to `<HOME>/learn/trash/<RUN_NAME>/originals/` first. Then use `search_replace` with `edit.anchor`. When the anchor is absent, read the file again. Never write the whole file.
+- `edit`: copy the original file to `<HOME>/learn/trash/<RUN_NAME>/originals/<target>.md` first. Each target has its own name, so no copy replaces another. Then use `search_replace` with `edit.anchor`. When the anchor is absent, read the file again. Never write the whole file.
 - `propose`: the target is protected, so do not edit it. For a plugin or a bundled skill, write the complete changed skill to the user skills directory under the same name. For a file that git tracks, write a patch to `<RUN>/patches/`, and tell the user that it needs a pull request.
 - `enable` or `disable`: change only the plugin lists in the `config_file` that `surfaces.json` names. In `config.json` they are `extensions.plugins.enabled` and `extensions.plugins.disabled`.
 - `delete` of a skill, a workflow or a hook: use the command below. When `referenced_by` has names, ask first.
