@@ -11,7 +11,7 @@ The server publishes its own `/learn` with interpreter scripts. Places keep it o
 - `install_skill` runs at agent startup. Its first run moves an earlier server copy to `$GROK_HOME/learn/trash/`. `bundled/learn-manifest.json` records what it wrote, so a file that the user edited stays.
 - `learn-traces` is a pinned builtin workflow. A bundled, project or user file of that name never replaces it.
 
-A skill names the running binary with `${GROK_BIN}` (`apply_substitutions` in `skills/skill.rs`). `grok` is not always on `PATH`. An installed `grok` can be another version.
+A skill names the running binary with `${GROK_BIN}`. A slash launch replaces the token (`apply_substitutions` in `skills/skill.rs`). When the model reads the file itself, the variable of the tool shell gives the path (`agent_rebuild.rs`). `grok` is not always on `PATH`. An installed `grok` can be another version.
 
 `collect` reads plugins, skills and MCP servers through `xai_grok_config`, so it follows `config.json`. An unreadable config stops the run, because an empty one makes every plugin look unlisted. A malformed `state.json` is also an error.
 

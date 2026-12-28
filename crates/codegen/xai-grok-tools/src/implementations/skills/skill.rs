@@ -223,9 +223,9 @@ pub struct SubstitutionContext<'a> {
     pub plugin_data: Option<&'a str>,
 }
 
-/// The grok binary for a skill to run: the running one, because it matches the bundled skills.
+/// The grok binary for a skill to run (`GROK_BIN`): the running one, because it matches the bundled skills.
 /// An update can delete that file. The installed binary then takes its place.
-fn grok_binary() -> String {
+pub fn grok_binary() -> String {
     let name = if cfg!(windows) { "grok.exe" } else { "grok" };
     let installed = crate::util::grok_home::grok_home().join("bin").join(name);
     [std::env::current_exe().ok(), Some(installed)]

@@ -15,7 +15,9 @@ Read the sessions the user sat at. Find what the user repeats, corrects and neve
 
 Every deterministic step is a `grok learn` command. Run the commands in this file as they are written, with the quotes. Each one prints JSON on stdout. Do not write a script to replace one.
 
-`<RUN>` is the `run_dir` that the collector prints. `<RUN_NAME>` is its last part. `<HOME>` is its `grok_home`. `${SKILL_DIR}` holds `signals.md` (what to look for) and `report-format.md` (the shape of the results).
+`${SKILL_DIR}` is the directory of this file. `GROK_BIN` is set in every shell of the terminal tool.
+
+`<RUN>` is the `run_dir` that the collector prints. `<RUN_NAME>` is its last part. `<HOME>` is its `grok_home`. The skill directory holds `signals.md` (what to look for) and `report-format.md` (the shape of the results).
 
 If the user wants to save a note or a memory, stop and use the memory tools.
 
