@@ -467,6 +467,9 @@ fn init_process(cfg: &AgentConfig, auth_manager: &AuthManager) {
         if !cfg!(test) {
             crate::builtin::purge_stale_extracted_skills(&grok_home);
         }
+        if let Err(error) = xai_grok_learn::install_skill(&grok_home) {
+            tracing::error!(error = %format!("{error:#}"), "/learn is not installed or not up to date");
+        }
         crate::extensions::marketplace::purge_default_skills_installs(&grok_home);
         if cfg.resolve_official_marketplace_auto_register().value {
             crate::extensions::marketplace::ensure_official_marketplace_source(&grok_home);

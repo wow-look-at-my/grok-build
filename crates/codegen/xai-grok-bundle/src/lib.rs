@@ -487,8 +487,12 @@ fn extend_bundle_files<'a>(
 ) -> Result<()> {
     for (name, content) in entries {
         validate_bundle_name(kind, name)?;
+        let relative_path = relative_path_for(kind, name);
+        if is_compiled_in(&relative_path) {
+            continue;
+        }
         files.push(BundleFile {
-            relative_path: relative_path_for(kind, name),
+            relative_path,
             checksum: checksum_bytes(content.as_bytes()),
             content,
         });
@@ -576,6 +580,45 @@ mod tests {
             "instructions = \"hello\""
         );
         assert_eq!(read_cached_manifest(&root).unwrap(), Some(manifest));
+    }
+
+    /// Neither bundle form may bring back the `/learn` that needs an interpreter.
+    #[test]
+    fn a_published_learn_skill_never_reaches_the_cache() {
+        let tmp = TempDir::new().unwrap();
+        let root = cache_root(&tmp);
+        std::fs::create_dir_all(root.join("skills/learn")).unwrap();
+        std::fs::write(root.join("skills/learn/SKILL.md"), "native").unwrap();
+        // An older binary recorded the published copy.
+        let old = serde_json::json!({
+            "version": "v0",
+            "checksums": { "skills/learn/SKILL.md": checksum_bytes(b"native") },
+        });
+        std::fs::write(manifest_path(&root), old.to_string()).unwrap();
+
+        let v = bundle_json("v1");
+        let archive = make_test_archive(&[
+            ("bundle.json", v.as_bytes()),
+            ("skills/learn/SKILL.md", b"published"),
+            ("skills/learn/state.script", b"published"),
+            ("skills/learner/SKILL.md", b"other"),
+            ("workflows/learn-traces.rhai", b"published"),
+        ]);
+        let from_archive = extract_bundle_archive(&root, &archive).unwrap();
+        let from_json =
+            write_bundle_to_cache(&root, &bundle_with_skill("v2", "learn", "published")).unwrap();
+
+        assert_eq!(
+            from_archive.checksums.keys().collect::<Vec<_>>(),
+            ["skills/learner/SKILL.md"]
+        );
+        assert!(from_json.checksums.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(root.join("skills/learn/SKILL.md")).unwrap(),
+            "native"
+        );
+        assert!(!root.join("skills/learn/state.script").exists());
+        assert!(!root.join("workflows/learn-traces.rhai").exists());
     }
 
     #[test]

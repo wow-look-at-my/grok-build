@@ -27,11 +27,8 @@ pub(crate) const BUILTIN_WORKFLOWS: &[BuiltinWorkflow] = &[
     },
     BuiltinWorkflow {
         name: "learn-traces",
-        script: include_str!("../workflows/learn_traces.rhai"),
-        path: concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/session/workflows/learn_traces.rhai"
-        ),
+        script: xai_grok_learn::WORKFLOW,
+        path: xai_grok_learn::WORKFLOW_PATH,
         pinned: true,
     },
 ];

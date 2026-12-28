@@ -23,6 +23,9 @@ xai-tty-utils = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+xai-workflow = { path = "../xai-workflow" }
 
 [lints]
 workspace = true

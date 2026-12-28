@@ -15,6 +15,10 @@ pub(crate) const FILES: &[(&str, &str)] = &[
     ),
 ];
 
+/// The `learn-traces` workflow, which reads the files that `grok learn collect` writes.
+pub const WORKFLOW: &str = include_str!("../skill/learn-traces.rhai");
+pub const WORKFLOW_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/skill/learn-traces.rhai");
+
 /// The checksums of the files this module wrote.
 const MANIFEST: &str = "learn-manifest.json";
 

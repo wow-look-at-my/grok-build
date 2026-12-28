@@ -1,0 +1,20 @@
+# `/learn` notes
+
+`/learn` reads the stored sessions and proposes changes to the setup. The binary carries all of it, and no part starts an interpreter. The crate is `xai-grok-learn`:
+
+- `skill/` holds the skill text and the `learn-traces` workflow.
+- `grok learn` runs the deterministic steps. Each prints JSON. The skill test parses every command in `SKILL.md` with clap. A renamed flag fails the build.
+
+The server publishes its own `/learn` with interpreter scripts. Places keep it out:
+
+- `xai-grok-bundle` never takes `skills/learn/` or `workflows/learn-traces.rhai` from a published bundle (`is_compiled_in`).
+- `install_skill` runs at agent startup. Its first run moves an earlier server copy to `$GROK_HOME/learn/trash/`. `bundled/learn-manifest.json` records what it wrote, so a file that the user edited stays.
+- `learn-traces` is a pinned builtin workflow. A bundled, project or user file of that name never replaces it.
+
+A skill names the running binary with `${GROK_BIN}` (`apply_substitutions` in `skills/skill.rs`). `grok` is not always on `PATH`. An installed `grok` can be another version.
+
+`collect` reads plugins, skills and MCP servers through `xai_grok_config`, so it follows `config.json`. An unreadable config stops the run, because an empty one makes every plugin look unlisted. A malformed `state.json` is also an error.
+
+`wait` ends as soon as the workflow run stops. It reads the `state.json` of the run. A pause does not wait for the stall time. `trash` refuses to move anything while the run has no report.
+
+The other skills in the published bundle can still name an interpreter.
