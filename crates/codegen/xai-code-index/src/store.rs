@@ -293,6 +293,7 @@ impl Store {
     pub fn snapshot(&self) -> Vec<(PathBuf, Arc<Outline>)> {
         self.files
             .read()
+            .records
             .iter()
             .map(|(path, record)| (path.clone(), Arc::clone(&record.outline)))
             .collect()

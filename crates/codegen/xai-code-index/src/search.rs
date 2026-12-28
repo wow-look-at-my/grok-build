@@ -262,6 +262,7 @@ struct Collect<'a> {
     lines: Vec<HitLine>,
     matches: u64,
     binary: bool,
+    is_cut: bool,
 }
 
 impl Collect<'_> {
