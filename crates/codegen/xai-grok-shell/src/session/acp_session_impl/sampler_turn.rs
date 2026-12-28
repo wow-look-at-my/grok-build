@@ -1118,7 +1118,7 @@ impl SessionActor {
         }
         let reason = reason.to_string();
         let first = self.harness_models.note_fallback(slot, configured, &reason);
-        if !first && slot != crate::session::compaction::COMPACTION_SLOT {
+        if !first && slot != crate::session::acp_session::compaction::COMPACTION_SLOT {
             return;
         }
         self.send_xai_notification(XaiSessionUpdate::ModelFallback {
