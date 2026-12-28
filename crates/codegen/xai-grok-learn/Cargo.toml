@@ -1,0 +1,31 @@
+[package]
+license = "Apache-2.0"
+name = "xai-grok-learn"
+version = "0.1.0"
+edition.workspace = true
+description = "The `/learn` skill: its files, and the native `grok learn` commands it runs"
+
+[dependencies]
+anyhow = { workspace = true }
+chrono = { workspace = true }
+clap = { workspace = true }
+dunce = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+toml = { workspace = true }
+tracing = { workspace = true }
+xai-dirs = { workspace = true }
+xai-grok-config = { workspace = true }
+xai-grok-secrets = { workspace = true }
+xai-tty-utils = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+xai-workflow = { path = "../xai-workflow" }
+
+[lints]
+workspace = true
