@@ -26,17 +26,26 @@ runs:
         probe() {
           local url="$1" code attempt
           for attempt in 1 2 3 4 5; do
-            code=$(curl -sS "${retry[@]}" -o /dev/null -w '%{http_code}' "$url")
-            case "$code" in
-              5??)
-                echo "::warning::dl.pazer.build answered ${code} for ${url} (attempt ${attempt}/5)" >&2
-                if [ "$attempt" -lt 5 ]; then sleep 30; fi
-                ;;
-              *)
-                printf '%s' "$code"
-                return 0
-                ;;
-            esac
+            # No --retry here, unlike the downloads below. Its own retry rewinds its output
+            # to start over, and /dev/null cannot be truncated. So one dropped connection
+            # came back as "curl: (23) Failed to truncate file", with no status code. The
+            # loop below is the retry, and a curl that never answered gets the same
+            # treatment as a 5xx.
+            if code=$(curl -sS --max-time 600 -o /dev/null -w '%{http_code}' "$url"); then
+              case "$code" in
+                5??)
+                  echo "::warning::dl.pazer.build answered ${code} for ${url} (attempt ${attempt}/5)" >&2
+                  ;;
+                *)
+                  printf '%s' "$code"
+                  return 0
+                  ;;
+              esac
+            else
+              code=""
+              echo "::warning::dl.pazer.build never answered for ${url} (attempt ${attempt}/5)" >&2
+            fi
+            if [ "$attempt" -lt 5 ]; then sleep 30; fi
           done
           printf '%s' "$code"
         }
@@ -49,6 +58,7 @@ runs:
               echo "::notice::${tool} has no branch ${BRANCH}; installing its default branch"
               url="https://dl.pazer.build/${tool}?os=${os}&arch=${arch}"
               ;;
+            "") echo "::error::dl.pazer.build never answered for ${url}"; exit 1 ;;
             *) echo "::error::dl.pazer.build answered ${code} for ${url}"; exit 1 ;;
           esac
           # Each build is an APE. A Linux runner's binfmt reads its MZ header as a Windows program, and execve on macOS refuses it. An APE is also a shell script, so sh starts it on both.
