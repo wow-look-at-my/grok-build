@@ -305,13 +305,14 @@ pub(crate) fn each_file(
         found.lock().push(entry.path().to_path_buf());
         false
     });
+    let seen = &count;
     builder.build_parallel().run(|| {
         let mut is_new_thread = true;
         Box::new(move |entry| {
             if std::mem::take(&mut is_new_thread) {
                 crate::background::lower_thread_priority();
             }
-            if count.fetch_add(1, Ordering::Relaxed) >= limit {
+            if seen.fetch_add(1, Ordering::Relaxed) >= limit {
                 return WalkState::Quit;
             }
             if let Ok(entry) = entry

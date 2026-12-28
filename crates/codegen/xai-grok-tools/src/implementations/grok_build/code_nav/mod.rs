@@ -419,7 +419,13 @@ fn answer(request: &Request) -> Result<String, xai_tool_runtime::ToolError> {
             )));
         }
     }
-    let index = Index::open(&request.cwd);
+    // The folder the call names can lie in another repository than the session.
+    let root = request.root();
+    let index = Index::open(if root.is_file() {
+        root.parent().unwrap_or(root)
+    } else {
+        root
+    });
     let excludes: Vec<String> = request
         .deny_read_globs
         .iter()

@@ -606,6 +606,8 @@ pub struct DupsOutput {
     pub total: usize,
     pub functions: usize,
     pub files: usize,
+    /// Other checkouts below the scope that a comparison this large leaves out.
+    pub left_out: Vec<PathBuf>,
     pub elapsed: Duration,
 }
 
@@ -800,6 +802,7 @@ fn dups_in_memory(
         groups,
         functions: members.len(),
         files: list.files.len(),
+        left_out: Vec::new(),
         elapsed: started.elapsed(),
     })
 }
