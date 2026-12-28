@@ -54,8 +54,7 @@ impl Record {
     }
 }
 
-/// The start of a cache file. Then come `files` values of [`SavedFile`], one after another,
-/// so that neither side holds a second copy of the index.
+/// The start of a cache file.
 #[derive(Serialize, Deserialize)]
 struct SavedHeader {
     file_version: u32,
@@ -172,7 +171,8 @@ impl Store {
         self.files.read().bytes
     }
 
-    /// Put `record` in `files` when it fits, in place of the old one. Returns false when it does not fit.
+    /// Put `record` in `files` when it fits, in place of the one. Returns
+    /// false when it does not fit.
     fn keep(&self, files: &mut Files, path: PathBuf, record: Record) -> bool {
         files.remove(&path);
         let bytes = record.bytes(&path);
