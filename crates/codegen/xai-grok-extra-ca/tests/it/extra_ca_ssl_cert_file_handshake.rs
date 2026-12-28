@@ -1,6 +1,6 @@
 // extra_ca_ssl_cert_file_handshake.rs holds the extra ca ssl cert file handshake code.
 
-use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use std::io::{Read, Write};
 
 #[test]
@@ -10,11 +10,12 @@ fn handshake_succeeds_against_ca_loaded_from_ssl_cert_file() {
     let mut ca_params = CertificateParams::new(vec![]).expect("ca params");
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
+    let ca_issuer = Issuer::from_ca_cert_der(ca_cert.der(), ca_key).expect("ca issuer");
 
     let leaf_key = KeyPair::generate().expect("leaf key");
     let leaf_params = CertificateParams::new(vec!["localhost".into()]).expect("leaf params");
     let leaf_cert = leaf_params
-        .signed_by(&leaf_key, &ca_cert, &ca_key)
+        .signed_by(&leaf_key, &ca_issuer)
         .expect("leaf cert");
 
     let dir = tempfile::tempdir().expect("tempdir");
