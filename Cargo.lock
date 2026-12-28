@@ -11618,7 +11618,7 @@ dependencies = [
  "rustls-native-certs",
  "tempfile",
  "tracing",
- "webpki-roots 0.26.11",
+ "webpki-roots 1.0.3",
 ]
 
 [[package]]
@@ -12831,7 +12831,7 @@ dependencies = [
  "tracing-chrome",
  "tracing-subscriber",
  "uuid",
- "webpki-roots 0.26.11",
+ "webpki-roots 1.0.3",
  "whoami",
  "xai-dirs",
  "xai-file-utils",
