@@ -11733,6 +11733,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "xai-grok-learn"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "dunce",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "toml",
+ "tracing",
+ "xai-dirs",
+ "xai-grok-config",
+ "xai-grok-secrets",
+ "xai-tty-utils",
+]
+
+[[package]]
 name = "xai-grok-lifecycle"
 version = "0.1.0"
 dependencies = [
