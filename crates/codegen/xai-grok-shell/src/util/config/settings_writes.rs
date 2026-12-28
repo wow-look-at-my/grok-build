@@ -211,21 +211,9 @@ pub async fn set_required_answer(value: bool) -> Result<()> {
 /// Env override for `[ui].todo_structure`. A session that runs with no Settings sheet has no other switch.
 pub const TODO_STRUCTURE_ENV: &str = "GROK_TODO_STRUCTURE";
 
-/// `raw` as an on or off word. Any other text is no override.
-fn parse_switch(raw: &str) -> Option<bool> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "on" | "yes" => Some(true),
-        "0" | "false" | "off" | "no" => Some(false),
-        _ => None,
-    }
-}
-
 /// Whether structured todos are on, given the value `[ui].todo_structure` resolves to. [`TODO_STRUCTURE_ENV`] wins over the file.
 pub fn resolve_todo_structure(configured: bool) -> bool {
-    std::env::var(TODO_STRUCTURE_ENV)
-        .ok()
-        .and_then(|raw| parse_switch(&raw))
-        .unwrap_or(configured)
+    xai_grok_config::env_bool(TODO_STRUCTURE_ENV).unwrap_or(configured)
 }
 
 /// Persist `[ui].todo_structure` via `update_config`.

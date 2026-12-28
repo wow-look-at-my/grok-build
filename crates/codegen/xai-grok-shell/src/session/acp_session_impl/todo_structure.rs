@@ -401,6 +401,10 @@ impl SessionActor {
         if live.is_empty() {
             return None;
         }
+        // With no item in progress the model does not wait on its work. It stops, and the todo stop gate judges that.
+        if !self.live_todo_state().await.has_in_progress() {
+            return None;
+        }
         let directive = self
             .idle_items_directive_for_batch(std::iter::empty())
             .await?;

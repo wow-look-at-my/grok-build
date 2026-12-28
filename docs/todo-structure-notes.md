@@ -24,7 +24,7 @@
 - A top-level item that is still `pending` is idle (`TodoState::idle_startable`). While one exists, a call that runs past `WAIT_GRACE` moves to the background. A shorter call is not a wait and returns as usual.
 - The move uses the paths a queued user message uses (`ForegroundHandoff` in `tool_calls.rs`). A shell command moves by its call id. An MCP call and a detachable built-in tool run on their own task. A foreground subagent is handed off. `wait_for_handoff` names the cause. The result carries the directive only for `IdleTodoItems`.
 - The directive lists the idle items and both ways out. Give the item a `dependsOn`, or set it `in_progress` and start a background subagent for it.
-- Ending the turn is how a model waits on background work. The turn-end stop gate sends the same directive when the turn ends with live background work and an idle item (`idle_items_stop_gate_feedback`). It uses the stop-hook continuation budget, so a model that never answers still stops.
+- Ending the turn is how a model waits on background work. The turn-end stop gate sends the same directive when the turn ends with live background work, an item. That item is in progress and an idle item (`idle_items_stop_gate_feedback`). With no item in progress the model stops. That is the todo stop gate's case. The gate uses the stop-hook continuation budget, so a model that never answers still stops.
 
 ## Where the rules apply
 
