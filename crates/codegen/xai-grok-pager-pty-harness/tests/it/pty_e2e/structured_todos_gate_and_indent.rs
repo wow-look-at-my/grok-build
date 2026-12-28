@@ -76,25 +76,21 @@ async fn structured_todos_refuse_a_change_and_indent_dependents() {
     harness
         .inject_keys(format!("{PROMPT}\r").as_bytes())
         .expect("submit prompt");
-    harness
-        .wait_for_text(DONE_SENTINEL, Duration::from_secs(90))
-        .unwrap_or_else(|_| {
-            panic!(
-                "expected the turn to settle; got:\n{}\n{}",
-                harness.screen_contents(),
-                dump_non_system_messages(&content.request_bodies())
-            )
-        });
-
+    // The summary of the rules reminder is a side call. It takes the default
+    // response, so the sentinel is on screen before the turn runs.
+    let ran = wait_until(Duration::from_secs(90), || {
+        harness.update(Duration::from_millis(100));
+        ran_marker.exists()
+    });
     assert!(
-        !refused_marker.exists(),
-        "a command that changes something must not run with no todo item in progress"
-    );
-    assert!(
-        ran_marker.exists(),
+        ran,
         "the same command must run once an item is in progress; got:\n{}\n{}",
         harness.screen_contents(),
         dump_non_system_messages(&content.request_bodies())
+    );
+    assert!(
+        !refused_marker.exists(),
+        "a command that changes something must not run with no todo item in progress"
     );
     let bodies: Vec<String> = content
         .request_bodies()
