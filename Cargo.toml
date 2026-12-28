@@ -248,7 +248,7 @@ rand = "0.10"
 ratatui = { version = "0.29" }
 ratatui-core = "0.1"
 rayon = "1"
-rcgen = { version = "0.13", features = ["pem"] }
+rcgen = { version = "0.14", features = ["pem"] }
 reflink-copy = "0.1"
 regex = "1"
 # The HTTP client. Every crate names it `request`; crates.io publishes it as `reqwest`.
