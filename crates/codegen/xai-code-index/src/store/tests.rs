@@ -113,6 +113,59 @@ fn a_cache_file_for_another_root_or_with_other_bytes_is_refused() {
     );
 }
 
+/// Files `f0.rs` to `f<count - 1>.rs`, each with one function.
+fn many(root: &Path, count: usize) -> Vec<PathBuf> {
+    (0..count)
+        .map(|n| {
+            let path = root.join(format!("f{n}.rs"));
+            fs::write(&path, format!("fn function_{n}() {{}}\n")).expect("write");
+            path
+        })
+        .collect()
+}
+
+#[test]
+fn a_full_store_holds_no_more_and_still_answers() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let paths = many(dir.path(), 200);
+    let max = 20_000;
+    let store = Store::with_max_bytes(max);
+    store.warm(&paths);
+    let (_, parsed, held) = store.stats();
+    assert!(store.is_full());
+    assert!(store.held_bytes() <= max);
+    assert!(held > 0 && held < paths.len(), "{held} held");
+    assert!(
+        parsed < paths.len(),
+        "a full store parses no file only to drop it"
+    );
+    for (n, path) in paths.iter().enumerate() {
+        let outline = store.outline(path).expect("outline");
+        assert_eq!(names(&outline), [format!("function_{n}")]);
+    }
+    assert!(store.held_bytes() <= max);
+
+    store.prune(dir.path(), &[]);
+    assert_eq!((store.held_bytes(), store.stats().2), (0, 0));
+}
+
+#[test]
+fn a_saved_index_larger_than_the_store_is_read_up_to_the_limit() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("repo");
+    fs::create_dir(&root).expect("mkdir");
+    let cache = dir.path().join("index.bin");
+    let store = Store::default();
+    store.warm(&many(&root, 200));
+    assert_eq!(store.save(&root, &cache).expect("save"), 200);
+
+    let small = Store::with_max_bytes(20_000);
+    let loaded = small.load(&root, &cache).expect("load");
+    assert_eq!(loaded, small.stats().2);
+    assert!(loaded > 0 && loaded < 200, "{loaded} loaded");
+    assert!(small.held_bytes() <= 20_000);
+}
+
 #[test]
 fn prune_forgets_files_that_are_gone() {
     let dir = tempfile::tempdir().expect("tempdir");

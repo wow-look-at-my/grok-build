@@ -1789,6 +1789,7 @@ fn dispatch_doctor_if_requested(args: &PagerArgs) -> bool {
     true
 }
 fn main() {
+    xai_tty_utils::runtime::bound_malloc();
     // A release build unwinds so that a session thread can end alone. A panic anywhere else still ends the process.
     if !cfg!(debug_assertions) {
         xai_spawn::panic_isolation::abort_on_unisolated_panic();
@@ -1967,6 +1968,7 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
         sandbox_profile_arg.as_deref(),
         args.cwd.as_deref(),
     );
+    xai_tty_utils::runtime::bound_rayon_pool();
     if let Some(identity) = process_identity(args.command.as_ref(), is_interactive) {
         set_identity(identity);
     }

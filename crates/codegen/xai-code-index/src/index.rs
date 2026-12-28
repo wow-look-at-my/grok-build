@@ -77,6 +77,13 @@ impl Index {
         index
     }
 
+    /// True when the workspace that holds `dir` has an index in this process.
+    #[must_use]
+    pub fn is_open(dir: &Path) -> bool {
+        let root = workspace_root(dir);
+        REGISTRY.lock().iter().any(|index| index.root == root)
+    }
+
     /// An index outside the registry. With `cache_file`, its outlines are read from and saved to that file.
     pub fn with_cache_file(root: &Path, cache_file: Option<PathBuf>) -> Arc<Index> {
         Arc::new(Index {
@@ -229,3 +236,6 @@ impl Index {
         self.saving.store(false, Ordering::Release);
     }
 }
+
+#[cfg(test)]
+mod tests;
