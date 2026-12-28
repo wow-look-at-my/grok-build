@@ -506,6 +506,71 @@ fn resolve_aux_model_honors_grok_build_override() {
     assert_eq!(resolved.base_url, "https://vendor.example/v1");
     assert_eq!(resolved.api_key.as_deref(), Some("vendor-key"));
 }
+/// A model with no key goes to its own endpoint, with or without an xAI session.
+#[test]
+fn keyless_aux_model_keeps_its_own_endpoint() {
+    let endpoints = EndpointsConfig::default();
+    let mut catalog = IndexMap::new();
+    let mut no_auth = test_model_entry("m", "http://localhost:11434/v1", None, None, None);
+    no_auth.info.auth_scheme = AuthScheme::None;
+    catalog.insert("no-auth".to_string(), no_auth);
+    for session_key in [None, Some("session-jwt")] {
+        let resolve = |id: &str| {
+            resolve_aux_model_sampling_config(
+                id,
+                &catalog,
+                &endpoints,
+                session_key,
+                false,
+                None,
+                None,
+            )
+        };
+        let resolved = resolve("no-auth").expect("a keyless model is usable");
+        assert_eq!(resolved.model, "m");
+        assert_eq!(resolved.base_url, "http://localhost:11434/v1");
+        assert_eq!(resolved.api_key, None);
+    }
+}
+/// The default auth scheme with no key configured: the proxy holds the credential, or a header does.
+#[test]
+#[serial_test::serial]
+fn aux_model_without_a_configured_key_never_reroutes_to_xai() {
+    let _key = EnvGuard::unset("XAI_API_KEY");
+    let endpoints = EndpointsConfig::default();
+    let mut catalog = IndexMap::new();
+    catalog.insert(
+        "proxied".to_string(),
+        test_model_entry("m", "https://proxy.example/v1", None, None, None),
+    );
+    catalog.insert(
+        "key-missing".to_string(),
+        test_model_entry(
+            "m2",
+            "https://vendor.example/v1",
+            None,
+            Some("GROK_TEST_AUX_KEY_THAT_IS_NEVER_SET"),
+            None,
+        ),
+    );
+    for session_key in [None, Some("session-jwt")] {
+        let resolve = |id: &str| {
+            resolve_aux_model_sampling_config(
+                id,
+                &catalog,
+                &endpoints,
+                session_key,
+                false,
+                None,
+                None,
+            )
+        };
+        let resolved = resolve("proxied").expect("the proxy model is usable");
+        assert_eq!(resolved.base_url, "https://proxy.example/v1");
+        assert_eq!(resolved.api_key, None);
+        assert!(resolve("key-missing").is_none());
+    }
+}
 /// Cold cache falls back to the session model, never the xAI proxy; warm cache serves the provider token at the provider endpoint.
 #[tokio::test]
 async fn aux_model_with_auth_provider_never_reroutes() {

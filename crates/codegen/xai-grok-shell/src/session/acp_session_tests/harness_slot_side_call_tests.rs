@@ -437,6 +437,74 @@ async fn each_request_follows_the_priority_of_its_lane() {
         .await;
 }
 
+/// The dense model compacts when it has no API key, and when only its token command can give one.
+/// A model that is not in the catalog leaves the session model in place, and the caller learns its name.
+#[tokio::test(flavor = "current_thread")]
+async fn compaction_uses_a_dense_model_that_has_no_static_key() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (gateway_tx, _grx) =
+                tokio::sync::mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+            let (persistence_tx, _prx) = tokio::sync::mpsc::unbounded_channel::<PersistenceMsg>();
+            let mut actor = create_test_actor(0, 256_000, 85, gateway_tx, persistence_tx).await;
+            let tmp = tempfile::TempDir::new().unwrap();
+            let mut keyless = catalog_entry("keyless");
+            keyless.api_key = None;
+            keyless.info.auth_scheme = xai_grok_sampler::AuthScheme::None;
+            let mut minted = catalog_entry("minted");
+            minted.api_key = None;
+            minted.auth_provider = Some(xai_grok_login::AuthProviderRef::new(
+                "dense-slot-test".into(),
+                xai_grok_login::AuthProviderConfig {
+                    command: "printf dense-token".into(),
+                    args: None,
+                    token_ttl_secs: Some(3600),
+                    timeout_secs: None,
+                    cwd: None,
+                },
+            ));
+            let mut catalog = indexmap::IndexMap::new();
+            catalog.insert("prov/keyless".to_string(), keyless);
+            catalog.insert("prov/minted".to_string(), minted);
+            actor.models_manager = crate::agent::remote_config::ModelsManager::new(
+                None,
+                catalog,
+                agent_client_protocol::ModelId::new("default"),
+                std::sync::Arc::new(xai_grok_login::AuthManager::new(
+                    tmp.path(),
+                    Default::default(),
+                )),
+                crate::agent::config::Config::default(),
+            );
+
+            for (pin, wire_id, key) in [
+                ("prov/keyless", "keyless", None),
+                ("prov/minted", "minted", Some("dense-token")),
+            ] {
+                actor.harness_models = ResolvedHarnessModels::from_pairs(&[("compaction", pin)]);
+                let (_, cfg, unusable) = actor
+                    .compaction_sampler_or_fallback()
+                    .await
+                    .expect("the compaction sampler resolves");
+                assert_eq!(cfg.model, wire_id);
+                assert_eq!(cfg.base_url, "http://127.0.0.1:9/v1");
+                assert_eq!(cfg.api_key.as_deref(), key);
+                assert_eq!(unusable, None);
+            }
+
+            actor.harness_models = ResolvedHarnessModels::from_pairs(&[("compaction", "gone")]);
+            let expected = session_model(&actor).await;
+            let (_, cfg, unusable) = actor
+                .compaction_sampler_or_fallback()
+                .await
+                .expect("the session sampler resolves");
+            assert_eq!(cfg.model, expected);
+            assert_eq!(unusable.as_deref(), Some("gone"));
+        })
+        .await;
+}
+
 /// With no dense model set, compaction keeps the session's model and window.
 #[tokio::test(flavor = "current_thread")]
 async fn compaction_without_a_dense_model_keeps_the_session_model() {

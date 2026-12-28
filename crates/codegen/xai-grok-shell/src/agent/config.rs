@@ -5387,6 +5387,22 @@ pub(crate) fn resolve_aux_model_sampling_config(
             );
             return None;
         }
+        // A listed model keeps its own endpoint.
+        let keyless = sampler.auth_scheme == AuthScheme::None;
+        let own_endpoint = keyless
+            || !(crate::util::may_carry_xai_session(&sampler.base_url)
+                || sampler.base_url == endpoints.resolve_inference_base_url());
+        if own_endpoint {
+            if !keyless && entry.env_key.is_some() {
+                tracing::warn!(
+                    model = %model_id,
+                    "aux model names an env_key that is not set; the caller falls back to its session default"
+                );
+                return None;
+            }
+            // No key is configured: a local server, a proxy, or auth in the headers.
+            return Some(sampler);
+        }
     }
     let xai_bearer = session_key
         .map(|s| s.to_owned())

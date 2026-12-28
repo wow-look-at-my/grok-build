@@ -999,6 +999,12 @@ impl SessionActor {
             .as_ref()
             .and_then(|am| am.current_or_expired().map(|a| a.key.clone()));
         let models = self.models_manager.models();
+        // The resolution below only reads the token cache, and no turn mints for this model.
+        if let Some(provider) = crate::agent::config::find_model_by_id(&models, slug)
+            .and_then(|entry| entry.effective_auth_provider())
+        {
+            let _ = provider.ensure_fresh_token(None).await;
+        }
         let endpoints = self.models_manager.endpoints();
         let disable_api_key_auth = self
             .auth_manager

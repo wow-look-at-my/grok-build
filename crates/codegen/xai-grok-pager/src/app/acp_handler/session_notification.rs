@@ -2200,10 +2200,16 @@ pub(super) fn apply_session_event(
             ));
             true
         }
-        XaiSessionUpdate::CompactionModel { model } => {
+        XaiSessionUpdate::CompactionModel { model, unusable } => {
             session.compaction_model = Some(model.clone());
             session.tracker.set_compaction_model(model);
             scrollback.set_compaction_start_model(model);
+            if let Some(configured) = unusable {
+                scrollback.push_block(RenderBlock::system(format!(
+                    "The compaction model `{configured}` is not in the model list, or its credentials are missing. \
+                     This compaction uses the session model `{model}`."
+                )));
+            }
             true
         }
         XaiSessionUpdate::AutoCompactCompleted {

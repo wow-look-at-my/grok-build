@@ -610,6 +610,9 @@ pub enum SessionUpdate {
     CompactionModel {
         /// The model id of the compaction request.
         model: String,
+        /// The configured compaction model, when this session cannot use it. `model` is then the session's own model.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unusable: Option<String>,
     },
     /// Auto-compact completed successfully
     AutoCompactCompleted {

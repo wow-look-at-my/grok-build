@@ -87,6 +87,7 @@
         assert_eq!(session.compaction_model, None);
         let named = XaiSessionUpdate::CompactionModel {
             model: "dense-model".into(),
+            unusable: None,
         };
         assert!(apply_session_event(&named, &mut session, &mut scrollback, false));
         assert_eq!(session.compaction_model.as_deref(), Some("dense-model"));
@@ -114,6 +115,27 @@
             !scrollback.set_compaction_start_model("other"),
             "a named marker keeps its model"
         );
+    }
+
+    /// A compaction that cannot use the configured model must say so on screen.
+    #[test]
+    fn an_unusable_compaction_model_is_reported() {
+        let mut session = make_session(Some("s1"));
+        let mut scrollback = ScrollbackState::new();
+        let update = XaiSessionUpdate::CompactionModel {
+            model: "session-model".into(),
+            unusable: Some("dense-model".into()),
+        };
+        assert!(apply_session_event(&update, &mut session, &mut scrollback, false));
+        assert_eq!(session.compaction_model.as_deref(), Some("session-model"));
+        let last = scrollback.len() - 1;
+        match &scrollback.entry(last).expect("a system block").block {
+            RenderBlock::System(block) => {
+                assert!(block.text.contains("dense-model"), "{}", block.text);
+                assert!(block.text.contains("session-model"), "{}", block.text);
+            }
+            other => panic!("expected a system block, got {other:?}"),
+        }
     }
 
     #[test]
