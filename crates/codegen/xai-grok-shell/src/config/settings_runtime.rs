@@ -120,6 +120,10 @@ const STATIC_ROWS: &[(&str, StaticRuntime)] = &[
         ),
     ),
     (
+        "todo_structure",
+        Watched(SESSION, "[ui]\ntodo_structure = false"),
+    ),
+    (
         "peer_messaging",
         ReadAtUse(
             "util::config::peer_messaging_enabled",

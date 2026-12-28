@@ -1130,6 +1130,7 @@ fn rows_contain_categories_and_settings_through_pr_14() {
         "stop_gate_unfinished_todos",
         "stop_gate_ci_failing",
         "required_answer",
+        "todo_structure",
         "peer_messaging",
         "split_and_tee_commands",
         // The "Slow output" group. Its rows show only inside its sheet.

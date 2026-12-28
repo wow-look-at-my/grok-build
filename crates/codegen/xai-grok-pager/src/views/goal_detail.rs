@@ -1852,6 +1852,8 @@ mod tests {
             verification: None,
             verification_passed: false,
             archived: false,
+            depends_on: Vec::new(),
+            indent: 0,
         }
     }
 

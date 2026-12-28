@@ -1082,6 +1082,14 @@ pub(crate) async fn persist_setting(
                 .await
                 .map_err(|e| e.to_string())
         }
+        "todo_structure" => {
+            let SettingValue::Bool(b) = value else {
+                return Err(kind_mismatch("todo_structure", "Bool", &value));
+            };
+            xai_grok_shell::util::config::set_todo_structure(b)
+                .await
+                .map_err(|e| e.to_string())
+        }
         "peer_messaging" => {
             let SettingValue::Bool(b) = value else {
                 return Err(kind_mismatch("peer_messaging", "Bool", &value));

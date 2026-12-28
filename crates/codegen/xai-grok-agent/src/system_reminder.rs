@@ -18,6 +18,8 @@ pub struct ReminderPolicy {
     pub stop_gate_unfinished_todos: bool,
     /// Master switch for the built-in CI-stop gate.
     pub stop_gate_ci_failing: bool,
+    /// Structured todos: a call that changes something needs an item in progress, and no call waits while a startable item is idle.
+    pub todo_structure: bool,
     /// Experimental split-and-tee mode: a `;`/`&&` chain in one bash call runs as separate tool calls.
     pub split_joined_commands: bool,
 }
@@ -30,6 +32,7 @@ impl Default for ReminderPolicy {
             todo_gate: TodoGateConfig::default(),
             stop_gate_unfinished_todos: true,
             stop_gate_ci_failing: true,
+            todo_structure: false,
             split_joined_commands: false,
         }
     }

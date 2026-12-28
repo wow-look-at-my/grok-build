@@ -15,6 +15,7 @@ use super::setters::{
     set_page_flip_on_send_inner, set_peer_messaging_inner, set_prompt_suggestions_inner,
     set_remember_tool_approvals_inner, set_render_mermaid_inner, set_request_priority_inner,
     set_required_answer_inner, set_respect_manual_folds_inner, set_scroll_lines_inner,
+    set_todo_structure_inner,
     set_scroll_mode_inner, set_scroll_speed_inner, set_show_thinking_blocks_inner,
     set_show_tips_inner, set_split_and_tee_commands_inner, set_stop_gate_ci_failing_inner,
     set_stop_gate_unfinished_todos_inner, set_subagent_model_inner, set_theme_inner,
@@ -701,6 +702,7 @@ pub(in crate::app::dispatch) fn action_for_reset(
         }
         ("stop_gate_ci_failing", SettingValue::Bool(b)) => Some(Action::SetStopGateCiFailing(*b)),
         ("required_answer", SettingValue::Bool(b)) => Some(Action::SetRequiredAnswer(*b)),
+        ("todo_structure", SettingValue::Bool(b)) => Some(Action::SetTodoStructure(*b)),
         ("peer_messaging", SettingValue::Bool(b)) => Some(Action::SetPeerMessaging(*b)),
         ("split_and_tee_commands", SettingValue::Bool(b)) => {
             Some(Action::SetSplitAndTeeCommands(*b))
@@ -972,6 +974,7 @@ pub(in crate::app::dispatch) fn apply_setting_rollback(
         }
         ("stop_gate_ci_failing", SettingValue::Bool(b)) => set_stop_gate_ci_failing_inner(app, *b),
         ("required_answer", SettingValue::Bool(b)) => set_required_answer_inner(app, *b),
+        ("todo_structure", SettingValue::Bool(b)) => set_todo_structure_inner(app, *b),
         ("peer_messaging", SettingValue::Bool(b)) => set_peer_messaging_inner(app, *b),
         ("split_and_tee_commands", SettingValue::Bool(b)) => {
             set_split_and_tee_commands_inner(app, *b)

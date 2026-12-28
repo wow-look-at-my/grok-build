@@ -620,6 +620,8 @@ mod tests {
             verification: None,
             verification_passed: false,
             archived: false,
+            depends_on: Vec::new(),
+            indent: 0,
         }
     }
 
@@ -701,6 +703,8 @@ mod tests {
     fn archived(content: &str) -> TodoItem {
         TodoItem {
             archived: true,
+            depends_on: Vec::new(),
+            indent: 0,
             ..item(content, TodoStatus::Completed)
         }
     }

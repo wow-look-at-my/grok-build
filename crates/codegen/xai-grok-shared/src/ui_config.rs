@@ -65,6 +65,9 @@ pub struct UiConfig {
     /// A question asked mid-turn fails every tool call until the model replies in text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub required_answer: Option<bool>,
+    /// A call that changes something needs a todo item in progress, and no call waits while a startable item is idle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub todo_structure: Option<bool>,
     /// A session joins the other sessions on this machine: direct messages and the message board.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer_messaging: Option<bool>,
@@ -333,6 +336,7 @@ impl Default for UiConfig {
             stop_gate_unfinished_todos: None,
             stop_gate_ci_failing: None,
             required_answer: None,
+            todo_structure: None,
             peer_messaging: None,
             split_and_tee_commands: None,
             min_output_tokens_per_sec: None,
@@ -434,6 +438,13 @@ impl UiConfig {
     pub fn required_answer_enabled(&self) -> bool {
         self.required_answer
             .unwrap_or(Self::REQUIRED_ANSWER_DEFAULT)
+    }
+
+    /// Default for [`Self::todo_structure`] when unset.
+    pub const TODO_STRUCTURE_DEFAULT: bool = true;
+
+    pub fn todo_structure_enabled(&self) -> bool {
+        self.todo_structure.unwrap_or(Self::TODO_STRUCTURE_DEFAULT)
     }
 
     /// Default for [`Self::peer_messaging`] when unset.
@@ -666,6 +677,16 @@ mod tests {
             ..Default::default()
         };
         assert!(!off.required_answer_enabled());
+    }
+
+    #[test]
+    fn todo_structure_defaults_on() {
+        assert!(UiConfig::default().todo_structure_enabled());
+        let off = UiConfig {
+            todo_structure: Some(false),
+            ..Default::default()
+        };
+        assert!(!off.todo_structure_enabled());
     }
 
     #[test]

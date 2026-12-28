@@ -57,13 +57,16 @@ pub(crate) fn apply_merge(
 ) -> Result<(), TodoError> {
     let mut front = 0usize;
     for u in updates {
-        if state.update_with_verification(
+        if state.update_in_place(
             &u.id,
             u.content.as_deref(),
             u.status,
             u.verification.as_deref(),
         ) {
             // Existing item – partial update succeeded, content was optional.
+            if let Some(depends_on) = &u.depends_on {
+                state.set_dependencies_in_place(&u.id, depends_on);
+            }
             continue;
         }
         let content = if u.has_no_content() {
@@ -80,15 +83,70 @@ pub(crate) fn apply_merge(
             verification: u.verification.clone().filter(|v| !v.trim().is_empty()),
             verification_passed: false,
             archived: false,
+            depends_on: normalized_dependencies(u.depends_on.as_deref().unwrap_or_default()),
+            indent: 0,
         };
         if prepend {
-            state.insert_at(front, u.id.clone(), item);
+            state.insert_in_place(front, u.id.clone(), item);
             front += 1;
         } else {
-            state.push(u.id.clone(), item);
+            state.todos.insert(u.id.clone(), item);
         }
     }
+    // One layout pass for the whole write. A pass inside the loop would move a prepended item before the next one lands.
+    state.relayout();
     Ok(())
+}
+
+/// `depends_on` with blank ids and repeats dropped. The order is kept.
+fn normalized_dependencies(depends_on: &[TodoId]) -> Vec<TodoId> {
+    let mut out: Vec<TodoId> = Vec::with_capacity(depends_on.len());
+    for id in depends_on {
+        let id = id.trim();
+        if !id.is_empty() && !out.iter().any(|seen| seen == id) {
+            out.push(id.to_owned());
+        }
+    }
+    out
+}
+
+/// Why the dependencies of `projected` cannot stand, as the refusal the model reads.
+pub(crate) fn dependency_violation(projected: &TodoState) -> Option<String> {
+    for (id, item) in projected.todo_items_with_ids() {
+        for dep in &item.depends_on {
+            if dep == id {
+                return Some(format!(
+                    "Refused: item `{id}` lists itself in dependsOn. Nothing was changed."
+                ));
+            }
+            if !projected.has_id(dep) {
+                return Some(format!(
+                    "Refused: item `{id}` depends on `{dep}`, and no item has that id. \
+                     Add `{dep}` in the same call, or send the id of an item on the list. \
+                     Nothing was changed."
+                ));
+            }
+        }
+    }
+    if let Some(id) = projected.dependency_cycle() {
+        return Some(format!(
+            "Refused: the dependsOn of item `{id}` leads back to `{id}`. \
+             An item cannot wait for itself. Nothing was changed."
+        ));
+    }
+    for (id, item) in projected.todo_items_with_ids() {
+        if item.status != TodoStatus::InProgress {
+            continue;
+        }
+        if let Some(dep) = projected.open_dependencies(item).next() {
+            return Some(format!(
+                "Refused: item `{id}` cannot be in_progress while it waits for `{dep}`, \
+                 which is not finished. Finish `{dep}` first, set `{id}` to pending, \
+                 or send a new dependsOn for `{id}`. Nothing was changed."
+            ));
+        }
+    }
+    None
 }
 
 /// What the echo says before the paths of an open item's attached images.
@@ -97,6 +155,9 @@ pub const ATTACHMENTS_ECHO_LABEL: &str =
 
 /// A finished item's echo is cut to this many characters of its first line.
 const FINISHED_ITEM_ECHO_CHARS: usize = 100;
+
+/// One level of indentation in the echo.
+const ECHO_INDENT: &str = "  ";
 
 /// Every write echoes the whole list, and the list never shrinks. So a
 /// finished item echoes only its first line, and an archived item echoes
@@ -119,20 +180,33 @@ pub(crate) fn summarize_todo_state(state: &TodoState) -> String {
                 continue;
             }
             let finished = matches!(t.status, TodoStatus::Completed | TodoStatus::Cancelled);
+            // An item sits one step to the right for each level of unfinished work it waits for.
+            let pad = ECHO_INDENT.repeat(usize::from(t.indent));
+            let after = if t.depends_on.is_empty() {
+                String::new()
+            } else {
+                format!(" (after: {})", t.depends_on.join(", "))
+            };
             if finished {
                 let first = t.content.lines().next().unwrap_or("");
                 let mut head: String = first.chars().take(FINISHED_ITEM_ECHO_CHARS).collect();
                 if head.len() < t.content.trim_end().len() {
                     head.push('…');
                 }
-                writeln!(&mut out, "- {} {id}: {head}", t.status.tag()).ok();
+                writeln!(&mut out, "{pad}- {} {id}: {head}{after}", t.status.tag()).ok();
             } else {
-                writeln!(&mut out, "- {} {id}: {}", t.status.tag(), t.content).ok();
+                writeln!(
+                    &mut out,
+                    "{pad}- {} {id}: {}{after}",
+                    t.status.tag(),
+                    t.content
+                )
+                .ok();
                 let attachments = t.attachments();
                 if !attachments.is_empty() {
                     writeln!(
                         &mut out,
-                        "  {ATTACHMENTS_ECHO_LABEL} {}",
+                        "{pad}  {ATTACHMENTS_ECHO_LABEL} {}",
                         attachments.join(", ")
                     )
                     .ok();
@@ -471,6 +545,16 @@ pub struct TodoItem {
     /// A finished item from an earlier goal. It stays in the state, but the echo and the todo pane collapse it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub archived: bool,
+    /// Ids of the items that must finish before this can start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depends_on: Vec<TodoId>,
+    /// How many levels of unfinished dependencies sit above this item. The list draws it that far to the right.
+    #[serde(default, skip_serializing_if = "indent_is_zero")]
+    pub indent: u8,
+}
+
+fn indent_is_zero(indent: &u8) -> bool {
+    *indent == 0
 }
 
 /// `TodoItem::meta` key that holds the paths of the images the user attached to the item.
@@ -498,12 +582,16 @@ crate::register_resource!("grok_build", "Todo", TodoState);
 impl TodoState {
     pub fn push(&mut self, id: TodoId, todo: TodoItem) {
         self.todos.insert(id, todo);
+        self.relayout();
     }
 
     /// Insert at `index`, shifting everything from there on down the list.
-    /// An id already in the map keeps its own position and is only updated,
-    /// so this can add an item but never move one.
     pub fn insert_at(&mut self, index: usize, id: TodoId, todo: TodoItem) {
+        self.insert_in_place(index, id, todo);
+        self.relayout();
+    }
+
+    fn insert_in_place(&mut self, index: usize, id: TodoId, todo: TodoItem) {
         if self.todos.contains_key(&id) {
             self.todos.insert(id, todo);
             return;
@@ -526,6 +614,220 @@ impl TodoState {
     /// `update` plus an optional new verification prompt. A changed condition
     /// clears `verification_passed`: the new condition has not been verified.
     pub fn update_with_verification(
+        &mut self,
+        id: &TodoId,
+        content: Option<&str>,
+        status: Option<TodoStatus>,
+        verification: Option<&str>,
+    ) -> bool {
+        let found = self.update_in_place(id, content, status, verification);
+        if found && status.is_some() {
+            // A status change can free the items that waited for this.
+            self.relayout();
+        }
+        found
+    }
+
+    /// Replace the dependencies of an item. Returns false when no item has `id`.
+    /// The caller checks the result with [`dependency_violation`].
+    pub fn set_dependencies(&mut self, id: &TodoId, depends_on: &[TodoId]) -> bool {
+        let found = self.set_dependencies_in_place(id, depends_on);
+        if found {
+            self.relayout();
+        }
+        found
+    }
+
+    fn set_dependencies_in_place(&mut self, id: &TodoId, depends_on: &[TodoId]) -> bool {
+        let Some(todo) = self.todos.get_mut(id) else {
+            return false;
+        };
+        todo.depends_on = normalized_dependencies(depends_on);
+        true
+    }
+
+    /// The dependencies of `item` that are on the list and not finished.
+    pub fn open_dependencies<'a>(
+        &'a self,
+        item: &'a TodoItem,
+    ) -> impl Iterator<Item = &'a TodoId> + 'a {
+        item.depends_on.iter().filter(|dep| {
+            self.todos
+                .get(*dep)
+                .is_some_and(|dep| !dep.status.is_finished())
+        })
+    }
+
+    /// Whether an item is in progress.
+    pub fn has_in_progress(&self) -> bool {
+        self.todos
+            .values()
+            .any(|todo| todo.status == TodoStatus::InProgress)
+    }
+
+    /// The items that can start now and have not started: pending, with no unfinished dependency.
+    /// These are the top-level rows of the list that are not in progress.
+    pub fn idle_startable(&self) -> Vec<(&TodoId, &TodoItem)> {
+        self.todos
+            .iter()
+            .filter(|(_, todo)| {
+                todo.status == TodoStatus::Pending
+                    && !todo.archived
+                    && self.open_dependencies(todo).next().is_none()
+            })
+            .collect()
+    }
+
+    /// Set every in-progress item that waits for unfinished work back to pending. Returns their ids.
+    pub fn demote_blocked_in_progress(&mut self) -> Vec<TodoId> {
+        let blocked: Vec<TodoId> = self
+            .todos
+            .iter()
+            .filter(|(_, todo)| {
+                todo.status == TodoStatus::InProgress
+                    && self.open_dependencies(todo).next().is_some()
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &blocked {
+            if let Some(todo) = self.todos.get_mut(id) {
+                todo.status = TodoStatus::Pending;
+            }
+        }
+        if !blocked.is_empty() {
+            self.relayout();
+        }
+        blocked
+    }
+
+    /// The id of an item whose dependencies lead back to itself.
+    pub fn dependency_cycle(&self) -> Option<TodoId> {
+        let mut marks = vec![0u8; self.todos.len()];
+        for start in 0..self.todos.len() {
+            if marks[start] != 0 {
+                continue;
+            }
+            // Each frame is an item and the next dependency of it to look at.
+            let mut path: Vec<(usize, usize)> = vec![(start, 0)];
+            marks[start] = 1;
+            while let Some((at, next)) = path.last_mut() {
+                let item = &self.todos[*at];
+                let Some(dep) = item.depends_on.get(*next) else {
+                    marks[*at] = 2;
+                    path.pop();
+                    continue;
+                };
+                *next += 1;
+                let Some(dep_index) = self.todos.get_index_of(dep) else {
+                    continue;
+                };
+                match marks[dep_index] {
+                    1 => return self.todos.get_index(dep_index).map(|(id, _)| id.clone()),
+                    0 => {
+                        marks[dep_index] = 1;
+                        path.push((dep_index, 0));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        None
+    }
+
+    fn indents(&self) -> Vec<u8> {
+        fn visit(
+            state: &TodoState,
+            at: usize,
+            known: &mut [Option<u8>],
+            on_path: &mut [bool],
+        ) -> u8 {
+            if let Some(indent) = known[at] {
+                return indent;
+            }
+            // A cycle cannot pass `dependency_violation`. A stored state that holds one still gets a layout.
+            if on_path[at] {
+                return 0;
+            }
+            on_path[at] = true;
+            let mut indent = 0u8;
+            for dep in &state.todos[at].depends_on {
+                let Some((dep_index, _, dep_item)) = state.todos.get_full(dep) else {
+                    continue;
+                };
+                if dep_item.status.is_finished() {
+                    continue;
+                }
+                indent = indent.max(visit(state, dep_index, known, on_path).saturating_add(1));
+            }
+            on_path[at] = false;
+            known[at] = Some(indent);
+            indent
+        }
+        let mut known = vec![None; self.todos.len()];
+        let mut on_path = vec![false; self.todos.len()];
+        (0..self.todos.len())
+            .map(|at| visit(self, at, &mut known, &mut on_path))
+            .collect()
+    }
+
+    /// Set each item's indent, and put each item that waits right after the item it waits for.
+    /// An item with no unfinished dependency keeps its place among the other such items.
+    fn relayout(&mut self) {
+        let count = self.todos.len();
+        let indents = self.indents();
+        // The item a row is drawn under: its deepest unfinished dependency.
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); count];
+        let mut roots: Vec<usize> = Vec::new();
+        for (at, item) in self.todos.values().enumerate() {
+            let mut parent: Option<usize> = None;
+            for dep in &item.depends_on {
+                let Some((dep_index, _, dep_item)) = self.todos.get_full(dep) else {
+                    continue;
+                };
+                if dep_item.status.is_finished() || dep_index == at {
+                    continue;
+                }
+                if parent.is_none_or(|current| indents[dep_index] > indents[current]) {
+                    parent = Some(dep_index);
+                }
+            }
+            match parent {
+                Some(parent) => children[parent].push(at),
+                None => roots.push(at),
+            }
+        }
+        let mut order: Vec<usize> = Vec::with_capacity(count);
+        let mut placed = vec![false; count];
+        let mut stack: Vec<usize> = roots.into_iter().rev().collect();
+        while let Some(at) = stack.pop() {
+            if std::mem::replace(&mut placed[at], true) {
+                continue;
+            }
+            order.push(at);
+            stack.extend(children[at].iter().rev().copied());
+        }
+        // Only the members of a cycle are not reached. They keep their order at the end, so no item is lost.
+        order.extend((0..count).filter(|at| !placed[*at]));
+        let unchanged = order.iter().copied().eq(0..count);
+        if unchanged {
+            for (todo, indent) in self.todos.values_mut().zip(indents) {
+                todo.indent = indent;
+            }
+            return;
+        }
+        let mut slots: Vec<Option<(TodoId, TodoItem)>> = std::mem::take(&mut self.todos)
+            .into_iter()
+            .map(Some)
+            .collect();
+        for at in order {
+            if let Some((id, mut todo)) = slots[at].take() {
+                todo.indent = indents[at];
+                self.todos.insert(id, todo);
+            }
+        }
+    }
+
+    fn update_in_place(
         &mut self,
         id: &TodoId,
         content: Option<&str>,
@@ -680,6 +982,12 @@ pub struct TodoUpdate {
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification_context: Option<String>,
+
+    #[schemars(
+        description = "Ids of the items that must finish before this item can start. The list draws this item indented under them, and it cannot be `in_progress` until they are all finished. Omit to leave the dependencies unchanged. Send an empty array to clear them."
+    )]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depends_on: Option<Vec<String>>,
 }
 
 impl TodoUpdate {
@@ -735,6 +1043,8 @@ impl crate::types::tool_metadata::ToolMetadata for TodoWriteTool {
 Add as many items as the work needs — a small task may be one or two, a large one many more. Do not pad a small job into a fake checklist, and do not crush a large job into a handful of vague items. Skip for trivial single-step work. Check items off as you go; keep roughly one in_progress.
 
 Writes merge by id, so send only the items you are changing. An item you leave out is kept exactly as it was: there is no way to remove one. Work leaves the list by status only — completed when it is done, cancelled when it will not be done. Reword an item by sending its id with new content.
+
+An item can wait for other items. Send `dependsOn` with the ids it waits for. The list draws it indented under them, and it cannot be in_progress until they are all finished. Finishing an item does not finish the items that wait for it: it makes them startable, and they move to the top level. A top-level item is one that can start now. Put work that cannot start yet under the item it waits for, and leave at the top level only what can run in parallel now.
 
 An item may carry a `verification` prompt. Marking such an item `completed` runs an independent verifier subagent against that condition first, passing the `verificationContext` the completion call supplies. The item is marked done only if the verifier reports the condition satisfied; otherwise it stays open and the failure is returned to you.
 
@@ -807,6 +1117,9 @@ impl xai_tool_runtime::Tool for TodoWriteTool {
 
             // Refuse a write that would put more items in progress than the cap allows, before any of it lands.
             let projected = project_merge(&todo_state.0, &input)?;
+            if let Some(message) = dependency_violation(&projected) {
+                return Ok(TodoWriteOutput::InvalidArgument(message));
+            }
             if let Some(message) = cap_violation_message(&projected) {
                 return Ok(TodoWriteOutput::TooManyInProgress(message));
             }
@@ -884,6 +1197,9 @@ impl xai_tool_runtime::Tool for TodoWriteTool {
 
             // Another write may have landed while the verifiers ran, so the cap is checked again against the list as it is now.
             let projected = project_merge(&todo_state.0, &input)?;
+            if let Some(message) = dependency_violation(&projected) {
+                return Ok(TodoWriteOutput::InvalidArgument(message));
+            }
             if let Some(message) = cap_violation_message(&projected) {
                 return Ok(TodoWriteOutput::TooManyInProgress(message));
             }
@@ -916,8 +1232,17 @@ impl xai_tool_runtime::Tool for TodoWriteTool {
                     .unwrap_or(TodoStatus::InProgress);
                 todo_state.0.update(&outcome.id, None, Some(revert_to));
             }
+            // An item the verifier reopened is unfinished again. An item that waits for it cannot stay in progress.
+            let demoted = todo_state.0.demote_blocked_in_progress();
 
             let mut summary = summarize_todo_state(&todo_state.0);
+            for id in &demoted {
+                writeln!(
+                    &mut summary,
+                    "\nTodo `{id}` was set back to pending: an item it waits for is not finished."
+                )
+                .ok();
+            }
             for outcome in results.iter().filter(|outcome| !outcome.passed) {
                 writeln!(
                     &mut summary,
@@ -957,6 +1282,7 @@ mod tests {
             status,
             verification: None,
             verification_context: None,
+            depends_on: None,
         }
     }
 
@@ -991,6 +1317,8 @@ mod tests {
             verification: None,
             verification_passed: false,
             archived: false,
+            depends_on: Vec::new(),
+            indent: 0,
         };
         for i in 0..5 {
             state.push(format!("a{i}").into(), running());
@@ -1388,6 +1716,8 @@ mod tests {
                     verification: None,
                     verification_passed: false,
                     archived: false,
+                    depends_on: Vec::new(),
+                    indent: 0,
                 },
             );
         }
@@ -1449,6 +1779,7 @@ mod tests {
                 status: Some(TodoStatus::Pending),
                 verification: None,
                 verification_context: None,
+                depends_on: None,
             }],
             false,
         )
@@ -2101,6 +2432,7 @@ mod tests {
                 status: Some(TodoStatus::Pending),
                 verification: Some(condition.to_string()),
                 verification_context: None,
+                depends_on: None,
             }],
         };
         xai_tool_runtime::Tool::run(&TodoWriteTool, test_ctx(shared.clone()), input)
@@ -2123,6 +2455,7 @@ mod tests {
                 status: Some(TodoStatus::Completed),
                 verification: None,
                 verification_context: context.map(str::to_owned),
+                depends_on: None,
             }],
         };
         expect_success(
@@ -2272,6 +2605,7 @@ mod tests {
                 status: Some(TodoStatus::Completed),
                 verification: None,
                 verification_context: None,
+                depends_on: None,
             }],
         };
         let call = xai_tool_runtime::Tool::run(&TodoWriteTool, test_ctx(shared.clone()), input);
@@ -2392,6 +2726,7 @@ mod tests {
                 status: Some(TodoStatus::InProgress),
                 verification: Some("a stricter condition".to_string()),
                 verification_context: None,
+                depends_on: None,
             }],
         };
         xai_tool_runtime::Tool::run(&TodoWriteTool, test_ctx(shared.clone()), reword)

@@ -133,6 +133,8 @@ mod tests {
             verification: verification.map(str::to_owned),
             verification_passed: passed,
             archived: false,
+            depends_on: Vec::new(),
+            indent: 0,
         }
     }
 

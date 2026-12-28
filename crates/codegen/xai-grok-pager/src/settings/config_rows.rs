@@ -280,6 +280,7 @@ fn legacy_config_key(key: &str) -> Option<&'static str> {
         "stop_gate_unfinished_todos" => "ui.stop_gate_unfinished_todos",
         "stop_gate_ci_failing" => "ui.stop_gate_ci_failing",
         "required_answer" => "ui.required_answer",
+        "todo_structure" => "ui.todo_structure",
         "peer_messaging" => "ui.peer_messaging",
         "split_and_tee_commands" => "ui.split_and_tee_commands",
         "min_output_tokens_per_sec" => "ui.min_output_tokens_per_sec",

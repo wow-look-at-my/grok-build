@@ -807,6 +807,10 @@ fn handle_reload_session_settings(agent: &MvpAgent) -> ExtResult {
     let settings = crate::session::commands::ReloadedSessionSettings {
         stop_gate_unfinished_todos: ui_bool("stop_gate_unfinished_todos", true),
         stop_gate_ci_failing: ui_bool("stop_gate_ci_failing", true),
+        todo_structure: ui_bool(
+            "todo_structure",
+            xai_grok_shared::ui_config::UiConfig::TODO_STRUCTURE_DEFAULT,
+        ),
         split_and_tee_commands: ui_bool(
             "split_and_tee_commands",
             xai_grok_shared::ui_config::UiConfig::SPLIT_AND_TEE_COMMANDS_DEFAULT,

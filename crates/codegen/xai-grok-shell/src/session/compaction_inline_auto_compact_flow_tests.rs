@@ -1654,6 +1654,7 @@ async fn a_settings_reload_applies_to_a_running_session_and_rebuilds_its_tools()
             let settings = |gates: bool, split: bool, inheritance: bool| ReloadedSessionSettings {
                 stop_gate_unfinished_todos: gates,
                 stop_gate_ci_failing: gates,
+                todo_structure: gates,
                 split_and_tee_commands: split,
                 remember_tool_approvals: true,
                 ask_user_question: None,
@@ -1758,6 +1759,7 @@ async fn a_settings_reload_rebuilds_the_tools_of_a_verbatim_fork_and_keeps_its_p
                 .handle_reload_session_settings(ReloadedSessionSettings {
                     stop_gate_unfinished_todos: false,
                     stop_gate_ci_failing: false,
+                    todo_structure: false,
                     split_and_tee_commands: true,
                     remember_tool_approvals: true,
                     ask_user_question: None,

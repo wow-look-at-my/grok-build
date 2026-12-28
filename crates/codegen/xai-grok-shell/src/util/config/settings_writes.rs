@@ -208,6 +208,11 @@ pub async fn set_required_answer(value: bool) -> Result<()> {
     update_config(|cfg| cfg.ui.required_answer = Some(value)).await
 }
 
+/// Persist `[ui].todo_structure` via `update_config`.
+pub async fn set_todo_structure(value: bool) -> Result<()> {
+    update_config(|cfg| cfg.ui.todo_structure = Some(value)).await
+}
+
 /// Persist `[ui].peer_messaging` via `update_config`.
 pub async fn set_peer_messaging(value: bool) -> Result<()> {
     update_config(|cfg| cfg.ui.peer_messaging = Some(value)).await

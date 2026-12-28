@@ -361,6 +361,8 @@ impl xai_tool_runtime::Tool for TodoWriteTool {
                         verification: None,
                         verification_passed: false,
                         archived: false,
+                        depends_on: Vec::new(),
+                        indent: 0,
                     },
                 );
             }

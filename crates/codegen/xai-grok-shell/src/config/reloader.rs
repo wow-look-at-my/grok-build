@@ -439,6 +439,7 @@ fn compaction_feature_inputs(config: &toml::Value) -> [Option<&toml::Value>; 2] 
 const SESSION_SETTING_PATHS: &[&str] = &[
     "ui.stop_gate_unfinished_todos",
     "ui.stop_gate_ci_failing",
+    "ui.todo_structure",
     "ui.split_and_tee_commands",
     "ui.remember_tool_approvals",
     "toolset.ask_user_question.timeout_enabled",
