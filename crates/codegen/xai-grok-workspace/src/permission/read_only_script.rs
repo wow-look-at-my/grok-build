@@ -222,7 +222,6 @@ mod tests {
             "until curl -sf localhost:8080; do sleep 2; done",
             "timeout 60 sleep 30; ls",
             "bash -c 'sleep 5; ls'",
-            "watch -n 5 git status",
         ] {
             assert_eq!(
                 bash_script_sleep(script),
@@ -239,6 +238,7 @@ mod tests {
             "sleep 30; echo done",
             "env TZ=UTC sleep 10",
             "sleep 5 && sleep 5",
+            "watch -n 5 git status",
         ] {
             assert_eq!(bash_script_sleep(script), ScriptSleep::Only, "{script}");
         }
