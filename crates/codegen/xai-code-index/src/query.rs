@@ -663,7 +663,9 @@ fn dups_in_table(
         .filter(|glob| glob.starts_with('!'))
         .cloned()
         .collect();
-    index.warm(&excludes, &scope.glob_base)?;
+    let mut left_out = index.warm(&excludes, &scope.glob_base)?.other_checkouts;
+    left_out.retain(|dir| dir.starts_with(&scope.root));
+    left_out.sort();
     let filter = SpecFilter::new(scope)?;
     let found = index
         .store
@@ -710,6 +712,7 @@ fn dups_in_table(
         total: found.total,
         functions: found.functions,
         files: found.files,
+        left_out,
         elapsed: started.elapsed(),
     })
 }

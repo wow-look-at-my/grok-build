@@ -16,6 +16,12 @@ const SAVE_AFTER: usize = 64;
 /// How many workspaces keep their index. The one opened longest ago goes first.
 const MAX_INDEXES: usize = 4;
 
+/// A folder that is no repository can be a whole drive. Its warm-up stops after this many files and folders.
+const MAX_LOOSE_ENTRIES: usize = 50_000;
+
+/// A cache file that nobody wrote for this long is removed.
+const MAX_CACHE_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
 /// The one used last is at the end.
 static REGISTRY: Mutex<Vec<Arc<Index>>> = Mutex::new(Vec::new());
 
@@ -33,8 +39,10 @@ pub struct Index {
 }
 
 /// What one warm-up did.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct WarmReport {
+    /// Clones and worktrees below the root. Each is a workspace of its own, so its files are not in this index.
+    pub other_checkouts: Vec<PathBuf>,
     pub files: usize,
     pub functions: usize,
     pub parsed: usize,
@@ -51,6 +59,24 @@ pub fn workspace_root(dir: &Path) -> PathBuf {
     dir.ancestors()
         .find(|a| a.join(".git").exists())
         .map_or_else(|| dir.clone(), Path::to_path_buf)
+}
+
+/// Remove the files of `dir` that are older than `max_age`. A workspace that comes back is parsed again.
+fn remove_old_files(dir: &Path, max_age: Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let is_old = entry.metadata().is_ok_and(|meta| {
+            meta.is_file()
+                && meta
+                    .modified()
+                    .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > max_age))
+        });
+        if is_old && let Err(error) = std::fs::remove_file(entry.path()) {
+            tracing::debug!(%error, file = %entry.path().display(), "old code index file stays");
+        }
+    }
 }
 
 fn cache_file_for(root: &Path) -> PathBuf {
@@ -78,6 +104,17 @@ impl Index {
         // The last holder frees the outlines, which is slow, so the lock is open again here.
         drop(oldest);
         index
+    }
+
+    /// The index that holds `file`: the one of its own repository, wherever the session works.
+    /// A file in no repository belongs to `cwd` when it is below it, and to no index otherwise.
+    pub fn open_for_file(file: &Path, cwd: &Path) -> Option<Arc<Index>> {
+        let dir = file.parent()?;
+        if workspace_root(dir).join(".git").exists() {
+            return Some(Index::open(dir));
+        }
+        let real = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        real(dir).starts_with(real(cwd)).then(|| Index::open(cwd))
     }
 
     /// True when the workspace that holds `dir` has an index in this process.
@@ -147,10 +184,20 @@ impl Index {
         *self.walked.lock() = Some((spec.globs.clone(), spec.glob_base.clone()));
         let (_, parsed_before, _) = self.store.stats();
         let table_file = self.cache_file.as_ref().map(|f| f.with_extension("bodies"));
-        self.store
+        let max_entries = (!self.root.join(".git").exists()).then_some(MAX_LOOSE_ENTRIES);
+        let mut other_checkouts = Vec::new();
+        let walked = self
+            .store
             .write_table(&self.root, table_file.as_deref(), |visit| {
-                each_file(&spec, crate::background::threads(), visit)
-            })?;
+                let threads = crate::background::threads();
+                other_checkouts = each_file(&spec, threads, max_entries, visit)?;
+                Ok(())
+            });
+        if let Err(error) = walked {
+            // The next try would meet the same tree, so there is none.
+            self.warmed.store(true, Ordering::Release);
+            return Err(error);
+        }
         self.store.prune();
         let (_, parsed_after, held) = self.store.stats();
         let (files, functions) = self.store.table_counts();
@@ -159,6 +206,7 @@ impl Index {
         let saved = self.cache_file.as_deref().is_some_and(Path::exists);
         self.save_if_dirty(if saved { SAVE_AFTER } else { 1 });
         Ok(WarmReport {
+            other_checkouts,
             files,
             functions,
             parsed: parsed_after.saturating_sub(parsed_before),
@@ -237,6 +285,9 @@ impl Index {
         match self.store.save(&self.root, file) {
             Ok(count) => tracing::debug!(count, "saved outlines"),
             Err(error) => tracing::warn!(%error, file = %file.display(), "saving outlines failed"),
+        }
+        if let Some(dir) = file.parent() {
+            remove_old_files(dir, MAX_CACHE_AGE);
         }
         self.saving.store(false, Ordering::Release);
     }

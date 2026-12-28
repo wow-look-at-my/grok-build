@@ -154,6 +154,34 @@ async fn a_copy_in_a_read_denied_file_is_not_named() {
     );
 }
 
+/// A drive with many repositories must not be indexed because of one edit.
+#[tokio::test]
+async fn an_edit_indexes_the_repository_of_its_file_and_not_the_session_folder() {
+    let drive = tempfile::tempdir().expect("tempdir");
+    let repository = drive.path().join("one");
+    fs::create_dir_all(repository.join(".git")).expect("git dir");
+    fs::write(repository.join("old.rs"), long_function("first")).expect("write");
+    let edited = repository.join("new.rs");
+    fs::write(&edited, long_function("second")).expect("write");
+    let script = tempfile::tempdir().expect("tempdir");
+    let script = script.path().join("link.mjs");
+    let mut resources = Resources::new();
+    resources.insert(Cwd(drive.path().to_path_buf()));
+    let resources = resources.into_shared();
+
+    assert!(
+        collect(&resources, &edit_output(script), LONG)
+            .await
+            .is_empty()
+    );
+    warm(&repository).await;
+    let told = collect(&resources, &edit_output(edited), LONG).await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("first at one/old.rs:1-24"), "{}", told[0]);
+    assert!(Index::is_open(&repository));
+    assert!(!Index::is_open(drive.path()));
+}
+
 #[tokio::test]
 async fn an_edit_before_the_index_is_warm_is_checked_later() {
     let (dir, edited) = repo_with_a_copy();
