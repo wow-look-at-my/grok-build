@@ -919,8 +919,7 @@ mod tests {
         let ca_key = KeyPair::generate().expect("ca key");
         let mut ca_params = CertificateParams::new(Vec::new()).expect("ca params");
         ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        let ca_cert = ca_params.self_signed(&ca_key).expect("ca");
-        let ca_issuer = Issuer::from_ca_cert_der(ca_cert.der(), ca_key).expect("ca issuer");
+        let ca_issuer = Issuer::new(ca_params, ca_key);
         let client_key = KeyPair::generate().expect("client key");
         let client_params =
             CertificateParams::new(vec!["client".to_string()]).expect("client params");
@@ -998,8 +997,7 @@ mod tests {
         let ca_key = KeyPair::generate().expect("ca key");
         let mut ca_params = CertificateParams::new(Vec::new()).expect("ca params");
         ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        let ca_cert = ca_params.self_signed(&ca_key).expect("ca");
-        let ca_issuer = Issuer::from_ca_cert_der(ca_cert.der(), ca_key).expect("ca issuer");
+        let ca_issuer = Issuer::new(ca_params, ca_key);
 
         let client_key = KeyPair::generate().expect("client key");
         let client_params =

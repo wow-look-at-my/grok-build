@@ -116,7 +116,7 @@ pub fn generate_tls_material() -> TestTlsMaterial {
     let mut ca_params = CertificateParams::new(Vec::new()).expect("CA params");
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let ca_cert = ca_params.self_signed(&ca_key).expect("self-sign CA");
-    let ca_issuer = Issuer::from_ca_cert_der(ca_cert.der(), ca_key).expect("ca issuer");
+    let ca_issuer = Issuer::new(ca_params, ca_key);
 
     let server_key = KeyPair::generate().expect("generate server key");
     let server_params =

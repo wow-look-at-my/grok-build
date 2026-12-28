@@ -69,7 +69,7 @@ fn generate_tls_material() -> anyhow::Result<(rustls::ServerConfig, String)> {
     let mut ca_params = CertificateParams::new(vec![]).context("ca params")?;
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let ca_cert = ca_params.self_signed(&ca_key).context("ca cert")?;
-    let ca_issuer = Issuer::from_ca_cert_der(ca_cert.der(), ca_key).context("ca issuer")?;
+    let ca_issuer = Issuer::new(ca_params, ca_key);
 
     let leaf_key = KeyPair::generate().context("leaf key")?;
     let leaf_cert = CertificateParams::new(vec!["127.0.0.1".to_owned(), "localhost".to_owned()])

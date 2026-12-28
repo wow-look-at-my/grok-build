@@ -10,7 +10,7 @@ fn handshake_succeeds_against_ca_loaded_from_ssl_cert_file() {
     let mut ca_params = CertificateParams::new(vec![]).expect("ca params");
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
-    let ca_issuer = Issuer::from_ca_cert_der(ca_cert.der(), ca_key).expect("ca issuer");
+    let ca_issuer = Issuer::new(ca_params, ca_key);
 
     let leaf_key = KeyPair::generate().expect("leaf key");
     let leaf_params = CertificateParams::new(vec!["localhost".into()]).expect("leaf params");

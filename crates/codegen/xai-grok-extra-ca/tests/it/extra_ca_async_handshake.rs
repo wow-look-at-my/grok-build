@@ -10,7 +10,7 @@ fn http1_only_client_stays_on_http11_against_an_h2_server() {
     let mut ca_params = CertificateParams::new(vec![]).expect("ca params");
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let ca_cert = ca_params.self_signed(&ca_key).expect("ca cert");
-    let ca_issuer = Issuer::from_ca_cert_der(ca_cert.der(), ca_key).expect("ca issuer");
+    let ca_issuer = Issuer::new(ca_params, ca_key);
 
     let leaf_key = KeyPair::generate().expect("leaf key");
     let leaf_cert = CertificateParams::new(vec!["localhost".into()])
