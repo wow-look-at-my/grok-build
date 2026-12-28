@@ -148,9 +148,9 @@ impl SessionActor {
         let agent = self.agent.borrow();
         agent.compaction_policy().two_pass_enabled
     }
-    /// The client and config of every compaction summary: `/compact`, auto-compaction and both two-pass passes.
-    /// The `compaction` slot is in the `dense_summarization` group, so the group's model wins here.
-    /// A pinned slot brings its own backend, window and credentials. An unpinned slot keeps the session's.
+    /// The client and config of every compaction summary: `/compact`,
+    /// auto-compaction and both two-pass passes. The `compaction` slot is in
+    /// the `dense_summarization` group, so the group's model wins here.
     pub(crate) async fn compaction_sampler(
         &self,
     ) -> Result<

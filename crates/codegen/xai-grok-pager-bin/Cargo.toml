@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 # The pager library (all application logic + the public API main.rs drives).
+xai-grok-learn = { workspace = true }
 xai-grok-pager = { path = "../xai-grok-pager", default-features = false }
 
 # Agent runtime + leader/stdio/headless entry points.

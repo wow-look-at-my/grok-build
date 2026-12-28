@@ -1,7 +1,7 @@
 use toml::Value as TomlValue;
 use xai_grok_sampling_types::ReasoningEffort;
 
-const TURN_SUMMARY_MODEL_DEFAULT: &str = "grok-4.5";
+pub(crate) const TURN_SUMMARY_MODEL_DEFAULT: &str = "grok-4.5";
 const TURN_SUMMARY_REASONING_EFFORT_DEFAULT: ReasoningEffort = ReasoningEffort::Low;
 /// Pasted logs or files can make the user message huge; its opening carries the ask.
 const TURN_SUMMARY_USER_MESSAGE_MAX_CHARS_DEFAULT: usize = 4_000;

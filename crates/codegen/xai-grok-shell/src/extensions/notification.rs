@@ -611,6 +611,17 @@ pub enum SessionUpdate {
         /// The model id of the compaction request.
         model: String,
     },
+    /// A call the harness makes used the session model, not the model the user set for it.
+    ModelFallback {
+        /// The settings label of the model, such as "Compaction model".
+        role: String,
+        /// The model the user set.
+        configured: String,
+        /// The model the call uses.
+        used: String,
+        /// Why the configured model was not usable. It completes "cannot be used: ".
+        reason: String,
+    },
     /// Auto-compact completed successfully
     AutoCompactCompleted {
         /// Tokens used before compaction. `None` on payloads from older shells.

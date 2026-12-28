@@ -116,6 +116,29 @@
         );
     }
 
+    /// A call that switches to the session model must say so on screen, with the reason.
+    #[test]
+    fn a_model_fallback_shows_both_models_and_the_reason() {
+        let mut session = make_session(Some("s1"));
+        let mut scrollback = ScrollbackState::new();
+        let update = XaiSessionUpdate::ModelFallback {
+            role: "Compaction model".into(),
+            configured: "dense-model".into(),
+            used: "session-model".into(),
+            reason: "it is not in the model list".into(),
+        };
+        assert!(apply_session_event(&update, &mut session, &mut scrollback, false));
+        let last = scrollback.len() - 1;
+        match &scrollback.entry(last).expect("a system block").block {
+            RenderBlock::System(block) => assert_eq!(
+                block.text,
+                "Compaction model `dense-model` cannot be used: it is not in the model list. \
+                 The session model `session-model` runs instead."
+            ),
+            other => panic!("expected a system block, got {other:?}"),
+        }
+    }
+
     #[test]
     fn family_switch_compact_banner_and_idle_loader() {
         use crate::app::agent::AgentCommand;

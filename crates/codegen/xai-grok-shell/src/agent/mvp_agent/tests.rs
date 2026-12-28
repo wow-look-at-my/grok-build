@@ -3403,6 +3403,16 @@ async fn a_model_reload_sends_the_aux_models_to_a_running_subagent_session() {
         Some("dense-pick"),
         "a running subagent session must get the aux model reload"
     );
+    assert_eq!(
+        h.agent
+            .cfg
+            .borrow()
+            .resolve_harness_model("compaction")
+            .map(|m| m.value)
+            .as_deref(),
+        Some("dense-pick"),
+        "the agent config builds the catalog entry of an endpoint pin, so it must hold the new group model"
+    );
 }
 fn write_plugin_manifest(dir: &std::path::Path, name: &str) {
     std::fs::create_dir_all(dir).unwrap();
