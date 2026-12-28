@@ -81,6 +81,35 @@ pub(super) fn handle_settings_update(notif: &acp::ExtNotification, app: &mut App
             }
         }
     }
+    if update.dock_enabled.is_some()
+        || update.terminal_theme_enabled.is_some()
+        || update.voice_mode_enabled.is_some()
+        || update.cancel_rewind_enabled.is_some()
+        || update.zdr_access_enabled.is_some()
+        || update.feedback_trace_card_enabled.is_some()
+    {
+        let snapshot = app
+            .remote_display_refresh
+            .get_or_insert_with(Default::default);
+        if let Some(v) = update.dock_enabled {
+            snapshot.dock_enabled = Some(v);
+        }
+        if let Some(v) = update.terminal_theme_enabled {
+            snapshot.terminal_theme_enabled = Some(v);
+        }
+        if let Some(v) = update.voice_mode_enabled {
+            snapshot.voice_mode_enabled = Some(v);
+        }
+        if let Some(v) = update.cancel_rewind_enabled {
+            snapshot.cancel_rewind_enabled = Some(v);
+        }
+        if let Some(v) = update.zdr_access_enabled {
+            snapshot.zdr_access_enabled = Some(v);
+        }
+        if let Some(v) = update.feedback_trace_card_enabled {
+            snapshot.feedback_trace_card_enabled = Some(v);
+        }
+    }
 
     if let Some(v) = update.auto_permission_mode_enabled {
         // Keep the pager's auto-permission-mode gate live with the remote settings tier
@@ -205,6 +234,24 @@ pub(super) fn handle_settings_update(notif: &acp::ExtNotification, app: &mut App
         app.apply_voice_mode_enabled(v);
     } else {
         app.ensure_voice_for_api_key();
+    }
+    if let Some(remote_v) = update.cancel_rewind_enabled {
+        app.cancel_rewind_enabled = crate::app::resolve_feature_with_user(
+            xai_grok_shell::agent::config::Feature::CancelRewind,
+            None,
+            Some(remote_v),
+        );
+    }
+    if update.zdr_access_enabled.is_some() {
+        app.zdr_access_enabled =
+            crate::app::resolve_zdr_access_live(app.remote_display_refresh.as_ref());
+    }
+    if let Some(remote_v) = update.feedback_trace_card_enabled {
+        app.feedback_trace_card_enabled = crate::app::resolve_feature_with_user(
+            xai_grok_shell::agent::config::Feature::FeedbackTraceCard,
+            None,
+            Some(remote_v),
+        );
     }
     // TODO: extract resolve_session_picker_grouped helper (duplicates event_loop.rs:143-160)
     // The env var beats config, which beats remote (mirrors event_loop.rs startup)
@@ -552,6 +599,12 @@ pub(super) struct PagerSettingsUpdate {
     dock_enabled: Option<bool>,
     #[serde(default)]
     terminal_theme_enabled: Option<bool>,
+    #[serde(default)]
+    cancel_rewind_enabled: Option<bool>,
+    #[serde(default)]
+    zdr_access_enabled: Option<bool>,
+    #[serde(default)]
+    feedback_trace_card_enabled: Option<bool>,
     /// Tri-state like `permission_mode`: the key is omitted by an older shell or one without settings yet, and `null`
     /// when fetched settings lack the value.
     #[serde(default, deserialize_with = "deserialize_presence_aware")]

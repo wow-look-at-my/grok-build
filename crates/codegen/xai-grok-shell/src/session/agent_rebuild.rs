@@ -142,8 +142,6 @@ pub(crate) struct AgentRebuildSpec {
     pub memory_v2_access: MemoryV2AccessSlot,
     pub memory_v2_exposed: bool,
     pub web_search_config: ReloadSlot<WebSearchConfig>,
-    /// False when the session started with web search turned off. A model reload then leaves it off.
-    pub web_search_allowed: bool,
     /// Config-file values baked into the built agent. A config reload replaces this slot.
     pub build_settings: ReloadSlot<AgentBuildSettings>,
     /// Config-file values the session actor holds directly. `None` until a config reload replaces them.
@@ -258,7 +256,6 @@ impl AgentRebuildSpec {
             memory_v2_access,
             memory_v2_exposed,
             web_search_config,
-            web_search_allowed: _,
             build_settings,
             runtime_settings: _,
             persona_summaries,
@@ -334,6 +331,11 @@ impl AgentRebuildSpec {
         let task_model_policy = &task_model_policy.get();
         let tool_params_json = tool_params_json.get();
         let presentation = latch_task_model_presentation(models_manager, task_model_policy);
+        let web_search_config = if build.disable_web_search {
+            WebSearchConfig::Disabled
+        } else {
+            web_search_config.get()
+        };
         let mut builder = AgentBuilder::new(
             working_directory.clone(),
             terminal_backend.clone(),
@@ -349,7 +351,7 @@ impl AgentRebuildSpec {
         .with_system_prompt_label(system_prompt_label)
         .with_session_env(session_env.clone())
         .with_state_path(bridge_state_path.clone())
-        .with_web_search_config(web_search_config.get())
+        .with_web_search_config(web_search_config)
         .with_backend_search(build.backend_search)
         .with_image_gen_config(build.image_gen_config.clone())
         .with_video_gen_config(build.video_gen_config.clone())
@@ -567,7 +569,6 @@ pub(crate) fn test_rebuild_spec_default() -> Arc<AgentRebuildSpec> {
         memory_v2_access: MemoryV2AccessSlot::new(None),
         memory_v2_exposed: false,
         web_search_config: ReloadSlot::new(WebSearchConfig::default()),
-        web_search_allowed: true,
         build_settings: ReloadSlot::new(AgentBuildSettings::default()),
         runtime_settings: ReloadSlot::new(None),
         persona_summaries: vec![],

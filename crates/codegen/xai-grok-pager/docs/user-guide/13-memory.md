@@ -283,7 +283,7 @@ A local model can be slow on its first call while it loads. Recall stores the ve
 
 ### Pruning Settings (`session.compaction.pruning`)
 
-You configure pruning under `session.compaction`, not `memory`, because it is a compaction behavior.
+You configure pruning under `session.compaction`, not `memory`, because it is a compaction behavior. The session actor currently keeps tool-result pruning off regardless of these keys.
 
 | Key | Default | Description |
 |-----|---------|-------------|

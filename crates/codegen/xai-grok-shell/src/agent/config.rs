@@ -942,10 +942,13 @@ pub struct Config {
     #[serde(skip)]
     pub subagent_personas:
         std::collections::HashMap<String, xai_grok_subagent_resolution::config::SubagentPersona>,
-    /// Whether web search is force-disabled via `--disable-web-search` CLI flag.
+    /// Whether web search is disabled by config or `--disable-web-search`.
     /// When true, the web search tool is never added to the agent toolset regardless of available credentials.
     #[serde(default)]
     pub disable_web_search: bool,
+    /// The `--disable-web-search` CLI flag, kept across config re-resolution.
+    #[serde(skip)]
+    pub cli_disable_web_search: bool,
     /// Whether the runtime turn-end TodoGate is force-enabled via the `--todo-gate` CLI flag. Session-scoped, not persisted.
     /// When true, flips the runtime policy's `enabled` bit on regardless of remote settings or the built-in default (which is `false`).
     /// The gate runs only while a `/goal` is active (goal reminders inject `<task_completion_discipline>`). Global built-in templates do not activate it.
@@ -1214,6 +1217,7 @@ impl Default for Config {
             subagent_roles: std::collections::HashMap::new(),
             subagent_personas: std::collections::HashMap::new(),
             disable_web_search: false,
+            cli_disable_web_search: false,
             todo_gate: false,
             laziness_debug_log: None,
             respect_gitignore: false,
@@ -1789,6 +1793,7 @@ impl Config {
         self.prompt_suggest_model_pin = models.prompt_suggestion;
         let mem = self.resolve_memory(ctx.remote_settings);
         self.memory_config = Some(mem);
+        self.cli_disable_web_search = ctx.disable_web_search;
         self.disable_web_search = self.disable_web_search || ctx.disable_web_search;
         self.todo_gate = ctx.todo_gate;
         self.laziness_debug_log = ctx.laziness_debug_log.map(std::path::Path::to_path_buf);
@@ -1854,6 +1859,7 @@ impl Config {
                 self.subagents = parsed_config.subagents;
                 self.tools = parsed_config.tools;
                 self.file_acceleration = parsed_config.file_acceleration;
+                self.disable_web_search = parsed_config.disable_web_search;
                 self.storage = parsed_config.storage;
             }
             Err(error) => {
@@ -1871,7 +1877,7 @@ impl Config {
             cli_subagents: self.cli_subagents,
             cli_web_search_model: cli_web_search_model.as_deref(),
             cli_session_summary_model: cli_session_summary_model.as_deref(),
-            disable_web_search: self.disable_web_search,
+            disable_web_search: self.cli_disable_web_search,
             todo_gate: self.todo_gate,
             laziness_debug_log: laziness_debug_log.as_deref(),
             storage_mode: None,

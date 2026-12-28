@@ -40,6 +40,7 @@ pub(crate) struct AgentBuildSettings {
     pub path_not_found_hints: bool,
     pub backend_search: bool,
     pub web_search_domains: Option<WebSearchOptions>,
+    pub disable_web_search: bool,
     pub lsp_tools_enabled: bool,
 }
 
@@ -69,6 +70,7 @@ impl Default for AgentBuildSettings {
             path_not_found_hints: false,
             backend_search: false,
             web_search_domains: None,
+            disable_web_search: false,
             lsp_tools_enabled: false,
         }
     }

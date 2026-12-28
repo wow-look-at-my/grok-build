@@ -22,6 +22,8 @@ enum Exclusion {
     Deprecated,
     /// A key that loads and has no effect.
     NoOp,
+    /// A key read only when a session starts or loads.
+    StartupOnly,
     /// Bookkeeping state the app writes.
     Bookkeeping,
 }
@@ -427,6 +429,69 @@ const EXCLUDED: &[(&str, Exclusion)] = &[
     ("telemetry.otel_transport", Exclusion::Connection),
     ("telemetry.trace_upload", Exclusion::Connection),
     ("version_overrides", Exclusion::Policy),
+    ("features.file_acceleration", Exclusion::StartupOnly),
+    ("file_acceleration.routes", Exclusion::StartupOnly),
+    ("session.load_envrc", Exclusion::StartupOnly),
+    ("session.compaction.pruning.enabled", Exclusion::NoOp),
+    (
+        "session.compaction.pruning.keep_last_n_turns",
+        Exclusion::NoOp,
+    ),
+    (
+        "session.compaction.pruning.soft_trim_threshold",
+        Exclusion::NoOp,
+    ),
+    ("session.compaction.pruning.soft_trim_head", Exclusion::NoOp),
+    ("session.compaction.pruning.soft_trim_tail", Exclusion::NoOp),
+    (
+        "session.compaction.pruning.hard_clear_age_turns",
+        Exclusion::NoOp,
+    ),
+    ("features.support_permission", Exclusion::NoOp),
+    ("session.repo_changes_dedup.enabled", Exclusion::NoOp),
+    (
+        "session.repo_changes_dedup.include_inline_fallback",
+        Exclusion::NoOp,
+    ),
+    (
+        "session.repo_changes_dedup.max_inline_bytes",
+        Exclusion::NoOp,
+    ),
+    (
+        "session.repo_changes_dedup.dedup_untracked",
+        Exclusion::NoOp,
+    ),
+    ("session.repo_changes_dedup.dedup_binary", Exclusion::NoOp),
+    (
+        "session.repo_changes_dedup.untracked_max_bytes",
+        Exclusion::NoOp,
+    ),
+    ("cli.use_leader", Exclusion::StartupOnly),
+    ("cli.session_registry", Exclusion::StartupOnly),
+    ("session.relay.enabled", Exclusion::StartupOnly),
+    ("models.temperature", Exclusion::StartupOnly),
+    ("models.top_p", Exclusion::StartupOnly),
+    ("models.max_completion_tokens", Exclusion::StartupOnly),
+    ("models.max_retries", Exclusion::StartupOnly),
+    ("models.rate_limit_retry_threshold", Exclusion::StartupOnly),
+    ("models.inference_idle_timeout_secs", Exclusion::StartupOnly),
+    (
+        "models.subagent_rate_limit_max_attempts",
+        Exclusion::StartupOnly,
+    ),
+    ("models.stream_tool_calls", Exclusion::StartupOnly),
+    (
+        "tools.shell_environment_policy.inherit",
+        Exclusion::StartupOnly,
+    ),
+    (
+        "tools.shell_environment_policy.ignore_default_excludes",
+        Exclusion::StartupOnly,
+    ),
+    ("features.auto_wake", Exclusion::StartupOnly),
+    ("memory.embedding.provider", Exclusion::StartupOnly),
+    ("memory.embedding.dimensions", Exclusion::StartupOnly),
+    ("memory.v2.capture_status_enabled", Exclusion::StartupOnly),
 ];
 
 const SCHEMA_TEXT: &str = include_str!(concat!(

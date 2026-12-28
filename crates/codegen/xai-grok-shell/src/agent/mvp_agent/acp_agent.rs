@@ -670,7 +670,7 @@ impl acp::Agent for MvpAgent {
                     // The client gates BOTH its automatic away-recap poll and the manual `/recap` on this
                     // A disabled feature produces zero `example.invalid/recap` traffic
                     "sessionRecap": self.cfg.borrow().is_session_recap_enabled(),
-                    "feedbackTraceOffer": self.feedback_trace_offer(),
+                    "feedbackTraceOffer": self.feedback_trace_offer_base(),
                     "voiceMode": self.cfg.borrow().is_voice_mode_enabled(),
                 })
                         .as_object()

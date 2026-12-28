@@ -926,7 +926,7 @@ impl SamplingError {
 
     /// Retry vetoes shared by every retry loop: the sampler actor's `classify_error` and one-shot callers like `/btw`.
     /// `x-should-retry: false`: the server says the request content caused the failure, not something transient;
-    /// Context-length overflow or a chat-template refusal: deterministic; re-sending the same payload always fails.
+    /// Context-length overflow or a chat-template refusal: deterministic. Re-sending the same payload always fails.
     pub fn is_retry_vetoed(&self) -> bool {
         self.should_retry_header() == Some(false)
             || self.is_context_length_error()

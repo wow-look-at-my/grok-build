@@ -1917,8 +1917,8 @@ mod tests {
         }
         assert_eq!(
             read("memory.embedding.dimensions", &empty),
-            Some(SettingValue::String(String::new())),
-            "memory.embedding.dimensions has a row with no value set"
+            None,
+            "memory.embedding.dimensions has no row"
         );
 
         let pager = PagerLocalSnapshot {

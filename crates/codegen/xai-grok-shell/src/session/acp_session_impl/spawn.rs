@@ -1332,6 +1332,7 @@ pub(crate) async fn spawn_session_actor(
         path_not_found_hints,
         backend_search: backend_tools_enabled,
         web_search_domains,
+        disable_web_search,
         lsp_tools_enabled: build_config.is_feature_enabled(crate::agent::config::Feature::LspTools),
     };
     let rebuild_spec = std::sync::Arc::new(crate::session::agent_rebuild::AgentRebuildSpec {
@@ -1379,7 +1380,6 @@ pub(crate) async fn spawn_session_actor(
         web_search_config: crate::session::agent_rebuild::ReloadSlot::new(
             web_search_config.clone(),
         ),
-        web_search_allowed: !disable_web_search,
         build_settings: crate::session::agent_rebuild::ReloadSlot::new(build_settings),
         runtime_settings: crate::session::agent_rebuild::ReloadSlot::new(None),
         persona_summaries: persona_summaries.clone(),

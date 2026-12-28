@@ -3670,6 +3670,13 @@ impl MvpAgent {
     /// An individual coding-data opt-out still asks: the card is how opted-out users switch sharing back on.
     /// ZDR has no self-serve way back, so it never asks.
     pub(crate) fn feedback_trace_offer(&self) -> bool {
+        self.cfg
+            .borrow()
+            .is_feature_enabled(crate::agent::config::Feature::FeedbackTraceCard)
+            && self.feedback_trace_offer_base()
+    }
+    /// The feedback trace offer without its feature gate; the pager applies the live gate.
+    pub(crate) fn feedback_trace_offer_base(&self) -> bool {
         if self.auth_manager.current_or_expired().is_some_and(|a| a.is_zdr_team()) {
             return false;
         }
@@ -3677,9 +3684,6 @@ impl MvpAgent {
             return false;
         }
         let cfg = self.cfg.borrow();
-        if !cfg.is_feature_enabled(crate::agent::config::Feature::FeedbackTraceCard) {
-            return false;
-        }
         if !Self::trace_upload_posture_allows_offer(&cfg) {
             return false;
         }
