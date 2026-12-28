@@ -127,6 +127,8 @@ Never write `report.md` yourself. The verifiers did not check what you write.
 
 Read `<RUN>/report.md`. Give the user the overview, the top rows of each table, the coverage line and the path of the report. Keep it under one screen.
 
+In mode `report`, first mark the run `done` with the last command of this file, so that `--since-last` starts from here.
+
 End the turn on that message. Ask nothing in the same turn: the user cannot agree to an action before the user reads it. A report with no action is a valid result.
 
 ## Curate and apply
