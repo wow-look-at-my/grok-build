@@ -304,15 +304,30 @@ pub fn mcp_status_line(
 pub fn peers_status_line(
     status: &crate::app::agent_view::PeerStatus,
     theme: &Theme,
+    hovered: bool,
 ) -> Option<Line<'static>> {
     if status.unread_posts == 0 {
         return None;
     }
-    let style = Style::default().fg(theme.text_secondary).bg(theme.bg_base);
+    let fg = if hovered {
+        theme.text_primary
+    } else {
+        theme.text_secondary
+    };
+    let style = Style::default().fg(fg).bg(theme.bg_base);
     Some(Line::from(Span::styled(
         format!("{} {}", crate::glyphs::envelope(), status.unread_posts),
         style,
     )))
+}
+
+/// What the unread count says on hover. The count is the agent's: a post the user opens stays in it.
+pub fn peers_tooltip(status: &crate::app::agent_view::PeerStatus) -> String {
+    let posts = match status.unread_posts {
+        1 => "1 post".to_owned(),
+        n => format!("{n} posts"),
+    };
+    format!("Message board: {posts} this session's agent has not read. Click to open.")
 }
 
 /// The item that says the last model request went out compressed. A plain

@@ -688,6 +688,7 @@ impl AgentView {
             self.hit_announcement_cta.clear();
             self.hit_upgrade_cta.clear();
             self.hit_dashboard.clear();
+            self.hit_peers.clear();
             self.hit_overlay_prev.clear();
             self.hit_overlay_next.clear();
             self.privacy_banner.clear_hits();
@@ -1360,11 +1361,9 @@ impl AgentView {
         }) {
             status.push("mcp", mcp_line);
         }
-        if let Some(line) = self
-            .peer_status
-            .as_ref()
-            .and_then(|status| crate::views::agent_status::peers_status_line(status, &theme))
-        {
+        if let Some(line) = self.peer_status.as_ref().and_then(|status| {
+            crate::views::agent_status::peers_status_line(status, &theme, self.hit_peers.hovered)
+        }) {
             status.push("peers", line);
         }
         #[cfg(feature = "local-workspace")]
@@ -1484,6 +1483,17 @@ impl AgentView {
         self.hit_transport.rect = areas.get("transport").copied();
         self.hit_badge.rect = areas.get("badge").copied();
         let dropdown_open = self.prompt.any_dropdown_open();
+        self.hit_peers
+            .set_unless_dropdown(areas.get("peers").copied(), dropdown_open);
+        if let (Some(rect), Some(status)) = (self.hit_peers.rect, self.peer_status.as_ref()) {
+            crate::views::tooltip::register(
+                buf,
+                rect,
+                crate::views::tooltip::TooltipSource::Text(
+                    crate::views::agent_status::peers_tooltip(status),
+                ),
+            );
+        }
         let switcher_rect = areas.get("switcher").copied();
         // Inside the switcher, every cell between both chevrons opens the dashboard.
         let dashboard_rect = areas.get("dashboard").copied().or_else(|| {

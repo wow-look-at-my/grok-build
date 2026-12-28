@@ -922,6 +922,8 @@ pub struct AgentView {
     pub last_context_click_at: Option<Instant>,
     pub hovered_prompt: bool,
     pub hit_context: HitArea,
+    /// The unread count of the message board in the status bar. A click opens the board view.
+    pub hit_peers: HitArea,
     pub hit_credits: HitArea,
     pub hit_todo_close: HitArea,
     pub hit_bg_close: HitArea,

@@ -307,6 +307,7 @@ impl AgentView {
             last_context_click_at: None,
             hovered_prompt: false,
             hit_context: Default::default(),
+            hit_peers: Default::default(),
             hit_credits: Default::default(),
             hit_todo_close: Default::default(),
             hit_bg_close: Default::default(),
