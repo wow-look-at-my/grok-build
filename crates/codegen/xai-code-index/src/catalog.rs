@@ -268,6 +268,84 @@ impl Catalog {
     }
 }
 
+/// Call `visit` with each file `spec` names, on `threads` low-priority threads. No list of the files is made.
+pub(crate) fn each_file(
+    spec: &WalkSpec,
+    threads: usize,
+    visit: &(dyn Fn(&Path) + Sync),
+) -> Result<(), WalkError> {
+    let mut builder = walk_builder(spec)?;
+    builder.threads(threads);
+    builder.build_parallel().run(|| {
+        let mut is_new_thread = true;
+        Box::new(move |entry| {
+            if std::mem::take(&mut is_new_thread) {
+                crate::background::lower_thread_priority();
+            }
+            if let Ok(entry) = entry
+                && entry.file_type().is_some_and(|kind| kind.is_file())
+            {
+                visit(entry.path());
+            }
+            WalkState::Continue
+        })
+    });
+    Ok(())
+}
+
+/// Tells whether a file that a wider walk met belongs to `spec`. Ignore files are the walk's own work.
+pub(crate) struct SpecFilter {
+    root: PathBuf,
+    globs: ignore::overrides::Override,
+    types: ignore::types::Types,
+}
+
+impl SpecFilter {
+    pub(crate) fn new(spec: &WalkSpec) -> Result<SpecFilter, WalkError> {
+        Ok(SpecFilter {
+            root: spec.root.clone(),
+            globs: overrides(spec)?,
+            types: types(spec)?,
+        })
+    }
+
+    pub(crate) fn has(&self, path: &Path) -> bool {
+        let Ok(below) = path.strip_prefix(&self.root) else {
+            return false;
+        };
+        !self.globs.matched(path, false).is_ignore()
+            && !self.types.matched(path, false).is_ignore()
+            // A glob can leave out a directory, and with it every file below.
+            && !below
+                .ancestors()
+                .skip(1)
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .any(|dir| self.globs.matched(self.root.join(dir), true).is_ignore())
+    }
+}
+
+fn overrides(spec: &WalkSpec) -> Result<ignore::overrides::Override, WalkError> {
+    let mut overrides = OverrideBuilder::new(&spec.glob_base);
+    for glob in &spec.globs {
+        overrides
+            .add(glob)
+            .map_err(|e| WalkError::Invalid(e.to_string()))?;
+    }
+    overrides
+        .build()
+        .map_err(|e| WalkError::Invalid(e.to_string()))
+}
+
+fn types(spec: &WalkSpec) -> Result<ignore::types::Types, WalkError> {
+    let Some(file_type) = spec.file_type.as_deref().filter(|t| !t.is_empty()) else {
+        return Ok(ignore::types::Types::empty());
+    };
+    let mut types = TypesBuilder::new();
+    types.add_defaults();
+    types.select(file_type);
+    types.build().map_err(|e| WalkError::Invalid(e.to_string()))
+}
+
 fn is_fresh(list: &FileList, count: Option<u64>) -> bool {
     if list.built.elapsed() > MAX_AGE {
         return false;
@@ -317,25 +395,10 @@ pub(crate) fn walk_builder(spec: &WalkSpec) -> Result<WalkBuilder, WalkError> {
         builder.max_filesize(Some(max));
     }
     if !spec.globs.is_empty() {
-        let mut overrides = OverrideBuilder::new(&spec.glob_base);
-        for glob in &spec.globs {
-            overrides
-                .add(glob)
-                .map_err(|e| WalkError::Invalid(e.to_string()))?;
-        }
-        let overrides = overrides
-            .build()
-            .map_err(|e| WalkError::Invalid(e.to_string()))?;
-        builder.overrides(overrides);
+        builder.overrides(overrides(spec)?);
     }
-    if let Some(file_type) = spec.file_type.as_deref().filter(|t| !t.is_empty()) {
-        let mut types = TypesBuilder::new();
-        types.add_defaults();
-        types.select(file_type);
-        let types = types
-            .build()
-            .map_err(|e| WalkError::Invalid(e.to_string()))?;
-        builder.types(types);
+    if spec.file_type.as_deref().is_some_and(|t| !t.is_empty()) {
+        builder.types(types(spec)?);
     }
     Ok(builder)
 }

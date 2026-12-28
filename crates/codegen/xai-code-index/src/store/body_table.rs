@@ -12,7 +12,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use super::{Stamp, read_value, write_value};
-use crate::outline::{BodyPrint, OUTLINE_VERSION, Outline, SKETCH_SIZE, Symbol};
+use crate::outline::{BodyPrint, OUTLINE_VERSION, SKETCH_SIZE, Symbol};
 
 /// The table answers for this similarity, in percent, and above.
 pub const MIN_TABLE_SIMILARITY: u32 = 85;
@@ -72,20 +72,20 @@ pub(crate) fn copy_similarity(
     print_similarity(print, other.print.as_ref()?, min_similarity)
 }
 
-/// Add the bodies of one outline that repeat `print`.
+/// Add the bodies of one file that repeat `print`.
 pub(super) fn scan(
     path: &Arc<PathBuf>,
-    outline: &Outline,
+    bodies: &[(u32, BodyPrint)],
     print: &BodyPrint,
     min_similarity: u32,
     out: &mut Vec<Copy>,
 ) {
-    for other in &outline.symbols {
-        if let Some(similarity) = copy_similarity(print, other, min_similarity) {
+    for (line, other) in bodies {
+        if let Some(similarity) = print_similarity(print, other, min_similarity) {
             out.push(Copy {
                 similarity,
                 path: Arc::clone(path),
-                line: other.start_line,
+                line: *line,
             });
         }
     }

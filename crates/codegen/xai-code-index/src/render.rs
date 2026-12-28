@@ -570,12 +570,6 @@ pub fn files(view: &View, output: &FilesOutput, pattern: &str) -> String {
 #[must_use]
 pub fn dups(view: &View, output: &DupsOutput, max_groups: usize) -> String {
     let mut out = Out::new(view.max_bytes);
-    if output.capped {
-        out.line(&format!(
-            "The scope holds too many functions. Only {} of them were compared: narrow `scope`.",
-            output.functions
-        ));
-    }
     if output.groups.is_empty() {
         out.line(&format!(
             "No repeated function among {} functions in {} files ({} ms).",
@@ -587,7 +581,7 @@ pub fn dups(view: &View, output: &DupsOutput, max_groups: usize) -> String {
     }
     out.line(&format!(
         "{} groups of repeated functions among {} functions in {} files ({} ms)",
-        output.groups.len(),
+        output.total,
         output.functions,
         output.files,
         elapsed_ms(output.elapsed)
@@ -611,12 +605,15 @@ pub fn dups(view: &View, output: &DupsOutput, max_groups: usize) -> String {
                 member.symbol.qualified
             ));
         }
+        if group.more > 0 {
+            out.line(&format!("  … and {} more", group.more));
+        }
         shown += 1;
     }
-    if shown < output.groups.len() {
+    if shown < output.total {
         out.note(&format!(
             "[{shown} of {} groups shown. Narrow `path` or raise `limit`]",
-            output.groups.len()
+            output.total
         ));
     }
     out.text

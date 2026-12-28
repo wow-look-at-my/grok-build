@@ -271,6 +271,7 @@ fn start_check(
         loop {
             let files = std::mem::take(&mut running.work.lock().edited);
             if files.is_empty() {
+                index.refresh_in_background();
                 return;
             }
             for file in files {

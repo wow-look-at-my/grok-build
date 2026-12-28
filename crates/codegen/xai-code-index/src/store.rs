@@ -1,6 +1,6 @@
 //! The outline of each file, kept while the file does not change.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
@@ -16,10 +16,11 @@ use serde::{Deserialize, Serialize};
 use crate::lang::Lang;
 use crate::outline::{ALLOC_OVERHEAD, BodyPrint, OUTLINE_VERSION, Outline, outline};
 
-mod bodies;
+mod body_table;
 
-pub use bodies::{Copy, MIN_TABLE_SIMILARITY};
-pub(crate) use bodies::{comparable, copy_similarity};
+use body_table::{BodyTable, Builder};
+pub use body_table::{Copy, MIN_TABLE_SIMILARITY};
+pub(crate) use body_table::{comparable, copy_similarity};
 
 /// The body table is built again after more files than this changed.
 const REBUILD_AFTER: usize = 256;
@@ -73,12 +74,56 @@ struct SavedFile<O> {
     outline: O,
 }
 
-/// The files that got a new outline since the body table was built.
+/// What tells one version of a file from the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    /// The modification time, in nanoseconds.
+    mtime_ns: u64,
+    len: u64,
+}
+
+/// The line and the print of each function of one file.
+type Bodies = Vec<(u32, BodyPrint)>;
+
+fn bodies_of(outline: &Outline) -> Bodies {
+    outline
+        .symbols
+        .iter()
+        .filter_map(|symbol| Some((symbol.start_line, symbol.print.clone()?)))
+        .collect()
+}
+
+struct Change {
+    /// Its place in the order of changes.
+    number: u64,
+    stamp: Stamp,
+    bodies: Arc<Bodies>,
+}
+
+/// The files that differ from the body table.
 #[derive(Default)]
 struct Changes {
     count: u64,
-    /// Each file with its place in the order of changes. `None` until a table is built.
-    files: Option<HashMap<PathBuf, u64>>,
+    /// `None` until the first table is under way.
+    files: Option<HashMap<PathBuf, Change>>,
+}
+
+/// One group of functions that repeat each other, from the body table.
+pub struct TableGroup {
+    /// The path and the line of each function, up to the limit the caller gave.
+    pub places: Vec<(PathBuf, u32)>,
+    /// How many functions the group holds.
+    pub size: usize,
+    pub tokens: u32,
+}
+
+/// What a comparison of the whole body table found.
+pub struct TableGroups {
+    /// The group that repeats the most code comes first, and groups of tests come last.
+    pub groups: Vec<TableGroup>,
+    pub total: usize,
+    pub files: usize,
+    pub functions: usize,
 }
 
 #[derive(Default)]
@@ -108,7 +153,9 @@ pub struct Store {
     /// Outlines served from memory, and outlines parsed, since the process started.
     hits: AtomicUsize,
     parses: AtomicUsize,
-    bodies: RwLock<Option<Arc<bodies::BodyTable>>>,
+    bodies: RwLock<Option<Arc<BodyTable>>>,
+    /// Held while a body table is written.
+    building: Mutex<()>,
     /// A caller that needs `files` or `bodies` too locks this last.
     changes: Mutex<Changes>,
 }
@@ -119,15 +166,17 @@ impl Default for Store {
     }
 }
 
-/// The modification time, in nanoseconds, and the size of `path`.
-fn stamp(path: &Path) -> io::Result<(u64, u64)> {
+fn stamp(path: &Path) -> io::Result<Stamp> {
     let meta = std::fs::metadata(path)?;
-    let nanos = meta
+    let mtime_ns = meta
         .modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX));
-    Ok((nanos, meta.len()))
+    Ok(Stamp {
+        mtime_ns,
+        len: meta.len(),
+    })
 }
 
 /// True when the first bytes hold a NUL, which no source file does.
@@ -157,6 +206,7 @@ impl Store {
             hits: AtomicUsize::new(0),
             parses: AtomicUsize::new(0),
             bodies: RwLock::new(None),
+            building: Mutex::new(()),
             changes: Mutex::default(),
         }
     }
@@ -177,13 +227,7 @@ impl Store {
         files.remove(&path);
         let bytes = record.bytes(&path);
         if files.bytes.saturating_add(bytes) > self.max_bytes {
-            if !self.full.swap(true, Ordering::Relaxed) {
-                tracing::warn!(
-                    held = files.records.len(),
-                    max_bytes = self.max_bytes,
-                    "the code index is full; the duplicate check skips the files it does not hold"
-                );
-            }
+            self.full.store(true, Ordering::Relaxed);
             return false;
         }
         files.bytes += bytes;
@@ -193,22 +237,25 @@ impl Store {
 
     /// The outline of `path`. It is parsed now unless the kept one still matches the file on disk.
     pub fn outline(&self, path: &Path) -> io::Result<Arc<Outline>> {
-        self.outline_and_text(path, false)
+        self.outline_and_text(path, false, true)
             .map(|(outline, _)| outline)
     }
 
     /// The outline and the text of `path`, from one read of the file.
     pub fn outline_with_text(&self, path: &Path) -> io::Result<(Arc<Outline>, Vec<u8>)> {
-        let (outline, text) = self.outline_and_text(path, true)?;
+        let (outline, text) = self.outline_and_text(path, true, true)?;
         Ok((outline, text.unwrap_or_default()))
     }
 
+    /// `is_lookup` is false for the walk that writes the body table, which records no change.
     fn outline_and_text(
         &self,
         path: &Path,
         want_text: bool,
+        is_lookup: bool,
     ) -> io::Result<(Arc<Outline>, Option<Vec<u8>>)> {
-        let (mtime_ns, len) = stamp(path)?;
+        let stamp = stamp(path)?;
+        let Stamp { mtime_ns, len } = stamp;
         let kept = self
             .files
             .read()
@@ -248,24 +295,35 @@ impl Store {
             len,
             outline: Arc::clone(&parsed),
         };
-        let kept = {
-            let mut files = self.files.write();
-            let was_held = files.records.contains_key(path);
-            let kept = self.keep(&mut files, path.to_path_buf(), record);
-            let mut changes = self.changes.lock();
-            changes.count += 1;
-            let count = changes.count;
-            if let Some(changed) = changes.files.as_mut()
-                && (kept || was_held)
-            {
-                changed.insert(path.to_path_buf(), count);
-            }
-            kept
-        };
-        if kept {
+        if self.keep(&mut self.files.write(), path.to_path_buf(), record) {
             self.dirty.fetch_add(1, Ordering::Relaxed);
         }
+        if is_lookup {
+            self.note_change(path, stamp, &parsed);
+        }
         Ok((parsed, text.filter(|_| want_text)))
+    }
+
+    /// Remember the functions of `path` when the body table holds another version of the file.
+    fn note_change(&self, path: &Path, stamp: Stamp, outline: &Outline) {
+        let table = self.bodies.read().clone();
+        let is_in_table = table.is_some_and(|table| has_version(&table, path, stamp));
+        let mut changes = self.changes.lock();
+        changes.count += 1;
+        let number = changes.count;
+        let Some(files) = changes.files.as_mut() else {
+            return;
+        };
+        if is_in_table {
+            files.remove(path);
+            return;
+        }
+        let change = Change {
+            number,
+            stamp,
+            bodies: Arc::new(bodies_of(outline)),
+        };
+        files.insert(path.to_path_buf(), change);
     }
 
     /// The outline of every path, on every core. A file that cannot be read is left out.
@@ -274,19 +332,6 @@ impl Store {
             .par_iter()
             .filter_map(|path| self.outline(path).ok().map(|o| (path.clone(), o)))
             .collect()
-    }
-
-    /// Parse each path whose kept outline does not match the file on disk. A full store parses no new file.
-    pub fn warm(&self, paths: &[PathBuf]) {
-        paths.par_iter().for_each(|path| self.warm_one(path));
-    }
-
-    pub(crate) fn warm_one(&self, path: &Path) {
-        if self.is_full() && !self.files.read().records.contains_key(path) {
-            return;
-        }
-        // A file that cannot be read gets no outline.
-        let _ = self.outline(path);
     }
 
     /// Every outline held now.
@@ -299,64 +344,105 @@ impl Store {
             .collect()
     }
 
-    /// Build the table that [`Store::copies_of`] reads.
-    pub fn build_bodies(&self) {
-        let (held, upto) = {
-            let files = self.files.read();
+    /// Write the table that holds every function under `root`, whatever its size, to `table_file`.
+    /// `walk` calls its argument with each source file. Only a file that changed since the last table is parsed.
+    /// Without `table_file` the table has no name and ends with the store.
+    pub(crate) fn write_table<E>(
+        &self,
+        root: &Path,
+        table_file: Option<&Path>,
+        walk: impl FnOnce(&(dyn Fn(&Path) + Sync)) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let _one = self.building.lock();
+        let started = {
             let mut changes = self.changes.lock();
             changes.files.get_or_insert_with(HashMap::new);
-            let held = files
-                .records
-                .iter()
-                .map(|(path, record)| (path.clone(), Arc::clone(&record.outline)))
-                .collect();
-            (held, changes.count)
+            changes.count
         };
-        let table = Arc::new(bodies::BodyTable::build(held));
+        let old = self.bodies.read().clone().or_else(|| {
+            let file = table_file.filter(|file| file.exists())?;
+            match BodyTable::open(file, root) {
+                Ok(table) => Some(Arc::new(table)),
+                Err(error) => {
+                    tracing::debug!(%error, "the saved body table is not used");
+                    None
+                }
+            }
+        });
+        let builder = Builder::new(table_file);
+        walk(&|path| {
+            let Ok(stamp) = stamp(path) else {
+                return;
+            };
+            let known = old
+                .as_ref()
+                .and_then(|table| table.unchanged(path, stamp).ok().flatten());
+            let bodies = known.or_else(|| {
+                let (outline, _) = self.outline_and_text(path, false, false).ok()?;
+                Some(bodies_of(&outline))
+            });
+            if let (Ok(builder), Some(bodies)) = (&builder, bodies) {
+                builder.add(path, stamp, bodies);
+            }
+        })?;
+        match builder.and_then(|builder| builder.finish(root, table_file)) {
+            Ok(table) => self.use_table(table, started),
+            Err(error) => tracing::warn!(
+                %error,
+                "cannot write the table of function bodies; the duplicate check compares only the outlines in memory"
+            ),
+        }
+        Ok(())
+    }
+
+    /// Answer from `table`. A change from before its walk is in it, or in a file the walk leaves out.
+    fn use_table(&self, table: BodyTable, started: u64) {
         let mut slot = self.bodies.write();
-        *slot = Some(table);
-        if let Some(changed) = self.changes.lock().files.as_mut() {
-            changed.retain(|_, at| *at > upto);
+        if let Some(files) = self.changes.lock().files.as_mut() {
+            files.retain(|path, change| {
+                change.number > started && !has_version(&table, path, change.stamp)
+            });
         }
+        *slot = Some(Arc::new(table));
     }
 
-    /// Build the body table again when too many files changed since the last build.
-    pub fn refresh_bodies(&self) {
-        let changed = self.changes.lock().files.as_ref().map_or(0, HashMap::len);
-        if changed > REBUILD_AFTER {
-            self.build_bodies();
-        }
+    /// How many files and how many functions the body table holds.
+    pub fn table_counts(&self) -> (usize, usize) {
+        self.bodies
+            .read()
+            .as_ref()
+            .map_or((0, 0), |table| table.counts())
     }
 
-    /// For each print, the held functions that repeat it. No file is read.
+    /// True when so many files changed that a new body table costs less than the comparisons.
+    pub fn needs_new_table(&self) -> bool {
+        let changes = self.changes.lock();
+        changes.files.as_ref().map_or(0, HashMap::len) > REBUILD_AFTER
+    }
+
+    /// For each print, the functions of the workspace that repeat it. No source file is read.
     pub fn copies_of(&self, prints: &[&BodyPrint], min_similarity: u32) -> Vec<Vec<Copy>> {
         // One lock covers both, so no build falls between them.
         let (table, changed) = {
             let slot = self.bodies.read();
-            let changed: HashSet<PathBuf> = self
+            let changed: HashMap<Arc<PathBuf>, Arc<Bodies>> = self
                 .changes
                 .lock()
                 .files
-                .as_ref()
-                .map(|files| files.keys().cloned().collect())
-                .unwrap_or_default();
+                .iter()
+                .flatten()
+                .map(|(path, change)| (Arc::new(path.clone()), Arc::clone(&change.bodies)))
+                .collect();
             (slot.clone(), changed)
         };
         let table = table.filter(|_| min_similarity >= MIN_TABLE_SIMILARITY);
-        // The table holds old outlines of these files. Without a table, that is every file.
-        let loose: Vec<(Arc<PathBuf>, Arc<Outline>)> = if table.is_some() {
-            let files = self.files.read();
+        // The table holds an old version of these files. Without a table, that is every file.
+        let loose = if table.is_some() {
             changed
-                .iter()
-                .filter_map(|path| {
-                    let record = files.records.get(path)?;
-                    Some((Arc::new(path.clone()), Arc::clone(&record.outline)))
-                })
-                .collect()
         } else {
             self.snapshot()
                 .into_iter()
-                .map(|(path, outline)| (Arc::new(path), outline))
+                .map(|(path, outline)| (Arc::new(path), Arc::new(bodies_of(&outline))))
                 .collect()
         };
         prints
@@ -364,15 +450,66 @@ impl Store {
             .map(|print| {
                 let mut out = Vec::new();
                 if let Some(table) = &table {
-                    let skip = |path: &Path| changed.contains(path);
-                    table.find(print, min_similarity, &skip, &mut out);
+                    let skip = |path: &Path| loose.contains_key(&path.to_path_buf());
+                    if let Err(error) = table.find(print, min_similarity, &skip, &mut out) {
+                        tracing::warn!(%error, "cannot read the table of function bodies");
+                    }
                 }
-                for (path, outline) in &loose {
-                    bodies::scan(path, outline, print, min_similarity, &mut out);
+                for (path, bodies) in &loose {
+                    body_table::scan(path, bodies, print, min_similarity, &mut out);
                 }
                 out
             })
             .collect()
+    }
+
+    /// Compare every function of the body table with every other one.
+    /// `wanted` gives `None` for a file to leave out, else whether it holds tests.
+    /// Up to `max_groups` groups come back, each with the place of up to `max_places` functions.
+    pub fn table_groups(
+        &self,
+        min_similarity: u32,
+        min_tokens: u32,
+        max_groups: usize,
+        max_places: usize,
+        wanted: &dyn Fn(&Path) -> Option<bool>,
+    ) -> io::Result<TableGroups> {
+        let Some(table) = self.bodies.read().clone() else {
+            return Err(io::Error::other("there is no table of function bodies"));
+        };
+        let (mut groups, files, functions) = table.groups(min_similarity, min_tokens, wanted)?;
+        let total = groups.len();
+        groups.sort_by_key(|group| {
+            let copies = u64::try_from(group.bodies.len() - 1).unwrap_or(u64::MAX);
+            (
+                group.all_tests,
+                std::cmp::Reverse(copies.saturating_mul(u64::from(group.tokens))),
+                group.bodies.first().copied(),
+            )
+        });
+        groups.truncate(max_groups);
+        let groups = groups
+            .into_iter()
+            .map(|group| {
+                let places = group
+                    .bodies
+                    .iter()
+                    .take(max_places)
+                    .map(|number| table.place(&table.body(*number)?))
+                    .collect::<io::Result<Vec<_>>>()?;
+                Ok(TableGroup {
+                    places,
+                    size: group.bodies.len(),
+                    tokens: group.tokens,
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        Ok(TableGroups {
+            groups,
+            total,
+            files,
+            functions,
+        })
     }
 
     /// How many outlines were parsed since the last save.
@@ -505,20 +642,20 @@ impl Store {
         result.map(|()| count)
     }
 
-    /// Forget the outlines of files that no longer exist under `root`.
-    pub fn prune(&self, root: &Path, live: &[PathBuf]) {
-        let live: HashSet<&Path> = live.iter().map(PathBuf::as_path).collect();
+    /// Forget the outlines of files that no longer exist.
+    pub fn prune(&self) {
+        let held: Vec<PathBuf> = self.files.read().records.keys().cloned().collect();
+        let gone: Vec<PathBuf> = held.into_par_iter().filter(|path| !path.exists()).collect();
         let mut files = self.files.write();
-        let gone: Vec<PathBuf> = files
-            .records
-            .keys()
-            .filter(|path| path.starts_with(root) && !live.contains(path.as_path()))
-            .cloned()
-            .collect();
         for path in gone {
             files.remove(&path);
         }
     }
+}
+
+/// True when `table` holds this version of `path`.
+fn has_version(table: &BodyTable, path: &Path, stamp: Stamp) -> bool {
+    table.stamp(path).is_ok_and(|held| held == Some(stamp))
 }
 
 fn saved_options() -> impl Options {

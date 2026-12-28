@@ -130,22 +130,21 @@ fn a_full_store_holds_no_more_and_still_answers() {
     let paths = many(dir.path(), 200);
     let max = 20_000;
     let store = Store::with_max_bytes(max);
-    store.warm(&paths);
-    let (_, parsed, held) = store.stats();
+    store.outlines(&paths);
+    let (_, _, held) = store.stats();
     assert!(store.is_full());
     assert!(store.held_bytes() <= max);
     assert!(held > 0 && held < paths.len(), "{held} held");
-    assert!(
-        parsed < paths.len(),
-        "a full store parses no file only to drop it"
-    );
     for (n, path) in paths.iter().enumerate() {
         let outline = store.outline(path).expect("outline");
         assert_eq!(names(&outline), [format!("function_{n}")]);
     }
     assert!(store.held_bytes() <= max);
 
-    store.prune(dir.path(), &[]);
+    for path in &paths {
+        fs::remove_file(path).expect("remove");
+    }
+    store.prune();
     assert_eq!((store.held_bytes(), store.stats().2), (0, 0));
 }
 
@@ -156,7 +155,7 @@ fn a_saved_index_larger_than_the_store_is_read_up_to_the_limit() {
     fs::create_dir(&root).expect("mkdir");
     let cache = dir.path().join("index.bin");
     let store = Store::default();
-    store.warm(&many(&root, 200));
+    store.outlines(&many(&root, 200));
     assert_eq!(store.save(&root, &cache).expect("save"), 200);
 
     let small = Store::with_max_bytes(20_000);
@@ -174,7 +173,8 @@ fn prune_forgets_files_that_are_gone() {
     fs::write(&b, "fn b() {}\n").expect("write");
     let store = Store::default();
     store.outlines(&[a.clone(), b]);
-    store.prune(dir.path(), std::slice::from_ref(&a));
+    fs::remove_file(dir.path().join("b.rs")).expect("remove");
+    store.prune();
     let held: Vec<PathBuf> = store.snapshot().into_iter().map(|(p, _)| p).collect();
     assert_eq!(held, [a]);
 }

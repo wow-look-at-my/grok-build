@@ -24,7 +24,7 @@ fn only_a_few_workspaces_keep_an_index() {
 }
 
 #[test]
-fn a_warm_up_reads_the_saved_outlines_first() {
+fn a_warm_up_parses_only_what_changed_since_the_last_process() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path().join("repo");
     fs::create_dir(&root).expect("mkdir");
@@ -34,8 +34,24 @@ fn a_warm_up_reads_the_saved_outlines_first() {
         .warm(&[], &root)
         .expect("warm");
     assert_eq!(saved.parsed, 1);
-    let again = Index::with_cache_file(&root, Some(cache))
+    let again = Index::with_cache_file(&root, Some(cache.clone()))
         .warm(&[], &root)
         .expect("warm");
     assert_eq!((again.parsed, again.held), (0, 1));
+
+    // The table alone is enough: no outline is held, and no file is parsed again.
+    fs::remove_file(&cache).expect("remove");
+    let warm = || {
+        Index::with_max_bytes(&root, Some(cache.clone()), 1)
+            .warm(&[], &root)
+            .expect("warm")
+    };
+    assert_eq!((warm().parsed, warm().files), (0, 1));
+    fs::write(root.join("b.rs"), "fn b() {}\n").expect("write");
+    let next = warm();
+    assert_eq!((next.parsed, next.files), (1, 2));
+
+    // A damaged table is written again.
+    fs::write(cache.with_extension("bodies"), b"not a table").expect("write");
+    assert_eq!((warm().parsed, warm().parsed), (2, 0));
 }
