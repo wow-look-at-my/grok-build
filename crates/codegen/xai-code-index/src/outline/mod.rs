@@ -15,7 +15,7 @@ use crate::lang::Lang;
 pub use print::{BodyPrint, SKETCH_SIZE};
 
 /// Bump when a change makes the stored outlines of older builds wrong.
-pub const OUTLINE_VERSION: u32 = 1;
+pub const OUTLINE_VERSION: u32 = 2;
 
 /// A signature longer than this is cut.
 const MAX_SIGNATURE_CHARS: usize = 200;
@@ -153,6 +153,20 @@ pub struct Symbol {
 }
 
 impl Symbol {
+    /// About how many bytes of memory this symbol holds, its own size included.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        let print = self.print.as_ref().map_or(0, |print| {
+            ALLOC_OVERHEAD + print.sketch.capacity() * size_of::<u32>()
+        });
+        size_of::<Symbol>()
+            + 3 * ALLOC_OVERHEAD
+            + self.name.capacity()
+            + self.qualified.capacity()
+            + self.signature.capacity()
+            + print
+    }
+
     /// The number of lines from the declaration to its end.
     #[must_use]
     pub fn line_count(&self) -> u32 {
@@ -172,7 +186,31 @@ pub struct Outline {
     pub has_errors: bool,
 }
 
+/// What the allocator adds to one small allocation.
+pub(crate) const ALLOC_OVERHEAD: usize = 16;
+
 impl Outline {
+    /// Give back the room the parse reserved and did not use. An outline is kept for hours.
+    fn shrink(&mut self) {
+        for symbol in &mut self.symbols {
+            symbol.name.shrink_to_fit();
+            symbol.qualified.shrink_to_fit();
+            symbol.signature.shrink_to_fit();
+            if let Some(print) = symbol.print.as_mut() {
+                print.sketch.shrink_to_fit();
+            }
+        }
+        self.symbols.shrink_to_fit();
+    }
+
+    /// About how many bytes of memory this outline holds.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        size_of::<Outline>()
+            + ALLOC_OVERHEAD
+            + self.symbols.iter().map(Symbol::heap_bytes).sum::<usize>()
+    }
+
     /// The innermost symbol that holds `line`. A field or a variant never counts.
     #[must_use]
     pub fn enclosing(&self, line: u32) -> Option<&Symbol> {
@@ -208,12 +246,14 @@ pub fn outline(lang: Lang, text: &[u8]) -> Outline {
         Lang::Other => (text::heuristic(text), false),
         _ => parse_with_grammar(lang, text).unwrap_or_else(|| (text::heuristic(text), true)),
     };
-    Outline {
+    let mut outline = Outline {
         lang,
         lines,
         symbols,
         has_errors,
-    }
+    };
+    outline.shrink();
+    outline
 }
 
 /// What sits at a position of a file.

@@ -570,6 +570,12 @@ pub fn files(view: &View, output: &FilesOutput, pattern: &str) -> String {
 #[must_use]
 pub fn dups(view: &View, output: &DupsOutput, max_groups: usize) -> String {
     let mut out = Out::new(view.max_bytes);
+    if output.capped {
+        out.line(&format!(
+            "The scope holds too many functions. Only {} of them were compared: narrow `scope`.",
+            output.functions
+        ));
+    }
     if output.groups.is_empty() {
         out.line(&format!(
             "No repeated function among {} functions in {} files ({} ms).",

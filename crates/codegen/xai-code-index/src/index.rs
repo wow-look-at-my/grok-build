@@ -1,9 +1,8 @@
 //! One index for each workspace root, shared by every caller in the process.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -14,16 +13,18 @@ use crate::store::{MAX_PARSE_BYTES, Store};
 /// Save after this many outlines were parsed and not saved.
 const SAVE_AFTER: usize = 64;
 
-static REGISTRY: LazyLock<Mutex<HashMap<PathBuf, Arc<Index>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// How many workspaces keep their index. The one opened longest ago goes first.
+const MAX_INDEXES: usize = 4;
+
+/// The one used last is at the end.
+static REGISTRY: Mutex<Vec<Arc<Index>>> = Mutex::new(Vec::new());
 
 pub struct Index {
     root: PathBuf,
     pub catalog: Catalog,
     pub store: Store,
     cache_file: Option<PathBuf>,
-    /// The thread that reads the saved outlines. Taken by the first caller that needs them all.
-    loading: Mutex<Option<std::thread::JoinHandle<()>>>,
+    loaded: OnceLock<()>,
     saving: AtomicBool,
     warming: AtomicBool,
     warmed: AtomicBool,
@@ -34,6 +35,9 @@ pub struct Index {
 pub struct WarmReport {
     pub files: usize,
     pub parsed: usize,
+    /// How many outlines are held, and about how much memory they take.
+    pub held: usize,
+    pub held_bytes: usize,
     pub elapsed: Duration,
 }
 
@@ -57,43 +61,34 @@ fn cache_file_for(root: &Path) -> PathBuf {
 
 impl Index {
     /// The index of the workspace that holds `dir`. Every call for one workspace returns the same index.
+    /// No file is read here.
     pub fn open(dir: &Path) -> Arc<Index> {
         let root = workspace_root(dir);
         let mut registry = REGISTRY.lock();
-        if let Some(index) = registry.get(&root) {
-            return Arc::clone(index);
-        }
-        let index = Index::with_cache_file(&root, Some(cache_file_for(&root)));
-        registry.insert(root, Arc::clone(&index));
+        let index = match registry.iter().position(|index| index.root == root) {
+            Some(at) => registry.remove(at),
+            None => Index::with_cache_file(&root, Some(cache_file_for(&root))),
+        };
+        registry.push(Arc::clone(&index));
+        let oldest = (registry.len() > MAX_INDEXES).then(|| registry.remove(0));
+        drop(registry);
+        // The last holder frees the outlines, which is slow, so the lock is open again here.
+        drop(oldest);
         index
     }
 
     /// An index outside the registry. With `cache_file`, its outlines are read from and saved to that file.
     pub fn with_cache_file(root: &Path, cache_file: Option<PathBuf>) -> Arc<Index> {
-        let index = Arc::new(Index {
+        Arc::new(Index {
             root: root.to_path_buf(),
             catalog: Catalog::default(),
             store: Store::default(),
             cache_file,
-            loading: Mutex::new(None),
+            loaded: OnceLock::new(),
             saving: AtomicBool::new(false),
             warming: AtomicBool::new(false),
             warmed: AtomicBool::new(false),
-        });
-        if let Some(file) = index.cache_file.clone().filter(|f| f.exists()) {
-            let reader = Arc::clone(&index);
-            let handle = std::thread::Builder::new()
-                .name("code-index-load".to_owned())
-                .spawn(move || match reader.store.load(&reader.root, &file) {
-                    Ok(count) => tracing::debug!(count, "loaded saved outlines"),
-                    Err(error) => tracing::debug!(%error, "saved outlines not used"),
-                });
-            match handle {
-                Ok(handle) => *index.loading.lock() = Some(handle),
-                Err(error) => tracing::warn!(%error, "cannot start the outline loader"),
-            }
-        }
-        index
+        })
     }
 
     #[must_use]
@@ -106,14 +101,17 @@ impl Index {
         self.catalog.set_change_source(source);
     }
 
-    /// Wait until the saved outlines are in memory. Returns at once after the first call.
-    pub fn wait_loaded(&self) {
-        let handle = self.loading.lock().take();
-        if let Some(handle) = handle
-            && handle.join().is_err()
-        {
-            tracing::warn!("the outline loader panicked");
-        }
+    /// Read the saved outlines. Returns at once after the first call.
+    pub fn load_saved(&self) {
+        self.loaded.get_or_init(|| {
+            let Some(file) = self.cache_file.as_deref().filter(|f| f.exists()) else {
+                return;
+            };
+            match self.store.load(&self.root, file) {
+                Ok(count) => tracing::debug!(count, "loaded saved outlines"),
+                Err(error) => tracing::debug!(%error, "saved outlines not used"),
+            }
+        });
     }
 
     /// Every file under the root that gets an outline. `excludes` are globs of files that must not be read.
@@ -137,21 +135,30 @@ impl Index {
         glob_base: &Path,
     ) -> Result<WarmReport, WalkError> {
         let started = Instant::now();
-        self.wait_loaded();
-        let list = self.source_files(excludes, glob_base)?;
+        self.load_saved();
+        let list = match self.source_files(excludes, glob_base) {
+            Ok(list) => list,
+            Err(error @ WalkError::TooManyFiles { .. }) => {
+                // Another try would walk the same tree again. The edit check then compares the files it holds.
+                self.store.build_bodies();
+                self.warmed.store(true, Ordering::Release);
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
         let (_, parsed_before, _) = self.store.stats();
         match crate::background::pool() {
             Ok(pool) => pool.install(|| self.store.warm(&list.files)),
             Err(error) => {
                 tracing::warn!(%error, "no thread pool for the code index warm-up; it uses one thread");
                 for file in &list.files {
-                    let _ = self.store.outline(file);
+                    self.store.warm_one(file);
                 }
             }
         }
         self.store.prune(&self.root, &list.files);
         self.store.build_bodies();
-        let (_, parsed_after, _) = self.store.stats();
+        let (_, parsed_after, held) = self.store.stats();
         self.warmed.store(true, Ordering::Release);
         // A few changed files are cheaper to parse again than a large file is to write again.
         let saved = self.cache_file.as_deref().is_some_and(Path::exists);
@@ -159,6 +166,8 @@ impl Index {
         Ok(WarmReport {
             files: list.files.len(),
             parsed: parsed_after.saturating_sub(parsed_before),
+            held,
+            held_bytes: self.store.held_bytes(),
             elapsed: started.elapsed(),
         })
     }

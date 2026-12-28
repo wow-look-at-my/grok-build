@@ -2,17 +2,19 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 
+use bincode::Options;
 use parking_lot::{Mutex, RwLock};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::lang::Lang;
-use crate::outline::{BodyPrint, OUTLINE_VERSION, Outline, outline};
+use crate::outline::{ALLOC_OVERHEAD, BodyPrint, OUTLINE_VERSION, Outline, outline};
 
 mod bodies;
 
@@ -25,10 +27,16 @@ const REBUILD_AFTER: usize = 256;
 /// A larger file gets no outline. It is data, or generated code nobody reads by symbol.
 pub const MAX_PARSE_BYTES: u64 = 2 * 1024 * 1024;
 
+/// The outlines of one workspace take at most about this much memory.
+pub const MAX_HELD_BYTES: usize = 128 * 1024 * 1024;
+
 const MAGIC: &[u8; 8] = b"GROKCIDX";
 
-/// The layout of the cache file. Bump it when [`Saved`] changes.
-const FILE_VERSION: u32 = 1;
+/// The layout of the cache file. Bump it when [`SavedHeader`] or [`SavedFile`] changes.
+const FILE_VERSION: u32 = 2;
+
+/// One value of a cache file is never larger. A damaged length must not ask for all memory.
+const MAX_SAVED_VALUE_BYTES: u64 = 64 * 1024 * 1024;
 
 struct Record {
     mtime_ns: u64,
@@ -36,12 +44,24 @@ struct Record {
     outline: Arc<Outline>,
 }
 
+impl Record {
+    /// About how much memory the record and its key `path` take.
+    fn bytes(&self, path: &Path) -> usize {
+        size_of::<(PathBuf, Record)>()
+            + 2 * ALLOC_OVERHEAD
+            + path.as_os_str().len()
+            + self.outline.heap_bytes()
+    }
+}
+
+/// The start of a cache file. Then come `files` values of [`SavedFile`], one after another,
+/// so that neither side holds a second copy of the index.
 #[derive(Serialize, Deserialize)]
-struct Saved<F> {
+struct SavedHeader {
     file_version: u32,
     outline_version: u32,
     root: String,
-    files: Vec<F>,
+    files: u64,
 }
 
 /// `O` is an `Outline` on read and a borrowed one on write. Both have one form on disk.
@@ -63,8 +83,27 @@ struct Changes {
 }
 
 #[derive(Default)]
+struct Files {
+    records: HashMap<PathBuf, Record>,
+    /// The sum of [`Record::bytes`].
+    bytes: usize,
+}
+
+impl Files {
+    fn remove(&mut self, path: &Path) -> bool {
+        let Some(old) = self.records.remove(path) else {
+            return false;
+        };
+        self.bytes = self.bytes.saturating_sub(old.bytes(path));
+        true
+    }
+}
+
 pub struct Store {
-    files: RwLock<HashMap<PathBuf, Record>>,
+    files: RwLock<Files>,
+    max_bytes: usize,
+    /// An outline did not fit. The store then takes no new file.
+    full: AtomicBool,
     /// Outlines parsed since the last save.
     dirty: AtomicUsize,
     /// Outlines served from memory, and outlines parsed, since the process started.
@@ -73,6 +112,12 @@ pub struct Store {
     bodies: RwLock<Option<Arc<bodies::BodyTable>>>,
     /// A caller that needs `files` or `bodies` too locks this last.
     changes: Mutex<Changes>,
+}
+
+impl Default for Store {
+    fn default() -> Self {
+        Store::with_max_bytes(MAX_HELD_BYTES)
+    }
 }
 
 /// The modification time, in nanoseconds, and the size of `path`.
@@ -102,6 +147,50 @@ fn empty_outline() -> Outline {
 }
 
 impl Store {
+    /// A store whose outlines take at most about `max_bytes` of memory.
+    #[must_use]
+    pub fn with_max_bytes(max_bytes: usize) -> Self {
+        Store {
+            files: RwLock::default(),
+            max_bytes,
+            full: AtomicBool::new(false),
+            dirty: AtomicUsize::new(0),
+            hits: AtomicUsize::new(0),
+            parses: AtomicUsize::new(0),
+            bodies: RwLock::new(None),
+            changes: Mutex::default(),
+        }
+    }
+
+    /// True when an outline was left out because the store has no room.
+    pub fn is_full(&self) -> bool {
+        self.full.load(Ordering::Relaxed)
+    }
+
+    /// About how much memory the outlines take.
+    pub fn held_bytes(&self) -> usize {
+        self.files.read().bytes
+    }
+
+    /// Put `record` in `files` when it fits, in place of the old one. Returns false when it does not fit.
+    fn keep(&self, files: &mut Files, path: PathBuf, record: Record) -> bool {
+        files.remove(&path);
+        let bytes = record.bytes(&path);
+        if files.bytes.saturating_add(bytes) > self.max_bytes {
+            if !self.full.swap(true, Ordering::Relaxed) {
+                tracing::warn!(
+                    held = files.records.len(),
+                    max_bytes = self.max_bytes,
+                    "the code index is full; the duplicate check skips the files it does not hold"
+                );
+            }
+            return false;
+        }
+        files.bytes += bytes;
+        files.records.insert(path, record);
+        true
+    }
+
     /// The outline of `path`. It is parsed now unless the kept one still matches the file on disk.
     pub fn outline(&self, path: &Path) -> io::Result<Arc<Outline>> {
         self.outline_and_text(path, false)
@@ -123,6 +212,7 @@ impl Store {
         let kept = self
             .files
             .read()
+            .records
             .get(path)
             .filter(|r| r.mtime_ns == mtime_ns && r.len == len)
             .map(|r| Arc::clone(&r.outline));
@@ -153,24 +243,28 @@ impl Store {
         };
         self.parses.fetch_add(1, Ordering::Relaxed);
         let parsed = Arc::new(parsed);
-        {
+        let record = Record {
+            mtime_ns,
+            len,
+            outline: Arc::clone(&parsed),
+        };
+        let kept = {
             let mut files = self.files.write();
-            files.insert(
-                path.to_path_buf(),
-                Record {
-                    mtime_ns,
-                    len,
-                    outline: Arc::clone(&parsed),
-                },
-            );
+            let was_held = files.records.contains_key(path);
+            let kept = self.keep(&mut files, path.to_path_buf(), record);
             let mut changes = self.changes.lock();
             changes.count += 1;
             let count = changes.count;
-            if let Some(changed) = changes.files.as_mut() {
+            if let Some(changed) = changes.files.as_mut()
+                && (kept || was_held)
+            {
                 changed.insert(path.to_path_buf(), count);
             }
+            kept
+        };
+        if kept {
+            self.dirty.fetch_add(1, Ordering::Relaxed);
         }
-        self.dirty.fetch_add(1, Ordering::Relaxed);
         Ok((parsed, text.filter(|_| want_text)))
     }
 
@@ -182,12 +276,17 @@ impl Store {
             .collect()
     }
 
-    /// Parse each path whose kept outline does not match the file on disk.
+    /// Parse each path whose kept outline does not match the file on disk. A full store parses no new file.
     pub fn warm(&self, paths: &[PathBuf]) {
-        paths.par_iter().for_each(|path| {
-            // A file that cannot be read gets no outline.
-            let _ = self.outline(path);
-        });
+        paths.par_iter().for_each(|path| self.warm_one(path));
+    }
+
+    pub(crate) fn warm_one(&self, path: &Path) {
+        if self.is_full() && !self.files.read().records.contains_key(path) {
+            return;
+        }
+        // A file that cannot be read gets no outline.
+        let _ = self.outline(path);
     }
 
     /// Every outline held now.
@@ -206,6 +305,7 @@ impl Store {
             let mut changes = self.changes.lock();
             changes.files.get_or_insert_with(HashMap::new);
             let held = files
+                .records
                 .iter()
                 .map(|(path, record)| (path.clone(), Arc::clone(&record.outline)))
                 .collect();
@@ -248,7 +348,7 @@ impl Store {
             changed
                 .iter()
                 .filter_map(|path| {
-                    let record = files.get(path)?;
+                    let record = files.records.get(path)?;
                     Some((Arc::new(path.clone()), Arc::clone(&record.outline)))
                 })
                 .collect()
@@ -284,40 +384,62 @@ impl Store {
         (
             self.hits.load(Ordering::Relaxed),
             self.parses.load(Ordering::Relaxed),
-            self.files.read().len(),
+            self.files.read().records.len(),
         )
     }
 
-    /// Read the outlines a former process saved for `root`. A file from another version is ignored.
+    /// Read the outlines a former process saved for `root`, while there is room.
+    /// A file from another version is ignored.
     pub fn load(&self, root: &Path, cache_file: &Path) -> io::Result<usize> {
-        let mut raw = Vec::new();
-        std::fs::File::open(cache_file)?.read_to_end(&mut raw)?;
-        let body = raw
-            .strip_prefix(MAGIC.as_slice())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not a code index file"))?;
-        let bytes = zstd::decode_all(body)?;
-        let saved: Saved<SavedFile<Outline>> = bincode::deserialize(&bytes)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-        if saved.file_version != FILE_VERSION
-            || saved.outline_version != OUTLINE_VERSION
-            || Path::new(&saved.root) != root
+        let mut file = std::fs::File::open(cache_file)?;
+        let mut magic = [0u8; MAGIC.len()];
+        file.read_exact(&mut magic)?;
+        if &magic != MAGIC {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "not a code index file",
+            ));
+        }
+        let mut body = io::BufReader::new(zstd::Decoder::new(file)?);
+        let header: SavedHeader = read_value(&mut body)?;
+        if header.file_version != FILE_VERSION
+            || header.outline_version != OUTLINE_VERSION
+            || Path::new(&header.root) != root
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "code index file is from another version or another root",
             ));
         }
-        let count = saved.files.len();
-        let mut files = self.files.write();
-        for file in saved.files {
-            // A file parsed in this process is newer than the saved one.
-            files.entry(root.join(&file.path)).or_insert(Record {
-                mtime_ns: file.mtime_ns,
-                len: file.len,
-                outline: Arc::new(file.outline),
-            });
+        let mut count = 0;
+        for _ in 0..header.files {
+            let file: SavedFile<Outline> = read_value(&mut body)?;
+            if self.keep_saved(root, file).is_break() {
+                break;
+            }
+            count += 1;
         }
         Ok(count)
+    }
+
+    /// Hold one saved outline. Breaks when there is no room for it.
+    fn keep_saved(&self, root: &Path, file: SavedFile<Outline>) -> ControlFlow<()> {
+        let path = root.join(&file.path);
+        let mut files = self.files.write();
+        // A file parsed in this process is newer than the saved one.
+        if files.records.contains_key(&path) {
+            return ControlFlow::Continue(());
+        }
+        let record = Record {
+            mtime_ns: file.mtime_ns,
+            len: file.len,
+            outline: Arc::new(file.outline),
+        };
+        if self.keep(&mut files, path, record) {
+            ControlFlow::Continue(())
+        } else {
+            ControlFlow::Break(())
+        }
     }
 
     /// Write the outlines of the files under `root`. The file appears whole or not at all.
@@ -327,6 +449,7 @@ impl Store {
         let held: Vec<SavedFile<Arc<Outline>>> = self
             .files
             .read()
+            .records
             .iter()
             .filter_map(|(path, record)| {
                 let relative = path.strip_prefix(root).ok()?.to_str()?;
@@ -338,21 +461,12 @@ impl Store {
                 })
             })
             .collect();
-        let files: Vec<SavedFile<&Outline>> = held
-            .iter()
-            .map(|file| SavedFile {
-                path: file.path.clone(),
-                mtime_ns: file.mtime_ns,
-                len: file.len,
-                outline: &*file.outline,
-            })
-            .collect();
-        let count = files.len();
-        let saved = Saved {
+        let count = held.len();
+        let header = SavedHeader {
             file_version: FILE_VERSION,
             outline_version: OUTLINE_VERSION,
             root: root.to_string_lossy().into_owned(),
-            files,
+            files: count as u64,
         };
         let result = (|| {
             if let Some(dir) = cache_file.parent() {
@@ -364,8 +478,18 @@ impl Store {
                 out.write_all(MAGIC)?;
                 // Pack while writing, so that no copy of the whole index is in memory.
                 let mut packer = io::BufWriter::new(zstd::Encoder::new(out, 1)?);
-                bincode::serialize_into(&mut packer, &saved)
-                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+                write_value(&mut packer, &header)?;
+                for file in held {
+                    write_value(
+                        &mut packer,
+                        &SavedFile {
+                            path: file.path,
+                            mtime_ns: file.mtime_ns,
+                            len: file.len,
+                            outline: &*file.outline,
+                        },
+                    )?;
+                }
                 let packer = packer
                     .into_inner()
                     .map_err(io::IntoInnerError::into_error)?;
@@ -382,11 +506,37 @@ impl Store {
 
     /// Forget the outlines of files that no longer exist under `root`.
     pub fn prune(&self, root: &Path, live: &[PathBuf]) {
-        let live: std::collections::HashSet<&Path> = live.iter().map(PathBuf::as_path).collect();
-        self.files
-            .write()
-            .retain(|path, _| !path.starts_with(root) || live.contains(path.as_path()));
+        let live: HashSet<&Path> = live.iter().map(PathBuf::as_path).collect();
+        let mut files = self.files.write();
+        let gone: Vec<PathBuf> = files
+            .records
+            .keys()
+            .filter(|path| path.starts_with(root) && !live.contains(path.as_path()))
+            .cloned()
+            .collect();
+        for path in gone {
+            files.remove(&path);
+        }
     }
+}
+
+fn saved_options() -> impl Options {
+    bincode::options()
+        .with_fixint_encoding()
+        .allow_trailing_bytes()
+        .with_limit(MAX_SAVED_VALUE_BYTES)
+}
+
+fn read_value<T: serde::de::DeserializeOwned>(from: &mut impl Read) -> io::Result<T> {
+    saved_options()
+        .deserialize_from(from)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
+}
+
+fn write_value(to: &mut impl Write, value: &impl Serialize) -> io::Result<()> {
+    saved_options()
+        .serialize_into(to, value)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))
 }
 
 #[cfg(test)]

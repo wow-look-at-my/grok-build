@@ -3,11 +3,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
-use crate::catalog::{WalkError, WalkSpec};
+use crate::catalog::{FileList, WalkError, WalkSpec};
 use crate::index::Index;
 use crate::lang::Lang;
 use crate::outline::{Outline, Role, Symbol, SymbolKind, roles};
@@ -52,12 +53,12 @@ impl From<SearchError> for QueryError {
 }
 
 /// The files of `scope`, and whether the walk named them (false for one file the caller named).
-fn scope_files(index: &Index, scope: &WalkSpec) -> Result<(Arc<Vec<PathBuf>>, bool), QueryError> {
+fn scope_files(index: &Index, scope: &WalkSpec) -> Result<(Arc<FileList>, bool), QueryError> {
     if scope.root.is_file() {
-        return Ok((Arc::new(vec![scope.root.clone()]), false));
+        return Ok((Arc::new(FileList::one(scope.root.clone())), false));
     }
     let (list, _) = index.catalog.list(scope)?;
-    Ok((Arc::new(list.files.clone()), true))
+    Ok((list, true))
 }
 
 /// `scope` with the size limit an outline has.
@@ -218,7 +219,8 @@ pub fn find(index: &Index, request: &FindRequest) -> Result<FindOutput, QueryErr
     let query = name_parts(name);
     let word = search_word(name);
     let scope = parse_scope(&request.scope);
-    let (files, walked) = scope_files(index, &scope)?;
+    let (list, walked) = scope_files(index, &scope)?;
+    let files = &list.files;
 
     let mut capped = false;
     let candidates: Vec<PathBuf> = if !walked || !is_wordy(&word) {
@@ -230,12 +232,12 @@ pub fn find(index: &Index, request: &FindRequest) -> Result<FindOutput, QueryErr
         spec.case_insensitive = true;
         spec.mode = SearchMode::Files;
         spec.max_file_bytes = Some(MAX_PARSE_BYTES);
-        let mut hits = search_files(&files, walked, &spec)?;
+        let mut hits = search_files(files, walked, &spec)?;
         if hits.files.len() > MAX_CANDIDATES {
             // Too many files: keep those that hold the word whole, in its own case.
             spec.case_insensitive = false;
             spec.word = true;
-            hits = search_files(&files, walked, &spec)?;
+            hits = search_files(files, walked, &spec)?;
         }
         capped = hits.files.len() > MAX_CANDIDATES;
         hits.files
@@ -336,14 +338,14 @@ pub fn refs(index: &Index, request: &RefsRequest) -> Result<RefsOutput, QueryErr
     let started = Instant::now();
     let word = search_word(&request.name);
     let scope = parse_scope(&request.scope);
-    let (files, walked) = scope_files(index, &scope)?;
+    let (list, walked) = scope_files(index, &scope)?;
     let mut spec = SearchSpec::new(word.clone());
     spec.fixed = true;
     spec.word = is_wordy(&word);
     spec.max_file_bytes = Some(MAX_PARSE_BYTES);
     spec.max_results = request.max_lines;
     spec.max_line_bytes = 400;
-    let hits = search_files(&files, walked, &spec)?;
+    let hits = search_files(&list.files, walked, &spec)?;
     let outcome = hits.outcome;
 
     let per_file: Vec<(RefFile, usize, usize, usize)> = hits
@@ -459,13 +461,13 @@ pub fn search(
     spec: &SearchSpec,
     with_outlines: bool,
 ) -> Result<SearchResult, QueryError> {
-    let (files, walked, list_cached) = if scope.root.is_file() {
-        (Arc::new(vec![scope.root.clone()]), false, false)
+    let (list, walked, list_cached) = if scope.root.is_file() {
+        (Arc::new(FileList::one(scope.root.clone())), false, false)
     } else {
         let (list, cached) = index.catalog.list(scope)?;
-        (Arc::new(list.files.clone()), true, cached)
+        (list, true, cached)
     };
-    let output = search_files(&files, walked, spec)?;
+    let output = search_files(&list.files, walked, spec)?;
     let outlines = if with_outlines {
         output
             .files
@@ -479,7 +481,7 @@ pub fn search(
         output,
         outlines,
         list_cached,
-        files_in_scope: files.len(),
+        files_in_scope: list.files.len(),
     })
 }
 
@@ -506,7 +508,8 @@ pub struct FilesOutput {
 /// The files whose path fits `pattern`.
 pub fn files(index: &Index, request: &FilesRequest) -> Result<FilesOutput, QueryError> {
     let started = Instant::now();
-    let (list, _) = scope_files(index, &request.scope)?;
+    let (held, _) = scope_files(index, &request.scope)?;
+    let list = &held.files;
     let pattern = request.pattern.trim();
     let base = &request.scope.root;
     let relative = |path: &Path| -> String {
@@ -599,22 +602,35 @@ pub struct DupsOutput {
     pub groups: Vec<DupGroup>,
     pub functions: usize,
     pub files: usize,
+    /// The scope holds more functions than one comparison takes.
+    pub capped: bool,
     pub elapsed: Duration,
 }
+
+/// One comparison takes at most this many functions.
+const MAX_DUP_FUNCTIONS: usize = 100_000;
 
 /// Functions whose bodies repeat, in the files of `scope`.
 pub fn dups(index: &Index, request: &DupsRequest) -> Result<DupsOutput, QueryError> {
     let started = Instant::now();
-    index.wait_loaded();
+    index.load_saved();
     let scope = parse_scope(&request.scope);
-    let (files, _) = scope_files(index, &scope)?;
-    let outlines = index.store.outlines(&files);
-    let members: Vec<DupMember> = outlines
-        .iter()
-        .flat_map(|(path, outline)| {
-            outline
-                .symbols
+    let (list, _) = scope_files(index, &scope)?;
+    let functions = AtomicUsize::new(0);
+    let is_capped = AtomicBool::new(false);
+    // Each outline goes as soon as its functions are taken, so the scope can be larger than the store.
+    let members: Vec<DupMember> = list
+        .files
+        .par_iter()
+        .flat_map_iter(|path| {
+            let is_full = functions.load(Ordering::Relaxed) >= MAX_DUP_FUNCTIONS;
+            if is_full {
+                is_capped.store(true, Ordering::Relaxed);
+            }
+            let outline = (!is_full).then(|| index.store.outline(path).ok()).flatten();
+            let found: Vec<DupMember> = outline
                 .iter()
+                .flat_map(|outline| &outline.symbols)
                 .filter(|s| {
                     s.print
                         .as_ref()
@@ -624,13 +640,17 @@ pub fn dups(index: &Index, request: &DupsRequest) -> Result<DupsOutput, QueryErr
                     path: path.clone(),
                     symbol: s.clone(),
                 })
+                .collect();
+            functions.fetch_add(found.len(), Ordering::Relaxed);
+            found
         })
         .collect();
     let groups = group_duplicates(&members, request.min_similarity);
     Ok(DupsOutput {
         groups,
         functions: members.len(),
-        files: files.len(),
+        files: list.files.len(),
+        capped: is_capped.into_inner(),
         elapsed: started.elapsed(),
     })
 }
@@ -804,8 +824,9 @@ fn group_duplicates(members: &[DupMember], min_similarity: u32) -> Vec<DupGroup>
                 } else {
                     0
                 };
-                pair_similarity.insert(key, similarity);
+                // Only a pair of copies is kept. The other pairs are many times more.
                 if similarity >= min_similarity {
+                    pair_similarity.insert(key, similarity);
                     join(&mut parent, a, b);
                 }
             }
