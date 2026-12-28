@@ -268,19 +268,52 @@ impl Catalog {
     }
 }
 
+/// True when `dir` is the top of a clone or of a worktree. A submodule is a part of the repository around it.
+fn is_own_checkout(dir: &Path) -> bool {
+    let git = dir.join(".git");
+    let Ok(kind) = std::fs::symlink_metadata(&git).map(|meta| meta.file_type()) else {
+        return false;
+    };
+    if !kind.is_file() {
+        return true;
+    }
+    let target = std::fs::read(&git).unwrap_or_default();
+    let target = String::from_utf8_lossy(&target).replace('\\', "/");
+    !target.contains("/modules/")
+}
+
 /// Call `visit` with each file `spec` names, on `threads` low-priority threads. No list of the files is made.
+/// The walk leaves out every other checkout below the root, and returns their folders.
+/// It stops with an error after `max_entries` files and folders.
 pub(crate) fn each_file(
     spec: &WalkSpec,
     threads: usize,
+    max_entries: Option<usize>,
     visit: &(dyn Fn(&Path) + Sync),
-) -> Result<(), WalkError> {
+) -> Result<Vec<PathBuf>, WalkError> {
+    let other_checkouts = Arc::new(Mutex::new(Vec::new()));
+    let count = AtomicUsize::new(0);
+    let limit = max_entries.unwrap_or(usize::MAX);
     let mut builder = walk_builder(spec)?;
     builder.threads(threads);
+    let found = Arc::clone(&other_checkouts);
+    builder.filter_entry(move |entry| {
+        let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+        if entry.depth() == 0 || !is_dir || !is_own_checkout(entry.path()) {
+            return true;
+        }
+        found.lock().push(entry.path().to_path_buf());
+        false
+    });
+    let seen = &count;
     builder.build_parallel().run(|| {
         let mut is_new_thread = true;
         Box::new(move |entry| {
             if std::mem::take(&mut is_new_thread) {
                 crate::background::lower_thread_priority();
+            }
+            if seen.fetch_add(1, Ordering::Relaxed) >= limit {
+                return WalkState::Quit;
             }
             if let Ok(entry) = entry
                 && entry.file_type().is_some_and(|kind| kind.is_file())
@@ -290,7 +323,14 @@ pub(crate) fn each_file(
             WalkState::Continue
         })
     });
-    Ok(())
+    if count.into_inner() > limit {
+        return Err(WalkError::TooManyFiles {
+            root: spec.root.clone(),
+            limit,
+        });
+    }
+    let others = std::mem::take(&mut *other_checkouts.lock());
+    Ok(others)
 }
 
 /// Tells whether a file that a wider walk met belongs to `spec`. Ignore files are the walk's own work.

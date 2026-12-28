@@ -260,21 +260,26 @@ fn start_check(
     };
     let session = Arc::clone(session);
     Some(tokio::task::spawn_blocking(move || {
-        let index = Index::open(&session.cwd);
-        // The files wait for the warm-up. Each later tool result looks here again.
-        if !index.is_warm() {
-            let excludes: Vec<String> = session.deny.iter().map(|d| format!("!{d}")).collect();
-            index.warm_in_background(&excludes, &session.cwd);
-            return;
-        }
+        let excludes: Vec<String> = session.deny.iter().map(|d| format!("!{d}")).collect();
         let deny = DenyGlobs::new(&session.cwd, &session.deny);
+        let mut waiting = Vec::new();
         loop {
             let files = std::mem::take(&mut running.work.lock().edited);
             if files.is_empty() {
-                index.refresh_in_background();
+                // These wait for a warm-up. Each later tool result looks at them again.
+                running.work.lock().edited = waiting;
                 return;
             }
             for file in files {
+                // A session can work in a folder that holds many repositories, and edit a file outside all of them.
+                let Some(index) = Index::open_for_file(&file, &session.cwd) else {
+                    continue;
+                };
+                if !index.is_warm() {
+                    index.warm_in_background(&excludes, &session.cwd);
+                    waiting.push(file);
+                    continue;
+                }
                 let copies =
                     query::dups_of_file(&index, &file, DUP_SIMILARITY, DUP_MIN_TOKENS, &|other| {
                         !deny.covers(other)
@@ -284,6 +289,8 @@ fn start_check(
                 work.copies
                     .retain(|group| group.members.first().is_none_or(|own| own.path != file));
                 work.copies.extend(copies);
+                drop(work);
+                index.refresh_in_background();
             }
         }
     }))
