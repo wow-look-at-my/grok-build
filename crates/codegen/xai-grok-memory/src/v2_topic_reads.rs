@@ -63,7 +63,7 @@ pub(crate) fn record_topic_read(scope_dir: &Path, relative_path: &str) -> Result
              VALUES (?1, 1, ?2)
              ON CONFLICT(relative_path) DO UPDATE
              SET read_count = read_count + 1, last_read_at = excluded.last_read_at",
-            params![relative_path.replace('\\', "/"), unix_now()],
+            params![relative_path.replace('\\', "/"), sql_seconds(unix_now())],
         )
         .map(|_| ())
         .map_err(|source| V2StorageError::Database {
@@ -77,6 +77,11 @@ fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// SQLite stores signed 64-bit integers, so a unix time is written through i64.
+fn sql_seconds(seconds: u64) -> i64 {
+    i64::try_from(seconds).unwrap_or(i64::MAX)
 }
 
 fn unix_seconds(time: SystemTime) -> u64 {
@@ -127,8 +132,8 @@ pub(crate) fn record_recall_shown(
                     last_shown_at = ?2",
                 params![
                     relative_path.replace('\\', "/"),
-                    now,
-                    modified.map_or(0, unix_seconds)
+                    sql_seconds(now),
+                    sql_seconds(modified.map_or(0, unix_seconds))
                 ],
             )
             .map_err(|source| V2StorageError::Database {

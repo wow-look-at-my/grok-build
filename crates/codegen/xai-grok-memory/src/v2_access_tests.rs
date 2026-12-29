@@ -446,7 +446,7 @@ fn ordinary_topic_reads_are_counted_per_scope() {
             .unwrap();
         statement
             .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?))
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64))
             })
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
