@@ -482,7 +482,12 @@ impl V2ConsolidationStore {
              ) VALUES (?1, 'claimed', ?2, ?3, ?4, NULL)
              ON CONFLICT(operation_id) DO UPDATE SET status = 'claimed',
                 owner = excluded.owner, generation = excluded.generation",
-            params![operation_id, request.owner, generation_as_sql(generation), request.now],
+            params![
+                operation_id,
+                request.owner,
+                generation_as_sql(generation),
+                request.now
+            ],
         )?;
         transaction.execute(
             "DELETE FROM consolidation_claim_items WHERE operation_id = ?1",
