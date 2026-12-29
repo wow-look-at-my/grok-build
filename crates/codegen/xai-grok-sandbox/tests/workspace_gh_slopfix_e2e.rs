@@ -153,13 +153,17 @@ fn child() {
     );
     sandbox.install();
 
+    // slopfix asks sites.pazer.build whether a github.com origin is a fork. That request
+    // has no deadline of its own, so a stalled answer holds this test past nextest's 60s.
+    // The sandbox is what this test checks. A server host that is not GitHub skips the
+    // fork lookup, and a proxy nothing listens on fails any other call at once.
     let script = "\
 echo \"inner_token=${GH_TOKEN:-none}${GITHUB_TOKEN:-}\"
 cat \"$GH_CONFIG_DIR/hosts.yml\" >/dev/null 2>&1 && echo HOSTS_READABLE || echo hosts_denied
 gh pr view 7 --json title
 gh pr merge 7; echo \"merge_rc=$?\"
 gh api graphql -f 'query=mutation { addStar(input: {starrableId: \"x\"}) { clientMutationId } }'; echo \"mutation_rc=$?\"
-slopfix fix doc.md; echo \"slopfix_rc=$?\"
+GITHUB_SERVER_URL=https://example.invalid HTTPS_PROXY=http://127.0.0.1:1 slopfix fix doc.md; echo \"slopfix_rc=$?\"
 ";
     let status = Command::new("/bin/sh")
         .arg("-c")
