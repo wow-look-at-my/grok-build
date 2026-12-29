@@ -241,7 +241,10 @@ fn walk(
             visit(Visit::Dir(&entry));
             continue;
         }
-        match entry.metadata() {
+        // The walkdir rewrite hands back its own `Metadata` wrapper, and the size helpers here
+        // take `std::fs::Metadata`. So the entry is stat'ed by path, and `symlink_metadata`
+        // keeps the walk's `follow_links(false)` promise of never following a link.
+        match std::fs::symlink_metadata(entry.path()) {
             Ok(meta) => visit(Visit::File(&entry, &meta)),
             Err(e) => {
                 tracing::debug!(path = %entry.path().display(), error = %e, "du: file could not be stat'd");
