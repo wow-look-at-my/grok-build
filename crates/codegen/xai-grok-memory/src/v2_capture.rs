@@ -883,7 +883,7 @@ impl V2CaptureStore {
              LIMIT ?1",
         )?;
         let rows = statement
-            .query_map(params![MAX_COMMITTED_OBSERVATION_ROWS + 1], |row| {
+            .query_map(params![(MAX_COMMITTED_OBSERVATION_ROWS + 1) as i64], |row| {
                 Ok(CommittedObservationFile {
                     path: row.get(2)?,
                     content_hash: row.get(3)?,
@@ -927,7 +927,7 @@ impl V2CaptureStore {
              LIMIT ?1",
         )?;
         let cursors = statement
-            .query_map(params![MAX_RECOVERY_JOBS + 1], |row| {
+            .query_map(params![(MAX_RECOVERY_JOBS + 1) as i64], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1310,7 +1310,7 @@ impl V2CaptureStore {
              LIMIT ?2",
         )?;
         let jobs = jobs_statement
-            .query_map(params![now, MAX_RECOVERY_JOBS + 1], |row| {
+            .query_map(params![now, (MAX_RECOVERY_JOBS + 1) as i64], |row| {
                 Ok((
                     CaptureJob {
                         job_id: row.get(0)?,
@@ -1856,7 +1856,7 @@ fn persist_outcome(
         transaction.execute(
             "INSERT INTO capture_observation_files(job_id, ordinal, path, content_hash)
              VALUES (?1, ?2, ?3, ?4)",
-            params![job.job_id, ordinal, path, file.hash],
+            params![job.job_id, ordinal as i64, path, file.hash],
         )?;
         // The note is a row from the commit that writes its file.
         crate::v2_consolidation::record_observation(

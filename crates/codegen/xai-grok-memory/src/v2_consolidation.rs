@@ -364,7 +364,7 @@ impl V2ConsolidationStore {
                 last_error = 'lease expired before commit'
              WHERE generation <= ?1
                AND status IN ('claimed','planned','topics_written')",
-            params![lock.2],
+            params![generation_as_sql(lock.2)],
         )?;
         let generation = lock.2.saturating_add(1);
 
@@ -418,7 +418,7 @@ impl V2ConsolidationStore {
                  ORDER BY f.path LIMIT ?1",
             )?;
             statement
-                .query_map(params![limit + 1, include_hidden], |row| {
+                .query_map(params![(limit + 1) as i64, include_hidden], |row| {
                     Ok(ClaimedObservation {
                         relative_path: PathBuf::from(row.get::<_, String>(0)?),
                         content_hash: row.get(1)?,
@@ -550,7 +550,7 @@ impl V2ConsolidationStore {
                      WHERE operation_id = ?1 ORDER BY source_path LIMIT ?2",
                 )?;
                 statement
-                    .query_map(params![operation_id, MAX_CLAIMED_OBSERVATIONS], |row| {
+                    .query_map(params![operation_id, MAX_CLAIMED_OBSERVATIONS as i64], |row| {
                         Ok(ClaimedObservation {
                             relative_path: PathBuf::from(row.get::<_, String>(0)?),
                             content_hash: row.get(1)?,
