@@ -883,12 +883,15 @@ impl V2CaptureStore {
              LIMIT ?1",
         )?;
         let rows = statement
-            .query_map(params![(MAX_COMMITTED_OBSERVATION_ROWS + 1) as i64], |row| {
-                Ok(CommittedObservationFile {
-                    path: row.get(2)?,
-                    content_hash: row.get(3)?,
-                })
-            })?
+            .query_map(
+                params![(MAX_COMMITTED_OBSERVATION_ROWS + 1) as i64],
+                |row| {
+                    Ok(CommittedObservationFile {
+                        path: row.get(2)?,
+                        content_hash: row.get(3)?,
+                    })
+                },
+            )?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         drop(statement);
         if rows.len() > MAX_COMMITTED_OBSERVATION_ROWS {

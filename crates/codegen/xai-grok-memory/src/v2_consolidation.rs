@@ -550,12 +550,15 @@ impl V2ConsolidationStore {
                      WHERE operation_id = ?1 ORDER BY source_path LIMIT ?2",
                 )?;
                 statement
-                    .query_map(params![operation_id, MAX_CLAIMED_OBSERVATIONS as i64], |row| {
-                        Ok(ClaimedObservation {
-                            relative_path: PathBuf::from(row.get::<_, String>(0)?),
-                            content_hash: row.get(1)?,
-                        })
-                    })?
+                    .query_map(
+                        params![operation_id, MAX_CLAIMED_OBSERVATIONS as i64],
+                        |row| {
+                            Ok(ClaimedObservation {
+                                relative_path: PathBuf::from(row.get::<_, String>(0)?),
+                                content_hash: row.get(1)?,
+                            })
+                        },
+                    )?
                     .collect::<std::result::Result<Vec<_>, _>>()?
             };
             let tombstoned_destination = transaction
