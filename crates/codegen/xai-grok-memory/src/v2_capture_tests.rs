@@ -95,7 +95,7 @@ fn promotion_updates_running_hidden_job_before_it_commits() {
             .query_row(
                 "SELECT COUNT(*) FROM memory_v2_hidden_observations",
                 [],
-                |row| row.get::<_, u64>(0)
+                |row| row.get::<_, i64>(0)
             )
             .unwrap(),
         0
@@ -1347,7 +1347,7 @@ fn recovery_directory_and_database_scans_fail_at_named_caps() {
                 "INSERT INTO capture_jobs(
                     job_id, session_id, from_turn, through_turn, status, attempt
                  ) VALUES (?1, 'session', ?2, ?2, 'pending', 0)",
-                params![format!("job-{index}"), index],
+                params![format!("job-{index}"), index as i64],
             )
             .unwrap();
     }
@@ -1372,7 +1372,7 @@ fn committed_observation_scan_has_a_named_row_cap() {
                 "INSERT INTO capture_jobs(
                     job_id, session_id, from_turn, through_turn, status, attempt
                  ) VALUES (?1, 'session', ?2, ?2, 'completed', 1)",
-                params![job_id, index],
+                params![job_id, index as i64],
             )
             .unwrap();
         transaction

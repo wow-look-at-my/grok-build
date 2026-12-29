@@ -331,8 +331,8 @@ impl MemoryIndex {
                         params![
                             chunk.text,
                             hash,
-                            chunk.start_line,
-                            chunk.end_line,
+                            chunk.start_line as i64,
+                            chunk.end_line as i64,
                             now,
                             chunk_id
                         ],
@@ -372,8 +372,8 @@ impl MemoryIndex {
                         params![
                             chunk_id,
                             path_str,
-                            chunk.start_line,
-                            chunk.end_line,
+                            chunk.start_line as i64,
+                            chunk.end_line as i64,
                             chunk.text,
                             hash,
                             source,
@@ -480,7 +480,7 @@ impl MemoryIndex {
              ORDER BY rank LIMIT ?2",
         )?;
         let rows = stmt
-            .query_map(params![fts_query, limit], |row| {
+            .query_map(params![fts_query, limit as i64], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, f64>(1)?))
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -633,7 +633,7 @@ impl MemoryIndex {
              WHERE embedding MATCH ?1 AND k = ?2 ORDER BY distance",
         )?;
         let results = stmt
-            .query_map(params![query_bytes, k], |row| {
+            .query_map(params![query_bytes, k as i64], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, f32>(1)?))
             })?
             .collect::<Result<Vec<_>, _>>()?;
