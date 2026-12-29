@@ -21,6 +21,11 @@ const SECONDS_PER_DAY: i64 = 86_400;
 
 pub type Result<T> = std::result::Result<T, V2MaintenanceError>;
 
+/// SQLite stores signed 64-bit integers, so a sum or a count is read through i64.
+fn count_from_sql(value: Option<i64>) -> u64 {
+    u64::try_from(value.unwrap_or(0)).unwrap_or(0)
+}
+
 /// What reconciling one tombstone did to its file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TombstoneReconciliation {
@@ -203,11 +208,11 @@ impl V2MaintenanceStore {
                 [],
                 |row| {
                     Ok((
-                        row.get::<_, Option<u64>>(0)?.unwrap_or(0),
-                        row.get::<_, Option<u64>>(1)?.unwrap_or(0),
-                        row.get::<_, Option<u64>>(2)?.unwrap_or(0),
-                        row.get::<_, Option<u64>>(3)?.unwrap_or(0),
-                        row.get::<_, Option<u64>>(4)?.unwrap_or(0),
+                        count_from_sql(row.get::<_, Option<i64>>(0)?),
+                        count_from_sql(row.get::<_, Option<i64>>(1)?),
+                        count_from_sql(row.get::<_, Option<i64>>(2)?),
+                        count_from_sql(row.get::<_, Option<i64>>(3)?),
+                        count_from_sql(row.get::<_, Option<i64>>(4)?),
                     ))
                 },
             )
@@ -233,8 +238,8 @@ impl V2MaintenanceStore {
                 [],
                 |row| {
                     Ok((
-                        row.get::<_, Option<u64>>(0)?.unwrap_or(0),
-                        row.get::<_, Option<u64>>(1)?.unwrap_or(0),
+                        count_from_sql(row.get::<_, Option<i64>>(0)?),
+                        count_from_sql(row.get::<_, Option<i64>>(1)?),
                         row.get::<_, Option<i64>>(2)?,
                     ))
                 },
@@ -249,7 +254,7 @@ impl V2MaintenanceStore {
                     Ok((
                         row.get::<_, bool>(0)?,
                         row.get::<_, Option<i64>>(1)?,
-                        row.get::<_, u64>(2)?,
+                        count_from_sql(row.get::<_, Option<i64>>(2)?),
                     ))
                 },
             )
@@ -267,9 +272,10 @@ impl V2MaintenanceStore {
                 "SELECT COUNT(*) FROM consolidation_claim_items ci
                  JOIN consolidation_operations co USING(operation_id)
                  WHERE co.generation = ?1",
-                params![lock.2],
-                |row| row.get(0),
+                params![i64::try_from(lock.2).unwrap_or(i64::MAX)],
+                |row| row.get::<_, Option<i64>>(0),
             )
+            .map(count_from_sql)
             .unwrap_or(0);
         let last_success_at = connection
             .query_row(
@@ -316,14 +322,15 @@ impl V2MaintenanceStore {
             last_failure_at,
             archive_count: connection
                 .query_row("SELECT COUNT(*) FROM consolidation_archives", [], |row| {
-                    row.get(0)
+                    row.get::<_, Option<i64>>(0)
                 })
+                .map(count_from_sql)
                 .unwrap_or(0),
-            tombstone_count: connection.query_row(
+            tombstone_count: count_from_sql(connection.query_row(
                 "SELECT COUNT(*) FROM memory_v2_tombstones",
                 [],
-                |row| row.get(0),
-            )?,
+                |row| row.get::<_, Option<i64>>(0),
+            )?),
         })
     }
 

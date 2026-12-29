@@ -188,18 +188,21 @@ pub fn list(conn: &Connection, filter: &ListFilter) -> Result<Vec<WorktreeRecord
 }
 
 pub fn stats(conn: &Connection) -> Result<DbStats> {
-    let total: u64 = conn.query_row("SELECT COUNT(*) FROM worktrees", [], |row| row.get(0))?;
-    let alive: u64 = conn.query_row(
+    // SQLite stores signed 64-bit integers, so every count and PRAGMA value arrives as i64.
+    fn scalar(conn: &Connection, sql: &str) -> rusqlite::Result<i64> {
+        conn.query_row(sql, [], |row| row.get(0))
+    }
+    fn as_count(value: i64) -> u64 {
+        u64::try_from(value).unwrap_or(0)
+    }
+
+    let total = as_count(scalar(conn, "SELECT COUNT(*) FROM worktrees")?);
+    let alive = as_count(scalar(
+        conn,
         "SELECT COUNT(*) FROM worktrees WHERE status = 'alive'",
-        [],
-        |row| row.get(0),
-    )?;
-    let page_count: u64 = conn
-        .query_row("PRAGMA page_count", [], |row| row.get(0))
-        .unwrap_or(0);
-    let page_size: u64 = conn
-        .query_row("PRAGMA page_size", [], |row| row.get(0))
-        .unwrap_or(0);
+    )?);
+    let page_count = as_count(scalar(conn, "PRAGMA page_count").unwrap_or(0));
+    let page_size = as_count(scalar(conn, "PRAGMA page_size").unwrap_or(0));
 
     Ok(DbStats {
         total_records: total,

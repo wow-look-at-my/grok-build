@@ -95,7 +95,7 @@ fn promotion_updates_running_hidden_job_before_it_commits() {
             .query_row(
                 "SELECT COUNT(*) FROM memory_v2_hidden_observations",
                 [],
-                |row| row.get::<_, u64>(0)
+                |row| row.get::<_, i64>(0)
             )
             .unwrap(),
         0

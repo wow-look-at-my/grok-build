@@ -128,6 +128,11 @@ pub(crate) fn is_capture_note_name(name: &str) -> bool {
     name.contains("__t") && name.contains("__n")
 }
 
+/// SQLite stores signed 64-bit integers, so a lease generation is written through i64.
+fn generation_as_sql(generation: u64) -> i64 {
+    i64::try_from(generation).unwrap_or(i64::MAX)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsolidationLease {
     pub operation_id: String,
@@ -340,7 +345,7 @@ impl V2ConsolidationStore {
                     Ok((
                         row.get::<_, Option<String>>(0)?,
                         row.get::<_, Option<i64>>(1)?,
-                        row.get::<_, u64>(2)?,
+                        u64::try_from(row.get::<_, i64>(2)?).unwrap_or(0),
                     ))
                 },
             )
@@ -453,7 +458,7 @@ impl V2ConsolidationStore {
                  VALUES (1, NULL, NULL, ?1)
                  ON CONFLICT(singleton) DO UPDATE SET owner = NULL, expires_at = NULL,
                     generation = excluded.generation",
-                params![generation],
+                params![generation_as_sql(generation)],
             )?;
             transaction.commit()?;
             return Ok(None);
@@ -464,7 +469,7 @@ impl V2ConsolidationStore {
              VALUES (1, ?1, ?2, ?3)
              ON CONFLICT(singleton) DO UPDATE SET owner = excluded.owner,
                 expires_at = excluded.expires_at, generation = excluded.generation",
-            params![request.owner, expires_at, generation],
+            params![request.owner, expires_at, generation_as_sql(generation)],
         )?;
         transaction.execute(
             "INSERT INTO meta(key, value) VALUES ('v2_dream_trigger_pending', ?1)
@@ -477,7 +482,7 @@ impl V2ConsolidationStore {
              ) VALUES (?1, 'claimed', ?2, ?3, ?4, NULL)
              ON CONFLICT(operation_id) DO UPDATE SET status = 'claimed',
                 owner = excluded.owner, generation = excluded.generation",
-            params![operation_id, request.owner, generation, request.now],
+            params![operation_id, request.owner, generation_as_sql(generation), request.now],
         )?;
         transaction.execute(
             "DELETE FROM consolidation_claim_items WHERE operation_id = ?1",
@@ -614,7 +619,7 @@ impl V2ConsolidationStore {
                  VALUES (1, ?1, ?2, ?3)
                  ON CONFLICT(singleton) DO UPDATE SET owner = excluded.owner,
                     expires_at = excluded.expires_at, generation = excluded.generation",
-                params![request.owner, expires_at, generation],
+                params![request.owner, expires_at, generation_as_sql(generation)],
             )?;
             transaction.execute(
                 "INSERT INTO meta(key, value) VALUES ('v2_dream_trigger_pending', '0')
@@ -625,7 +630,7 @@ impl V2ConsolidationStore {
                 "UPDATE consolidation_operations
                  SET status = 'planned', owner = ?2, generation = ?3
                  WHERE operation_id = ?1",
-                params![operation_id, request.owner, generation],
+                params![operation_id, request.owner, generation_as_sql(generation)],
             )?;
             return Ok(Some(ConsolidationLease {
                 operation_id,
@@ -703,7 +708,12 @@ impl V2ConsolidationStore {
                    OR (?1 AND h.relative_path IS NOT NULL AND se.source_path IS NULL)
                )",
                 params![include_hidden],
-                |row| Ok((row.get::<_, usize>(0)?, row.get::<_, Option<i64>>(1)?)),
+                |row| {
+                    Ok((
+                        usize::try_from(row.get::<_, i64>(0)?).unwrap_or(0),
+                        row.get::<_, Option<i64>>(1)?,
+                    ))
+                },
             )?
         } else {
             (0, None)
@@ -1910,7 +1920,12 @@ fn validate_lease_tx(
            ON o.operation_id = ?1 AND o.generation = l.generation
          WHERE l.singleton = 1 AND l.owner = ?2 AND l.generation = ?3
            AND l.expires_at > ?4 AND o.status != 'failed'",
-        params![lease.operation_id, lease.owner, lease.generation, now],
+        params![
+            lease.operation_id,
+            lease.owner,
+            generation_as_sql(lease.generation),
+            now
+        ],
         |row| row.get::<_, u32>(0),
     )?;
     if matches == 1 {
@@ -1924,7 +1939,7 @@ fn release_lock(transaction: &rusqlite::Transaction<'_>, lease: &ConsolidationLe
     let changed = transaction.execute(
         "UPDATE consolidation_lock SET owner = NULL, expires_at = NULL
          WHERE singleton = 1 AND owner = ?1 AND generation = ?2",
-        params![lease.owner, lease.generation],
+        params![lease.owner, generation_as_sql(lease.generation)],
     )?;
     if changed == 1 {
         Ok(())
