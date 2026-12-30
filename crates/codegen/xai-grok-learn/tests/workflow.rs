@@ -96,6 +96,7 @@ fn a_run_maps_every_session_and_ends_with_the_report() {
             "verify:phrases",
             "verify:stale",
             "verify:retired",
+            "verify:memory",
             "report",
         ]
     );
