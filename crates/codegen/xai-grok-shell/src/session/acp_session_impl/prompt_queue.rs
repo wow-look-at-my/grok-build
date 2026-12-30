@@ -280,8 +280,7 @@ impl SessionActor {
             .map(|m| m.kind.clone())
             .unwrap_or_else(|| "synthetic".to_string());
         let log_owner = client_identifier.clone().unwrap_or_default();
-        // A command line means something only as the LEADING token of its own
-        // turn (`resolve`).
+        // A command line means something only as the LEADING token of its own turn (`resolve`).
         let row_text = Self::queue_text_from_blocks(&prompt_blocks);
         let text_is_command = Self::row_text_is_command(&row_text);
         let mut item = InputItem {
@@ -879,9 +878,7 @@ impl SessionActor {
                 self.retire_user_bash_run_on_edit(id, new_text);
                 Self::apply_queued_prompt_edit(&mut item, new_text.to_string(), owner);
             }
-            // A command row is promoted instead of steered: `resolve` reads only
-            // a prompt's leading token. A `/cmd args` folded into the goal turn
-            // would reach the model as literal prose.
+            // A command row is promoted instead of steered: `resolve` reads only a prompt's leading token.
             let row_text = Self::queue_text_from_blocks(&item.prompt_blocks);
             let merge_into_goal = turn_running
                 && goal_active
