@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{OptionalExtension as _, TransactionBehavior, params};
 use xai_sqlite_journal::JournalMode;
 
+use super::facts::edits::{SyncSidecar, TOMBSTONES_FILE, merge_topics, sidecar};
 use super::facts::{
     TopicFile, drawn_topics, retire_topic, set_file_hash, sync_files, take_in_topics, topic_path,
 };
@@ -188,7 +189,10 @@ pub(super) fn mark_archived(
     Ok(())
 }
 
-fn is_excluded(connection: &rusqlite::Connection, relative: &str) -> rusqlite::Result<bool> {
+pub(super) fn is_excluded(
+    connection: &rusqlite::Connection,
+    relative: &str,
+) -> rusqlite::Result<bool> {
     connection.query_row(
         "SELECT EXISTS(
             SELECT 1 FROM memory_v2_tombstones WHERE relative_path = ?1
@@ -430,7 +434,11 @@ fn import_files(connection: &rusqlite::Connection, scope_dir: &Path, now: i64) -
 
 /// Writes again each mirror file that is not the text of its row: a topic file, and the
 /// file of a pending note. No text goes from a file to a row here.
-fn repair_mirror(connection: &rusqlite::Connection, scope_dir: &Path, now: i64) -> Result<()> {
+pub(super) fn repair_mirror(
+    connection: &rusqlite::Connection,
+    scope_dir: &Path,
+    now: i64,
+) -> Result<()> {
     follow_ledgers(connection, now)?;
     for topic in drawn_topics(connection)? {
         let relative = topic_path(&topic.slug);
@@ -531,7 +539,7 @@ fn open_state(scope_dir: &Path) -> Result<Option<rusqlite::Connection>> {
 }
 
 /// Opens the state database of a scope with every table in place, in one transaction.
-fn with_schema<T>(
+pub(super) fn with_schema<T>(
     scope_dir: &Path,
     run: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T>,
 ) -> Result<Option<T>> {
@@ -674,6 +682,12 @@ pub struct ScopeRowCounts {
 /// each pending note in the inbox, each archived note under the operation that archived it.
 /// The tree has the layout of a scope directory.
 pub fn export_scope_rows(scope_dir: &Path, out_dir: &Path) -> Result<ScopeRowCounts> {
+    export_scope(scope_dir, out_dir, false)
+}
+
+/// `export_scope_rows`, with the retired facts in `tombstones.json`. With `topics_only`,
+/// no note is written.
+fn export_scope(scope_dir: &Path, out_dir: &Path, topics_only: bool) -> Result<ScopeRowCounts> {
     let mut counts = ScopeRowCounts::default();
     let Some(connection) = open_state(scope_dir)? else {
         return Ok(counts);
@@ -683,12 +697,18 @@ pub fn export_scope_rows(scope_dir: &Path, out_dir: &Path) -> Result<ScopeRowCou
         counts.topics += 1;
         counts.facts += topic.facts;
     }
+    let sidecar = serde_json::to_string_pretty(&sidecar(&connection)?)
+        .map_err(|error| V2ConsolidationError::Invalid(error.to_string()))?;
+    write_mirror(&out_dir.join(TOMBSTONES_FILE), &format!("{sidecar}\n"))?;
     counts.retired_facts = usize::try_from(connection.query_row(
         "SELECT COUNT(*) FROM memory_facts WHERE retired_at IS NOT NULL",
         [],
         |row| row.get::<_, i64>(0),
     )?)
     .unwrap_or(0);
+    if topics_only {
+        return Ok(counts);
+    }
     let notes = connection
         .prepare(
             "SELECT source_path, archive_path, content FROM memory_observations
@@ -771,13 +791,139 @@ pub fn export_all_scope_rows(
     out_dir: &Path,
     now: i64,
 ) -> Result<Vec<(String, ScopeRowCounts)>> {
+    export_scopes(memory_root, out_dir, &ExportOptions::default(), now)
+}
+
+/// Which scopes an export writes, and what of each.
+#[derive(Debug, Clone, Default)]
+pub struct ExportOptions {
+    /// Write the topics and `tombstones.json` only, and no note.
+    pub topics_only: bool,
+    /// The scopes to write. Empty for every scope.
+    pub scopes: Vec<String>,
+}
+
+/// Which scopes an import reads, and how.
+#[derive(Debug, Clone, Default)]
+pub struct ImportOptions {
+    /// Read the topics and `tombstones.json` only, and no note.
+    pub topics_only: bool,
+    /// Keep each fact that the tree lacks. Retire only what `tombstones.json` lists.
+    pub merge: bool,
+    /// Make the database of a scope that the tree holds and this store lacks.
+    pub create_missing_scopes: bool,
+    /// The scopes to read. Empty for every scope of the tree.
+    pub scopes: Vec<String>,
+}
+
+/// What an import did to one scope.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ImportedScope {
+    pub scope: String,
+    pub created: bool,
+    pub facts_added: usize,
+    pub facts_retired: usize,
+}
+
+/// The name of a scope as a directory under the memory root: `global`, or
+/// `workspaces/<name>`. `workspace:<name>` is the same scope as `workspaces/<name>`.
+pub fn scope_names(scopes: &[String]) -> Result<Vec<String>> {
+    scopes
+        .iter()
+        .map(|scope| {
+            let scope = scope.trim();
+            let workspace = scope
+                .strip_prefix("workspace:")
+                .or_else(|| scope.strip_prefix("workspaces/"));
+            let is_name = |name: &str| {
+                let mut parts = Path::new(name).components();
+                matches!(parts.next(), Some(std::path::Component::Normal(_)))
+                    && parts.next().is_none()
+            };
+            match workspace {
+                None if scope == "global" => Ok("global".to_owned()),
+                Some(name) if is_name(name) => Ok(format!("workspaces/{name}")),
+                _ => Err(V2ConsolidationError::Invalid(format!(
+                    "`{scope}` is not a scope. A scope is `global` or `workspace:<name>`"
+                ))),
+            }
+        })
+        .collect()
+}
+
+/// The names of the scopes under `memory_root` that hold a state database.
+pub fn stored_scopes(memory_root: &Path) -> Vec<String> {
+    scope_dirs(memory_root)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// The scopes of `found` that `wanted` names. An empty `wanted` names all of them. A wanted
+/// scope that is not found is an error.
+fn chosen_scopes(
+    found: Vec<(String, PathBuf)>,
+    wanted: &[String],
+) -> Result<Vec<(String, PathBuf)>> {
+    let wanted = scope_names(wanted)?;
+    if wanted.is_empty() {
+        return Ok(found);
+    }
+    if let Some(missing) = wanted
+        .iter()
+        .find(|name| !found.iter().any(|(found, _)| found == *name))
+    {
+        return Err(V2ConsolidationError::Invalid(format!(
+            "scope `{missing}` is not there"
+        )));
+    }
+    Ok(found
+        .into_iter()
+        .filter(|(name, _)| wanted.contains(name))
+        .collect())
+}
+
+/// Writes the chosen scopes under `memory_root` as a Markdown tree under `out_dir`, one
+/// directory for each scope.
+pub fn export_scopes(
+    memory_root: &Path,
+    out_dir: &Path,
+    options: &ExportOptions,
+    now: i64,
+) -> Result<Vec<(String, ScopeRowCounts)>> {
     let mut exported = Vec::new();
-    for (name, dir) in scope_dirs(memory_root) {
+    for (name, dir) in chosen_scopes(scope_dirs(memory_root), &options.scopes)? {
         sync_scope_rows(&dir, now)?;
-        let counts = export_scope_rows(&dir, &out_dir.join(&name))?;
+        let counts = export_scope(&dir, &out_dir.join(&name), options.topics_only)?;
         exported.push((name, counts));
     }
     Ok(exported)
+}
+
+/// The scope directories of an exported tree: the global scope, then each workspace by name.
+fn tree_scopes(from_dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut scopes = vec![("global".to_owned(), from_dir.join("global"))];
+    let workspaces = from_dir.join("workspaces");
+    let mut names: Vec<String> = std::fs::read_dir(&workspaces)
+        .into_iter()
+        .flatten()
+        .filter_map(std::result::Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    for name in names {
+        scopes.push((format!("workspaces/{name}"), workspaces.join(&name)));
+    }
+    scopes.retain(|(_, dir)| dir.is_dir());
+    scopes
+}
+
+fn fact_counts(connection: &rusqlite::Connection) -> rusqlite::Result<(i64, i64)> {
+    connection.query_row(
+        "SELECT COUNT(*), COUNT(retired_at) FROM memory_facts",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
 }
 
 /// Takes one exported scope into the rows. Each topic of the tree makes its rows state what
@@ -788,9 +934,11 @@ fn import_tree(
     connection: &rusqlite::Connection,
     scope_dir: &Path,
     source: &Path,
+    options: &ImportOptions,
     now: i64,
-) -> Result<()> {
+) -> Result<(usize, usize)> {
     bring_in_line(connection, scope_dir, now)?;
+    let (rows_before, retired_before) = fact_counts(connection)?;
     let mut topics = Vec::new();
     for (name, path) in markdown_files(&source.join("topics"))? {
         if is_excluded(connection, &format!("topics/{name}"))? {
@@ -807,8 +955,27 @@ fn import_tree(
             text,
         });
     }
-    take_in_topics(connection, &topics, now)?;
-    for (name, path) in markdown_files(&source.join(INBOX))? {
+    if options.merge {
+        let listed = match std::fs::read_to_string(source.join(TOMBSTONES_FILE)) {
+            Ok(text) => serde_json::from_str::<SyncSidecar>(&text).map_err(|error| {
+                V2ConsolidationError::Invalid(format!(
+                    "{} is not a tombstone list: {error}",
+                    source.join(TOMBSTONES_FILE).display()
+                ))
+            })?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => SyncSidecar::default(),
+            Err(error) => return Err(io_error(source.join(TOMBSTONES_FILE), error)),
+        };
+        merge_topics(connection, scope_dir, &topics, &listed, now)?;
+    } else {
+        take_in_topics(connection, &topics, now)?;
+    }
+    let notes = if options.topics_only {
+        Vec::new()
+    } else {
+        markdown_files(&source.join(INBOX))?
+    };
+    for (name, path) in notes {
         let relative = format!("{INBOX}/{name}");
         if is_excluded(connection, &relative)? {
             continue;
@@ -837,23 +1004,59 @@ fn import_tree(
             }
         }
     }
-    repair_mirror(connection, scope_dir, now)
+    repair_mirror(connection, scope_dir, now)?;
+    let (rows_after, retired_after) = fact_counts(connection)?;
+    Ok((
+        usize::try_from(rows_after - rows_before).unwrap_or(0),
+        usize::try_from(retired_after - retired_before).unwrap_or(0),
+    ))
 }
 
 /// Takes an exported tree back in, one scope of `memory_root` for each directory of that
 /// name under `from_dir`. A fact that a topic of the tree still states keeps its row. A
 /// fact that the topic dropped is retired. Returns the scopes it took in.
 pub fn import_all_scope_rows(memory_root: &Path, from_dir: &Path, now: i64) -> Result<Vec<String>> {
+    Ok(
+        import_scopes(memory_root, from_dir, &ImportOptions::default(), now)?
+            .into_iter()
+            .map(|scope| scope.scope)
+            .collect(),
+    )
+}
+
+/// Takes the chosen scopes of an exported tree into the rows under `memory_root`.
+pub fn import_scopes(
+    memory_root: &Path,
+    from_dir: &Path,
+    options: &ImportOptions,
+    now: i64,
+) -> Result<Vec<ImportedScope>> {
     let mut imported = Vec::new();
-    for (name, dir) in scope_dirs(memory_root) {
-        let source = from_dir.join(&name);
-        if !source.is_dir() {
-            continue;
+    for (name, source) in chosen_scopes(tree_scopes(from_dir), &options.scopes)? {
+        let dir = memory_root.join(&name);
+        let is_missing = !dir.join("memory_state.sqlite").is_file();
+        if is_missing {
+            if !options.create_missing_scopes {
+                continue;
+            }
+            let scope = if name == "global" {
+                crate::v2::V2MemoryScope::Global
+            } else {
+                crate::v2::V2MemoryScope::Workspace
+            };
+            crate::ensure_scope_initialized(memory_root, &dir, scope)
+                .map_err(|error| V2ConsolidationError::Convergence(Box::new(error)))?;
         }
-        with_schema(&dir, |transaction| {
-            import_tree(transaction, &dir, &source, now)
-        })?;
-        imported.push(name);
+        let (facts_added, facts_retired) = with_schema(&dir, |transaction| {
+            import_tree(transaction, &dir, &source, options, now)
+        })?
+        .unwrap_or_default();
+        imported.push(ImportedScope {
+            scope: name,
+            created: is_missing,
+            facts_added,
+            facts_retired,
+        });
     }
     Ok(imported)
 }

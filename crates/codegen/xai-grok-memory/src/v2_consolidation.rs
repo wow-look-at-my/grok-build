@@ -26,6 +26,11 @@ mod facts;
 #[path = "v2_observation_rows.rs"]
 mod observation_rows;
 
+pub use facts::edits::{
+    FactEditOutcome, FactStamp, ListedFact, ListedSection, ListedTopic, NewFact, SyncSidecar,
+    TOMBSTONES_FILE, Tombstone, add_fact, list_facts, replace_fact, restore_fact,
+    retire_fact_by_id, statement_key_hash,
+};
 pub use facts::{
     DEFAULT_SHOWN_FACT_BYTES, FactInput, FactOperation, FactView, SectionView, TopicOutline,
     TopicView,
@@ -33,7 +38,8 @@ pub use facts::{
 #[cfg(any(test, feature = "test-support"))]
 pub use observation_rows::import_scope_rows;
 pub use observation_rows::{
-    ScopeRowCounts, export_all_scope_rows, export_scope_rows, import_all_scope_rows,
+    ExportOptions, ImportOptions, ImportedScope, ScopeRowCounts, export_all_scope_rows,
+    export_scope_rows, export_scopes, import_all_scope_rows, import_scopes, scope_names, stored_scopes,
     sync_all_scope_rows, sync_scope_rows,
 };
 pub(crate) use observation_rows::{

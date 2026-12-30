@@ -96,6 +96,12 @@ pub use v2_consolidation::{
     TopicOutline, TopicView, V2ConsolidationError, V2ConsolidationStore, export_all_scope_rows,
     export_scope_rows, import_all_scope_rows, sync_all_scope_rows, sync_scope_rows,
 };
+pub use v2_consolidation::{
+    ExportOptions, FactEditOutcome, FactStamp, ImportOptions, ImportedScope, ListedFact,
+    ListedSection, ListedTopic, NewFact, SyncSidecar, TOMBSTONES_FILE, Tombstone, add_fact,
+    export_scopes, import_scopes, list_facts, replace_fact, restore_fact, retire_fact_by_id,
+    scope_names, statement_key_hash, stored_scopes,
+};
 pub use v2_maintenance::{
     DreamLeaseState, ForgetReason, ForgetRequest, ForgetResult, GcResult, MAX_FORGET_FILE_BYTES,
     RetentionPolicy, V2MaintenanceError, V2MaintenanceStore, V2ScopeStatus,
