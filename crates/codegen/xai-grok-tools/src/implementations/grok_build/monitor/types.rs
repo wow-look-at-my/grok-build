@@ -1,3 +1,5 @@
+// types.rs holds LINE_TRUNCATION_LIMIT.
+
 use std::collections::BTreeMap;
 
 use super::watch::{
