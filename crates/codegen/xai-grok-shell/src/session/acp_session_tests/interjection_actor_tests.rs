@@ -205,6 +205,61 @@ async fn goal_queued_send_now_promotes_a_command_row_instead_of_steering_it() {
         .await;
 }
 
+/// A send-now of a queued `/goal clear` or `/goal pause` cancels the goal turn.
+/// The command then runs as the next turn. Without the cancel it waits for a
+/// turn that the goal keeps running.
+#[tokio::test]
+async fn goal_queued_send_now_of_a_goal_stop_command_cancels_the_goal_turn() {
+    for command in ["/goal clear", "/goal pause"] {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let (actor, _rx) = build_actor().await;
+                {
+                    let mut state = actor.state.lock().await;
+                    state.pending_inputs.push_back(user_item("running", "A"));
+                    state.running_task = Some(running_task_stub("running"));
+                    state.front_message_committed = true;
+                    state.pending_inputs.push_back(user_item("later", "A"));
+                    state
+                        .pending_inputs
+                        .push_back(slash_command_item("cmd1", command));
+                }
+                *actor
+                    .current_prompt_id
+                    .lock()
+                    .expect("current_prompt_id mutex poisoned") = Some("running".into());
+                actor.goal_tracker.lock().create_goal(
+                    "goal".into(),
+                    "objective".into(),
+                    None,
+                    0,
+                    "2026-01-01T00:00:00Z".into(),
+                    None,
+                );
+
+                let cancel = actor
+                    .handle_interject_queued_prompt("cmd1", 0, None, None)
+                    .await
+                    .cancel_running_turn;
+                assert!(cancel, "{command} must cancel the goal turn");
+
+                assert!(actor.pending_interjections.is_empty());
+                let state = actor.state.lock().await;
+                assert_eq!(
+                    state
+                        .pending_inputs
+                        .iter()
+                        .map(|item| item.prompt_id.as_str())
+                        .collect::<Vec<_>>(),
+                    vec!["running", "cmd1", "later"],
+                    "{command} runs next, as its own turn"
+                );
+            })
+            .await;
+    }
+}
+
 /// Draining an image-bearing interjection injects structured `ContentPart::Image` parts (base64 data URLs) on the synthetic user message.
 /// The message keeps `SyntheticReason::Interjection`.
 #[tokio::test]

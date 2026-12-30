@@ -1005,15 +1005,17 @@ pub(super) fn push_send_now_user_block(
 /// Returns `false` unless the client expects a Send Now cancel, or the row belongs to an active goal on a committed, running turn.
 /// Arms the cancel expectation only on the expects-cancel path.
 /// An active goal paints without arming so its interjection notification can claim the block.
-fn paint_send_now_and_maybe_arm(agent: &mut AgentView, id: &str) -> bool {
-    let expects_cancel = agent.expects_send_now_cancel();
+fn paint_send_now_and_maybe_arm(agent: &mut AgentView, id: &str, text: Option<&str>) -> bool {
     let goal_active = agent
         .goal_state
         .as_ref()
         .is_some_and(|goal| matches!(goal.status, crate::app::agent::GoalDisplayStatus::Active));
-    if !(expects_cancel
-        || (goal_active && agent.session.state.is_turn_running() && agent.front_message_committed))
-    {
+    let goal_turn =
+        goal_active && agent.session.state.is_turn_running() && agent.front_message_committed;
+    // The shell cancels a goal turn for a row that stops the goal.
+    let expects_cancel = agent.expects_send_now_cancel()
+        || (goal_turn && text.is_some_and(xai_prompt_queue::stops_goal));
+    if !(expects_cancel || goal_turn) {
         return false;
     }
     if expects_cancel {
@@ -1028,7 +1030,7 @@ pub(super) fn arm_send_now_and_paint_dispatched(
     prompt_id: &str,
     text: &str,
 ) {
-    if !paint_send_now_and_maybe_arm(agent, prompt_id) {
+    if !paint_send_now_and_maybe_arm(agent, prompt_id, Some(text)) {
         return;
     }
     push_send_now_user_block(agent, prompt_id, "prompt", text, /* edited */ false);
@@ -1036,14 +1038,15 @@ pub(super) fn arm_send_now_and_paint_dispatched(
 
 /// Active-goal rows paint without arming cancellation; bash rows remain queued.
 pub(crate) fn arm_send_now_and_paint(agent: &mut AgentView, id: &str, new_text: Option<&str>) {
-    if !paint_send_now_and_maybe_arm(agent, id) {
-        return;
-    }
     let row = agent
         .shared_queue
         .iter()
         .find(|e| e.id == id)
         .map(|e| (e.kind.clone(), e.text.clone()));
+    let sent_text = new_text.or(row.as_ref().map(|(_, text)| text.as_str()));
+    if !paint_send_now_and_maybe_arm(agent, id, sent_text) {
+        return;
+    }
     if let Some((kind, text)) = row
         && shim_renders_own_user_block(&kind, Some(&text))
     {
@@ -2450,6 +2453,47 @@ mod tests {
 
         assert_eq!(agent.expect_send_now_cancel.as_deref(), Some("p-next"));
         assert!(agent.send_now_painted_blocks.contains_key("p-next"));
+    }
+
+    /// During an active goal the shell cancels the turn only for a row that stops the goal.
+    #[test]
+    fn goal_turn_arms_cancel_only_for_a_row_that_stops_the_goal() {
+        for (text, arms) in [
+            ("/goal clear", true),
+            ("/goal pause", true),
+            ("steer", false),
+        ] {
+            let mut app = test_app_with_agent();
+            let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+            agent.session.state = AgentState::TurnRunning;
+            agent.front_message_committed = true;
+            agent.goal_state = Some(crate::app::agent::GoalDisplayState::test_stub());
+            agent.shared_queue = vec![crate::app::prompt_queue::QueueEntryWire {
+                id: "p-next".into(),
+                version: 1,
+                owner: None,
+                last_editor: None,
+                kind: "prompt".into(),
+                text: text.into(),
+                position: 0,
+                combined_texts: None,
+            }];
+
+            arm_send_now_and_paint(agent, "p-next", None);
+            assert_eq!(
+                agent.expect_send_now_cancel.as_deref(),
+                arms.then_some("p-next"),
+                "queued row {text:?}"
+            );
+
+            agent.clear_send_now_expectation();
+            arm_send_now_and_paint_dispatched(agent, "p-new", text);
+            assert_eq!(
+                agent.expect_send_now_cancel.as_deref(),
+                arms.then_some("p-new"),
+                "fresh send {text:?}"
+            );
+        }
     }
 
     #[test]
