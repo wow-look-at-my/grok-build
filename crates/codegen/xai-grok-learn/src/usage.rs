@@ -294,7 +294,15 @@ fn rank(seen: Seen, min_sessions: usize) -> Vec<Phrase> {
 
 pub fn phrases(sessions: &[SessionRecord]) -> Phrases {
     let (mut exact, mut stems, mut lines) = (Seen::new(), Seen::new(), Seen::new());
-    for session in sessions.iter().filter(|s| !s.repeated_single_turn) {
+    // A phrase is what a person types. An agent or a script wrote the other prompts.
+    let typed = |session: &&SessionRecord| {
+        !session.repeated_single_turn
+            && !session
+                .session_kind
+                .as_deref()
+                .is_some_and(|kind| kind == "headless" || kind.starts_with("subagent"))
+    };
+    for session in sessions.iter().filter(typed) {
         for turn in &session.turns {
             let prompt = normalize(turn);
             let words: Vec<&str> = prompt.split(' ').collect();
