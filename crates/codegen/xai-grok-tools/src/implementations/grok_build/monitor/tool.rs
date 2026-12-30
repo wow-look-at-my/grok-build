@@ -960,7 +960,7 @@ mod tests {
             let status: serde_json::Value =
                 serde_json::from_str(&std::fs::read_to_string(&status_file).unwrap()).unwrap();
             let task = armed.backend.get_task(&output.task_id).await;
-            if status["phase"] == "ended" && task.is_none_or(|t| t.completed) {
+            if status.get("phase").and_then(|p| p.as_str()) == Some("ended") && task.is_none_or(|t| t.completed) {
                 ended = true;
                 break;
             }
