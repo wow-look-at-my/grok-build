@@ -49,7 +49,12 @@ fn daemon_tool_table() -> Vec<(&'static str, Value, Class)> {
         ),
         (
             "monitor",
-            json!({"command": "tail -f log", "description": "watch"}),
+            json!({
+                "mode": "line_stream",
+                "argv": ["tail", "-f", "log"],
+                "event_regex": "ERROR",
+                "description": "watch"
+            }),
             Class::Execute,
         ),
         ("read_file", json!({"target_file": "/tmp/a"}), Class::Read),
