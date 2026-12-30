@@ -30,6 +30,17 @@ pub fn is_slash_invocation(text: &str) -> bool {
     !name.is_empty()
 }
 
+/// Whether `text` is a `/goal` command that takes the goal off its turn:
+/// `/goal clear` or `/goal pause`.
+pub fn stops_goal(text: &str) -> bool {
+    let mut tokens = text.split_whitespace();
+    tokens.next() == Some("/goal")
+        && tokens.next().is_some_and(|arg| {
+            arg.eq_ignore_ascii_case("clear") || arg.eq_ignore_ascii_case("pause")
+        })
+        && tokens.next().is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,6 +76,24 @@ mod tests {
                 !is_slash_invocation(text),
                 "{text:?} is ordinary text and must be deliverable as a prompt"
             );
+        }
+    }
+
+    #[test]
+    fn only_goal_clear_and_pause_stop_the_goal() {
+        for text in ["/goal clear", "  /goal   PAUSE ", "/goal Clear"] {
+            assert!(stops_goal(text), "{text:?} stops the goal");
+        }
+        for text in [
+            "/goal",
+            "/goal status",
+            "/goal resume",
+            "/goal clear the cache",
+            "/goals clear",
+            "please /goal clear",
+            "clear",
+        ] {
+            assert!(!stops_goal(text), "{text:?} leaves the goal on its turn");
         }
     }
 

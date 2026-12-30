@@ -2857,6 +2857,61 @@ async fn queue_input_send_now_exempts_synthetic_prompts() {
         .await;
 }
 
+/// A fresh send-now `/goal clear` or `/goal pause` cancels the goal turn and runs next.
+#[tokio::test]
+async fn goal_send_now_of_a_goal_stop_command_cancels_the_goal_turn() {
+    for command in ["/goal clear", "/goal pause"] {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let (actor, _rx) = build_actor().await;
+                {
+                    let mut state = actor.state.lock().await;
+                    state.pending_inputs.push_back(user_item("running", "A"));
+                    state.running_task = Some(running_task_stub("running"));
+                    state.front_message_committed = true;
+                }
+                *actor
+                    .current_prompt_id
+                    .lock()
+                    .expect("current_prompt_id mutex poisoned") = Some("running".into());
+                actor.goal_tracker.lock().create_goal(
+                    "goal".into(),
+                    "objective".into(),
+                    None,
+                    0,
+                    "2026-01-01T00:00:00Z".into(),
+                    None,
+                );
+
+                let (respond_to, _prx) = oneshot::channel();
+                let cancel = actor
+                    .queue_input(QueueInputRequest {
+                        send_now: true,
+                        ..queue_input_request(
+                            vec![acp::ContentBlock::Text(acp::TextContent::new(command))],
+                            "cmd-1",
+                            respond_to,
+                        )
+                    })
+                    .await;
+                assert!(cancel, "{command} must cancel the goal turn");
+
+                assert!(actor.pending_interjections.is_empty());
+                let state = actor.state.lock().await;
+                assert_eq!(
+                    state
+                        .pending_inputs
+                        .iter()
+                        .map(|item| item.prompt_id.as_str())
+                        .collect::<Vec<_>>(),
+                    vec!["running", "cmd-1"]
+                );
+            })
+            .await;
+    }
+}
+
 #[tokio::test]
 async fn queue_send_now_during_goal_routes_by_kind() {
     let local = tokio::task::LocalSet::new();
