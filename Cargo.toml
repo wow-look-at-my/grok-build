@@ -309,7 +309,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 tree-sitter = "0.27"
 ts-rs = "12.0"
 tui-scrollbar = "0.2"
-two-face = { version = "0.4", default-features = false, features = ["syntect-onig"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-onig"] }
 unicode-bidi = "0.3"
 unicode-bidi-mirroring = "0.4"
 unicode-normalization = "0.1"
