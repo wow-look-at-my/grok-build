@@ -16,6 +16,8 @@ use ratatui::{
 };
 use unicode_width::UnicodeWidthStr as _;
 
+use crate::disputed_width::order_for_disputed_widths;
+
 /// A hyperlink region on a single screen row, in absolute viewport coordinates. Handed to [`Terminal::set_frame_links`]
 /// each frame. The terminal folds these into a per-cell link layer that participates in the frame diff, so OSC 8
 /// sequences are emitted (and cleared) by the same machinery that draws cells.
@@ -342,7 +344,8 @@ where
     /// extra-large terminals (e.g. 420×160 = 67 200 cells) this causes the entire UI to be rendered into a tiny corner.
     pub fn flush(&mut self) -> io::Result<bool> {
         let (current_buffer, previous_buffer) = front_back(&self.buffers, self.current);
-        let updates = diff_large(previous_buffer, current_buffer);
+        let updates =
+            order_for_disputed_widths(diff_large(previous_buffer, current_buffer), current_buffer);
         let has_changes = !updates.is_empty();
         if let Some((col, row, _)) = updates.last() {
             self.last_known_cursor_pos = Position { x: *col, y: *row };
@@ -416,13 +419,16 @@ where
         let (cur_buf, prev_buf) = front_back(&self.buffers, cur);
         let (cur_ids, prev_ids) = front_back(&self.link_ids, cur);
         let (cur_tables, prev_tables) = front_back(&self.link_tables, cur);
-        let updates = diff_large_with_links(
-            prev_buf,
+        let updates = order_for_disputed_widths(
+            diff_large_with_links(
+                prev_buf,
+                cur_buf,
+                prev_ids,
+                cur_ids,
+                prev_tables,
+                cur_tables,
+            ),
             cur_buf,
-            prev_ids,
-            cur_ids,
-            prev_tables,
-            cur_tables,
         );
         let has_changes = !updates.is_empty();
         if let Some((col, row, _)) = updates.last() {
