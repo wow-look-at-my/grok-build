@@ -107,11 +107,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## A `!` command starts when it arrives
 
-- A `!` prompt that reaches a busy session starts at once (`starts_user_bash_early`, `launch_user_bash` in `acp_session_impl/tool_dispatch.rs`). Its queue row stays, and only holds the place of its result among the queued messages.
-- The harvest delivers that row at a gap, in queue order with the text rows: the result when the command ended, else one notice. That notice is one that it still runs. A row no gap takes runs as its own turn, which awaits the same run and starts no second one.
-- The record of a run lives in `SessionActor::user_bash_runs`. Dropping a record stops a command that still runs. A cancel of the row's own turn drops it, and so does a remove of the row. An edit of the row drops it and starts the new text.
-- The pager sends a `!` command to a busy shell past a parked local row (`bash_immediate_send_eligible`). An empty Enter on a queued `!` row asks for that delivery (`wire_row_reaches_running_turn`). It no longer cancels the turn to run the row.
-- The command runs on the session's `AsyncTerminalRunner`, not on the tool terminal backend. So it is no background task: the model cannot read, wait for or stop it.
+[docs/a-command-starts-when-it-arrives.md](docs/a-command-starts-when-it-arrives.md) holds this section.
 
 ## Monitor notes
 
@@ -209,10 +205,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Lite `/goal` mode
 
-- `/goal <objective>` is lite: no planner and no skeptic panel. `/goal --full <objective>` runs the planner and the full panel. A flag may also be the last token. `parse_goal_args` resolves the mode, and `GoalOrchestration::mode` holds it. A snapshot with no `mode` field reads as `Full`.
-- A lite goal starts the way `/todo <objective>` does. So does a full goal when the planner is off. `setup_goal` runs the capture (`run_todo_capture`) before it creates the goal. No capture failure stops the goal. When the capture adds nothing, the objective itself goes on the list as one item (`append_objective_todo`). An agent with no todo tool has no list. Its goal starts with no capture (`TodoCaptureError::NoTodoTool`). The evaluator is the check.
-- The per-round evaluator (`goal_evaluator.rs`) is the whole check. Its `candidate_complete` ends the goal (`complete_lite_goal`). Any other verdict sends the model back. And the directive carries the evaluator's evidence as the reason. The evaluator prompt changes with the mode, because a lite verdict is last.
-- Every planner entry and plan-path read goes through `goal_planner_on()`, which is false for a lite goal. That includes the load-time reconcile, which otherwise pauses an active goal that has no plan.
+[docs/lite-goal-mode.md](docs/lite-goal-mode.md) holds this section.
 
 ## `/goal` in explore mode
 
@@ -253,9 +246,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## A model that takes an effort always carries one
 
-- Without an effort, the Messages builder sends no `thinking` block, so the model returns no thinking and no `display: "summarized"` summary. No effort is never a stand-in for "off". Reasoning goes off only through an explicit `none` (`/effort none`, also spelled `off` or `disabled`), and only on a model whose menu offers it.
-- `ModelsManager::apply_supported_effort` (`mvp_agent/reasoning_effort.rs`) enforces it. Every path that builds a session's config calls it: new session, load, model switch, subagent spawn. Called with no effort on a config that carries none, it applies `default_effort_for`. That is the catalog default, else `ReasoningNeed::Default` (`reasoning_policy.rs`): the menu's marked option, else Medium, else the nearest offered tier. The default never resolves to `none`.
-- A child pinned to its own model (a `[subagents.models]` pin, its definition, a goal role, `@sonnet`) first tries the parent's live effort, else the root default (`child_effort_fallback` in `subagent/handle_request.rs`).
+[docs/a-model-that-takes-an-effort-always-carries-one.md](docs/a-model-that-takes-an-effort-always-carries-one.md) holds this section.
 
 ## Streaming tool-call notes
 
@@ -294,10 +285,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Request-body compression
 
-- JSON bodies of 64 KiB. This covers and up go out zstd-compressed toward the cli-chat-proxy that lists `zstd` in its settings. And toward any origin whose last response with an `Accept-Encoding` header listed `zstd` (RFC 7694, `xai-grok-sampler/src/request_compression.rs`). A later `Accept-Encoding` without `zstd` stops it for that origin.
-- `GROK_REQUEST_COMPRESSION=0` maps to `RequestCompression::Off`, which no advertisement overrides.
-- An origin that also sends `X-Zstd-Delta: sha256` keeps request bodies (ai-proxy). Each later body there is a zstd frame against the client's previous one, named in `X-Zstd-Base` (`SamplingClient::send_net`). A 409 with `X-Zstd-Base-Missing` sends the same body once more as a full frame. The bases are process-wide (`pick_delta_base`), because each turn builds a new client. A body builds on the kept body for its URL that shares its longest prefix, so concurrent conversations keep their own base.
-- `xai-grok-shell`'s `test_ai_proxy_delta_e2e` runs the built binary through a real `ai-proxy` (`$AI_PROXY`, else `PATH`) to a mock Messages and a provider of the mock Chat Completions. It asserts the deltas on the wire with `RecordingProxy`.
+[docs/request-body-compression.md](docs/request-body-compression.md) holds this section.
 
 ## Stream-timing notes
 
@@ -326,10 +314,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Tool-call provider-field notes
 
-- A tool call carries keys this client only relays: `extra_content` (Google's spelling) and `provider_specific_fields` (a translating gateway's). Gemini 3 rejects a replayed function call whose thought signature is missing, and that signature reaches an OpenAI-shaped client only inside one of them.
-- `ToolCall::vendor` holds them from the response — including off the streaming chunk that opens the call, which is where Gemini puts the signature. `ToolCallRequest` flattens them back onto the replay. Nothing reads them: verbatim is the only form the provider accepts.
-- A call Gemini did not make has no signature: one from another model, or one this client wrote into the history (memory recall, a split command). For Gemini 3 and later, `gemini_thinking::fill_thought_signatures` gives the first call of each such assistant message Google's `skip_thought_signature_validator` value on the request body. The stored history is unchanged.
-- The allowlist (`TOOL_CALL_VENDOR_KEYS`) is what keeps response-shaped bookkeeping out of the request. A provider that sends none leaves the map empty, and an empty map flattens to nothing, so its requests are unchanged.
+[docs/tool-call-provider-field-notes.md](docs/tool-call-provider-field-notes.md) holds this section.
 
 ## Goal-planner cancellation notes
 
@@ -344,17 +329,11 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Messages thinking-dialect notes
 
-- Claude 4.6 replaced `thinking: {type:"adaptive"}` for `{type:"enabled", budget_tokens:N}`, and each generation rejects the other's spelling outright ("Input tag 'adaptive' ... does not match any of the expected tags"), so `build_messages_request` picks by model id (`speaks_adaptive_thinking`).
-- The generation is parsed off the id itself (`claude_version`), because nothing else in the request carries it. Both spellings the family used are read (`claude-haiku-4-5`, `claude-3-7-sonnet`), through a gateway prefix and a snapshot stamp. A name that is not a Claude is a gateway's own model and keeps the adaptive request it has always been sent.
-- `output_config.effort` is 4.6-and-later too. So the older dialect sends the effort as `budget_tokens` instead and nothing beside it. `output_config.format` is untouched — structured outputs are not what 4.6 changed.
-- A budget must clear the API's 1024 floor and stay under `max_tokens`. One that cannot do both leaves thinking off with a warning, rather than sending a request the API answers with a 400.
+[docs/messages-thinking-dialect-notes.md](docs/messages-thinking-dialect-notes.md) holds this section.
 
 ## Gemini thought-summary notes
 
-- Gemini's returns of the thought of the Chat Completions endpoint summaries only on request. For a model whose id names a Gemini, the streamed request carries `extra_body.google.thinking_config.include_thoughts` (`gemini_thinking::request_thoughts` in `xai-grok-sampling-types`).
-- Gemini refuses `reasoning_effort` beside a `thinking_config`. So the effort moves into the config: `thinking_level` from Gemini 3 on, `thinking_budget` on 2.x. An effort of `none`, and a `thinking_config` from `[model.<id>].extra_body`, stay as written.
-- A streamed summary is a `delta.content` with `extra_content.google.thought: true` and no tag. `ChatChunkDelta`'s parse moves that content to `reasoning_content`, so it draws as thinking.
-- A summary can also arrive in the answer text between `<thought>` or `<think>` tags. A whole `message` uses `<think>`, and its flag covers the answer too. The parse drops that flag. `ThoughtTagSplitter` moves the tagged text to `reasoning_content`. It reads a tag only before the answer text begins. A tag after that is the model's own text.
+[docs/gemini-thought-summary-notes.md](docs/gemini-thought-summary-notes.md) holds this section.
 
 ## CI builds from clean
 
@@ -450,10 +429,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Configured context windows are pinned
 
-- A `context_window` from a `[model.<id>]` block, a provider block or a listing sets `ModelInfo::context_window_pinned`. The sibling and provider lookups. The idle-resume refresh and the response-header upgrade never replace a pinned window, even when it equals a default value.
-- A block keyed by a listed model's own id (`[model."<provider>/<slug>"]`) claims that listing (`claiming_block`). Without the claim, `merge_additive_catalog` replaced the block with the listing.
-- A config reload sends `ReloadContextWindow` to every running session. Settings › "Context window limit" writes the value through `set_model_context_window` (`settings/context_limits.rs` in the pager).
-- A limit belongs to one catalog key. A session finds its entry by the id it sends AND the URL it sends to (`resolve_route_catalog_key`). After a limit on `beta/opus`, a bare `opus` lookup names beta's block for every provider. The sibling window pass never donates a block's own `context_window`. The chooser adds the provider to a shared model name (`row_labels`).
+[docs/configured-context-windows-are-pinned.md](docs/configured-context-windows-are-pinned.md) holds this section.
 
 ## `[model_providers.<id>]` notes
 
