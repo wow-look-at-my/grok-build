@@ -6,7 +6,7 @@ description: >-
   or MCP servers that nobody uses. Use on "/learn", "learn from my sessions",
   "what skills do I never use". Not for saving notes or memories.
 user-invocable: true
-argument-hint: "[--mode step|auto|report] [--days N | --since-last | --limit N] [--per-trace] [--include-headless] [--cwd PATH] [--focus TEXT] [--resume]"
+argument-hint: "[--mode step|auto|report] [--days N | --since-last | --limit N] [--per-trace] [--exclude-subagents] [--exclude-headless] [--cwd PATH] [--focus TEXT] [--resume]"
 ---
 
 # learn
@@ -19,7 +19,7 @@ Every deterministic step is a `grok learn` command. Run the commands in this fil
 
 `<RUN>` is the `run_dir` that the collector prints. `<RUN_NAME>` is its last part. `<HOME>` is its `grok_home`. The skill directory holds `signals.md` (what to look for) and `report-format.md` (the shape of the results).
 
-If the user wants to save a note or a memory, stop and use the memory tools.
+If the user wants to save a note or a memory, stop and use the memory tools. A run changes a stored memory fact only through a `memory` action of its report.
 
 ## Resume or set up
 
@@ -73,18 +73,20 @@ The other flags:
 --since-last            sessions after the last completed run
 --limit N               the N most recent sessions
 --batch N               sessions for each mapper; 1 for --per-trace
---include-headless      also the headless sessions
+--exclude-headless      drop the headless sessions
+--exclude-subagents     drop the subagent sessions
 --cwd PATH              only sessions under PATH
 --drop-pattern REGEX    drop the prompts that match
 ```
 
-The collector drops subagent sessions, headless sessions, sessions in a temporary directory and sessions with no human prompt. It removes secrets from the prompts. It writes these files:
+The collector keeps subagent sessions and headless sessions. Their `session_kind` says so, and an agent or a script wrote their prompts. It drops sessions in a temporary directory, and sessions of a person with no human prompt. It removes secrets from the prompts. It writes these files:
 
 - `manifest.json`: the parameters, the counts, and `disuse_evidence`.
 - `sessions/NNNN-<id>.json`: one record for each session.
 - `surfaces.json`: the names and the paths of each skill, plugin, MCP server, hook and workflow.
 - `usage.json`: the use count of each surface.
 - `phrases.json`: the prompts that several sessions repeat.
+- `memory.json`: the stored memory facts of each scope, with the id of each fact.
 - `decisions.jsonl`: the earlier decisions, when there are some.
 
 When the output has `enough_sessions: false`, do not launch the workflow. Offer a wider scope.
@@ -146,7 +148,7 @@ These consent rules hold in every mode:
 - An item that the user did not pick is `deferred`. Only a refusal is `rejected`. A later run offers a deferred item again.
 - The answer to one group says nothing about the next group.
 
-In `step` mode, ask one question for each group: new and changed skills, stale lines, retired surfaces, then gaps. Split a long group into several questions. Show the evidence in each option. A `group` action is one question: all, pick some, or none.
+In `step` mode, ask one question for each group: new and changed skills, stale lines, retired surfaces, memory facts, then gaps. Split a long group into several questions. Show the evidence in each option. A `group` action is one question: all, pick some, or none.
 
 When `disuse_evidence.sufficient` is false, retire nothing. Say that the window is too narrow to show disuse.
 
@@ -166,6 +168,28 @@ How to apply each action:
 ```bash
 "${GROK_BIN}" learn restrict "<HOME>/learn/trash/<RUN_NAME>/mcp-<name>.json"
 ```
+
+A `memory` action changes one stored fact, and only a `grok memory fact` command applies it. Never edit a memory file. Take the values from the `memory` field of the action. `create` is the first command, `edit` the second, `delete` the third:
+
+```bash
+"${GROK_BIN}" memory fact add --scope "<scope>" --topic "<topic>" --section "<section>" --text "<text>" --source "learn:<RUN_NAME>" --json
+```
+
+```bash
+"${GROK_BIN}" memory fact replace --scope "<scope>" --id <fact_id> --text "<text>" --source "learn:<RUN_NAME>" --json
+```
+
+```bash
+"${GROK_BIN}" memory fact retire --scope "<scope>" --id <fact_id> --reason "<reason>" --source "learn:<RUN_NAME>" --json
+```
+
+Each command prints JSON with the id of the fact. Record the ids as the `--undo` of the decision, with `rendered_path` as its `--path`. To undo an add, retire `fact_id`. To undo a replace, retire `fact_id` and then restore `superseded_id`. To undo a retire, restore `fact_id`:
+
+```bash
+"${GROK_BIN}" memory fact restore --scope "<scope>" --id <fact_id> --source "learn:<RUN_NAME>" --json
+```
+
+When a command prints `"ok": false`, the fact is unchanged. Record the action as `deferred` with the error.
 
 Read each changed file again to confirm the change. Record every decision, also the deferred ones:
 

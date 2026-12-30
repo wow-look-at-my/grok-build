@@ -151,3 +151,80 @@ fn a_store_of_files_becomes_rows_and_an_edited_export_is_imported() {
     );
     assert_eq!(read(&third.join("global/topics/build.md")), drawn);
 }
+
+/// The last line of the output, as JSON.
+fn json_of(stdout: &str) -> serde_json::Value {
+    let line = stdout.lines().last().unwrap_or_default();
+    serde_json::from_str(line).unwrap_or_else(|error| panic!("not JSON ({error}): {stdout}"))
+}
+
+#[test]
+#[ignore = "spawns the real pager binary; CI/Bazel provides PAGER_BINARY"]
+fn a_fact_edit_reaches_another_grok_home_through_a_merge() {
+    let store = store_of_files();
+    let listed = json_of(&memory(&store, &["list", "--scope", "global", "--json"]));
+    let facts = &listed["scopes"][0]["topics"][0]["sections"][0]["facts"];
+    assert_eq!(facts.as_array().map(Vec::len), Some(2), "{listed}");
+    let nextest = facts[1]["id"].to_string();
+
+    let added = json_of(&memory(
+        &store,
+        &[
+            "fact",
+            "add",
+            "--scope",
+            "global",
+            "--topic",
+            "build",
+            "--section",
+            "Commands",
+            "--text",
+            "`make` builds everything.",
+            "--source",
+            "learn:run-1",
+            "--json",
+        ],
+    ));
+    assert_eq!(added["ok"], true, "{added}");
+    assert_eq!(added["scope"], "global");
+    assert_eq!(added["topic"], "build");
+    let retired = json_of(&memory(
+        &store,
+        &[
+            "fact", "retire", "--scope", "global", "--id", &nextest, "--reason", "gone", "--json",
+        ],
+    ));
+    assert_eq!(retired["ok"], true, "{retired}");
+    let drawn = read(&store.global.join("topics/build.md"));
+    assert!(drawn.contains("`make` builds everything."), "{drawn}");
+    assert!(!drawn.contains("cargo nextest run"), "{drawn}");
+
+    let export = store.cwd.join("memory-sync");
+    let export_arg = export.to_string_lossy().into_owned();
+    memory(
+        &store,
+        &["export", &export_arg, "--topics-only", "--scope", "global"],
+    );
+    assert!(export.join("global/tombstones.json").is_file());
+    assert!(!export.join("global/observations").exists());
+
+    let other = store.cwd.join("other-home");
+    let other_arg = other.to_string_lossy().into_owned();
+    let imported = json_of(&memory(
+        &store,
+        &[
+            "import",
+            &export_arg,
+            "--topics-only",
+            "--merge",
+            "--create-missing-scopes",
+            "--grok-home",
+            &other_arg,
+            "--json",
+        ],
+    ));
+    assert_eq!(imported["scopes"][0]["scope"], "global", "{imported}");
+    assert_eq!(imported["scopes"][0]["created"], true, "{imported}");
+    assert_eq!(imported["scopes"][0]["facts_added"], 2, "{imported}");
+    assert_eq!(read(&other.join("memory-v2/global/topics/build.md")), drawn);
+}
