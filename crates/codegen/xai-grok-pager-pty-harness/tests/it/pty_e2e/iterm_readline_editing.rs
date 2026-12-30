@@ -9,7 +9,7 @@ const ALT_LEFT: &[u8] = b"\x1b[1;3D";
 const ALT_RIGHT: &[u8] = b"\x1b[1;3C";
 const ROW_TITLE: &str = "ITERMROW";
 /// The status bar's dashboard button, which only an attached session paints.
-const DASHBOARD_BUTTON: &str = "\u{2630}";
+const DASHBOARD_BUTTON: &str = "\u{2261}";
 
 fn click_visible_text(harness: &mut PtyHarness, text: &str) {
     harness

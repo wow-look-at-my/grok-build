@@ -11,5 +11,5 @@
 
 ```
 ◆ 2 │ [Goal: 4/5] │ 110K · 65% │ $4.20 │ ‹ 2/5 ›
-◆ 2 │ ✔ 4/5 │ 110K · 65% │ cache invalidated 12s ago │ ☰
+◆ 2 │ ✔ 4/5 │ 110K · 65% │ cache invalidated 12s ago │ ≡
 ```
