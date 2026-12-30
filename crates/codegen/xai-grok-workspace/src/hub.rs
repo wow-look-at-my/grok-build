@@ -1283,7 +1283,12 @@ mod tests {
             &handle,
             "main",
             "monitor",
-            serde_json::json!({ "command": "sleep 2", "description": "test monitor" }),
+            serde_json::json!({
+                "mode": "wait_exit",
+                "argv": ["sleep", "3"],
+                "startup_check_ms": 200,
+                "description": "test monitor"
+            }),
         )
         .await;
         let busy = wait_until(

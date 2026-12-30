@@ -854,21 +854,30 @@ impl ToolOutput {
             ) => message.clone(),
             ToolOutput::SendSubagentMessage(output) => output.to_string(),
             ToolOutput::Monitor(o) => {
-                if o.persistent {
-                    format!(
-                        "Monitor started (task {}, persistent -- runs until kill_task or session end).\n\
-                         You will be notified on each event. Keep working -- do not poll or sleep.\n\
-                         Events may arrive while you are waiting for the user -- an event is not their reply.",
-                        o.task_id
-                    )
-                } else {
-                    format!(
-                        "Monitor started (task {}, timeout {}ms).\n\
-                         You will be notified on each event. Keep working -- do not poll or sleep.\n\
-                         Events may arrive while you are waiting for the user -- an event is not their reply.",
-                        o.task_id, o.timeout_ms
-                    )
+                use crate::implementations::grok_build::monitor::types::MonitorStatus;
+                if o.status != MonitorStatus::Armed {
+                    return format!(
+                        "The watch ended on its first check. No background task runs.\n{}",
+                        o.report
+                    );
                 }
+                let lifetime = if o.persistent {
+                    "persistent -- runs until kill_task or session end".to_string()
+                } else {
+                    format!("timeout {}ms", o.timeout_ms)
+                };
+                let status_file = o
+                    .status_file
+                    .as_deref()
+                    .map(|path| format!("\nStatus file, rewritten on every poll: {path}"))
+                    .unwrap_or_default();
+                format!(
+                    "Monitor started (task {}, {lifetime}).\n\
+                     First check:\n{}{status_file}\n\
+                     You will be notified on each event. Keep working -- do not poll or sleep.\n\
+                     Events may arrive while you are waiting for the user -- an event is not their reply.",
+                    o.task_id, o.report
+                )
             }
             ToolOutput::SchedulerCreate(o) => {
                 let verb = if o.updated { "updated" } else { "created" };

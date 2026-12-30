@@ -224,8 +224,13 @@ pub fn format_monitor_completion(task: &TaskSnapshot, task_output_name: Option<&
     let tool = task_output_name.unwrap_or(DEFAULT_TASK_OUTPUT_TOOL);
     let notice = user_killed_notice(task);
     let identity = duration_line(task_description_label(task), task.duration_secs());
+    // The verdict of the watch: DONE, FAILED, a stream that ended with no match, or a poller that died.
+    let verdict = crate::implementations::grok_build::monitor::watch::task_verdict(task)
+        .map(|verdict| format!("{verdict}\n"))
+        .unwrap_or_default();
     format!(
         "Monitor \"{id}\" ended: [monitor ended: {reason}].\n\
+         {verdict}\
          {identity}\n\
          Use {tool}(\"{id}\") for full output.\n\
          {notice}",
