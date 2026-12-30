@@ -113,6 +113,10 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 - The pager sends a `!` command to a busy shell past a parked local row (`bash_immediate_send_eligible`). An empty Enter on a queued `!` row asks for that delivery (`wire_row_reaches_running_turn`). It no longer cancels the turn to run the row.
 - The command runs on the session's `AsyncTerminalRunner`, not on the tool terminal backend. So it is no background task: the model cannot read, wait for or stop it.
 
+## Monitor notes
+
+[docs/monitor-notes.md](docs/monitor-notes.md) holds this section. The watch modes, the first check that runs before the call answers, the strict condition language, and what wakes the agent.
+
 ## Background waits and the goal check
 
 [docs/background-waits-and-the-goal-check.md](docs/background-waits-and-the-goal-check.md) holds this section: no tool waits on a background task. The goal checker holds while background work runs.

@@ -68,7 +68,9 @@ impl From<&crate::types::ToolInput> for AccessKind {
             ToolInput::Write(w) => AccessKind::Edit(w.file_path.clone()),
             ToolInput::CopyMove(c) => AccessKind::Edit(c.destination.clone()),
             ToolInput::Bash(bash) => AccessKind::Bash(bash.command.to_string()),
-            ToolInput::Monitor(m) => AccessKind::Bash(m.command.clone()),
+            ToolInput::Monitor(m) => AccessKind::Bash(
+                crate::implementations::grok_build::monitor::watch::display_command(&m.argv),
+            ),
             ToolInput::MCPTool(mcp) => AccessKind::MCPTool {
                 name: mcp.tool_name.to_string(),
                 input: mcp.tool_input.clone(),
@@ -228,14 +230,12 @@ mod tests {
     }
     #[test]
     fn monitor_maps_to_bash_access() {
-        use crate::implementations::grok_build::monitor::types::MonitorInput;
+        use crate::implementations::grok_build::monitor::types::{MonitorMode, test_input};
         use crate::types::ToolInput;
-        let input = ToolInput::Monitor(MonitorInput {
-            command: "tail -f /var/log/syslog".into(),
-            description: "watch syslog".into(),
-            timeout_ms: None,
-            persistent: false,
-        });
+        let input = ToolInput::Monitor(test_input(
+            MonitorMode::LineStream,
+            &["tail", "-f", "/var/log/syslog"],
+        ));
         let access = AccessKind::from(&input);
         assert!(
             matches!(access, AccessKind::Bash(ref cmd) if cmd == "tail -f /var/log/syslog"),
