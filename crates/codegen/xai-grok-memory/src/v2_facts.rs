@@ -76,6 +76,15 @@ const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS memory_topic_redirects (
         old_slug TEXT PRIMARY KEY,
         topic_id INTEGER NOT NULL REFERENCES memory_topics(topic_id)
+    );
+    CREATE TABLE IF NOT EXISTS memory_fact_edits (
+        edit_id INTEGER PRIMARY KEY,
+        fact_id INTEGER NOT NULL REFERENCES memory_facts(fact_id),
+        action TEXT NOT NULL,
+        source TEXT,
+        reason TEXT,
+        superseded_id INTEGER REFERENCES memory_facts(fact_id),
+        edited_at INTEGER NOT NULL
     );";
 
 pub(super) fn migrate(transaction: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
@@ -1536,6 +1545,9 @@ fn claimed_paths(lease: &ConsolidationLease) -> BTreeSet<PathBuf> {
         .map(|observation| observation.relative_path.clone())
         .collect()
 }
+
+#[path = "v2_fact_edits.rs"]
+pub(super) mod edits;
 
 #[cfg(test)]
 #[path = "v2_facts_tests.rs"]
