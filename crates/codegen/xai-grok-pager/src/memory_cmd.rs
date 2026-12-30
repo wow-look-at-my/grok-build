@@ -570,7 +570,7 @@ mod tests {
     fn every_memory_command_in_the_learn_skill_parses() {
         let mut parsed = 0;
         for line in xai_grok_learn::SKILL.lines() {
-            let Some(rest) = line.strip_prefix("\"${GROK_BIN}\" memory ") else {
+            let Some(rest) = line.strip_prefix(concat!("\"$", "{GROK_BIN}\" memory ")) else {
                 continue;
             };
             let words: Vec<&str> = rest
