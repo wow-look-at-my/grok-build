@@ -926,7 +926,8 @@ mod tests {
     /// A condition on a key that the document does not have. The first poll must refuse it.
     #[test]
     fn a_guessed_root_key_is_refused_on_the_first_poll() {
-        let watch = json_watch("any($.entries, b => b.title == 'package' && b.status == 'SUCCESS')");
+        let watch =
+            json_watch("any($.entries, b => b.title == 'package' && b.status == 'SUCCESS')");
         let mut state = WatchState::started(0);
         let wake = watch
             .poll(&mut state, &frame(0, RUN_LIST), 0, true)
@@ -956,9 +957,8 @@ mod tests {
 
     #[test]
     fn a_true_condition_on_the_first_poll_is_done() {
-        let watch = json_watch(
-            "any($.runs, b => b.job.name == 'package' && b.status == 'SUCCESS')",
-        );
+        let watch =
+            json_watch("any($.runs, b => b.job.name == 'package' && b.status == 'SUCCESS')");
         let mut state = WatchState::started(0);
         let wake = watch
             .poll(&mut state, &frame(0, RUN_LIST), 0, true)
@@ -973,23 +973,13 @@ mod tests {
         spec.fail_when = Some("$.id == 4217".to_string());
         let watch = Watch::new(spec.clone(), None).unwrap();
         let wake = watch
-            .poll(
-                &mut WatchState::started(0),
-                &frame(0, RUN_LIST),
-                0,
-                true,
-            )
+            .poll(&mut WatchState::started(0), &frame(0, RUN_LIST), 0, true)
             .unwrap();
         assert_eq!(wake.kind, WakeKind::Failed);
 
         let watch = Watch::new(spec, Some("$.id == 7")).unwrap();
         let wake = watch
-            .poll(
-                &mut WatchState::started(0),
-                &frame(0, RUN_LIST),
-                0,
-                true,
-            )
+            .poll(&mut WatchState::started(0), &frame(0, RUN_LIST), 0, true)
             .unwrap();
         assert_eq!(wake.kind, WakeKind::SchemaError);
         assert!(
@@ -1133,7 +1123,7 @@ mod tests {
         };
         let spec = test_spec(
             MonitorMode::CommandPoll,
-            &["sh", "-c", "echo it's out; echo err >&2; exit 3"],
+            &["sh", "-c", "echo \"it's out\"; echo err >&2; exit 3"],
         );
         let frame = run(&spec);
         assert_eq!(frame.exit_code, 3);
