@@ -118,13 +118,15 @@ trap 'rm -rf "$d"' EXIT
 trap 'exit 143' TERM INT HUP
 n=0
 poll() {
-  rm -f "$d/to"
+  rm -f "$d/to" "$d/done"
   ( exec __ARGV__ ) >"$d/out" 2>"$d/err" </dev/null &
   p=$!
-  ( sleep __TIMEOUT__; : >"$d/to"; kill -TERM "$p"; sleep 2; kill -KILL "$p" ) >/dev/null 2>&1 &
+  ( i=0; while [ "$i" -lt __TIMEOUT__ ] && [ ! -e "$d/done" ]; do sleep 1; i=$((i+1)); done
+    [ -e "$d/done" ] && exit 0
+    : >"$d/to"; kill -TERM "$p"; sleep 2; kill -KILL "$p" ) >/dev/null 2>&1 &
   w=$!
   wait "$p"; c=$?
-  kill "$w" >/dev/null 2>&1; wait "$w" >/dev/null 2>&1
+  : >"$d/done"; wait "$w" >/dev/null 2>&1
   t=0; [ -e "$d/to" ] && t=1
   printf '@@poll %s %s %s ' "$n" "$c" "$t"
   if [ "$n" -gt 0 ] && cmp -s "$d/out" "$d/prev"; then printf '='; else
