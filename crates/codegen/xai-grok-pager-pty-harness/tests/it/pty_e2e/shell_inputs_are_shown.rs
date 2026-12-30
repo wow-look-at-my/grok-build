@@ -201,10 +201,12 @@ async fn notification_drain_prompt_is_shown() {
     let content = ContentController::start().await.expect("start content");
     let flag = content.home().join("drain_row_flag");
     let watch = json!({
-        "command": format!(
+        "mode": "line_stream",
+        "argv": ["sh", "-c", format!(
             "while [ ! -e {} ]; do /bin/sleep 0.2; done; echo MONITOR_EVENT_MARK; /bin/sleep 30",
             flag.display()
-        ),
+        )],
+        "event_regex": "MONITOR_EVENT_MARK",
         "description": "flag watch"
     })
     .to_string();
