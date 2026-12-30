@@ -41,9 +41,18 @@ pub struct CollectArgs {
     /// Sessions for each mapper
     #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(u64).range(1..))]
     pub batch: u64,
-    /// Keep headless sessions
+    /// Drop headless sessions
     #[arg(long)]
+    pub exclude_headless: bool,
+    /// Drop subagent sessions
+    #[arg(long)]
+    pub exclude_subagents: bool,
+    /// Headless sessions are kept by default
+    #[arg(long, hide = true)]
     pub include_headless: bool,
+    /// Subagent sessions are kept by default
+    #[arg(long, hide = true)]
+    pub include_subagents: bool,
     /// Only sessions under this directory (repeatable)
     #[arg(long)]
     pub cwd: Vec<PathBuf>,
@@ -107,10 +116,12 @@ fn read_session(
         }
     };
     let kind = summary.get("session_kind").and_then(Value::as_str);
-    if kind.is_some_and(|kind| kind.starts_with("subagent")) {
+    let is_subagent = kind.is_some_and(|kind| kind.starts_with("subagent"));
+    let is_headless = kind == Some("headless");
+    if is_subagent && args.exclude_subagents {
         return Err("subagent");
     }
-    if kind == Some("headless") && !args.include_headless {
+    if is_headless && args.exclude_headless {
         return Err("headless");
     }
     let cwd = summary
@@ -133,6 +144,13 @@ fn read_session(
         eprintln!("skipped: {error:#}");
         "trace_unreadable"
     })?;
+    // An agent or a script wrote the prompt of these sessions. Their calls are the evidence.
+    if is_subagent || is_headless {
+        if record.turns.is_empty() && record.tools.is_empty() {
+            return Err("empty_trace");
+        }
+        return Ok(record);
+    }
     if record.turns.is_empty() {
         return Err("no_human_turns");
     }
@@ -172,6 +190,28 @@ fn scan_all(root: &Path, args: &CollectArgs, cutoff: Option<DateTime<Utc>>) -> R
 }
 
 /// Creates a directory that only the owner can read, because it holds prompts.
+/// The live memory facts of every scope under the grok home, with their ids. A scope that
+/// cannot be read has an `error` and no topic.
+fn memory_facts(home: &Path, now: i64) -> Value {
+    let root = home.join("memory-v2");
+    let scopes: Vec<Value> = xai_grok_memory::stored_scopes(&root)
+        .into_iter()
+        .map(|name| {
+            let scope = name.strip_prefix("workspaces/").map_or_else(
+                || name.clone(),
+                |workspace| format!("workspace:{workspace}"),
+            );
+            match xai_grok_memory::list_facts(&root.join(&name), None, false, now) {
+                Ok(topics) => json!({ "scope": scope, "topics": topics }),
+                Err(error) => {
+                    json!({ "scope": scope, "error": format!("{:#}", anyhow::Error::from(error)) })
+                }
+            }
+        })
+        .collect();
+    json!({ "scopes": scopes })
+}
+
 fn create_private_dir(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     #[cfg(unix)]
@@ -337,6 +377,10 @@ pub fn run(home: &Path, args: &CollectArgs) -> Result<i32> {
     crate::write_json(&out.join("surfaces.json"), &found)?;
     crate::write_json(&out.join("usage.json"), &counts)?;
     crate::write_json(&out.join("phrases.json"), &usage::phrases(&scan.kept))?;
+    crate::write_json(
+        &out.join("memory.json"),
+        &memory_facts(home, now.timestamp()),
+    )?;
     let ledger = state::ledger(home);
     let prior_decisions = ledger.is_file();
     if prior_decisions {
@@ -362,7 +406,8 @@ pub fn run(home: &Path, args: &CollectArgs) -> Result<i32> {
             "generated_at": crate::now_stamp(),
             "params": {
                 "days": args.days, "since_last": args.since_last, "cutoff": cutoff,
-                "limit": args.limit, "include_headless": args.include_headless,
+                "limit": args.limit, "exclude_headless": args.exclude_headless,
+                "exclude_subagents": args.exclude_subagents,
                 "cwd": args.cwd, "drop_patterns": args.drop_pattern,
             },
             "estimate": price,
