@@ -678,9 +678,7 @@ pub struct ScopeRowCounts {
     pub archived_observations: usize,
 }
 
-/// Writes the rows of a scope as a Markdown tree under `out_dir`. Each topic as it is drawn,
-/// each pending note in the inbox, each archived note under the operation that archived it.
-/// The tree has the layout of a scope directory.
+/// Writes the rows of a scope as a Markdown tree under `out_dir`.
 pub fn export_scope_rows(scope_dir: &Path, out_dir: &Path) -> Result<ScopeRowCounts> {
     export_scope(scope_dir, out_dir, false)
 }
