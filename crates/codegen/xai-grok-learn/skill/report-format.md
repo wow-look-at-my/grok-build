@@ -21,6 +21,9 @@ Actions: <total>: <new skills>, <changed skills>, <enabled>, <retired>, <need a 
 ## Unused surfaces
 | Name | Kind | Count | Last used | What still does the job | Action |
 
+## Memory facts
+| Scope | Topic | Fact (id, quoted) | Evidence (session ids) | New text | Action |
+
 ## Gaps
 Needs with no owner. They have no action.
 
@@ -42,7 +45,7 @@ The sessions seen, kept and dropped by reason. The human prompts read. The notes
   "actions": [
     {
       "id": "A1",
-      "kind": "skill | plugin | mcp | workflow | hook | group",
+      "kind": "skill | plugin | mcp | workflow | hook | memory | group",
       "action": "create | edit | enable | disable | delete | propose | ask",
       "target": "<name>",
       "path": "<absolute path that the action touches>",
@@ -78,6 +81,12 @@ description: <what it does, with the quoted phrases as triggers>
 user-invocable: true
 origin: learn
 ---
+```
+
+- A `memory` action changes one stored fact. `create` adds a fact, `edit` gives the fact `fact_id` new text, and `delete` retires the fact `fact_id`. It has no `edit` and no `path`, its `target` is the topic, and `requires_confirmation` is true. It has this extra field, with `fact_id` and the scope as `memory.json` gives them:
+
+```json
+"memory": {"scope": "global | workspace:<name>", "topic": "<topic name>", "section": "<heading, for create>", "fact_id": 0, "text": "<the new text, for create and edit>"}
 ```
 
 - Unused surfaces of one kind with one action become one `group` action. A surface with a use never goes in a group. A group has this extra field:

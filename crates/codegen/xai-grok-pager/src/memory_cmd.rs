@@ -548,3 +548,69 @@ fn run_clear(storage: &MemoryStorage, targets: &[ClearTarget], skip_confirm: boo
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(clap::Parser)]
+    struct Cli {
+        #[command(flatten)]
+        args: MemoryArgs,
+    }
+
+    fn parse(words: &[&str]) -> Result<MemoryArgs, clap::Error> {
+        <Cli as clap::Parser>::try_parse_from(
+            std::iter::once("memory").chain(words.iter().copied()),
+        )
+        .map(|cli| cli.args)
+    }
+
+    #[test]
+    fn every_memory_command_in_the_learn_skill_parses() {
+        let mut parsed = 0;
+        for line in xai_grok_learn::SKILL.lines() {
+            let Some(rest) = line.strip_prefix("\"${GROK_BIN}\" memory ") else {
+                continue;
+            };
+            let words: Vec<&str> = rest
+                .split_whitespace()
+                .map(|word| match word {
+                    "<fact_id>" => "1",
+                    word => word.trim_matches('"'),
+                })
+                .collect();
+            if let Err(error) = parse(&words) {
+                panic!("{line}\n{error}");
+            }
+            parsed += 1;
+        }
+        assert!(parsed >= 4, "only {parsed} commands were found");
+    }
+
+    #[test]
+    fn the_common_flags_are_taken_after_a_subcommand() {
+        let args = parse(&[
+            "import",
+            "tree",
+            "--topics-only",
+            "--merge",
+            "--create-missing-scopes",
+            "--scope",
+            "global",
+            "--scope",
+            "workspace:ws",
+            "--grok-home",
+            "home",
+            "--json",
+        ])
+        .unwrap();
+        assert!(args.json);
+        assert_eq!(args.grok_home.as_deref(), Some(Path::new("home")));
+        let MemoryCommand::Import { scope, merge, .. } = args.command else {
+            panic!("not an import");
+        };
+        assert!(merge);
+        assert_eq!(scope, ["global", "workspace:ws"]);
+    }
+}

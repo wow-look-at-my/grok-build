@@ -24,6 +24,10 @@ Never count these by hand. `usage.json` holds the counts, and `unused_loaded_ski
 - A skill with a value in `protected` is never removed or edited in place.
 - A hook has no count, because a session does not show hook use.
 
+## Memory facts
+
+`memory.json` holds the stored memory facts of each scope, with the id of each fact. A session where the user says that a stored fact is incorrect or out of date makes a claim on that fact. Quote the fact as it is stored, and quote the user. A fact about the setup or the project that the user states in several sessions. That no stored fact states, is a claim for a new fact. A limit that the user set for one task is not a fact.
+
 ## Gaps
 
 A job the user did by hand in several sessions, with no skill, MCP server or workflow for it. A gap is a subject to discuss. It has no action.
@@ -38,7 +42,8 @@ A job the user did by hand in several sessions, with no skill, MCP server or wor
 - instructions: each one quoted, with its owner or NEW
 - friction: quoted
 - stale lines: the skill, the quoted line, the quoted evidence
+- memory facts: the scope, the fact id or NEW, the quoted evidence
 - gaps
 ```
 
-End a note with `## Candidates`. Write one bullet for each candidate: `- [phrase|stale|gap] <text> | sessions: <ids> | owner: <skill or NEW>`.
+End a note with `## Candidates`. Write one bullet for each candidate: `- [phrase|stale|memory|gap] <text> | sessions: <ids> | owner: <skill or NEW>`.

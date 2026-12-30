@@ -172,6 +172,28 @@ fn scan_all(root: &Path, args: &CollectArgs, cutoff: Option<DateTime<Utc>>) -> R
 }
 
 /// Creates a directory that only the owner can read, because it holds prompts.
+/// The live memory facts of every scope under the grok home, with their ids. A scope that
+/// cannot be read has an `error` and no topic.
+fn memory_facts(home: &Path, now: i64) -> Value {
+    let root = home.join("memory-v2");
+    let scopes: Vec<Value> = xai_grok_memory::stored_scopes(&root)
+        .into_iter()
+        .map(|name| {
+            let scope = name.strip_prefix("workspaces/").map_or_else(
+                || name.clone(),
+                |workspace| format!("workspace:{workspace}"),
+            );
+            match xai_grok_memory::list_facts(&root.join(&name), None, false, now) {
+                Ok(topics) => json!({ "scope": scope, "topics": topics }),
+                Err(error) => {
+                    json!({ "scope": scope, "error": format!("{:#}", anyhow::Error::from(error)) })
+                }
+            }
+        })
+        .collect();
+    json!({ "scopes": scopes })
+}
+
 fn create_private_dir(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
     #[cfg(unix)]
@@ -337,6 +359,10 @@ pub fn run(home: &Path, args: &CollectArgs) -> Result<i32> {
     crate::write_json(&out.join("surfaces.json"), &found)?;
     crate::write_json(&out.join("usage.json"), &counts)?;
     crate::write_json(&out.join("phrases.json"), &usage::phrases(&scan.kept))?;
+    crate::write_json(
+        &out.join("memory.json"),
+        &memory_facts(home, now.timestamp()),
+    )?;
     let ledger = state::ledger(home);
     let prior_decisions = ledger.is_file();
     if prior_decisions {

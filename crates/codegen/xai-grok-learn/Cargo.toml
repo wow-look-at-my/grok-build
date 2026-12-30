@@ -18,6 +18,7 @@ toml = { workspace = true }
 tracing = { workspace = true }
 xai-dirs = { workspace = true }
 xai-grok-config = { workspace = true }
+xai-grok-memory = { workspace = true }
 xai-grok-secrets = { workspace = true }
 xai-tty-utils = { workspace = true }
 

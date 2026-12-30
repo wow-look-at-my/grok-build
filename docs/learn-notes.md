@@ -17,4 +17,6 @@ A skill names the running binary with `${GROK_BIN}`. A slash launch replaces the
 
 `wait` ends as soon as the workflow run stops. It reads the `state.json` of the run. A pause does not wait for the stall time. `trash` refuses to move anything while the run has no report.
 
+`collect` writes `memory.json`, the stored memory facts of each scope with their ids (`memory_facts` in `collect.rs`). The workflow has a "Memory facts" section with its own verifier. A `memory` action of the report changes one fact. The skill applies it with `grok memory fact`. The pager test `every_memory_command_in_the_learn_skill_parses` parses those lines with clap.
+
 The other skills in the published bundle can still name an interpreter.
