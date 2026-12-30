@@ -195,7 +195,7 @@ glob = "0.3"
 globset = "0.4"
 hmac = "0.12"
 htmd = "0.5.4"
-html-escape = "0.2"
+html-escape = "0.3"
 # Pinned to the release htmd parses with, so web_fetch shares one HTML parser.
 html5ever = "0.38"
 markup5ever_rcdom = "0.38"
