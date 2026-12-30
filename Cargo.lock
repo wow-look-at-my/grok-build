@@ -11331,7 +11331,7 @@ dependencies = [
  "libc",
  "tempfile",
  "tokio",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "xai-spawn",
 ]
 
@@ -12377,7 +12377,7 @@ dependencies = [
  "uuid",
  "vte 0.15.0",
  "wayland-client",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "x11rb",
  "xai-dirs",
  "xai-grok-config",
@@ -13447,14 +13447,14 @@ dependencies = [
  "strum 0.27.2",
  "tempfile",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "xai-system-power"
 version = "0.1.0"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
  "zbus",
 ]
 
