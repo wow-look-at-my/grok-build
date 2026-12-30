@@ -84,40 +84,52 @@ The interval format supports:
 
 ## The monitor Tool
 
-The `monitor` tool streams events from a long-running script. Each line of output becomes a notification in the conversation. The `monitor` tool is the streaming counterpart to `/loop`: use `/loop` for periodic checks, and use `monitor` for real-time event streams.
+The `monitor` tool watches an external condition in the background and wakes the agent when the condition is met. The agent gives a command (`argv`) and conditions. The tool runs the command, repeats it, and decides. The agent writes no polling loop.
 
-### How It Works
+### Modes
 
-1. You provide a shell command (`command`) and a short `description` that appears in every notification.
-2. Grok merges the command's stdout and stderr into a single output file.
-3. Each new line in that file becomes a notification delivered to the conversation.
-4. The monitor runs until the command exits or you stop it.
+| Mode | The command | The watch ends when |
+|---|---|---|
+| `wait_exit` | Blocks until the thing is done (`gh run watch`, `kubectl wait`, a build) | The command exits. Its progress output wakes nobody. |
+| `json_poll` | Prints JSON, and is run again every `interval_s` | `done_when` or `fail_when` is true |
+| `command_poll` | Prints text, and is run again every `interval_s` | `done_regex` or `fail_regex` matches, or the exit code is `done_exit_code` |
+| `line_stream` | Runs for a long time and prints lines (`tail -F`) | A line matches `done_regex` or `fail_regex`. `event_regex` reports a line and continues. |
 
-### Script Guidelines
+### The first check
 
-- **Always use `grep --line-buffered` in pipes.** Without it, pipe buffering delays events by minutes.
-- **Handle transient failures in poll loops** (`curl ... || true`). One failed request should not stop the monitor.
-- **Use selective filters.** Every line becomes a message, so never pipe raw logs.
-- **Set poll intervals to match the source.** Use 30 seconds or more for remote APIs to respect rate limits, and 0.5 to 1 second for local checks.
-- **Both stdout and stderr generate events.** Redirect output you don't want as events — for example, append `2>/dev/null` — or filter it out.
+The first check runs before the tool call returns, and the result shows what it saw. A command that fails, output that is not JSON, or a condition that names a key the document does not have is rejected. No watch runs, and the error lists the real keys. A condition that is already true is answered in the same call.
+
+### What wakes the agent
+
+- `DONE` and `FAILED`: a condition matched.
+- `SCHEMA_ERROR`: a path in a condition stopped resolving. A missing key is never read as empty.
+- `PARSE_ERROR` and `WATCHER_ERROR`: the polls kept failing. The message carries the exit code and stderr.
+- `STALE` and `EXPECT_TIMEOUT`: the polls work and nothing moved. The watch continues.
+- The end of `timeout_ms`, and the exit of a stream with no match.
+
+Every armed watch has a status file, named in the tool result. The watch rewrites it on every poll: the poll count, the last values, the last error.
 
 ### Examples
 
-```bash
-# Watch for errors in a log file
-tail -f /var/log/app.log | grep --line-buffered "ERROR"
+```json
+{
+  "mode": "json_poll",
+  "description": "PR 123 checks",
+  "argv": ["gh", "pr", "view", "123", "--json", "statusCheckRollup"],
+  "extract": {"checks": "map($.statusCheckRollup, c => [c.name, c.conclusion])"},
+  "fail_when": "any($.statusCheckRollup, c => c.conclusion == 'FAILURE')",
+  "done_when": "all($.statusCheckRollup, c => c.conclusion == 'SUCCESS')"
+}
+```
 
-# Monitor file changes in a directory
-inotifywait -m --format '%e %f' /watched/dir
-
-# Poll GitHub for new PR comments
-last=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-while true; do
-  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  gh api "repos/owner/repo/issues/123/comments?since=$last" \
-    --jq '.[] | "\(.user.login): \(.body)"'
-  last=$now; sleep 30
-done
+```json
+{
+  "mode": "line_stream",
+  "description": "errors in app.log",
+  "argv": ["tail", "-n", "0", "-F", "/var/log/app.log"],
+  "event_regex": "ERROR",
+  "persistent": true
+}
 ```
 
 ### Persistent Monitors
@@ -132,7 +144,7 @@ Stop persistent monitors with `kill_command_or_subagent(task_id)`.
 
 ### Volume Control
 
-If a monitor produces too many events, Grok stops it automatically. When this happens, restart the monitor with a tighter filter. Prefer `grep --line-buffered`, `awk`, or a wrapper script that emits only the events you care about.
+If the `event_regex` of a stream matches too many lines, Grok stops the watch automatically. When this happens, restart it with a tighter `event_regex`.
 
 ---
 
@@ -222,11 +234,10 @@ Every 5 minutes, the agent runs tests and reports only new failures.
 Use `monitor` to watch for specific events:
 
 ```
-Monitor the application log for ERROR and WARN entries. Use:
-tail -f /var/log/app.log | grep --line-buffered -E "ERROR|WARN"
+Monitor /var/log/app.log for ERROR and WARN entries.
 ```
 
-Each error or warning appears as a notification in the conversation.
+The agent starts a `line_stream` watch on `tail -F` with `event_regex` set to `ERROR|WARN`. Each matching line appears as a notification in the conversation.
 
 ### CI Pipeline Watching
 
@@ -240,8 +251,8 @@ Each error or warning appears as a notification in the conversation.
 
 - **Use `background` for one-shot long commands** (builds, test suites, server starts)
 - **Use `/loop` for periodic checks** (CI status, test runs, health checks)
-- **Use `monitor` for real-time event streams** (log tailing, file watching)
+- **Use `monitor` to wait for an external condition** (a build, a deploy, CI checks) and for real-time event streams (log tailing)
 - **Use `scheduler_create` with `recurring: false`** for delayed one-shot tasks
-- **Keep monitor filters tight** — prefer `grep --line-buffered` over raw log streams
+- **Keep `event_regex` tight** — every matching line is a message
 - **Do not use sleep loops** in normal commands to poll — end the turn instead, and the completion message wakes the agent
 - **Set reasonable poll intervals** — 30s+ for remote APIs to avoid rate limits, shorter for local checks
