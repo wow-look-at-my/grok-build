@@ -234,7 +234,7 @@ opentelemetry-otlp = { version = "0.32", features = ["grpc-tonic", "reqwest-bloc
 opentelemetry-proto = { version = "0.33", features = ["gen-tonic"] }
 # An SDK-only bump puts SDK versions in the graph and stops the build in
 # xai-tracing.
-opentelemetry_sdk = { version = "0.32.1", features = ["spec_unstable_metrics_views"] }
+opentelemetry_sdk = { version = "0.33.1", features = ["spec_unstable_metrics_views"] }
 parking_lot = { version = "0.13.0", features = ["send_guard"] }
 pbjson-build = "0.9"
 petgraph = { version = "0.8", default-features = false, features = ["serde-1", "stable_graph"] }
