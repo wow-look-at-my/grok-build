@@ -3,6 +3,7 @@
 #![deny(clippy::indexing_slicing)]
 
 mod common;
+mod disputed_width;
 mod resize;
 mod scrollback;
 mod segment;

@@ -70,6 +70,11 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 [docs/status-bar-notes.md](docs/status-bar-notes.md) holds this section: the order of the top-right items. This also covers the merged todo and goal chip, the context percent, and the dashboard button.
 
+## Glyphs that a terminal draws wider than the layout
+
+- The dashboard glyph `☰` is narrow in the linked width tables and wide in later Unicode versions. Consider a terminal with the later tables. That terminal moves its cursor a column further after it, so a cell written right after it lands a column late and stays there.
+- `order_for_disputed_widths` (`xai-ratatui-inline/src/disputed_width.rs`) orders the cell updates of every frame for both widths. It writes the cell after such a glyph first and the glyph second, and the next update gets its own cursor position. `WIDENED` lists the code points.
+
 ## Tooltip notes
 
 [docs/tooltip-notes.md](docs/tooltip-notes.md) holds this section: how a renderer gives a control a tooltip, what hides it, and the model card.

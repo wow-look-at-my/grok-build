@@ -543,7 +543,6 @@ mod tests {
     }
 
     // Every spinner and monitor-pulse frame, fancy or fallback, must be 1 column so animating them never shifts the label / timer that follows
-
     #[test]
     fn spinner_frames_are_one_column() {
         for frame in braille_spinner_frames()
