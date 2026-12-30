@@ -6,6 +6,9 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 
+/// The text of the skill file.
+pub const SKILL: &str = include_str!("../skill/SKILL.md");
+
 pub(crate) const FILES: &[(&str, &str)] = &[
     ("SKILL.md", include_str!("../skill/SKILL.md")),
     ("signals.md", include_str!("../skill/signals.md")),

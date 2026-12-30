@@ -140,12 +140,13 @@ loop {
         let out = run_dir + sep + "reduce" + sep + "r" + round.to_string() + "-" + pad(jobs.len()) + ".md";
         let p = common + "\nMerge these notes. Read each one in full:\n";
         for note in group { p += "- " + note + "\n"; }
-        p += "Read also usage.json, surfaces.json and phrases.json in the run directory, and " + skill_dir + sep + "signals.md.\n";
+        p += "Read also usage.json, surfaces.json, phrases.json and memory.json in the run directory, and " + skill_dir + sep + "signals.md.\n";
         p += "If decisions.jsonl is there, never propose again what the user rejected or what is already applied.\n";
         p += "\nWrite " + out + " with these sections:\n";
         p += "## Repeated phrases: the quoted phrase, the session ids, the owner. Open the SKILL.md of an owner before you name it.\n";
         p += "## Skills to update: the path, the stale line as it is in the file now, the evidence, the replacement.\n";
         p += "## Unused surfaces: from usage.json only. The name, kind, path, count and last use, and what still does the job. Put surfaces of one kind with one action in one bullet.\n";
+        p += "## Memory facts: from memory.json. A stored fact that a session contradicts: the scope, the topic, the fact id, the fact as it is stored, the evidence, and the new text or the word retire. A fact that the user states in several sessions and memory.json lacks: the text, the scope and the topic.\n";
         p += "## Gaps: the need and the session ids.\n";
         p += "## Dropped: each candidate you did not keep, with the reason.\n";
         p += "\nKeep every session id. Never merge different instructions. Keep the file under 350 lines, and write it in several calls when it is long.";
@@ -190,6 +191,11 @@ let checks = [
         section: "Unused surfaces",
         how: "Confirm in usage.json that the count is zero, and in surfaces.json that slash_mru does not have the name. Confirm what still does the job. When nothing does, change the action to ask. Drop an item that decisions.jsonl shows as rejected.",
     },
+    #{
+        name: "memory",
+        section: "Memory facts",
+        how: "For a stored fact, confirm in memory.json that the fact id holds the quoted text now. Open the named sessions and confirm that the user contradicts the fact or states the new one. Drop the item when one check fails, and when memory.json already states the new fact.",
+    },
 ];
 let jobs = [];
 for check in checks {
@@ -220,7 +226,7 @@ let actions_path = run_dir + sep + "actions.json";
 let p = common + "\nWrite the report of the run.\n";
 p += "Read " + skill_dir + sep + "report-format.md first and follow it for both files.\n";
 p += "Read the synthesis " + synthesis + " and the verdicts:\n" + kept_files;
-p += "Read manifest.json, usage.json and surfaces.json in the run directory.\n";
+p += "Read manifest.json, usage.json, surfaces.json and memory.json in the run directory.\n";
 p += "Only a claim that a verdict kept goes in the first tables.\n";
 if unverified.len() > 0 {
     p += "No verifier finished these sections: " + json_encode(unverified) + ". Put their claims under \"Unverified claims\", and set requires_confirmation to true on their actions.\n";

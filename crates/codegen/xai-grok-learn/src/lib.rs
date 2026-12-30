@@ -17,7 +17,7 @@ use anyhow::Result;
 use clap::{Args, Subcommand};
 
 pub use collect::CollectArgs;
-pub use skill::{WORKFLOW, WORKFLOW_PATH, install_skill};
+pub use skill::{SKILL, WORKFLOW, WORKFLOW_PATH, install_skill};
 pub use state::{DecideArgs, MarkArgs, TrashArgs, WaitArgs};
 
 #[derive(Debug, Clone, Args)]
