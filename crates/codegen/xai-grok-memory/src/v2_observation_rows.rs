@@ -695,9 +695,12 @@ fn export_scope(scope_dir: &Path, out_dir: &Path, topics_only: bool) -> Result<S
         counts.topics += 1;
         counts.facts += topic.facts;
     }
-    let sidecar = serde_json::to_string_pretty(&sidecar(&connection)?)
-        .map_err(|error| V2ConsolidationError::Invalid(error.to_string()))?;
-    write_mirror(&out_dir.join(TOMBSTONES_FILE), &format!("{sidecar}\n"))?;
+    let sidecar = sidecar(&connection)?;
+    if !sidecar.tombstones.is_empty() || !sidecar.facts.is_empty() {
+        let text = serde_json::to_string_pretty(&sidecar)
+            .map_err(|error| V2ConsolidationError::Invalid(error.to_string()))?;
+        write_mirror(&out_dir.join(TOMBSTONES_FILE), &format!("{text}\n"))?;
+    }
     counts.retired_facts = usize::try_from(connection.query_row(
         "SELECT COUNT(*) FROM memory_facts WHERE retired_at IS NOT NULL",
         [],
