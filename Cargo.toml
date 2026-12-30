@@ -229,7 +229,7 @@ oauth2 = "5"
 obfstr = "0.4"
 once_cell = "1"
 opentelemetry = "0.32"
-opentelemetry-http = { version = "0.32", features = ["reqwest-blocking"] }
+opentelemetry-http = { version = "0.33", features = ["reqwest-blocking"] }
 opentelemetry-otlp = { version = "0.32", features = ["grpc-tonic", "reqwest-blocking-client", "tls-roots"] }
 opentelemetry-proto = { version = "0.33", features = ["gen-tonic"] }
 # An SDK-only bump puts SDK versions in the graph and stops the build in
