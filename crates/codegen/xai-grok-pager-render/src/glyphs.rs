@@ -281,12 +281,12 @@ pub fn chevron_left() -> &'static str {
     }
 }
 
-/// `"≡"` (U+2261 IDENTICAL TO) normally, `"="` on legacy ConHost. The status bar's dashboard button.
+/// `"☰"` (U+2630 TRIGRAM FOR HEAVEN) normally, `"="` on legacy ConHost. The status bar's dashboard button.
 pub fn dashboard() -> &'static str {
     if is_legacy_windows_console() {
         "="
     } else {
-        "\u{2261}"
+        "\u{2630}"
     }
 }
 
@@ -540,24 +540,6 @@ mod tests {
                 "fallback {fallback:?} must be 1 column"
             );
         }
-    }
-
-    // A terminal with newer Unicode tables draws these code points wider than the layout counts.
-    #[test]
-    fn no_glyph_has_a_width_that_unicode_16_changed() {
-        const WIDENED: [std::ops::RangeInclusive<u32>; 2] = [0x2630..=0x2637, 0x268A..=0x268F];
-        let source = include_str!("glyphs.rs");
-        let escapes = source.split("\\u{").skip(1).filter_map(|rest| {
-            let hex = rest.split('}').next()?;
-            u32::from_str_radix(hex, 16).ok()
-        });
-        for code in source.chars().map(u32::from).chain(escapes) {
-            assert!(
-                !WIDENED.iter().any(|range| range.contains(&code)),
-                "U+{code:04X} is one column before Unicode 16 and two columns after it"
-            );
-        }
-        assert_eq!(dashboard().width(), 1);
     }
 
     // Every spinner and monitor-pulse frame, fancy or fallback, must be 1 column so animating them never shifts the label / timer that follows

@@ -163,7 +163,7 @@ fn clicking_the_unread_count_opens_the_message_board() {
     draw(&mut agent, &registry, false, OverlayHeader::default());
     assert!(agent.hit_peers.rect.is_none());
 }
-/// `≡` opens the dashboard on click.
+/// `☰` opens the dashboard on click.
 #[test]
 fn plain_session_header_has_path_and_dashboard_button_only() {
     let _theme = crate::theme::cache::pin_theme();
@@ -353,7 +353,7 @@ fn long_title_and_long_branch_leave_the_path_visible() {
     );
 }
 /// Hover brightens exactly the affordance under the pointer: `›` to `text_primary` while `‹` stays faint. The switcher's
-/// middle is the dashboard button: it shows the position in `gray`, and `≡` in `text_primary` under the pointer.
+/// middle is the dashboard button: it shows the position in `gray`, and `☰` in `text_primary` under the pointer.
 #[test]
 fn hover_brightens_only_the_pointed_affordance() {
     let _theme = crate::theme::cache::pin_theme();
