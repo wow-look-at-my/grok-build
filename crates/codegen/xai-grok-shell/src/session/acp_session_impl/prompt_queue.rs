@@ -280,10 +280,9 @@ impl SessionActor {
             .map(|m| m.kind.clone())
             .unwrap_or_else(|| "synthetic".to_string());
         let log_owner = client_identifier.clone().unwrap_or_default();
-        // A command line means something only as the LEADING token of its own
-        // turn (`resolve`).
-        let text_is_command =
-            Self::row_text_is_command(&Self::queue_text_from_blocks(&prompt_blocks));
+        // A command line means something only as the LEADING token of its own turn (`resolve`).
+        let row_text = Self::queue_text_from_blocks(&prompt_blocks);
+        let text_is_command = Self::row_text_is_command(&row_text);
         let mut item = InputItem {
             prompt_id,
             prompt_blocks,
@@ -321,8 +320,11 @@ impl SessionActor {
             && blocked_in_wait
             && !state.pending_inputs.iter().any(|queued| queued.send_now);
         let front_awaiting_commit_now = Self::front_awaiting_commit(&state);
-        let cancel_running_turn =
-            send_now && Self::send_now_cancels_running_turn(&state, goal_active);
+        let cancel_running_turn = send_now
+            && Self::send_now_cancels_running_turn(
+                &state,
+                Self::goal_holds_turn(goal_active, &row_text),
+            );
         let merge_into_goal = send_now
             && turn_running
             && goal_active
@@ -580,11 +582,19 @@ impl SessionActor {
         let goal_active = self.goal_tracker.lock().status()
             == Some(crate::session::goal_tracker::GoalStatus::Active);
         let state = self.state.lock().await;
+        // The harvest folds text rows only, and none of those stops the goal.
         Self::send_now_cancels_running_turn(&state, goal_active)
     }
 
-    fn send_now_cancels_running_turn(state: &State, goal_active: bool) -> bool {
-        state.running_prompt_id().is_some() && !goal_active && !Self::front_awaiting_commit(state)
+    /// An active goal holds its turn against a send-now. A row that stops the goal (`stops_goal`) releases that hold.
+    fn goal_holds_turn(goal_active: bool, row_text: &str) -> bool {
+        goal_active && !xai_prompt_queue::stops_goal(row_text)
+    }
+
+    fn send_now_cancels_running_turn(state: &State, goal_holds_turn: bool) -> bool {
+        state.running_prompt_id().is_some()
+            && !goal_holds_turn
+            && !Self::front_awaiting_commit(state)
     }
 
     /// True when the next drainable user row (FIFO, non-synthetic, not the running front) is free of a live edit hold.
@@ -848,8 +858,6 @@ impl SessionActor {
         let turn_running = running_front_id.is_some();
         let goal_active = self.goal_tracker.lock().status()
             == Some(crate::session::goal_tracker::GoalStatus::Active);
-        // Sampled early; the insert below never displaces the front.
-        let cancel_decision = Self::send_now_cancels_running_turn(&state, goal_active);
         let front_awaiting_commit_now = Self::front_awaiting_commit(&state);
         let row_matches =
             |item: &InputItem| item.editable_queue_meta_matches(id, expected_version, owner);
@@ -870,13 +878,12 @@ impl SessionActor {
                 self.retire_user_bash_run_on_edit(id, new_text);
                 Self::apply_queued_prompt_edit(&mut item, new_text.to_string(), owner);
             }
-            // A command row is promoted instead of steered: `resolve` reads only
-            // a prompt's leading token. A `/cmd args` folded into the goal turn
-            // would reach the model as literal prose.
+            // A command row is promoted instead of steered: `resolve` reads only a prompt's leading token.
+            let row_text = Self::queue_text_from_blocks(&item.prompt_blocks);
             let merge_into_goal = turn_running
                 && goal_active
                 && Self::extract_bash_command(&item.prompt_blocks).is_none()
-                && !Self::row_text_is_command(&Self::queue_text_from_blocks(&item.prompt_blocks));
+                && !Self::row_text_is_command(&row_text);
             if merge_into_goal {
                 self.enqueue_prompt_as_planner_context(&item);
                 self.enqueue_prompt_as_interjection(
@@ -889,9 +896,13 @@ impl SessionActor {
                 );
             } else {
                 item.send_now = true;
+                // Sampled before the insert, which never displaces the front.
+                cancel_running_turn = Self::send_now_cancels_running_turn(
+                    &state,
+                    Self::goal_holds_turn(goal_active, &row_text),
+                );
                 let insert_at = Self::send_now_insert_index(&state, running_front_id.as_deref());
                 state.pending_inputs.insert(insert_at, item);
-                cancel_running_turn = cancel_decision;
                 tracing::info!(queued_id = %id, cancel_running_turn, "send-now: promoted queued prompt to run next");
             }
             xai_grok_telemetry::unified_log::info(

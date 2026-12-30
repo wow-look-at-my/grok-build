@@ -332,6 +332,11 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 - The planner runs off a slash command, not a turn. And a user Stop latches the session's Task spawns closed until a turn reopens them (`open_subagent_spawn_admission`). `maybe_run_goal_planner` reopens them itself. Without that, `/goal resume` after a Stop is rejected before a subagent exists, at latency 0, for every message the session left.
 - A pause the user asked for says so (`planner_cancelled_pause_message`). "Planning failed" on a cancel sends the reader hunting a broken planner that does exactly what it was told.
 
+## Send Now during an active goal
+
+- An active goal holds its turn against a Send Now. A text row steers the goal turn as an interjection. A command row is promoted and runs when the turn ends.
+- `/goal clear` and `/goal pause` are the exception (`xai_prompt_queue::stops_goal`). The shell cancels the goal turn and runs the command next (`goal_holds_turn` in `acp_session_impl/prompt_queue.rs`). The pager arms the same cancel expectation (`paint_send_now_and_maybe_arm`).
+
 ## Messages thinking-dialect notes
 
 - Claude 4.6 replaced `thinking: {type:"adaptive"}` for `{type:"enabled", budget_tokens:N}`, and each generation rejects the other's spelling outright ("Input tag 'adaptive' ... does not match any of the expected tags"), so `build_messages_request` picks by model id (`speaks_adaptive_thinking`).
