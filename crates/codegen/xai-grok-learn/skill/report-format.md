@@ -34,7 +34,7 @@ Only when a verifier failed: the claims of its section.
 Each claim, and the reason a verifier gave.
 
 ## Coverage
-The sessions seen, kept and dropped by reason. The human prompts read. The notes that were lost. The window and the filters. What the run cannot see: headless sessions, hook use and other machines.
+The sessions seen, kept and dropped by reason. The human prompts read. The notes that were lost. The window and the filters. How many of the kept sessions are subagent or headless. What the run cannot see: hook use and other machines.
 ```
 
 ## actions.json

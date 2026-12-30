@@ -6,7 +6,7 @@ description: >-
   or MCP servers that nobody uses. Use on "/learn", "learn from my sessions",
   "what skills do I never use". Not for saving notes or memories.
 user-invocable: true
-argument-hint: "[--mode step|auto|report] [--days N | --since-last | --limit N] [--per-trace] [--include-headless] [--cwd PATH] [--focus TEXT] [--resume]"
+argument-hint: "[--mode step|auto|report] [--days N | --since-last | --limit N] [--per-trace] [--exclude-subagents] [--exclude-headless] [--cwd PATH] [--focus TEXT] [--resume]"
 ---
 
 # learn
@@ -73,12 +73,13 @@ The other flags:
 --since-last            sessions after the last completed run
 --limit N               the N most recent sessions
 --batch N               sessions for each mapper; 1 for --per-trace
---include-headless      also the headless sessions
+--exclude-headless      drop the headless sessions
+--exclude-subagents     drop the subagent sessions
 --cwd PATH              only sessions under PATH
 --drop-pattern REGEX    drop the prompts that match
 ```
 
-The collector drops subagent sessions, headless sessions, sessions in a temporary directory and sessions with no human prompt. It removes secrets from the prompts. It writes these files:
+The collector keeps subagent sessions and headless sessions. Their `session_kind` says so, and an agent or a script wrote their prompts. It drops sessions in a temporary directory, and sessions of a person with no human prompt. It removes secrets from the prompts. It writes these files:
 
 - `manifest.json`: the parameters, the counts, and `disuse_evidence`.
 - `sessions/NNNN-<id>.json`: one record for each session.

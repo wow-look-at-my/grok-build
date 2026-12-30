@@ -19,4 +19,6 @@ A skill names the running binary with `${GROK_BIN}`. A slash launch replaces the
 
 `collect` writes `memory.json`, the stored memory facts of each scope with their ids (`memory_facts` in `collect.rs`). The workflow has a "Memory facts" section with its own verifier. A `memory` action of the report changes one fact. The skill applies it with `grok memory fact`. The pager test `every_memory_command_in_the_learn_skill_parses` parses those lines with clap.
 
+`collect` keeps subagent and headless sessions. `--exclude-subagents` and `--exclude-headless` drop them. Such a session is kept with no human prompt when it holds a tool call, and its prompts make no repeated phrase (`usage::phrases`).
+
 The other skills in the published bundle can still name an interpreter.

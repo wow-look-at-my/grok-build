@@ -2,6 +2,12 @@
 
 The sections are in the order of what they cost the user. Every claim names the sessions that show it.
 
+## Subagent and headless sessions
+
+A session whose `session_kind` starts with `subagent`, or is `headless`, has prompts that an agent or a script wrote. Those prompts are not instructions of the user. They make no repeated phrase. Read the trace for what the agent did: a skill line that failed, a tool call. That call failed several times, a step. That step is one that the agent did again.
+
+That is friction and stale-line evidence, with the session id like any other.
+
 ## Instructions the user types by hand
 
 Text in `turns` that says how to work: an order of steps, a tool to use, a check to run, a style. Quote it exactly. The task itself ("fix the test in X") is not an instruction.

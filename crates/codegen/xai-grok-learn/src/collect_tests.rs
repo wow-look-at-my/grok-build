@@ -93,7 +93,13 @@ fn only_sessions_a_person_sat_at_are_kept() {
     home.write("sessions/app/broken/summary.json", "{");
     home.write("sessions/app/empty/chat_history.jsonl", "");
 
-    let manifest = home.collect(CollectArgs::default()).json("manifest.json");
+    let manifest = home
+        .collect(CollectArgs {
+            exclude_subagents: true,
+            exclude_headless: true,
+            ..CollectArgs::default()
+        })
+        .json("manifest.json");
 
     assert_eq!(manifest["sessions_seen"], 8);
     assert_eq!(manifest["kept"][0]["id"], "real");
@@ -105,6 +111,39 @@ fn only_sessions_a_person_sat_at_are_kept() {
         })
     );
     assert_eq!(manifest["disuse_evidence"]["sufficient"], false);
+}
+
+#[test]
+fn subagent_and_headless_sessions_are_kept_by_default() {
+    let home = Home::new();
+    let work = [prompt("please fix the login test")];
+    let calls = [call(
+        "read_file",
+        json!({ "target_file": "/work/app/a.rs" }),
+    )];
+    home.session("real", json!({}), &work);
+    home.session("child", json!({ "session_kind": "subagent_fork" }), &work);
+    home.session("briefed", json!({ "session_kind": "subagent" }), &calls);
+    home.session("bot", json!({ "session_kind": "headless" }), &work);
+    home.session("nothing", json!({ "session_kind": "subagent" }), &[]);
+
+    let run = home.collect(CollectArgs::default());
+    let manifest = run.json("manifest.json");
+
+    let mut kept: Vec<&str> = manifest["kept"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|session| session["id"].as_str().unwrap())
+        .collect();
+    kept.sort_unstable();
+    assert_eq!(kept, ["bot", "briefed", "child", "real"]);
+    assert_eq!(manifest["dropped"], json!({ "empty_trace": 1 }));
+    let phrases = run.json("phrases.json").to_string();
+    assert!(
+        !phrases.contains("child") && !phrases.contains("bot"),
+        "{phrases}"
+    );
 }
 
 #[test]
