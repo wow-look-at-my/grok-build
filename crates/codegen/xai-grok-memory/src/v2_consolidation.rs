@@ -39,8 +39,8 @@ pub use facts::{
 pub use observation_rows::import_scope_rows;
 pub use observation_rows::{
     ExportOptions, ImportOptions, ImportedScope, ScopeRowCounts, export_all_scope_rows,
-    export_scope_rows, export_scopes, import_all_scope_rows, import_scopes, scope_names, stored_scopes,
-    sync_all_scope_rows, sync_scope_rows,
+    export_scope_rows, export_scopes, import_all_scope_rows, import_scopes, scope_names,
+    stored_scopes, sync_all_scope_rows, sync_scope_rows,
 };
 pub(crate) use observation_rows::{
     forget_rows, is_row_backed, mirror_hashes, record_note_file, record_observation,

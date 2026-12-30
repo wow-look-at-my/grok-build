@@ -357,7 +357,10 @@ fn run_fact(storage: &MemoryStorage, command: FactCommand, json: bool) -> Result
             "{scope}: fact {} of topic `{}` takes the place of fact {old}",
             outcome.fact_id, outcome.topic
         ),
-        None => println!("{scope}: fact {} of topic `{}`", outcome.fact_id, outcome.topic),
+        None => println!(
+            "{scope}: fact {} of topic `{}`",
+            outcome.fact_id, outcome.topic
+        ),
     }
     Ok(())
 }
@@ -393,7 +396,10 @@ fn run_list(
     for (name, topics) in &listed {
         println!("{name}");
         for topic in topics {
-            println!("  {} - {} ({} reads)", topic.topic, topic.title, topic.read_count);
+            println!(
+                "  {} - {} ({} reads)",
+                topic.topic, topic.title, topic.read_count
+            );
             for section in &topic.sections {
                 if !section.section.is_empty() {
                     println!("    ## {}", section.section);
