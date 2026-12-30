@@ -865,10 +865,8 @@ mod tests {
     async fn a_condition_that_is_already_true_answers_in_the_call() {
         let mut call = input(MonitorMode::JsonPoll, &["echo", RUN_LIST]);
         call.assert_initial = Some("$.id == 4217".to_string());
-        call.done_when = Some(
-            "any($.runs, b => b.job.name == 'package' && b.status == 'SUCCESS')"
-                .to_string(),
-        );
+        call.done_when =
+            Some("any($.runs, b => b.job.name == 'package' && b.status == 'SUCCESS')".to_string());
         let armed = arm(call).await;
         let output = armed.result.expect("the first poll is the answer");
         assert_eq!(output.status, MonitorStatus::Done);
@@ -960,7 +958,9 @@ mod tests {
             let status: serde_json::Value =
                 serde_json::from_str(&std::fs::read_to_string(&status_file).unwrap()).unwrap();
             let task = armed.backend.get_task(&output.task_id).await;
-            if status.get("phase").and_then(|p| p.as_str()) == Some("ended") && task.is_none_or(|t| t.completed) {
+            if status.get("phase").and_then(|p| p.as_str()) == Some("ended")
+                && task.is_none_or(|t| t.completed)
+            {
                 ended = true;
                 break;
             }

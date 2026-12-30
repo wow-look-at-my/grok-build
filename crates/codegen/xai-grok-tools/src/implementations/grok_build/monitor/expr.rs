@@ -719,8 +719,7 @@ mod tests {
     #[test]
     fn an_empty_array_arms_and_the_real_predicate_matches() {
         let doc = json!({"runs": []});
-        let source =
-            "any($.runs, b => b.job.name == 'package' && b.status == 'SUCCESS')";
+        let source = "any($.runs, b => b.job.name == 'package' && b.status == 'SUCCESS')";
         assert_eq!(run(source, doc).unwrap(), json!(false));
         assert_eq!(run(source, run_list()).unwrap(), json!(true));
     }
@@ -745,11 +744,7 @@ mod tests {
             json!(false)
         );
         assert_eq!(
-            run(
-                "map($.runs, b => [b.job.name, b.number])",
-                doc.clone()
-            )
-            .unwrap(),
+            run("map($.runs, b => [b.job.name, b.number])", doc.clone()).unwrap(),
             json!([["compile", 11], ["package", 12]])
         );
         assert_eq!(
