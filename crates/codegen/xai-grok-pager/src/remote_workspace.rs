@@ -38,6 +38,8 @@ pub async fn enter(args: &mut PagerArgs) -> anyhow::Result<()> {
     args.no_leader = true;
     let shown = remote.clone();
     crate::util::set_path_name(Box::new(move |path| shown.shown_path(path)));
+    let location = remote.clone();
+    crate::util::set_location_name(Box::new(move |path| location.location(path)));
     activate(remote)
 }
 

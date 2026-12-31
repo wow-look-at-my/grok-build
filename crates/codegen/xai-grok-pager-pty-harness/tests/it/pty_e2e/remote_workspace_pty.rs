@@ -75,6 +75,8 @@ async fn remote_workspace_pty() {
     let project = tempfile::tempdir().expect("project");
     let root = dunce::canonicalize(project.path()).expect("canonical project");
     std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::create_dir(root.join("docs")).unwrap();
+    std::fs::write(root.join("docs/zebra_notes.md"), "notes\n").unwrap();
     std::fs::write(root.join("src/parser.rs"), "fn old_name() {}\n").unwrap();
     std::fs::write(root.join("AGENTS.md"), "RULE_FROM_THE_REMOTE\n").unwrap();
     let binary = pager_binary().expect("resolve pager binary");
@@ -164,8 +166,9 @@ async fn remote_workspace_pty() {
     wait_for(&mut harness, "BANG_OK");
     wait_for(&mut harness, "parser.rs");
 
-    harness.inject_keys(b"@pars").expect("mention");
-    wait_for(&mut harness, "src/parser.rs");
+    harness.inject_keys(b"@zebra").expect("mention");
+    wait_for(&mut harness, "docs/zebra_notes.md");
+    wait_for(&mut harness, &format!("127.0.0.1:{}", root.display()));
     let screen = harness.screen_contents();
     println!("{screen}");
     assert!(

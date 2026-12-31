@@ -288,6 +288,15 @@ impl RemoteWorkspace {
         })
     }
 
+    /// [`Self::shown_path`], also for a path that the remote machine uses.
+    pub fn location(&self, path: &Path) -> Option<String> {
+        self.shown_path(path).or_else(|| {
+            let host = self.url.host_str().unwrap_or("remote");
+            path.starts_with(&self.base)
+                .then(|| format!("{host}:{}", path.display()))
+        })
+    }
+
     fn to_remote_text(&self, text: &str) -> String {
         text.replace(&*self.mirror.tree().to_string_lossy(), &self.base)
     }

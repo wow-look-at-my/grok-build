@@ -57,6 +57,13 @@ pub fn set_path_name(name: PathName) {
     let _ = PATH_NAME.set(name);
 }
 
+static LOCATION_NAME: std::sync::OnceLock<PathName> = std::sync::OnceLock::new();
+
+/// [`set_path_name`] for the place where a session works, which also names the machine.
+pub fn set_location_name(name: PathName) {
+    let _ = LOCATION_NAME.set(name);
+}
+
 /// Abbreviate an absolute path for display: prefer [`grok_home()`], then `$HOME`.
 pub fn abbreviate_path(path: &str) -> Cow<'_, str> {
     if let Some(name) = PATH_NAME.get().and_then(|name| name(Path::new(path))) {
@@ -88,6 +95,9 @@ pub fn abbreviate_path(path: &str) -> Cow<'_, str> {
 /// Location-chrome path: [`abbreviate_path`] then last-two-component shortening.
 /// Clipboard and other callers keep [`abbreviate_path`].
 pub fn display_location_path(path: impl AsRef<Path>) -> String {
+    if let Some(name) = LOCATION_NAME.get().and_then(|name| name(path.as_ref())) {
+        return name;
+    }
     let lossy = path.as_ref().to_string_lossy();
     crate::location_path::shorten_location_path(&abbreviate_path(&lossy)).into_owned()
 }
