@@ -18,6 +18,29 @@ impl WorkspaceRpc for ContextSnapshotReq {
     type Response = ContextSnapshot;
 }
 
+/// `workspace.list_tree`: the files and folders under the workspace root, for completion in a client.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListTreeReq {
+    /// Include the hidden and the ignored ones.
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+impl WorkspaceRpc for ListTreeReq {
+    const METHOD: &'static str = "workspace.list_tree";
+    const ACTIVITY: RpcActivityClass = RpcActivityClass::Read;
+    type Response = ListTreeData;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListTreeData {
+    /// Relative to the workspace root, with `/` separators. A folder ends with `/`.
+    pub entries: Vec<String>,
+    /// The list stops at the size limit of the server.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextSnapshot {
     pub fingerprint: String,

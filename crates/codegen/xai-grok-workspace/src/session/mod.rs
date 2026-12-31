@@ -614,6 +614,8 @@ pub struct WorkspaceShared {
     /// See [`crate::config::WorkspaceConfig::confine_fs_to_workspace_root`].
     /// Default `false`; enabled only for remote-sandbox workspace servers.
     pub(crate) confine_fs_to_workspace_root: bool,
+    /// See [`crate::config::WorkspaceConfig::project_env`].
+    pub(crate) project_env: std::collections::HashMap<String, String>,
     /// See [`crate::config::WorkspaceConfig::tool_approval`].
     pub(crate) tool_approval: crate::permission::ToolApprovalGate,
     /// Which host runs this server (`WorkspaceConfig::host_kind`).

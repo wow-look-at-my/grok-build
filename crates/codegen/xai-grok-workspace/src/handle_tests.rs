@@ -113,6 +113,7 @@ fn make_handle_with_factory(
         project_lsp_trusted: true,
         require_explicit_toolset,
         confine_fs_to_workspace_root,
+        project_env: Default::default(),
         bind_mcp: None,
         tool_approval,
         host_kind: Default::default(),

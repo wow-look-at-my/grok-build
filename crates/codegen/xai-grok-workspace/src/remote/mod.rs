@@ -5,6 +5,8 @@ mod fs;
 mod mirror;
 mod route;
 mod serve;
+#[cfg(test)]
+mod tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -24,7 +26,9 @@ use xai_grok_tools::types::resources::NotificationHandle;
 use xai_grok_tools::types::tool::ToolKind;
 use xai_grok_workspace_client::{WorkspaceClient, consume_stream_terminal};
 use xai_grok_workspace_types::rpc::WorkspaceRpc;
-use xai_grok_workspace_types::rpc::context::{ContextSnapshot, ContextSnapshotReq};
+use xai_grok_workspace_types::rpc::context::{
+    ContextSnapshot, ContextSnapshotReq, ListTreeData, ListTreeReq,
+};
 use xai_grok_workspace_types::rpc::fs::FsDeleteFileReq;
 use xai_grok_workspace_types::rpc::workspace::WorkspaceInfo;
 use xai_tool_protocol::error_codes::{WorkspaceGonePhase, WorkspaceUnavailableDetails};
@@ -39,6 +43,7 @@ pub(crate) use route::Side;
 pub use serve::{ServeOptions, Serving, serve};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const LISTING_TIMEOUT: Duration = Duration::from_secs(20);
 
 static ACTIVE: OnceLock<Arc<RemoteWorkspace>> = OnceLock::new();
 
@@ -152,6 +157,7 @@ pub struct RemoteWorkspace {
     /// The mirror's folder for the workspace root. The local session runs in it.
     local_cwd: PathBuf,
     control: WorkspaceClient,
+    runtime: tokio::runtime::Handle,
     sessions: DashMap<String, Arc<RemoteSession>>,
 }
 
@@ -179,12 +185,16 @@ impl std::fmt::Debug for RemoteWorkspace {
 impl RemoteWorkspace {
     /// Connect, and bring the mirror up to date.
     pub async fn connect(target: &RemoteTarget) -> anyhow::Result<Arc<Self>> {
-        tokio::time::timeout(CONNECT_TIMEOUT, Self::connect_unbounded(target))
+        Self::connect_with(target, target.mirror()).await
+    }
+
+    async fn connect_with(target: &RemoteTarget, mirror: Mirror) -> anyhow::Result<Arc<Self>> {
+        tokio::time::timeout(CONNECT_TIMEOUT, Self::connect_unbounded(target, mirror))
             .await
             .map_err(|_| anyhow::anyhow!("no answer from the workspace at {}", target.url))?
     }
 
-    async fn connect_unbounded(target: &RemoteTarget) -> anyhow::Result<Arc<Self>> {
+    async fn connect_unbounded(target: &RemoteTarget, mirror: Mirror) -> anyhow::Result<Arc<Self>> {
         let credential = hub_credential(&target.secret)?;
         let pool = HubConnectionPool::new();
         let session = format!("control-{}", uuid::Uuid::new_v4());
@@ -207,7 +217,6 @@ impl RemoteWorkspace {
             .await?;
         let control = WorkspaceClient::new(harness);
         let info = control.info().await?;
-        let mirror = target.mirror();
         let snapshot = control
             .rpc(&ContextSnapshotReq {
                 known: mirror.fingerprint(),
@@ -225,6 +234,7 @@ impl RemoteWorkspace {
             mirror,
             local_cwd,
             control,
+            runtime: tokio::runtime::Handle::current(),
             sessions: DashMap::new(),
         }))
     }
@@ -268,10 +278,7 @@ impl RemoteWorkspace {
             Value::String(text) if Path::new(&text).starts_with(&tree) => {
                 Value::String(self.to_remote_text(&text))
             }
-            Value::Array(items) => items
-                .into_iter()
-                .map(|v| self.paths_to_remote(v))
-                .collect(),
+            Value::Array(items) => items.into_iter().map(|v| self.paths_to_remote(v)).collect(),
             Value::Object(fields) => fields
                 .into_iter()
                 .map(|(key, v)| (key, self.paths_to_remote(v)))
@@ -291,6 +298,24 @@ impl RemoteWorkspace {
                 .collect(),
             other => other,
         }
+    }
+
+    /// The files under the workspace root, for completion. Blocks, so call it on a thread without a runtime.
+    pub fn list_tree_blocking(&self, hidden: bool) -> anyhow::Result<ListTreeData> {
+        let list = self.control_rpc(&ListTreeReq { hidden });
+        self.runtime.block_on(async {
+            tokio::time::timeout(LISTING_TIMEOUT, list)
+                .await
+                .map_err(|_| anyhow::anyhow!("no answer from {}", self.url))?
+        })
+    }
+
+    /// The content of `path`, a mirror path or a remote one. A file of the agent is read on this machine.
+    pub async fn read_file(&self, path: &Path) -> anyhow::Result<Vec<u8>> {
+        if self.is_agent_file(&path.to_string_lossy()) {
+            return Ok(tokio::fs::read(path).await?);
+        }
+        self.read_whole_file(&self.remote_path(path)).await
     }
 
     /// Fetch the project's context again. Returns whether it changed.
@@ -396,7 +421,7 @@ impl RemoteWorkspace {
     }
 
     async fn fetch_large_write(
-        self: &Arc<Self>,
+        &self,
         written: &mut FileWritten,
         large: LargeWrite,
     ) -> anyhow::Result<()> {
@@ -405,16 +430,23 @@ impl RemoteWorkspace {
         if let Some(file) = large.previous_content_file {
             let file = file.to_string_lossy().into_owned();
             written.previous_content = Some(String::from_utf8(self.read_whole_file(&file).await?)?);
-            self.rpc(
-                &FsDeleteFileReq {
-                    path: file,
-                    cwd: None,
-                },
-                None,
-            )
+            self.control_rpc(&FsDeleteFileReq {
+                path: file,
+                cwd: None,
+            })
             .await?;
         }
         Ok(())
+    }
+
+    /// A request that names remote paths and no session.
+    async fn control_rpc<R: WorkspaceRpc + Sync>(
+        &self,
+        request: &R,
+    ) -> anyhow::Result<R::Response> {
+        // A fresh latch: the SDK reconnects by itself, so one failure must not fail every later request.
+        let client = WorkspaceClient::new(self.control.harness().clone());
+        Ok(client.rpc(request).await?)
     }
 
     pub(crate) fn is_agent_file(&self, text: &str) -> bool {

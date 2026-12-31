@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use sha2::Digest as _;
-use xai_grok_workspace_types::rpc::context::{ContextFile, ContextGit, ContextSnapshot};
+use xai_grok_workspace_types::rpc::context::{
+    ContextFile, ContextGit, ContextSnapshot, ListTreeData,
+};
 
 use crate::error::{WorkspaceError, WorkspaceResult};
 
@@ -23,6 +25,8 @@ const FILE_NAMES: &[&str] = &[
 const DIR_NAMES: &[&str] = &[".grok", ".claude", ".cursor", ".agents"];
 /// Parts of those directories that are state or checkouts, not context.
 const NOT_CONTEXT: &[&str] = &["worktrees", "node_modules", ".git", "sessions", "logs"];
+/// The path bytes of a tree listing, which also travels in one frame.
+const MAX_LISTING_BYTES: usize = 6 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// The hub sends the snapshot in one frame, and base64 makes it larger.
 const MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
@@ -125,6 +129,43 @@ fn collect(root: &Path, imported: &[PathBuf], known: Option<&str>) -> ContextSna
         files,
         skipped,
     }
+}
+
+pub(crate) async fn list_tree(root: PathBuf, hidden: bool) -> WorkspaceResult<ListTreeData> {
+    xai_spawn::spawn_blocking(move || walk_tree(&root, hidden, MAX_LISTING_BYTES))
+        .await
+        .map_err(|e| WorkspaceError::HubError(format!("list_tree failed: {e}")))
+}
+
+fn walk_tree(root: &Path, hidden: bool, max_bytes: usize) -> ListTreeData {
+    let walk = ignore::WalkBuilder::new(root)
+        .hidden(!hidden)
+        .ignore(!hidden)
+        .git_ignore(!hidden)
+        .require_git(false)
+        .filter_entry(|entry| entry.file_name() != ".git")
+        .sort_by_file_name(|a, b| a.cmp(b))
+        .build();
+    let mut data = ListTreeData::default();
+    let mut bytes = 0;
+    for entry in walk.flatten() {
+        let Some(kind) = entry.file_type().filter(|t| t.is_file() || t.is_dir()) else {
+            continue;
+        };
+        let Some(mut path) = slash_path(root, entry.path()).filter(|path| !path.is_empty()) else {
+            continue;
+        };
+        if kind.is_dir() {
+            path.push('/');
+        }
+        bytes += path.len();
+        if bytes > max_bytes {
+            data.truncated = true;
+            break;
+        }
+        data.entries.push(path);
+    }
+    data
 }
 
 fn is_named(path: &Path, names: &[&str]) -> bool {

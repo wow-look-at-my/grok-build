@@ -43,9 +43,7 @@ impl Mirror {
             .collect();
         let short = hash.get(..12).unwrap_or(&hash);
         Self {
-            dir: home
-                .join(MIRRORS_DIR)
-                .join(format!("{host}-{short}")),
+            dir: home.join(MIRRORS_DIR).join(format!("{host}-{short}")),
         }
     }
 
@@ -299,7 +297,10 @@ mod tests {
             "refs/heads/topic/x"
         );
         assert_eq!(
-            repo.config_snapshot().string("remote.origin.url").unwrap().to_string(),
+            repo.config_snapshot()
+                .string("remote.origin.url")
+                .unwrap()
+                .to_string(),
             "git@github.com:acme/app.git"
         );
     }

@@ -91,7 +91,7 @@ impl AsyncFileSystem for RemoteFs {
 
 impl RemoteWorkspace {
     /// Read a file of the remote machine, in chunks that fit one frame.
-    pub(crate) async fn read_whole_file(self: &Arc<Self>, path: &str) -> anyhow::Result<Vec<u8>> {
+    pub(crate) async fn read_whole_file(&self, path: &str) -> anyhow::Result<Vec<u8>> {
         let mut content = Vec::new();
         loop {
             let request = FsReadFileReq {
@@ -102,7 +102,7 @@ impl RemoteWorkspace {
                 max_bytes: CHUNK_BYTES,
                 encoding: FsReadEncoding::Base64,
             };
-            let chunk = self.rpc(&request, None).await?;
+            let chunk = self.control_rpc(&request).await?;
             let bytes = match chunk.content_base64 {
                 Some(encoded) => base64::engine::general_purpose::STANDARD.decode(encoded)?,
                 None => chunk.content.into_bytes(),
