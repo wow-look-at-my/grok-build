@@ -13,7 +13,7 @@ pub struct ReadHistory {
 
 /// The lines one read returns: `count` lines of `text` from the 1-based line `start`.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct ReadWindow<'a> {
+pub(crate) struct ReadWindow<'a> {
     pub text: &'a str,
     pub start: usize,
     pub count: usize,
@@ -36,7 +36,7 @@ impl ReadWindow<'_> {
 
 impl ReadHistory {
     /// `Some` when every line of the window was already shown with the same text. Otherwise records the window.
-    pub(super) fn repeat_notice(
+    pub(crate) fn repeat_notice(
         &mut self,
         path: &Path,
         name: &str,

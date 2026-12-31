@@ -29,6 +29,7 @@ mod observation_tests;
 mod versions;
 use crate::types::schema::GrokIntegerSchema;
 pub use history::ReadHistory;
+pub(crate) use history::ReadWindow;
 /// Configuration for the ReadFile tool, stored as `Params<ReadFileParams>` in Resources.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
