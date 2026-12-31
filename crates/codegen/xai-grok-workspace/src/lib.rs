@@ -57,6 +57,7 @@ pub mod sandbox;
 pub mod sandbox_mode;
 pub mod session;
 pub mod status_config;
+mod system_notify;
 pub(crate) mod telemetry;
 pub use status_config::{ProactiveRefreshConfig, StatusConfig};
 #[cfg(test)]

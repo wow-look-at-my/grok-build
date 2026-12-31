@@ -418,16 +418,6 @@ pub(crate) enum SwapOutcome {
 pub struct WorkspaceHandle {
     pub(crate) shared: Arc<WorkspaceShared>,
 }
-type AcknowledgedNotifyChannel = (
-    xai_grok_tools::notification::types::ToolNotificationHandle,
-    tokio::sync::mpsc::UnboundedReceiver<
-        xai_grok_tools::notification::AcknowledgedToolNotification,
-    >,
-);
-/// Builds with no forwarder. They must not open the channel, because an unread one blocks every delete.
-fn acknowledged_notify_channel(_enabled: bool) -> Option<AcknowledgedNotifyChannel> {
-    None
-}
 /// Client-fs resolution base: request paths resolve against `base`, and `canonical` is its canonicalized form used for containment checks.
 #[derive(Debug)]
 pub(crate) struct ClientFsBase {
@@ -848,7 +838,7 @@ impl WorkspaceHandle {
         let config = tool_config.unwrap_or_else(|| self.shared.default_tool_config.clone());
         let mcp_snapshot = self.shared.mcp_tools_snapshot.load_full();
         let hub_snapshot = self.shared.hub_tools_snapshot.load_full();
-        let system_notify_channel = acknowledged_notify_channel(system_notifications);
+        let system_notify_channel = crate::system_notify::channel(system_notifications);
         let system_notify_handle = system_notify_channel.as_ref().map(|(h, _)| h.clone());
         let (effective, toolset, terminal_backend) = {
             let _span = LocalSpan::enter_with_local_parent("tool_server.toolset_resolve")
@@ -887,6 +877,7 @@ impl WorkspaceHandle {
             system_notify_channel,
         ));
         self.insert_session_guarded(&session)?;
+        crate::system_notify::start(&self.shared, &session);
         tracing::info!(session_id = %session.session_id(), "create_session: new session created");
         record_toolset_swap(
             &self.shared.activity_tracker,
@@ -3033,6 +3024,7 @@ impl WorkspaceHandle {
             session.set_path_virtualization(mapping.clone());
         }
         self.insert_session_guarded(&session)?;
+        crate::system_notify::start(&self.shared, &session);
         record_toolset_swap(&self.shared.activity_tracker, "fork", session.session_id());
         self.finalize_session_setup(&session).await;
         Ok(session)

@@ -59,6 +59,8 @@ struct Session {
     harnesses: HashSet<ConnId>,
     server_id: Option<String>,
     tools: Vec<Value>,
+    /// Tool events that arrived while no harness held the session.
+    missed: Vec<Value>,
     /// Set while no harness holds the session.
     abandoned: Option<Instant>,
 }
@@ -491,7 +493,7 @@ impl State {
                 &request.params,
             ),
             "system.notify" => {
-                self.to_harnesses(&session, method, &request.params);
+                self.notify_or_hold(&session, &request.params);
                 self.reply(from, &request, Ok(json!({})));
             }
             "serve" => {
