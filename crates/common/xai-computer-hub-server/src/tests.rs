@@ -209,7 +209,10 @@ async fn an_unbound_session_reports_that_the_workspace_is_unavailable() {
 async fn a_wrong_secret_is_refused() {
     let hub = start_hub(LONG).await;
     let refused = within(harness_with(&hub, "intruder", "guess")).await;
-    assert!(matches!(refused, Err(ClientError::AuthError(_))));
+    assert!(matches!(
+        refused,
+        Err(ClientError::HandshakeAuthFailed { status: 401, .. })
+    ));
 }
 
 #[tokio::test]
