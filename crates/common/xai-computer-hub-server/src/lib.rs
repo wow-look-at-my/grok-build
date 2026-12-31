@@ -19,6 +19,7 @@ use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 use xai_tool_protocol::{ConnectionKind, HelloMsg, PROTOCOL_VERSION};
 
@@ -69,6 +70,7 @@ impl HubSecrets {
 struct Hub {
     secrets: HubSecrets,
     router: Router,
+    stop: CancellationToken,
 }
 
 /// Serve the hub on `listener` until the task is dropped.
@@ -82,7 +84,10 @@ pub async fn serve(
     let hub = Arc::new(Hub {
         secrets,
         router: Router::default(),
+        stop: CancellationToken::new(),
     });
+    // Each connection runs in a task of its own, which a dropped server would leave behind.
+    let _stop_connections = hub.stop.clone().drop_guard();
     let app = HttpRouter::new()
         .route(HUB_PATH, get(upgrade))
         .with_state(Arc::clone(&hub))
@@ -114,7 +119,11 @@ async fn upgrade(
         )
             .into_response();
     };
-    ws.on_upgrade(move |socket| async move { run_connection(socket, hub, kind, peer).await })
+    ws.on_upgrade(move |socket| async move {
+        let stop = hub.stop.clone();
+        stop.run_until_cancelled(run_connection(socket, hub, kind, peer))
+            .await;
+    })
 }
 
 async fn close(mut socket: WebSocket, code: u16, reason: &'static str) {

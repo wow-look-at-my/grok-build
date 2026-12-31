@@ -5,6 +5,7 @@ mod fs;
 mod mirror;
 mod route;
 mod serve;
+mod terminal;
 #[cfg(test)]
 mod tests;
 
@@ -42,8 +43,12 @@ pub use fs::RemoteFs;
 pub use mirror::Mirror;
 pub(crate) use route::Side;
 pub use serve::{ServeOptions, Serving, serve};
+pub use terminal::RemoteTerminal;
+pub(crate) use terminal::TerminalControlReq;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a call waits for the connection to come back.
+const OFFLINE_GRACE: Duration = Duration::from_secs(15);
 const REFRESH_DELAY: Duration = Duration::from_secs(3);
 const LISTING_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -460,6 +465,7 @@ impl RemoteWorkspace {
         &self,
         request: &R,
     ) -> anyhow::Result<R::Response> {
+        self.online().await?;
         // A fresh latch: the SDK reconnects by itself, so one failure must not fail every later request.
         let client = WorkspaceClient::new(self.control.harness().clone());
         Ok(client.rpc(request).await?)
@@ -499,6 +505,29 @@ impl RemoteWorkspace {
         });
     }
 
+    pub(crate) async fn is_bound(&self, session_id: &str) -> bool {
+        let session = self.sessions.get(session_id).map(|s| Arc::clone(&s));
+        match session {
+            Some(session) => session.bound.lock().await.is_some(),
+            None => false,
+        }
+    }
+
+    /// Wait for the connection, for a limited time. A request that is sent without one runs at some later moment,
+    /// after its caller gave up.
+    async fn online(&self) -> Result<(), ToolError> {
+        let connection = self
+            .control
+            .harness()
+            .connection()
+            .map_err(connection_error)?;
+        let mut online = connection.online();
+        match tokio::time::timeout(OFFLINE_GRACE, online.wait_for(|online| *online)).await {
+            Ok(Ok(_)) => Ok(()),
+            _ => Err(connection_error(format!("{} does not answer", self.url))),
+        }
+    }
+
     async fn forget_binding(&self, session_id: &str) {
         let session = self.sessions.get(session_id).map(|s| Arc::clone(&s));
         if let Some(session) = session
@@ -520,6 +549,7 @@ impl RemoteWorkspace {
         let args = self.to_remote(args);
         let mut bound_again = false;
         let output = loop {
+            self.online().await?;
             let harness = self.bound(session_id).await?;
             let mut remote_ctx = ToolCallContext::new(ctx.call_id.clone());
             remote_ctx.extensions.insert(CancelOnDrop(true));
@@ -560,6 +590,9 @@ impl RemoteWorkspace {
         session_id: Option<&str>,
     ) -> WorkspaceResult<Value> {
         let params = self.paths_to_remote(params);
+        self.online()
+            .await
+            .map_err(|e| WorkspaceError::HubError(e.to_string()))?;
         let client = match session_id.filter(|id| self.sessions.contains_key(*id)) {
             Some(id) => WorkspaceClient::new(
                 self.bound(id)

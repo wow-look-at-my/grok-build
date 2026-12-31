@@ -1629,13 +1629,19 @@ impl WorkspaceHandle {
             + self.upload_queue_pending()
     }
     /// Bookkeeping for a cancelled in-flight tool call: marks it as completed in the activity tracker.
-    /// Does **not** abort execution of the tool; nothing carries a `CancellationToken` to it yet.
+    /// The SDK drops the tool's future. A command outlives that, so it is killed here.
     pub fn cancel_tool_call(&self, session_id: &str, call_id: &str) {
         self.shared.activity_tracker.tool_call_completed(
             call_id,
             Some(session_id),
             xai_grok_session_events::ToolOutcome::Cancelled,
         );
+        let (workspace, session, call) = (self.clone(), session_id.to_owned(), call_id.to_owned());
+        xai_spawn::spawn(async move {
+            if let Ok(terminal) = workspace.session_terminal(&session).await {
+                terminal.kill_foreground_command(&call).await;
+            }
+        });
         tracing::info!(%session_id, %call_id, "cancel_tool_call: marked as completed");
     }
     /// Cancel all in-flight tool calls for a session.

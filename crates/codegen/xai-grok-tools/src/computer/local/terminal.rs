@@ -252,6 +252,10 @@ enum TerminalCommand {
         owner_session_id: String,
     },
 
+    KillForegroundCommand {
+        tool_call_id: String,
+    },
+
     KillTasksByOwner {
         owner_session_id: String,
         reply: oneshot::Sender<()>,
@@ -1160,7 +1164,13 @@ impl LocalTerminalActor {
                 let _ = reply.send(backgrounded);
             }
             TerminalCommand::KillForegroundCommandsByOwner { owner_session_id } => {
-                self.kill_foreground_commands_by_owner(&owner_session_id)
+                self.kill_foreground_where(|p| {
+                    p.owner_session_id.as_deref() == Some(owner_session_id.as_str())
+                })
+                .await;
+            }
+            TerminalCommand::KillForegroundCommand { tool_call_id } => {
+                self.kill_foreground_where(|p| p.tool_call_id == tool_call_id)
                     .await;
             }
             TerminalCommand::KillTasksByOwner {
@@ -2214,15 +2224,11 @@ impl LocalTerminalActor {
         }
     }
 
-    async fn kill_foreground_commands_by_owner(&mut self, owner_session_id: &str) {
+    async fn kill_foreground_where(&mut self, wanted: impl Fn(&ProcessState) -> bool) {
         let fg_ids: Vec<String> = self
             .processes
             .iter()
-            .filter(|(_, p)| {
-                p.owner_session_id.as_deref() == Some(owner_session_id)
-                    && !p.bg_status.is_backgrounded()
-                    && p.is_running()
-            })
+            .filter(|(_, p)| wanted(p) && !p.bg_status.is_backgrounded() && p.is_running())
             .map(|(id, _)| id.clone())
             .collect();
 
@@ -2251,7 +2257,7 @@ impl LocalTerminalActor {
         }
     }
 
-    /// Backgrounded only; foreground tasks go through `kill_foreground_commands_by_owner`.
+    /// Backgrounded only; foreground tasks go through `kill_foreground_where`.
     async fn kill_tasks_by_owner(&mut self, owner_session_id: &str) {
         let owned_ids: Vec<String> = self
             .processes
@@ -2778,6 +2784,15 @@ impl TerminalBackend for LocalTerminalBackend {
                     .await;
             }
         }
+    }
+
+    async fn kill_foreground_command(&self, tool_call_id: &str) {
+        let _ = self
+            .cmd_tx
+            .send(TerminalCommand::KillForegroundCommand {
+                tool_call_id: tool_call_id.to_string(),
+            })
+            .await;
     }
 
     async fn kill_foreground_commands_by_owner(&self, owner_session_id: &str) {

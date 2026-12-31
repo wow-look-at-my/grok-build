@@ -700,6 +700,14 @@ impl WorkspaceRpcHandler {
                 let files = crate::discovery::discover_agents_md(&cwd, true).await;
                 Ok(Value::Array(files))
             }
+            <crate::remote::TerminalControlReq as WorkspaceRpc>::METHOD => {
+                dispatch_op::<crate::remote::TerminalControlReq>(
+                    params,
+                    &self.workspace,
+                    bound_session,
+                )
+                .await
+            }
             <xai_grok_workspace_types::rpc::context::ListTreeReq as WorkspaceRpc>::METHOD => {
                 let req: xai_grok_workspace_types::rpc::context::ListTreeReq =
                     serde_json::from_value(params).map_err(|e| {

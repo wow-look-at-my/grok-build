@@ -374,6 +374,9 @@ pub trait TerminalBackend: Send + Sync {
     /// kill the parent's foreground commands.
     async fn kill_foreground_commands_by_owner(&self, _owner_session_id: &str) {}
 
+    /// Kill one foreground command by its tool call id.
+    async fn kill_foreground_command(&self, _tool_call_id: &str) {}
+
     /// Kill all running background tasks.
     /// Used during subagent teardown to clean up orphaned processes.
     async fn kill_all_background_tasks(&self) {}

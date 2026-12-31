@@ -836,34 +836,44 @@ pub(crate) async fn spawn_session_actor(
             session_base_env.clone(),
         )
     };
+    let remote_terminal = xai_grok_workspace::remote::active().map(|remote| {
+        std::sync::Arc::new(xai_grok_workspace::remote::RemoteTerminal::new(
+            remote.clone(),
+            session_info.id.0.to_string(),
+        )) as std::sync::Arc<dyn xai_grok_tools::computer::types::TerminalBackend>
+    });
     let terminal_backend: std::sync::Arc<dyn xai_grok_tools::computer::types::TerminalBackend> =
-        match terminal_backend_kind {
-            TerminalBackendKind::ReuseParent => parent_terminal_backend
-                .expect("ReuseParent is only selected when a parent backend is present"),
-            TerminalBackendKind::AcpClient => {
-                std::sync::Arc::new(crate::terminal::AcpTerminalAdapter::new(
-                    tool_context.gateway.clone().unwrap(),
-                    tool_context.session_id.clone().unwrap(),
-                ))
-                    as std::sync::Arc<dyn xai_grok_tools::computer::types::TerminalBackend>
-            }
-            TerminalBackendKind::LocalPersistent => {
-                std::sync::Arc::new(LocalTerminalBackend::new_local_with_persistent_shell(
-                    resolve_search_shadows(),
-                    resolve_policy(),
-                    tool_context.process_scope.clone(),
-                ))
-            }
-            TerminalBackendKind::LocalNonPersistent => {
-                let login_shell_capture = crate::util::config::resolve_login_shell_capture(
-                    remote_settings.as_ref().and_then(|r| r.login_shell_capture),
-                );
-                std::sync::Arc::new(LocalTerminalBackend::new_local_with_login_shell_capture(
-                    resolve_search_shadows(),
-                    login_shell_capture,
-                    resolve_policy(),
-                    tool_context.process_scope.clone(),
-                ))
+        if let Some(terminal) = remote_terminal {
+            terminal
+        } else {
+            match terminal_backend_kind {
+                TerminalBackendKind::ReuseParent => parent_terminal_backend
+                    .expect("ReuseParent is only selected when a parent backend is present"),
+                TerminalBackendKind::AcpClient => {
+                    std::sync::Arc::new(crate::terminal::AcpTerminalAdapter::new(
+                        tool_context.gateway.clone().unwrap(),
+                        tool_context.session_id.clone().unwrap(),
+                    ))
+                        as std::sync::Arc<dyn xai_grok_tools::computer::types::TerminalBackend>
+                }
+                TerminalBackendKind::LocalPersistent => {
+                    std::sync::Arc::new(LocalTerminalBackend::new_local_with_persistent_shell(
+                        resolve_search_shadows(),
+                        resolve_policy(),
+                        tool_context.process_scope.clone(),
+                    ))
+                }
+                TerminalBackendKind::LocalNonPersistent => {
+                    let login_shell_capture = crate::util::config::resolve_login_shell_capture(
+                        remote_settings.as_ref().and_then(|r| r.login_shell_capture),
+                    );
+                    std::sync::Arc::new(LocalTerminalBackend::new_local_with_login_shell_capture(
+                        resolve_search_shadows(),
+                        login_shell_capture,
+                        resolve_policy(),
+                        tool_context.process_scope.clone(),
+                    ))
+                }
             }
         };
     drop(terminal_backend_guard);
