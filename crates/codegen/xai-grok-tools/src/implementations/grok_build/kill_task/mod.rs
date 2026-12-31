@@ -249,7 +249,7 @@ mod tests {
     use crate::implementations::grok_build::task::types::{
         SubagentCancelRequest, SubagentCancelTarget, SubagentEvent,
     };
-    use crate::types::resources::{Resources, SharedResources};
+    use crate::types::resources::Resources;
     use crate::types::tool_metadata::test_ctx_with_call_id;
     use std::sync::Arc;
     use std::time::Duration;
