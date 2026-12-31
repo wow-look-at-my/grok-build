@@ -42,6 +42,16 @@ pub(crate) const CONTEXT_LINES: usize = 3;
 /// name of that parameter. A bullet about a parameter that the toolset hides is left out.
 pub(crate) const DESCRIPTION_FULL: &str = r#"Replace text in a file.
 
+${% if params.edit.old_string_end -%}
+Two ways to name the old text:
+1. A few lines: put the exact text in `${{ params.edit.old_string }}`.
+2. A block of any length, by its first and last line: put ONLY its first line in `${{ params.edit.old_string }}` and ONLY its last line in `${{ params.edit.old_string_end }}`. Everything from the first line through the last line becomes `${{ params.edit.new_string }}`. Never send the lines between them. Use this for every function, section or list you replace or delete.
+
+Example, a function on lines 120-159 replaced without sending its body:
+{"${{ params.edit.old_string }}": "fn parse(input: &str) -> Ast {", "${{ params.edit.old_string_end }}": "}",${% if params.edit.start_line and params.edit.end_line %} "${{ params.edit.start_line }}": 120, "${{ params.edit.end_line }}": 159,${% endif %} "${{ params.edit.new_string }}": "fn parse(input: &str) -> Ast {\n    Parser::new(input).run()\n}"}
+
+- The last line of a block is the first later line equal to `${{ params.edit.old_string_end }}`, with the same indentation.${% if params.edit.start_line and params.edit.end_line %} Set `${{ params.edit.start_line }}` and `${{ params.edit.end_line }}` from the read: they pick the right last line when several are equal, and a block that does not fit them changes nothing.${% endif %}
+${% endif -%}
 ${% if tools.by_kind.read -%}
 - `${{ tools.by_kind.read }}` puts "LINE_NUMBER→" in front of some lines. That prefix is not part of the file: match only what comes after the →, with its exact indentation.
 ${% endif -%}
@@ -50,9 +60,6 @@ ${% if params.edit.start_line -%}
 - If `${{ params.edit.old_string }}` appears more than once, set `${{ params.edit.start_line }}` to the line it starts on, or set `${{ params.edit.replace_all }}` to change every occurrence (handy for renaming an identifier).
 ${% else -%}
 - If `${{ params.edit.old_string }}` appears more than once, add surrounding lines to make it unique, or set `${{ params.edit.replace_all }}` to change every occurrence (handy for renaming an identifier).
-${% endif -%}
-${% if params.edit.old_string_end -%}
-- To replace or delete a block of several lines, do not send the block. Put its first line in `${{ params.edit.old_string }}` and its last line in `${{ params.edit.old_string_end }}`. Everything from the first line through the last line becomes `${{ params.edit.new_string }}`. The last line is the first later line equal to `${{ params.edit.old_string_end }}`${% if params.edit.end_line %}; set `${{ params.edit.start_line }}` and `${{ params.edit.end_line }}` so the tool can check the length of the block${% endif %}.
 ${% endif -%}
 ${% if params.edit.more_edits -%}
 - To change several places in one file, make one call and put the other changes in `${{ params.edit.more_edits }}`. One small edit for each place is better than one large edit that spans them.
@@ -65,16 +72,13 @@ ${% endif -%}
 /// One more edit of a call. Each field has the meaning of the top-level field with its name.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct SearchReplaceEdit {
-    pub old_string: String,
-    pub new_string: String,
-    #[serde(
-        default,
-        deserialize_with = "crate::types::schema::deserialize_lenient_bool",
-        skip_serializing_if = "std::ops::Not::not"
+    #[schemars(
+        description = "The text to replace${% if params.edit.old_string_end %}, or only the first line of a block that ${{ params.edit.old_string_end }} ends${% endif %}."
     )]
-    pub replace_all: bool,
+    pub old_string: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
+    #[schemars(description = "Only the last line of the block.")]
     pub old_string_end: Option<String>,
     #[serde(
         default,
@@ -82,6 +86,9 @@ pub struct SearchReplaceEdit {
         skip_serializing_if = "Option::is_none"
     )]
     #[schemars(with = "LenientNumberSchemaMin0")]
+    #[schemars(
+        description = "The line number where the old text starts, in the file before this call."
+    )]
     pub start_line: Option<u64>,
     #[serde(
         default,
@@ -89,7 +96,19 @@ pub struct SearchReplaceEdit {
         skip_serializing_if = "Option::is_none"
     )]
     #[schemars(with = "LenientNumberSchemaMin0")]
+    #[schemars(
+        description = "The line number of the last line of the block, in the file before this call."
+    )]
     pub end_line: Option<u64>,
+    #[schemars(description = "The new text. An empty string deletes the old text.")]
+    pub new_string: String,
+    #[serde(
+        default,
+        deserialize_with = "crate::types::schema::deserialize_lenient_bool",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    #[schemars(description = "Replace all occurrences (default false).")]
+    pub replace_all: bool,
 }
 /// Input for the search_replace tool.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
@@ -98,24 +117,14 @@ pub struct SearchReplaceInput {
         description = "The path to the file to modify. You can use either a relative path in the workspace or an absolute path."
     )]
     pub file_path: String,
-    #[schemars(description = "The text to replace")]
+    #[schemars(
+        description = "The text to replace.${% if params.edit.old_string_end %} For a block of several lines, send ONLY its first line here and its last line in ${{ params.edit.old_string_end }}, not the lines between.${% endif %}"
+    )]
     pub old_string: String,
-    #[schemars(
-        description = "The text to replace it with (must be different from ${{ params.edit.old_string }})"
-    )]
-    pub new_string: String,
-    #[serde(
-        default,
-        deserialize_with = "crate::types::schema::deserialize_lenient_bool"
-    )]
-    #[schemars(
-        description = "Replace all occurrences of ${{ params.edit.old_string }} (default false)"
-    )]
-    pub replace_all: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     #[schemars(
-        description = "The whole last line of a block. When set, ${{ params.edit.old_string }} is the first line of the block, and the block from its first line through its last line is replaced."
+        description = "ONLY the last line of the block to replace, whole and with its indentation. Everything from the line in ${{ params.edit.old_string }} through this line is replaced. Omit it when ${{ params.edit.old_string }} holds all of the old text."
     )]
     pub old_string_end: Option<String>,
     #[serde(
@@ -135,9 +144,21 @@ pub struct SearchReplaceInput {
     )]
     #[schemars(with = "LenientNumberSchemaMin0")]
     #[schemars(
-        description = "The line number of the last line of the block. Used only with ${{ params.edit.old_string_end }}."
+        description = "The line number of the last line of the block. Send it with ${{ params.edit.old_string_end }}: it picks the right last line when several lines are equal to it."
     )]
     pub end_line: Option<u64>,
+    #[schemars(
+        description = "The text to replace it with (must be different from the old text). An empty string deletes the old text."
+    )]
+    pub new_string: String,
+    #[serde(
+        default,
+        deserialize_with = "crate::types::schema::deserialize_lenient_bool"
+    )]
+    #[schemars(
+        description = "Replace all occurrences of ${{ params.edit.old_string }} (default false)"
+    )]
+    pub replace_all: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(
         description = "More edits to the same file. Each has the fields of this call, without the file path. Every edit is matched against the file as it was before the call, and an edit that fails does not stop the others."
@@ -693,8 +714,12 @@ async fn handle_replacement(
         let not_found = SearchReplaceOutput::NoMatchesFound(
             crate::types::output::NoMatchesFoundError {
                 message: format!(
-                    "The string to replace was not found in the file, use the {} tool to see the correct string.{}{}{}",
-                    read_name, user_edit_hint, hint, confusable_hint
+                    "The string to replace was not found in the file, use the {} tool to see the correct string.{}{}{}{}",
+                    read_name,
+                    user_edit_hint,
+                    hint,
+                    confusable_hint,
+                    report::missed_long_text_hint(spec, &names).unwrap_or_default()
                 ),
                 file_path: path.to_path_buf(),
                 file_snapshot_at_edit: None,
