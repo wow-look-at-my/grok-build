@@ -143,6 +143,9 @@ impl ReadObservation {
         use crate::types::output::ReadFileOutput;
         match output {
             ReadFileOutput::FileContent(content) => self.note_early_content(content),
+            ReadFileOutput::AlreadyRead(notice) => {
+                self.finish_success(line_count(notice), notice.len())
+            }
             ReadFileOutput::PdfPageImages(_) | ReadFileOutput::ImageContent(_) => {
                 self.note_media_success()
             }

@@ -20,11 +20,15 @@ use crate::types::skill_discovery_tracker::SkillManager;
 use crate::types::template_renderer::TemplateRenderer;
 use crate::types::tool::{ToolKind, ToolNamespace};
 use std::sync::LazyLock;
+mod history;
+#[cfg(test)]
+mod history_tests;
 mod observation;
 #[cfg(test)]
 mod observation_tests;
 mod versions;
 use crate::types::schema::GrokIntegerSchema;
+pub use history::ReadHistory;
 /// Configuration for the ReadFile tool, stored as `Params<ReadFileParams>` in Resources.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -615,6 +619,11 @@ pub(crate) async fn run_read_file(
         candidate => candidate,
     };
     let windowed = whole_read.is_none();
+    let mut shown = history::ReadWindow {
+        text: &file_content,
+        start: 1,
+        count: total_lines,
+    };
     let (mut extracted, stored_offset, stored_limit, mut remainder_marker) = match whole_read {
         Some(full) => {
             observed.note_whole_read(is_skill_markdown(&joined_path));
@@ -624,6 +633,8 @@ pub(crate) async fn run_read_file(
             let start_line = resolve_read_start_line(&file_content, input.offset);
             let remaining = total_lines.saturating_sub(start_line.saturating_sub(1));
             let window = input.limit.unwrap_or(usize::MAX).min(max_lines);
+            shown.start = start_line;
+            shown.count = window;
             let extracted =
                 extract_file_content_lines(&file_content, input.offset, Some(window), total_lines);
             observed.note_window(
@@ -650,6 +661,7 @@ pub(crate) async fn run_read_file(
         // The byte budget writes its own resume marker.
         if extracted.content.len() > budget {
             remainder_marker = None;
+            shown.count = lines_within_byte_budget(&extracted.content, budget);
         }
         observed.note_byte_budget(budget, extracted.content.len());
         extracted = apply_byte_budget(
@@ -710,6 +722,17 @@ pub(crate) async fn run_read_file(
         };
         observed.reject_tokens();
         return Ok(ReadFileOutput::FileTooLarge(msg));
+    }
+    let repeat_notice = if is_legacy {
+        None
+    } else {
+        let mut res = resources.lock().await;
+        res.get_mut::<ReadHistory>()
+            .and_then(|history| history.repeat_notice(&path, &input.path, shown))
+    };
+    if let Some(notice) = repeat_notice {
+        observed.finish_success(observation::line_count(&notice), notice.len());
+        return Ok(ReadFileOutput::AlreadyRead(notice));
     }
     if let Some(flag) = streamable_out {
         *flag = true;

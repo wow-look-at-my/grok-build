@@ -128,6 +128,12 @@ pub(crate) fn acp_tool_update(
                     ))]);
                     (content, acp::ToolCallStatus::Completed)
                 }
+                ReadFileOutput::AlreadyRead(notice) => {
+                    let content = Some(vec![acp::ToolCallContent::from(acp::ContentBlock::Text(
+                        acp::TextContent::new(notice.clone()),
+                    ))]);
+                    (content, acp::ToolCallStatus::Completed)
+                }
                 ReadFileOutput::FileNotFound(error_msg)
                 | ReadFileOutput::IsADirectory(error_msg)
                 | ReadFileOutput::PermissionDenied(error_msg)
