@@ -1063,19 +1063,29 @@ fn d_in_a_sub_sheet_resets_the_row_in_focus() {
 /// A sub-sheet that is taller than the screen scrolls: the row in focus is always drawn.
 #[test]
 fn a_tall_sub_sheet_keeps_the_row_in_focus_on_screen() {
-    let mut s = make_state();
     let children = sheet_rows("goal_tuning");
-    assert!(s.focus_key(children[0]));
-    let area = Rect::new(0, 0, 80, 18);
-    for (idx, key) in children.iter().enumerate() {
-        let mut buf = Buffer::empty(area);
-        render_settings_modal(&mut buf, area, &mut s, false, None);
-        let label = s.registry.find(key).expect("registered").label;
-        let rect = s.picker_choice_rects[idx];
-        assert_eq!(rect.height, 1, "`{key}` is in focus but not drawn");
-        let drawn = buf_row_text(&buf, rect.y, area.x, area.width);
-        assert!(drawn.contains(label), "row {idx}: {drawn:?}");
-        handle_settings_key(&mut s, &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    for height in [18, 24] {
+        let mut s = make_state();
+        assert!(s.focus_key(children[0]));
+        let area = Rect::new(0, 0, 80, height);
+        for (idx, key) in children.iter().enumerate() {
+            let mut buf = Buffer::empty(area);
+            render_settings_modal(&mut buf, area, &mut s, false, None);
+            let meta = s.registry.find(key).expect("registered");
+            let rect = s.picker_choice_rects[idx];
+            assert_eq!(rect.height, 1, "{height} lines: `{key}` is not drawn");
+            let drawn = buf_row_text(&buf, rect.y, area.x, area.width);
+            assert!(drawn.contains(meta.label), "row {idx}: {drawn:?}");
+            if height == 24 {
+                let head = meta.description.split_whitespace().next().unwrap();
+                assert!(
+                    (rect.y + 1..height)
+                        .any(|y| buf_row_text(&buf, y, area.x, area.width).contains(head)),
+                    "`{key}`: its description is not under the list"
+                );
+            }
+            handle_settings_key(&mut s, &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        }
     }
 }
 

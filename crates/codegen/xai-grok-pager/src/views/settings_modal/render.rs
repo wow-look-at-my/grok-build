@@ -1308,14 +1308,23 @@ pub(super) fn take_picker_choice_rects() -> Vec<Rect> {
 
 /// The first row a group sub-sheet draws, so that the row in focus stays on screen.
 /// The list gives up the lines the focused row's description needs, but never more than half of them.
-fn first_group_row(rows: usize, focused: usize, height: usize, description: usize) -> usize {
+/// Returns that row and the number of rows to draw.
+fn group_rows_shown(
+    rows: usize,
+    focused: usize,
+    height: usize,
+    description: usize,
+) -> (usize, usize) {
     let below = if description == 0 { 0 } else { description + 1 };
     let list = height.saturating_sub(below.min(height / 2)).max(1);
     if rows <= list {
-        return 0;
+        return (0, rows);
     }
-    (focused + 1).saturating_sub(list)
+    ((focused + 1).saturating_sub(list), list)
 }
+
+/// A sub-sheet with fewer lines than this draws its rows only. The breadcrumb still names the sheet.
+const GROUP_HEADER_MIN_HEIGHT: u16 = 6;
 
 /// Render the group sub-sheet: title, description, and one row per child Bool toggle (`<marker> <Label> … <on/off>`).
 /// Returns the per-child hit-rects (parallel to the group's children) for mouse routing.
@@ -1338,18 +1347,19 @@ fn render_picking_group(
         return Vec::new();
     }
 
-    // Chooser shape: title + gap (2 rows) before the description renders
-    let header_rows = render_sub_pane_header(
-        buf,
-        area,
-        theme,
-        group_meta.label,
-        group_meta.description,
-        2,
-    );
-    if area.height <= header_rows {
-        return Vec::new();
-    }
+    // The title and its gap take a couple of rows. The description gives way when it would leave few rows for the list.
+    let header_rows = if area.height < GROUP_HEADER_MIN_HEIGHT {
+        0
+    } else {
+        render_sub_pane_header(
+            buf,
+            area,
+            theme,
+            group_meta.label,
+            group_meta.description,
+            GROUP_HEADER_MIN_HEIGHT,
+        )
+    };
     let mut y = area.y + header_rows;
     let area_end = area.y + area.height;
 
@@ -1360,7 +1370,7 @@ fn render_picking_group(
         .filter(|d| !d.trim().is_empty())
         .map(|d| wrap_description(d, area.width.saturating_sub(PICKER_PREFIX_W)))
         .unwrap_or_default();
-    let first = first_group_row(
+    let (first, shown) = group_rows_shown(
         children.len(),
         child_idx,
         usize::from(area_end - y),
@@ -1368,7 +1378,7 @@ fn render_picking_group(
     );
 
     let mut rects: Vec<Rect> = vec![Rect::default(); children.len()];
-    for (i, child_key) in children.iter().enumerate().skip(first) {
+    for (i, child_key) in children.iter().enumerate().skip(first).take(shown) {
         if y >= area_end {
             break;
         }
