@@ -1449,7 +1449,12 @@ impl MvpAgent {
             workspace_identity,
             project_lsp_trusted,
         ) {
-            Ok(handle) => xai_grok_workspace::WorkspaceOps::local(handle),
+            Ok(handle) => match xai_grok_workspace::remote::active() {
+                Some(remote) => {
+                    xai_grok_workspace::WorkspaceOps::proxy(remote.clone(), handle)
+                }
+                None => xai_grok_workspace::WorkspaceOps::local(handle),
+            },
             Err(e) => {
                 tracing::error!(
                     error = %e,
@@ -1470,7 +1475,8 @@ impl MvpAgent {
         &self,
     ) -> Result<xai_grok_workspace::WorkspaceOps, acp::Error> {
         let ops = self.ensure_local_workspace_ops()?;
-        if let Some(handle) = ops.workspace_handle() && !handle.has_client_ext_sink() {
+        let handle = ops.session_host();
+        if !handle.has_client_ext_sink() {
             let gw = self.gateway.clone();
             handle
                 .set_client_ext_sink(
@@ -4253,6 +4259,10 @@ impl MvpAgent {
                 cwd.as_path().to_path_buf(),
                 load_envrc && project_env_trusted,
             ));
+        let remote = xai_grok_workspace::remote::active();
+        let prompt_display_cwd = remote
+            .map(|remote| remote.remote_path(cwd.as_path()))
+            .or(prompt_display_cwd);
         let use_acp_fs = client_fs_read && client_fs_write;
         let fs_notify_config = init
             .client_capabilities
@@ -4286,7 +4296,11 @@ impl MvpAgent {
                 }
                 Some(ClientFsConfig { fs, mode })
             });
-        let fs: Arc<dyn xai_grok_workspace::file_system::AsyncFileSystem> = if use_acp_fs {
+        let fs: Arc<dyn xai_grok_workspace::file_system::AsyncFileSystem> = if let Some(remote) = remote {
+            Arc::new(
+                xai_grok_workspace::remote::RemoteFs::new(remote.clone(), cwd.to_path_buf()),
+            )
+        } else if use_acp_fs {
             let mut acp_fs = AcpSessionFs::new(
                 cwd.to_path_buf(),
                 session_info.id.clone(),

@@ -1,0 +1,31 @@
+[package]
+license = "Apache-2.0"
+name = "xai-computer-hub-server"
+version = "0.1.0"
+edition.workspace = true
+description = "A self-hosted hub: routes tool calls between a tool harness and a workspace tool server."
+
+[dependencies]
+axum = { workspace = true, features = ["ws"] }
+futures = { workspace = true }
+parking_lot = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+subtle = { workspace = true }
+tokio = { workspace = true, features = ["net", "rt", "sync", "time", "macros"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing = { workspace = true }
+uuid = { workspace = true }
+xai-spawn = { workspace = true }
+xai-tool-protocol = { workspace = true }
+
+[dev-dependencies]
+async-trait = { workspace = true }
+tokio = { workspace = true, features = ["full"] }
+url = { workspace = true }
+xai-computer-hub-sdk = { workspace = true }
+xai-tool-runtime = { workspace = true }
+xai-tool-types = { workspace = true }
+
+[lints]
+workspace = true

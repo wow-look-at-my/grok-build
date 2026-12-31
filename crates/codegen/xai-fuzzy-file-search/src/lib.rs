@@ -174,6 +174,9 @@ fn choose_walk_mode(nucleo_enabled: bool, probe: impl Fn(usize) -> bool) -> Walk
     }
 }
 
+/// Lists the paths to match in place of a walk. A folder ends with `/`. The argument asks for hidden and ignored paths too.
+pub type Listing = Arc<dyn Fn(bool) -> Vec<String> + Send + Sync>;
+
 /// A very fast fuzzy matcher that does ignore-walking. Both happen in background threads.
 pub struct FuzzyFileMatcher {
     root: PathBuf,
@@ -186,6 +189,7 @@ pub struct FuzzyFileMatcher {
     cancel: Arc<AtomicBool>,
     top_entries: Vec<FuzzyMatchResult>,
     dirs: bool,
+    listing: Option<Listing>,
 }
 
 impl FuzzyFileMatcher {
@@ -225,6 +229,60 @@ impl FuzzyFileMatcher {
             query: String::new(),
             top_entries: Vec::new(),
             dirs: false,
+            listing: None,
+        }
+    }
+
+    /// A matcher over paths that something else lists, such as another
+    /// machine.
+    pub fn from_listing(listing: Listing) -> Self {
+        let mut matcher = Self::new(Path::new(""));
+        matcher.listing = Some(listing);
+        matcher
+    }
+
+    fn restart_listing(&mut self, listing: &Listing, hidden: bool) {
+        self.join_walk();
+        let entries = listing(hidden);
+        let split = |entry: &str| match entry.strip_suffix('/') {
+            Some(dir) => (dir.to_owned(), true),
+            None => (entry.to_owned(), false),
+        };
+        self.top_entries = entries
+            .iter()
+            .map(|entry| split(entry))
+            .filter(|(path, _)| !path.contains('/'))
+            .map(|(path, is_dir)| FuzzyMatchResult {
+                path: path.into(),
+                score: 0,
+                indices: Vec::new(),
+                is_dir,
+            })
+            .collect();
+        let Some(nucleo) = self.nucleo.as_mut() else {
+            return;
+        };
+        nucleo.restart(true);
+        let injector = nucleo.injector();
+        nucleo.tick(0);
+        for entry in &entries {
+            let (path, is_dir) = split(entry);
+            injector.push(MatchEntry { is_dir }, |_entry, columns| {
+                if let Some(col) = columns.get_mut(0) {
+                    *col = path.into();
+                }
+            });
+        }
+    }
+
+    /// Restart the walk with or without the hidden and ignored paths.
+    pub fn restart_walk_hidden(&mut self, hidden: bool) {
+        if let Some(listing) = self.listing.clone() {
+            self.restart_listing(&listing, hidden);
+        } else if hidden {
+            self.restart_walk_with(|w| w.hidden(false).ignore(false).git_ignore(false));
+        } else {
+            self.restart_walk();
         }
     }
 
@@ -604,6 +662,8 @@ pub struct FuzzyFileMatcherDaemon {
     /// Served capability. `Disabled` means the worker thread was refused, so
     /// `get` yields only empty results; `BrowseOnly` still returns browse hits.
     mode: MatcherMode,
+    /// A listing can wait for a network, so a drop must not wait for it.
+    detach: bool,
 }
 
 impl FuzzyFileMatcherDaemon {
@@ -612,6 +672,7 @@ impl FuzzyFileMatcherDaemon {
         let (tx, rx) = sync_channel(1024);
 
         let matcher_mode = matcher.mode();
+        let detach = matcher.listing.is_some();
         let res = results.clone();
         let handle = thread::Builder::new()
             .name("fuzzy-daemon".into())
@@ -627,15 +688,8 @@ impl FuzzyFileMatcherDaemon {
                     };
                     match msg {
                         Ok(FuzzyMatcherDaemonMessage::RestartWalk { hidden }) => {
-                            if !hidden {
-                                tracing::trace!("restarting normal walk");
-                                matcher.restart_walk();
-                            } else {
-                                tracing::trace!("restarting hidden walk");
-                                matcher.restart_walk_with(|w| {
-                                    w.hidden(false).ignore(false).git_ignore(false)
-                                });
-                            }
+                            tracing::trace!(hidden, "restarting the walk");
+                            matcher.restart_walk_hidden(hidden);
                             generation += 1;
                             *results.lock().unwrap() = FuzzyMatcherDaemonResults::default();
                             done = false;
@@ -686,6 +740,7 @@ impl FuzzyFileMatcherDaemon {
             tx,
             handle,
             mode,
+            detach,
         }
     }
 
@@ -726,7 +781,9 @@ impl Drop for FuzzyFileMatcherDaemon {
         let _ = self.tx.send(FuzzyMatcherDaemonMessage::Stop);
         // Join for deterministic teardown: the loop breaks on Stop and dropping
         // the matcher cancels the walk. `None` if the thread never spawned.
-        if let Some(handle) = self.handle.take() {
+        if let Some(handle) = self.handle.take()
+            && !self.detach
+        {
             let _ = handle.join();
         }
     }
@@ -775,6 +832,27 @@ mod tests {
         assert!(matcher.tick(10).done, "a disabled tick is immediately done");
         assert_eq!(matcher.num_items(), 0);
         assert!(matcher.get_top_k(10).is_empty());
+    }
+
+    #[test]
+    fn a_listing_replaces_the_walk() {
+        let mut matcher = FuzzyFileMatcher::from_listing(Arc::new(|hidden| {
+            let mut paths = vec!["src/".to_owned(), "src/main.rs".to_owned()];
+            if hidden {
+                paths.push(".env".to_owned());
+            }
+            paths
+        }));
+        matcher.restart_walk_hidden(false);
+        let top = matcher.get_top_k(10);
+        assert_eq!(top.len(), 1);
+        assert!(top[0].is_dir && top[0].path.to_string() == "src");
+        matcher.set_query("main", false);
+        drain_until_done(&mut matcher);
+        assert_eq!(matcher.get_top_k(10)[0].path.to_string(), "src/main.rs");
+        matcher.set_query("", false);
+        matcher.restart_walk_hidden(true);
+        assert_eq!(matcher.get_top_k(10).len(), 2);
     }
 
     #[test]

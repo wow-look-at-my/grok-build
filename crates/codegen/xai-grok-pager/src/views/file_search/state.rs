@@ -50,6 +50,29 @@ fn accept_text(path: &str, at_end: bool) -> String {
     text
 }
 
+/// The matcher for `root`. In proxy mode the folder here holds no code, so the remote machine lists the files.
+fn matcher_for(root: &Path) -> FuzzyFileMatcher {
+    let Some(remote) = xai_grok_workspace::remote::active() else {
+        return FuzzyFileMatcher::new(root);
+    };
+    FuzzyFileMatcher::from_listing(Arc::new(move |hidden| {
+        match remote.list_tree_blocking(hidden) {
+            Ok(tree) => {
+                if tree.truncated {
+                    tracing::warn!(
+                        "the remote workspace has too many files; @ completes only a part"
+                    );
+                }
+                tree.entries
+            }
+            Err(e) => {
+                tracing::error!("cannot list the files of the remote workspace: {e:#}");
+                Vec::new()
+            }
+        }
+    }))
+}
+
 /// File search state for @-completion.
 pub struct FileSearchState {
     /// Directory the matcher walks.
@@ -120,8 +143,7 @@ impl FileSearchState {
     /// The first `@`-keystroke pays a one-time cost on the UI thread: building the daemon spawns the nucleo matcher pool and the walker.
     fn ensure_daemon(&mut self) -> &mut FuzzyFileMatcherDaemon {
         if self.daemon.is_none() {
-            let daemon =
-                FuzzyFileMatcherDaemon::new(FuzzyFileMatcher::new(&self.root), MATCHER_TOP_K);
+            let daemon = FuzzyFileMatcherDaemon::new(matcher_for(&self.root), MATCHER_TOP_K);
             self.daemon = Some(daemon);
             #[cfg(test)]
             {

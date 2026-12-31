@@ -29,6 +29,7 @@ pub struct TerminalRunRequest {
     pub output_file: Option<PathBuf>,
 }
 
+#[derive(Debug, Default)]
 pub struct TerminalRunResult {
     pub combined_output: String,
     pub exit_code: Option<i32>,

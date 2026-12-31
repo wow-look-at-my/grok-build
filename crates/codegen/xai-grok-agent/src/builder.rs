@@ -25,6 +25,7 @@ pub struct AgentBuilder {
     /// Forked sessions: the real `working_directory` is an overlay/worktree path that must stay hidden from the model,
     /// so the system prompt shows this instead; tool execution keeps the real path.
     prompt_working_directory: Option<String>,
+    prompt_host: Option<PromptHost>,
     terminal_backend: Arc<dyn TerminalBackend>,
     fs_backend: Arc<dyn AsyncFileSystem>,
     mcp_file_input_preparation: bool,
@@ -304,6 +305,7 @@ impl AgentBuilder {
         Self {
             working_directory,
             prompt_working_directory: None,
+            prompt_host: None,
             terminal_backend,
             fs_backend: Arc::new(xai_grok_tools::computer::local::LocalFs),
             mcp_file_input_preparation: false,
@@ -703,6 +705,11 @@ impl AgentBuilder {
     }
     pub fn with_context_window(mut self, tokens: u64) -> Self {
         self.context_window_tokens = Some(tokens);
+        self
+    }
+    /// Describe another machine in the prompt, for tools that run there.
+    pub fn with_prompt_host(mut self, host: PromptHost) -> Self {
+        self.prompt_host = Some(host);
         self
     }
     pub fn with_prompt_working_directory(mut self, cwd: String) -> Self {
@@ -1363,6 +1370,10 @@ impl AgentBuilder {
         let display_working_dir = self
             .prompt_working_directory
             .unwrap_or_else(|| self.working_directory.to_string_lossy().into_owned());
+        let host = self.prompt_host.unwrap_or_else(|| PromptHost {
+            os: std::env::consts::OS.to_string(),
+            shell: resolve_shell_for_prompt(),
+        });
         let prompt_context = PromptContext {
             version: 1,
             prompt_mode: definition.prompt_mode.clone(),
@@ -1379,8 +1390,8 @@ impl AgentBuilder {
             memory_workspace_path: self.memory_workspace_path,
             role_instructions: self.role_instructions,
             persona_instructions: self.persona_instructions,
-            os_name: Some(std::env::consts::OS.to_string()),
-            shell_path: Some(resolve_shell_for_prompt()),
+            os_name: Some(host.os),
+            shell_path: Some(host.shell),
             working_directory: Some(display_working_dir),
             current_date: Some(
                 now.with_timezone(&chrono::Local)
@@ -1494,6 +1505,12 @@ pub(crate) fn task_tool_description(
 const TASK_PERMISSION_NOTE: &str = "\n\nA sub-agent runs under this session's permission \
      rules, approvals and denials. A command denied to you is denied to it too, so do not \
      delegate a denied action.";
+/// The machine that runs the tools.
+#[derive(Debug, Clone)]
+pub struct PromptHost {
+    pub os: String,
+    pub shell: String,
+}
 fn resolve_shell_for_prompt() -> String {
     #[cfg(unix)]
     {

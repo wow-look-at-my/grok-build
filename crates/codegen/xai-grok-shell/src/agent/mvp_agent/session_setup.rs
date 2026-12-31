@@ -147,7 +147,9 @@ impl AttachPolicy {
         match op {
             AttachOperation::Load => Self {
                 no_replay: parse_no_replay(meta),
-                restore_code: explicit_restore_code.unwrap_or(agent_restore_code),
+                // Restoring moves the checkout in the session folder, which is not here in proxy mode.
+                restore_code: explicit_restore_code.unwrap_or(agent_restore_code)
+                    && xai_grok_workspace::remote::active().is_none(),
             },
             AttachOperation::Resume => Self {
                 no_replay: true,
@@ -234,6 +236,13 @@ impl MvpAgent {
     ) -> Result<SessionWorkspace, acp::Error> {
         let cwd = AbsPathBuf::new(cwd.to_path_buf())
             .map_err(|e| acp::Error::invalid_params().data(e.to_string()))?;
+        xai_grok_workspace::remote::check_session_cwd(cwd.as_path())
+            .map_err(|e| acp::Error::invalid_params().data(e.to_string()))?;
+        if let Some(remote) = xai_grok_workspace::remote::active()
+            && let Err(e) = remote.refresh_context().await
+        {
+            tracing::error!("the session uses the project context of an earlier session: {e:#}");
+        }
         let remote_settings = self.cfg.borrow().remote_settings.clone();
         self.report_setup_phase(SessionSetupPhase::FolderTrust);
         let (_allowed, trust_scan) =

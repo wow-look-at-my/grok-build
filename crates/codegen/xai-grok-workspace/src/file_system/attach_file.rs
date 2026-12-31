@@ -46,13 +46,20 @@ impl FileReference {
 /// Cursor clients get `<code_selection>`; others get `<file_contents>`.
 /// Content over [`MAX_FILE_TOKENS`] becomes a metadata-only stub so the model still knows the file exists.
 pub async fn render_file_reference(file_ref: FileReference, is_cursor: bool) -> Option<String> {
-    let read_file = tokio::fs::read(&file_ref.path).await;
-    let file_content = if let Ok(read_file_output) = read_file {
+    let remote = crate::remote::active();
+    let read_file = match remote {
+        Some(remote) => remote.read_file(&file_ref.path).await.ok(),
+        None => tokio::fs::read(&file_ref.path).await.ok(),
+    };
+    let file_content = if let Some(read_file_output) = read_file {
         String::from_utf8(read_file_output).ok()
     } else {
         None
     };
-    let path = file_ref.path.to_string_lossy();
+    let path = match remote {
+        Some(remote) => remote.remote_path(&file_ref.path),
+        None => file_ref.path.to_string_lossy().into_owned(),
+    };
     let start_line = file_ref.start_line;
     let end_line = file_ref.end_line;
     file_content
