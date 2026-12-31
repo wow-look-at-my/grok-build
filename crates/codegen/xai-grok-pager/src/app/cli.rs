@@ -3,6 +3,7 @@ use clap::{ArgAction, Parser, Subcommand, ValueHint};
 use clap_complete::Shell;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use xai_grok_shell::agent::RemoteAgent;
 /// Top-level commands for the pager binary.
 #[derive(Debug, Clone, Subcommand)]
 pub enum Command {
@@ -366,7 +367,6 @@ pub struct ServeArgs {
     #[arg(
         long,
         value_name = "SECRET",
-        requires = "remote",
         env = "GROK_AGENT_REMOTE_SECRET",
         hide_env_values = true
     )]
@@ -1261,9 +1261,20 @@ mod tests {
         let keyed = "ws://box:2419/ws?server-key=in-url";
         for (extra, sent) in [
             (vec!["serve", "--remote", remote], None),
-            (vec!["serve", "--remote", remote, "--secret", "local"], Some("local")),
             (
-                vec!["serve", "--remote", remote, "--secret", "local", "--remote-secret", "far"],
+                vec!["serve", "--remote", remote, "--secret", "local"],
+                Some("local"),
+            ),
+            (
+                vec![
+                    "serve",
+                    "--remote",
+                    remote,
+                    "--secret",
+                    "local",
+                    "--remote-secret",
+                    "far",
+                ],
                 Some("far"),
             ),
             (vec!["serve", "--remote", keyed, "--secret", "local"], None),
@@ -1277,7 +1288,6 @@ mod tests {
             assert_eq!(picked.secret(), sent, "{extra:?}");
         }
         assert!(remote_of(&serve_args(&["serve"]).unwrap()).is_none());
-        assert!(serve_args(&["serve", "--remote-secret", "far"]).is_err());
     }
     #[test]
     fn local_agent_flags_names_every_flag_a_proxy_cannot_honor() {

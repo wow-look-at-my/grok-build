@@ -1598,6 +1598,9 @@ async fn run_agent_command(
         Some(AgentCmd::Serve(a)) => {
             let mut agent_config = agent_config.clone();
             apply_headless_args_to_config(&a.headless, &mut agent_config);
+            if a.remote_secret.is_some() {
+                eprintln!("grok: the remote secret has no effect without --remote");
+            }
             let secret = a.get_secret();
             let server_config = xai_grok_shell::agent::ServerConfig {
                 bind_addr: a.bind,
