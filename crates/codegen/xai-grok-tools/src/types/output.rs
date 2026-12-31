@@ -250,6 +250,8 @@ pub struct PdfPageImages {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum ReadFileOutput {
     FileContent(FileContent),
+    /// Every requested line is unchanged and already in the conversation. Holds the notice for the model
+    AlreadyRead(String),
     /// Target file does not exist
     FileNotFound(String),
     /// Target path is a directory, not a file
@@ -585,6 +587,7 @@ impl ToolOutput {
             ToolOutput::ListDir(_) => true,
             ToolOutput::ReadFile(
                 ReadFileOutput::FileContent(_)
+                | ReadFileOutput::AlreadyRead(_)
                 | ReadFileOutput::ImageContent(_)
                 | ReadFileOutput::PdfPageImages(_),
             ) => false,
@@ -630,6 +633,7 @@ impl ToolOutput {
                     }
                 }
                 ReadFileOutput::FileContent(file_content) => file_content.content.clone(),
+                ReadFileOutput::AlreadyRead(notice) => notice.clone(),
                 ReadFileOutput::ImageContent(image_content) => {
                     format!(
                         "[Image content of type: {} is included inline in this tool result]",
