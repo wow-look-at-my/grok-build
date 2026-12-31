@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use base64::Engine as _;
 use base64::engine::general_purpose;
 
+use crate::implementations::grok_build::read_file::{ReadHistory, ReadWindow};
 use crate::types::output::{FileContent, ImageContent, ReadFileOutput};
 use crate::types::requirements::Expr;
 #[allow(unused_imports)]
@@ -328,6 +329,20 @@ impl xai_tool_runtime::Tool for ReadTool {
 
             raw_lines.push(line);
             byte_count += line_byte_len;
+        }
+
+        let shown = ReadWindow {
+            text: &file_content,
+            start: offset,
+            count: raw_lines.len(),
+        };
+        let repeat_notice = resources
+            .lock()
+            .await
+            .get_mut::<ReadHistory>()
+            .and_then(|history| history.repeat_notice(&path, &input.file_path, shown));
+        if let Some(notice) = repeat_notice {
+            return Ok(ReadFileOutput::AlreadyRead(notice));
         }
 
         // Format output with line numbers: "{lineNum}: {content}"

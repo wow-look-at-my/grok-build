@@ -392,6 +392,16 @@ impl ToolBridge {
         ));
     }
 
+    /// Forget which file lines the model has seen, so the next read of any
+    /// line returns its text.
+    pub async fn restart_read_history(&self) {
+        self.registry
+            .resources
+            .lock()
+            .await
+            .insert(crate::implementations::grok_build::read_file::ReadHistory::default());
+    }
+
     pub async fn on_agents_md_compaction(&self) {
         let registry = &*self.registry;
         let mut res = registry.resources.lock().await;
