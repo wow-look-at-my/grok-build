@@ -384,8 +384,8 @@ pub(super) fn fork_runtime_model(requested: Option<String>, parent: &str) -> Str
 /// todo list is a `State<TodoState>` resource on its OWN toolset. Every
 /// session the workspace knows is bound here keyed by session id — so this
 /// is how a parent reads a child's list without the child. That child is
-/// having to hand it over. Empty when the session is unknown (proxy mode, or
-/// a session that was never bound) or has no list at all, which is exactly
+/// having to hand it over. Empty when the session is unknown (a session
+/// that was never bound) or has no list at all, which is exactly
 /// "nothing to merge".
 pub(crate) async fn session_todo_contents(
     workspace_ops: &xai_grok_workspace::WorkspaceOps,
@@ -393,10 +393,7 @@ pub(crate) async fn session_todo_contents(
 ) -> Vec<String> {
     use xai_grok_tools::implementations::grok_build::todo::TodoState;
     use xai_grok_tools::types::resources::State;
-    let Some(session) = workspace_ops
-        .workspace_handle()
-        .and_then(|handle| handle.session(session_id))
-    else {
+    let Some(session) = workspace_ops.session_host().session(session_id) else {
         return Vec::new();
     };
     let toolset = session.toolset();
@@ -685,6 +682,14 @@ pub(crate) async fn run_shell_child(
             }
         };
         return child_run_output(failure_result(&request, &message), completion_data, None);
+    }
+    if resume_source.is_none()
+        && effective_runtime.isolation != xai_tool_types::SubagentIsolationMode::None
+        && xai_grok_workspace::remote::active().is_some()
+    {
+        let message = "Worktree isolation is not available, because the project is on a remote machine. \
+                       Start the subagent without isolation.";
+        return child_run_output(failure_result(&request, message), completion_data, None);
     }
     let worktree_path = if let Some(ref source) = resume_source {
         if effective_runtime.isolation != xai_tool_types::SubagentIsolationMode::None

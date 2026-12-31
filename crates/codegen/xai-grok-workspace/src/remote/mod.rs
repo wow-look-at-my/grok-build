@@ -11,12 +11,13 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use dashmap::DashMap;
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 use xai_computer_hub_sdk::pool::HubConnectionPool;
 use xai_computer_hub_sdk::{
     AuthCredential, CancelOnDrop, ClientError, HubNotification, ToolHarness, ToolHarnessBuilder,
 };
-use xai_grok_tools::notification::types::{ToolNotification, ToolNotificationHandle};
+use xai_grok_tools::notification::types::{FileWritten, ToolNotification, ToolNotificationHandle};
 use xai_grok_tools::registry::types::FinalizedToolset;
 use xai_grok_tools::types::output::ToolRunResult;
 use xai_grok_tools::types::resources::NotificationHandle;
@@ -24,15 +25,18 @@ use xai_grok_tools::types::tool::ToolKind;
 use xai_grok_workspace_client::{WorkspaceClient, consume_stream_terminal};
 use xai_grok_workspace_types::rpc::WorkspaceRpc;
 use xai_grok_workspace_types::rpc::context::{ContextSnapshot, ContextSnapshotReq};
+use xai_grok_workspace_types::rpc::fs::FsDeleteFileReq;
 use xai_grok_workspace_types::rpc::workspace::WorkspaceInfo;
-use xai_tool_protocol::{SessionId, ToolId};
+use xai_tool_protocol::error_codes::{WorkspaceGonePhase, WorkspaceUnavailableDetails};
+use xai_tool_protocol::{SessionId, ToolId, WORKSPACE_UNAVAILABLE_SUBCODE};
 use xai_tool_runtime::{ToolCallContext, ToolError};
 
 use crate::error::{WorkspaceError, WorkspaceResult};
+use crate::system_notify::{LargeWrite, SentEvent};
 pub use fs::RemoteFs;
 pub use mirror::Mirror;
-pub use serve::{ServeOptions, Serving, serve};
 pub(crate) use route::Side;
+pub use serve::{ServeOptions, Serving, serve};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -48,6 +52,32 @@ pub fn activate(remote: Arc<RemoteWorkspace>) -> anyhow::Result<()> {
     ACTIVE
         .set(remote)
         .map_err(|_| anyhow::anyhow!("this process already uses a remote workspace"))
+}
+
+/// Refuse a session folder that belongs to the other mode.
+///
+/// The mirror holds no source code, so a session that works in it without the remote would answer nonsense.
+/// In proxy mode every other folder names files of this machine, which the tools cannot reach.
+pub fn check_session_cwd(cwd: &Path) -> anyhow::Result<()> {
+    let real = dunce::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    match active() {
+        Some(remote) => anyhow::ensure!(
+            real.starts_with(remote.mirror.tree()),
+            "this process works on {} at {}, so it cannot open a session in {}",
+            remote.info.cwd,
+            remote.url,
+            cwd.display()
+        ),
+        None => {
+            let home = xai_grok_tools::util::grok_home::grok_home();
+            let home = dunce::canonicalize(&home).unwrap_or(home);
+            anyhow::ensure!(
+                !real.starts_with(home.join(mirror::MIRRORS_DIR)),
+                "this session belongs to a remote workspace; start grok with --workspace <url> to open it"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Where a workspace server listens, and the secret it wants.
@@ -231,6 +261,25 @@ impl RemoteWorkspace {
         text.replace(&*self.mirror.tree().to_string_lossy(), &self.base)
     }
 
+    /// Replace each string in `value` that is a mirror path. Text that only contains one stays as it is.
+    fn paths_to_remote(&self, value: Value) -> Value {
+        let tree = self.mirror.tree();
+        match value {
+            Value::String(text) if Path::new(&text).starts_with(&tree) => {
+                Value::String(self.to_remote_text(&text))
+            }
+            Value::Array(items) => items
+                .into_iter()
+                .map(|v| self.paths_to_remote(v))
+                .collect(),
+            Value::Object(fields) => fields
+                .into_iter()
+                .map(|(key, v)| (key, self.paths_to_remote(v)))
+                .collect(),
+            other => other,
+        }
+    }
+
     /// Replace each mirror path inside `value` with the remote one.
     pub(crate) fn to_remote(&self, value: Value) -> Value {
         match value {
@@ -346,6 +395,28 @@ impl RemoteWorkspace {
         Ok(harness)
     }
 
+    async fn fetch_large_write(
+        self: &Arc<Self>,
+        written: &mut FileWritten,
+        large: LargeWrite,
+    ) -> anyhow::Result<()> {
+        let path = written.absolute_path.to_string_lossy();
+        written.content = String::from_utf8(self.read_whole_file(&path).await?)?;
+        if let Some(file) = large.previous_content_file {
+            let file = file.to_string_lossy().into_owned();
+            written.previous_content = Some(String::from_utf8(self.read_whole_file(&file).await?)?);
+            self.rpc(
+                &FsDeleteFileReq {
+                    path: file,
+                    cwd: None,
+                },
+                None,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn is_agent_file(&self, text: &str) -> bool {
         let home = xai_grok_tools::util::grok_home::grok_home();
         route::is_agent_file(text, &home, &self.mirror.tree())
@@ -364,6 +435,15 @@ impl RemoteWorkspace {
         route::side_of(kind, args, &home, &self.mirror.tree())
     }
 
+    async fn forget_binding(&self, session_id: &str) {
+        let session = self.sessions.get(session_id).map(|s| Arc::clone(&s));
+        if let Some(session) = session
+            && let Some(bound) = session.bound.lock().await.as_mut()
+        {
+            bound.config = Value::Null;
+        }
+    }
+
     pub(crate) async fn call(
         self: &Arc<Self>,
         name: &str,
@@ -371,20 +451,34 @@ impl RemoteWorkspace {
         session_id: &str,
         ctx: &ToolCallContext,
     ) -> Result<ToolRunResult, ToolError> {
-        let harness = self.bound(session_id).await?;
         let tool_id = ToolId::new(name)
             .map_err(|e| ToolError::custom("invalid_tool", format!("invalid tool name: {e}")))?;
-        let mut remote_ctx = ToolCallContext::new(ctx.call_id.clone());
-        remote_ctx.extensions.insert(CancelOnDrop(true));
-        let mut stream = harness
-            .call(tool_id, self.to_remote(args), remote_ctx)
-            .await;
-        let output = consume_stream_terminal(&mut stream)
-            .await
-            .map_err(|e| match e.kind {
-                xai_tool_runtime::ToolErrorKind::NetworkError => connection_error(e),
-                _ => e,
-            })?;
+        let args = self.to_remote(args);
+        let mut bound_again = false;
+        let output = loop {
+            let harness = self.bound(session_id).await?;
+            let mut remote_ctx = ToolCallContext::new(ctx.call_id.clone());
+            remote_ctx.extensions.insert(CancelOnDrop(true));
+            let mut stream = harness
+                .call(tool_id.clone(), args.clone(), remote_ctx)
+                .await;
+            let error = match consume_stream_terminal(&mut stream).await {
+                Ok(output) => break output,
+                Err(e) => e,
+            };
+            let Some(gone) = gone(&error) else {
+                return Err(match error.kind {
+                    xai_tool_runtime::ToolErrorKind::NetworkError => connection_error(error),
+                    _ => error,
+                });
+            };
+            self.forget_binding(session_id).await;
+            // The server restarted, or it ended the session. The call did not start, so it is safe to send again.
+            if gone.phase != WorkspaceGonePhase::RouteMissing || bound_again {
+                return Err(connection_error(error));
+            }
+            bound_again = true;
+        };
         serde_json::from_value(output.value).map_err(|e| {
             ToolError::custom(
                 "tool_result_deserialize",
@@ -400,7 +494,7 @@ impl RemoteWorkspace {
         params: Value,
         session_id: Option<&str>,
     ) -> WorkspaceResult<Value> {
-        let params = self.to_remote(params);
+        let params = self.paths_to_remote(params);
         let client = match session_id.filter(|id| self.sessions.contains_key(*id)) {
             Some(id) => WorkspaceClient::new(
                 self.bound(id)
@@ -431,6 +525,11 @@ impl RemoteWorkspace {
             .into_result()
             .map_err(crate::rpc_envelope::rpc_error_to_workspace)
     }
+}
+
+fn gone(e: &ToolError) -> Option<WorkspaceUnavailableDetails> {
+    let details = WorkspaceUnavailableDetails::deserialize(e.details.as_ref()?).ok()?;
+    (details.code == WORKSPACE_UNAVAILABLE_SUBCODE).then_some(details)
 }
 
 fn connection_error(e: impl std::fmt::Display) -> ToolError {
@@ -481,18 +580,31 @@ async fn pass_events(
         if method != "system.notify" {
             continue;
         }
-        let notification = params
+        let event = params
             .get_mut("payload")
             .map(Value::take)
             .ok_or_else(|| "no payload".to_owned())
-            .and_then(|v| serde_json::from_value::<ToolNotification>(v).map_err(|e| e.to_string()));
-        let notification = match notification {
-            Ok(notification) => notification,
+            .and_then(|v| serde_json::from_value::<SentEvent>(v).map_err(|e| e.to_string()));
+        let mut notification = match event {
+            Ok(event) => event,
             Err(e) => {
                 tracing::error!("ignored a tool event of the remote workspace: {e}");
                 continue;
             }
         };
+        if let ToolNotification::FileWritten(written) = &mut notification.notification {
+            if let Some(large) = notification.large_write
+                && let Err(e) = remote.fetch_large_write(written, large).await
+            {
+                tracing::error!(
+                    path = %written.absolute_path.display(),
+                    "rewind cannot restore a large file that the agent wrote: {e:#}"
+                );
+                continue;
+            }
+            written.absolute_path = remote.mirror_path(&written.absolute_path);
+        }
+        let notification = notification.notification;
         let Some(session) = session.upgrade() else {
             return;
         };

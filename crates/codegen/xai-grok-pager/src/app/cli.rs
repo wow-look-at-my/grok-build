@@ -166,6 +166,8 @@ pub struct WorkspaceMgmtArgs {
 }
 #[derive(Debug, Subcommand, Clone)]
 pub enum WorkspaceMgmtCommand {
+    /// Serve this folder to a grok on another machine (`grok --workspace <url>`). Needs no account.
+    Serve(WorkspaceServeArgs),
     /// Start (or update) the workspace-to-hub exposure.
     Start(WorkspaceStartArgs),
     /// Drain and disconnect from the hub, keeping the exposure warm.
@@ -203,6 +205,23 @@ pub enum WorkspaceMgmtCommand {
         #[arg(long)]
         json: bool,
     },
+}
+#[derive(Debug, clap::Args, Clone)]
+pub struct WorkspaceServeArgs {
+    /// The address to listen on. Use 0.0.0.0:2420 to accept other machines.
+    #[arg(long, value_name = "ADDRESS", default_value = "127.0.0.1:2420")]
+    pub bind: std::net::SocketAddr,
+    /// The folder to serve. Defaults to the current directory.
+    #[arg(long, value_name = "DIR", value_hint = ValueHint::DirPath)]
+    pub cwd: Option<PathBuf>,
+    /// The secret that clients must send. A new one is made and printed without it.
+    #[arg(
+        long,
+        value_name = "SECRET",
+        env = "GROK_WORKSPACE_SECRET",
+        hide_env_values = true
+    )]
+    pub secret: Option<String>,
 }
 #[derive(Debug, clap::Args, Clone)]
 pub struct WorkspaceStartArgs {
@@ -386,6 +405,23 @@ pub struct PagerArgs {
     /// Working directory.
     #[arg(long)]
     pub cwd: Option<PathBuf>,
+    /// Work on the project that `grok workspace serve` serves on another machine.
+    ///
+    /// The TUI, the model and your login stay here. Commands run and files change there.
+    #[arg(
+        long,
+        value_name = "URL",
+        conflicts_with_all = ["cwd", "worktree", "leader", "chat", "restore_code"]
+    )]
+    pub workspace: Option<String>,
+    /// The secret that `grok workspace serve` printed.
+    #[arg(
+        long,
+        value_name = "SECRET",
+        env = "GROK_WORKSPACE_SECRET",
+        hide_env_values = true
+    )]
+    pub workspace_secret: Option<String>,
     /// Use a custom leader socket path instead of the default `~/.grok/leader.sock`.
     /// A local/branch build can thus run an isolated leader without colliding with the default one already running on the machine
     /// Name it `~/.grok/leader-*.sock` to keep `grok leader list/kill` able to find it; any other location works but won't be auto-discovered

@@ -5,7 +5,10 @@ use std::time::Duration;
 
 use tokio::sync::mpsc::UnboundedReceiver;
 use xai_grok_tools::notification::AcknowledgedToolNotification;
-use xai_grok_tools::notification::types::{ToolNotification, ToolNotificationHandle};
+use xai_grok_tools::notification::types::{
+    BashExecutionBackgrounded, BashExecutionComplete, BashExecutionTimeout, BashOutputChunk,
+    ToolNotification, ToolNotificationHandle,
+};
 use xai_tool_protocol::{MAX_SYSTEM_NOTIFY_PAYLOAD_BYTES, SessionId, SystemNotifyParams};
 
 use crate::session::{WorkspaceSession, WorkspaceShared};
@@ -95,6 +98,21 @@ fn payload(notification: ToolNotification) -> Result<serde_json::Value, String> 
             .ceil_char_boundary(task.output.len().saturating_sub(TRIMMED_OUTPUT_BYTES));
         task.output = task.output.split_off(from);
         task.truncated = true;
+        let value = encode(&event)?;
+        if fits(&value) {
+            return Ok(value);
+        }
+    } else if let ToolNotification::BashOutputChunk(BashOutputChunk { base })
+    | ToolNotification::BashExecutionComplete(BashExecutionComplete { base, .. })
+    | ToolNotification::BashExecutionTimeout(BashExecutionTimeout { base, .. })
+    | ToolNotification::BashExecutionBackgrounded(BashExecutionBackgrounded {
+        base,
+        ..
+    }) = &mut event.notification
+    {
+        let from = base.output.len().saturating_sub(TRIMMED_OUTPUT_BYTES);
+        base.output.drain(..from);
+        base.truncated = true;
         let value = encode(&event)?;
         if fits(&value) {
             return Ok(value);

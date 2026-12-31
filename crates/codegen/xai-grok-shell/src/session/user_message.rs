@@ -28,6 +28,12 @@ pub(crate) fn construct_user_message_minimal(
     working_directory: &Path,
     override_info: Option<&UserInfoOverride>,
 ) -> String {
+    let remote = xai_grok_workspace::remote::active().map(|remote| UserInfoOverride {
+        os: remote.info().os.clone(),
+        shell: remote.info().shell.clone(),
+        cwd: working_directory.to_string_lossy().into_owned(),
+    });
+    let override_info = override_info.or(remote.as_ref());
     let local_shell;
     let (os, shell, cwd) = match override_info {
         Some(info) => (info.os.as_str(), info.shell.as_str(), info.cwd.clone()),

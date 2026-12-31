@@ -640,7 +640,10 @@ impl SessionActor {
             user_rules.extend(xai_grok_agent::prompt::browser_verification::synthetic_user_rules());
         }
         user_rules.extend(discovered_user_rules);
-        let shell = resolve_session_shell();
+        let shell = match xai_grok_workspace::remote::active() {
+            Some(remote) => remote.info().shell.clone(),
+            None => resolve_session_shell(),
+        };
         let today_local = chrono::Local::now().date_naive();
         let mcps_root = Self::workspace_mcps_root(cwd).map(|p| p.to_string_lossy().to_string());
         #[allow(unused_variables)]
@@ -650,7 +653,10 @@ impl SessionActor {
         let ctx = UserMessageContext {
             template: template.clone(),
             workspace_path: cwd.to_path_buf(),
-            os_family: crate::util::uname::os_kernel_and_release(),
+            os_family: match xai_grok_workspace::remote::active() {
+                Some(remote) => remote.info().os.clone(),
+                None => crate::util::uname::os_kernel_and_release(),
+            },
             shell,
             vcs_root,
             today_local: Some(today_local),

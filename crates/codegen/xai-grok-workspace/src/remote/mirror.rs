@@ -8,6 +8,7 @@ use sha2::Digest as _;
 use xai_grok_workspace_types::rpc::context::{ContextFile, ContextGit, ContextSnapshot};
 
 const STATE_FILE: &str = "mirror.json";
+pub(super) const MIRRORS_DIR: &str = "remote-workspaces";
 
 /// `<home>/<host>-<hash>/tree` holds the files, and `mirror.json` next to it lists them.
 #[derive(Debug, Clone)]
@@ -43,7 +44,7 @@ impl Mirror {
         let short = hash.get(..12).unwrap_or(&hash);
         Self {
             dir: home
-                .join("remote-workspaces")
+                .join(MIRRORS_DIR)
                 .join(format!("{host}-{short}")),
         }
     }
@@ -118,7 +119,7 @@ fn invalid(message: String) -> std::io::Error {
 /// The server names these paths, so each must stay inside the tree and outside the `.git` stub.
 fn safe_path(path: &str) -> std::io::Result<PathBuf> {
     let parsed = PathBuf::from_iter(path.split('/'));
-    let inside = !path.is_empty()
+    let inside = path.split('/').all(|part| !part.is_empty())
         && parsed.components().all(|part| match part {
             Component::Normal(name) => {
                 !name.eq_ignore_ascii_case(".git") && !name.to_string_lossy().contains(['\\', ':'])
@@ -298,8 +299,8 @@ mod tests {
             "refs/heads/topic/x"
         );
         assert_eq!(
-            crate::git_repo::remote_urls(&repo),
-            ["git@github.com:acme/app.git"]
+            repo.config_snapshot().string("remote.origin.url").unwrap().to_string(),
+            "git@github.com:acme/app.git"
         );
     }
 

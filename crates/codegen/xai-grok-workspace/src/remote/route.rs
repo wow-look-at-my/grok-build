@@ -92,8 +92,8 @@ pub(crate) fn side_of(kind: Option<ToolKind>, args: &Value, home: &Path, mirror:
 
 /// Whether `text` names a file that the agent keeps in the local grok home.
 pub(crate) fn is_agent_file(text: &str, home: &Path, mirror: &Path) -> bool {
-        let path = PathBuf::from(shellexpand::tilde(text).as_ref());
-        path.is_absolute()
+    let path = PathBuf::from(shellexpand::tilde(text).as_ref());
+    path.is_absolute()
             && path.starts_with(home)
             && !path.starts_with(mirror)
             // Both machines can have the same home path. The session folder exists only here.

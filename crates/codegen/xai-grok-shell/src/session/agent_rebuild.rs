@@ -424,6 +424,12 @@ impl AgentRebuildSpec {
         if let Some(ask_user_question_params_json) = tool_params_json.ask_user_question.clone() {
             builder = builder.with_ask_user_question_params(ask_user_question_params_json);
         }
+        if let Some(remote) = xai_grok_workspace::remote::active() {
+            builder = builder.with_prompt_host(xai_grok_agent::builder::PromptHost {
+                os: remote.info().os.clone(),
+                shell: remote.info().shell.clone(),
+            });
+        }
         if let Some(prompt_working_directory) = prompt_working_directory.clone() {
             builder = builder.with_prompt_working_directory(prompt_working_directory);
         }

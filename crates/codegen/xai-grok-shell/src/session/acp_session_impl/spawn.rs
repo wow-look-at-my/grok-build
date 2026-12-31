@@ -1945,7 +1945,11 @@ pub(crate) async fn spawn_session_actor(
             .clone()
             .unwrap_or_else(|| session_info.cwd.clone()),
     );
-    let vcs_root = discover_vcs_root(&prefix_cwd);
+    let vcs_root = match xai_grok_workspace::remote::active() {
+        Some(remote) => discover_vcs_root(std::path::Path::new(&session_info.cwd))
+            .map(|root| remote.remote_path(&root).into()),
+        None => discover_vcs_root(&prefix_cwd),
+    };
     drop(git_scan);
     let actor_build = spawn_step!("actor_build");
     let context_window_selection = Arc::new(std::sync::atomic::AtomicU64::new(0));
