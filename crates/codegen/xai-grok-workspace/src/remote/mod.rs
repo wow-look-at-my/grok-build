@@ -49,6 +49,8 @@ pub(crate) use terminal::TerminalControlReq;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a call waits for the connection to come back.
 const OFFLINE_GRACE: Duration = Duration::from_secs(15);
+/// Time for the SDK to report the error of a dropped request itself.
+const DROP_REPORT_DELAY: Duration = Duration::from_millis(500);
 const REFRESH_DELAY: Duration = Duration::from_secs(3);
 const LISTING_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -465,10 +467,9 @@ impl RemoteWorkspace {
         &self,
         request: &R,
     ) -> anyhow::Result<R::Response> {
-        self.online().await?;
         // A fresh latch: the SDK reconnects by itself, so one failure must not fail every later request.
         let client = WorkspaceClient::new(self.control.harness().clone());
-        Ok(client.rpc(request).await?)
+        Ok(self.while_online(client.rpc(request)).await??)
     }
 
     pub(crate) fn is_agent_file(&self, text: &str) -> bool {
@@ -515,7 +516,7 @@ impl RemoteWorkspace {
 
     /// Wait for the connection, for a limited time. A request that is sent without one runs at some later moment,
     /// after its caller gave up.
-    async fn online(&self) -> Result<(), ToolError> {
+    async fn while_online<T>(&self, work: impl Future<Output = T>) -> Result<T, ToolError> {
         let connection = self
             .control
             .harness()
@@ -523,8 +524,20 @@ impl RemoteWorkspace {
             .map_err(connection_error)?;
         let mut online = connection.online();
         match tokio::time::timeout(OFFLINE_GRACE, online.wait_for(|online| *online)).await {
-            Ok(Ok(_)) => Ok(()),
-            _ => Err(connection_error(format!("{} does not answer", self.url))),
+            Ok(Ok(_)) => {}
+            _ => {
+                return Err(connection_error(format!("{} does not answer", self.url)));
+            }
+        }
+        // The SDK fails the requests that it knows when the socket drops. One that comes a moment later stays queued.
+        let lost = async {
+            let _ = online.wait_for(|online| !*online).await;
+            tokio::time::sleep(DROP_REPORT_DELAY).await;
+        };
+        tokio::select! {
+            biased;
+            done = work => Ok(done),
+            () = lost => Err(connection_error("the connection dropped")),
         }
     }
 
@@ -549,14 +562,16 @@ impl RemoteWorkspace {
         let args = self.to_remote(args);
         let mut bound_again = false;
         let output = loop {
-            self.online().await?;
-            let harness = self.bound(session_id).await?;
             let mut remote_ctx = ToolCallContext::new(ctx.call_id.clone());
             remote_ctx.extensions.insert(CancelOnDrop(true));
-            let mut stream = harness
-                .call(tool_id.clone(), args.clone(), remote_ctx)
-                .await;
-            let error = match consume_stream_terminal(&mut stream).await {
+            let sent = self.while_online(async {
+                let harness = self.bound(session_id).await?;
+                let mut stream = harness
+                    .call(tool_id.clone(), args.clone(), remote_ctx)
+                    .await;
+                consume_stream_terminal(&mut stream).await
+            });
+            let error = match sent.await? {
                 Ok(output) => break output,
                 Err(e) => e,
             };
@@ -590,22 +605,17 @@ impl RemoteWorkspace {
         session_id: Option<&str>,
     ) -> WorkspaceResult<Value> {
         let params = self.paths_to_remote(params);
-        self.online()
-            .await
-            .map_err(|e| WorkspaceError::HubError(e.to_string()))?;
-        let client = match session_id.filter(|id| self.sessions.contains_key(*id)) {
-            Some(id) => WorkspaceClient::new(
-                self.bound(id)
-                    .await
-                    .map_err(|e| WorkspaceError::HubError(e.to_string()))?,
-            ),
-            // A fresh latch: the SDK reconnects by itself, so one failure must not fail every later request.
-            None => WorkspaceClient::new(self.control.harness().clone()),
-        };
-        client
-            .rpc_raw(method, params)
-            .await
-            .map_err(|e| WorkspaceError::HubError(e.to_string()))
+        let failed = |e: &dyn std::fmt::Display| WorkspaceError::HubError(e.to_string());
+        self.while_online(async {
+            // A new client each time: the SDK reconnects by itself, so one failure must not fail every later request.
+            let client = match session_id.filter(|id| self.sessions.contains_key(*id)) {
+                Some(id) => WorkspaceClient::new(self.bound(id).await.map_err(|e| failed(&e))?),
+                None => WorkspaceClient::new(self.control.harness().clone()),
+            };
+            client.rpc_raw(method, params).await.map_err(|e| failed(&e))
+        })
+        .await
+        .map_err(|e| failed(&e))?
     }
 
     pub async fn rpc<R: WorkspaceRpc>(
