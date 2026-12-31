@@ -846,10 +846,10 @@ mod tests {
         matcher.restart_walk_hidden(false);
         let top = matcher.get_top_k(10);
         assert_eq!(top.len(), 1);
-        assert!(top[0].is_dir && &*top[0].path == "src");
+        assert!(top[0].is_dir && top[0].path.to_string() == "src");
         matcher.set_query("main", false);
         drain_until_done(&mut matcher);
-        assert_eq!(&*matcher.get_top_k(10)[0].path, "src/main.rs");
+        assert_eq!(matcher.get_top_k(10)[0].path.to_string(), "src/main.rs");
         matcher.set_query("", false);
         matcher.restart_walk_hidden(true);
         assert_eq!(matcher.get_top_k(10).len(), 2);
