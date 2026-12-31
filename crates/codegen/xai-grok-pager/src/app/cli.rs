@@ -208,7 +208,7 @@ pub enum WorkspaceMgmtCommand {
 }
 #[derive(Debug, clap::Args, Clone)]
 pub struct WorkspaceServeArgs {
-    /// The address to listen on. Use 0.0.0.0:2420 to accept other machines.
+    /// The address to listen on.
     #[arg(long, value_name = "ADDRESS", default_value = "127.0.0.1:2420")]
     pub bind: std::net::SocketAddr,
     /// The folder to serve. Defaults to the current directory.
@@ -406,8 +406,6 @@ pub struct PagerArgs {
     #[arg(long)]
     pub cwd: Option<PathBuf>,
     /// Work on the project that `grok workspace serve` serves on another machine.
-    ///
-    /// The TUI, the model and your login stay here. Commands run and files change there.
     #[arg(
         long,
         value_name = "URL",
