@@ -10,6 +10,12 @@ A session over SSH lists neither row. A stored value still loads while its row i
 
 Keys read only at process or session start, keys that load with no effect. List, map, connection, definition and policy keys are excluded from the sheet.
 
+## Where a row sits
+
+- `settings/layout.rs` alone sets the section, the order and the sub-sheet of each row. A row with no place there panics when the registry is built, so any registry test catches it.
+- Select the section by the question the user has, not by the config file. The rows people change most come first. A knob that tunes another row goes in a sub-sheet right after that row.
+- The tests in that file limit how long a section gets, refuse a sub-sheet with one row. It refuse the same label on different rows.
+
 ## Where a change is applied
 
 | The value lives in | What applies a change |

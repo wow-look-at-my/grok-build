@@ -480,8 +480,9 @@ fn walk_row(app: &mut AppView, meta: &SettingMeta) -> Walked {
         );
     }
     if key == "features.voice_mode" {
-        // Keep the voice group reachable for the rest of the walk after the gate row turns voice off.
+        // The gate row hid the voice rows below it. List them again for the rest of the walk.
         crate::app::set_voice_mode_enabled_for_test(true);
+        settings_state_mut(app).rebuild_rows();
     }
     Walked::Value
 }

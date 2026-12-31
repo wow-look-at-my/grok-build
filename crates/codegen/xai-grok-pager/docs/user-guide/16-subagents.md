@@ -337,7 +337,7 @@ Disable specific agent types, or route them to a different model:
 }
 ```
 
-Per-type model overrides apply for any parent. Without an override, a subagent inherits the parent's model. Settings lists one row per spawnable type under Models. Those Settings include the types your workspace defines and those a plugin provides, and each row writes its own `agents.subagents.models.<type>` entry.
+Per-type model overrides apply for any parent. Without an override, a subagent inherits the parent's model. Settings lists one row per spawnable type under Models → **Subagent models**. Those Settings include the types your workspace defines and those a plugin provides, and each row writes its own `agents.subagents.models.<type>` entry.
 
 ### Model Selection by the Agent
 
