@@ -100,7 +100,7 @@ pub(crate) struct WsQueryParams {
 }
 
 /// Validate the bearer token from request headers or query parameters.
-fn validate_auth(headers: &HeaderMap, query: &WsQueryParams, expected_secret: &str) -> bool {
+pub(super) fn validate_auth(headers: &HeaderMap, query: &WsQueryParams, expected_secret: &str) -> bool {
     if let Some(token) = headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
