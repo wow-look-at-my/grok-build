@@ -2222,6 +2222,11 @@ impl SessionActor {
         self.agent
             .borrow()
             .tool_bridge()
+            .restart_read_history()
+            .await;
+        self.agent
+            .borrow()
+            .tool_bridge()
             .on_agents_md_compaction()
             .await;
         self.agent

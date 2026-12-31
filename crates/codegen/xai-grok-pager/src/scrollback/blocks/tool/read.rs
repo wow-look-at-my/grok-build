@@ -50,6 +50,8 @@ pub struct ReadToolCallBlock {
     pub media_kind: Option<ReadMediaKind>,
     /// Whether this ordinary read targets a memory v2 scope.
     pub is_memory_activity: bool,
+    /// Whether the model got a notice in place of lines it had already read.
+    pub already_read: bool,
 }
 
 impl ReadToolCallBlock {
@@ -67,6 +69,7 @@ impl ReadToolCallBlock {
             image_ref: None,
             media_kind: None,
             is_memory_activity: false,
+            already_read: false,
         }
     }
 
@@ -194,6 +197,8 @@ impl ReadToolCallBlock {
         // Extra suffix for errors or empty content
         let extra_suffix = if self.content.as_ref().is_some_and(|c| c.is_empty()) {
             " (empty)".to_string()
+        } else if self.already_read {
+            " (already read)".to_string()
         } else if let Some(media) = &self.media_kind {
             match media {
                 ReadMediaKind::Image => " (image)".to_string(),
@@ -538,6 +543,20 @@ mod tests {
             .map(|s| s.content.as_ref())
             .collect();
         assert_eq!(text, "Read main.rs (1-10)");
+    }
+
+    #[test]
+    fn a_repeat_read_is_named_in_the_header() {
+        let mut block = ReadToolCallBlock::new("/Users/me/project/src/main.rs");
+        block.already_read = true;
+        let output = block.output(&make_ctx());
+        let text: String = first_line(&output)
+            .content
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert_eq!(text, "Read main.rs (already read)");
     }
 
     #[test]

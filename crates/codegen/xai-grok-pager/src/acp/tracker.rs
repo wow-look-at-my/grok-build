@@ -2627,6 +2627,9 @@ fn tool_call_to_block(
                         }
                         block = block.with_content(fc.raw_output, fc.total_lines);
                     }
+                    ReadFileOutput::AlreadyRead(_) => {
+                        block.already_read = true;
+                    }
                     ReadFileOutput::FileNotFound(msg)
                     | ReadFileOutput::IsADirectory(msg)
                     | ReadFileOutput::PermissionDenied(msg)
