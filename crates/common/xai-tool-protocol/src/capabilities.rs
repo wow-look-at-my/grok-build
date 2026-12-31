@@ -30,10 +30,6 @@ pub struct ToolCapabilities {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hooks: Vec<HookKind>,
 
-    /// Opaque per-tool behaviour version. Bytewise-compared (NOT semver).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub behavior_version: Option<String>,
-
     /// Per-tool override for the per-frame size cap. Service clamps to the
     /// 16 MiB hard ceiling.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -49,9 +49,6 @@ pub enum ToolErrorWire {
     #[error("payload too large: {bytes} bytes (limit {limit})")]
     PayloadTooLarge { bytes: u64, limit: u64 },
 
-    #[error("behavior_version unsupported")]
-    BehaviorVersionUnsupported { tool_id: ToolId, requested: String },
-
     /// Render-card budget exceeded for the current session. `card_id`
     /// carries the offending render-card identifier when known; `reason`
     /// is a free-form human-readable explanation.

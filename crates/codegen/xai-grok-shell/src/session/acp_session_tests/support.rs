@@ -179,10 +179,7 @@ pub(crate) async fn test_agent_with_tools(
     tools: Vec<xai_grok_tools::registry::types::ToolConfig>,
 ) -> xai_grok_agent::Agent {
     test_agent_from_config(
-        xai_grok_tools::registry::types::ToolServerConfig {
-            tools,
-            behavior_preset: None,
-        },
+        xai_grok_tools::registry::types::ToolServerConfig { tools },
         xai_grok_agent::AgentDefinition::default_grok_build(),
         std::sync::Arc::new(xai_grok_tools::computer::local::LocalTerminalBackend::new()),
     )
@@ -195,10 +192,7 @@ pub(crate) async fn test_agent_with_user_message_template(
     let mut definition = xai_grok_agent::AgentDefinition::default_grok_build();
     definition.user_message_template = template;
     test_agent_from_config(
-        xai_grok_tools::registry::types::ToolServerConfig {
-            tools: vec![],
-            behavior_preset: None,
-        },
+        xai_grok_tools::registry::types::ToolServerConfig { tools: vec![] },
         definition,
         std::sync::Arc::new(xai_grok_tools::computer::local::LocalTerminalBackend::new()),
     )
@@ -908,7 +902,6 @@ pub(crate) fn read_and_edit_toolset() -> Vec<xai_grok_tools::registry::types::To
             name_override: None,
             params_name_overrides: None,
             description_override: None,
-            behavior_version: None,
             kind: None,
         },
     ]

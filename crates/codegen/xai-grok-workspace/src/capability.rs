@@ -39,10 +39,7 @@ impl CapabilityMode {
             })
             .cloned()
             .collect();
-        ToolServerConfig {
-            tools: kept,
-            behavior_preset: config.behavior_preset.clone(),
-        }
+        ToolServerConfig { tools: kept }
     }
 
     /// Whether every kind allowed by `self` is also allowed by `other`.
@@ -161,10 +158,7 @@ mod tests {
     use xai_grok_tools::types::tool::ToolKind;
 
     fn make_cfg(tools: Vec<ToolConfig>) -> ToolServerConfig {
-        ToolServerConfig {
-            tools,
-            behavior_preset: None,
-        }
+        ToolServerConfig { tools }
     }
 
     #[test]
@@ -258,25 +252,6 @@ mod tests {
             assert!(
                 ids.contains(&"baseline.also_opaque"),
                 "kind: None tool dropped under {mode:?}: {ids:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn capability_mode_preserves_behavior_preset_across_all_modes() {
-        let mut cfg = make_cfg(vec![test_support::tc("read", Some(ToolKind::Read))]);
-        cfg.behavior_preset = Some("current".to_owned());
-        for mode in [
-            CapabilityMode::ReadOnly,
-            CapabilityMode::ReadWrite,
-            CapabilityMode::Execute,
-            CapabilityMode::All,
-        ] {
-            let out = mode.filter(&cfg);
-            assert_eq!(
-                out.behavior_preset.as_deref(),
-                Some("current"),
-                "behavior_preset lost under {mode:?}"
             );
         }
     }

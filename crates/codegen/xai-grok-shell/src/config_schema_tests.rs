@@ -98,7 +98,7 @@ fn a_full_json_layout_config_is_valid() {
         "ui": { "theme": "dark", "show_timestamps": true, "keep_text_selection": true },
         "tools": {
             "respect_gitignore": true,
-            "bash": { "timeout_secs": 120, "auto_background_on_timeout": false },
+            "bash": { "timeout_secs": 120, "allow_background_operator": false },
             "web_search": { "allowed_domains": ["docs.rs"] }
         },
         "mcp": {

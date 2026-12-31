@@ -30,8 +30,6 @@ pub struct ToolCallParams {
     pub arguments: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deadline_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub behavior_version: Option<String>,
     /// OS-native path; informational for cross-FS tools.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,

@@ -161,10 +161,7 @@ pub fn workspace_grok_build_toolset() -> ToolServerConfig {
     tools.push((&memory::search_tool::MemorySearchImpl).into());
     tools.push((&memory::get_tool::MemoryGetImpl).into());
     tools.push((&grok_build::LspTool).into());
-    ToolServerConfig {
-        tools,
-        behavior_preset: None,
-    }
+    ToolServerConfig { tools }
 }
 /// Fully qualified ids of the workspace tools that call the Grok API with the workspace server's own credential.
 /// A server whose credential only serves the hub cannot run them, so it neither advertises nor serves them.
@@ -197,10 +194,7 @@ fn grok_computer_toolset() -> ToolServerConfig {
         (&grok_build::SchedulerDeleteTool).into(),
         (&grok_build::SchedulerListTool).into(),
     ];
-    ToolServerConfig {
-        tools,
-        behavior_preset: None,
-    }
+    ToolServerConfig { tools }
 }
 /// Every named toolset preset, as `(normalized_name, config)` pairs.
 /// Single source of truth: [`toolset_for_preset`] resolves through this table, and coverage tests iterate it.
@@ -293,10 +287,7 @@ fn grok_build_core_toolset_with(
     if include_send_feedback {
         tools.push((&grok_build::SendFeedbackTool).into());
     }
-    ToolServerConfig {
-        tools,
-        behavior_preset: None,
-    }
+    ToolServerConfig { tools }
 }
 fn grok_build_concise_toolset() -> ToolServerConfig {
     ToolServerConfig {
@@ -320,7 +311,6 @@ fn grok_build_concise_toolset() -> ToolServerConfig {
             (&grok_build::CiTool).into(),
             (&grok_build::WorkflowTool).into(),
         ],
-        behavior_preset: None,
     }
 }
 /// Hashline toolset: anchor-based read/edit/search and standard utilities.
@@ -349,10 +339,7 @@ pub fn grok_build_hashline_toolset(
         (&grok_build::CiTool).into(),
         (&grok_build::WorkflowTool).into(),
     ]);
-    ToolServerConfig {
-        tools,
-        behavior_preset: None,
-    }
+    ToolServerConfig { tools }
 }
 /// Read-only toolset for the **explore** subagent. Genuinely read-only over
 /// the workspace. `run_terminal_command` (Bash) is intentionally omitted so
@@ -373,7 +360,6 @@ fn explore_toolset() -> ToolServerConfig {
             task_output_tool_config(),
             kill_task_tool_config(),
         ],
-        behavior_preset: None,
     }
 }
 /// The subagent types explore may spawn. Both are read-only, so explore stays read-only through its children.
@@ -392,7 +378,6 @@ fn plan_toolset() -> ToolServerConfig {
             (&grok_build::TodoWriteTool).into(),
             (&grok_build::SendMessageTool).into(),
         ],
-        behavior_preset: None,
     }
 }
 /// Extends the default `grok-build` toolset with plan mode tools.
@@ -427,7 +412,6 @@ fn grok_build_plan_toolset() -> ToolServerConfig {
             (&grok_build::ExitPlanModeTool).into(),
             (&grok_build::AskUserQuestionTool).into(),
         ],
-        behavior_preset: None,
     }
 }
 /// Orchestrator toolset: orchestration, delegation, and research tools only.
@@ -473,7 +457,6 @@ fn orchestrator_toolset() -> ToolServerConfig {
             // - CopyFileTool / MoveFileTool (no relocating - delegate to subagents)
             // - OpenCodeWriteTool (no file writing - delegate to subagents)
         ],
-        behavior_preset: None,
     }
 }
 /// Same as `grok_build_plan_toolset` but excludes `TaskTool`, `TaskOutputTool`, and `KillTaskTool`.
@@ -508,7 +491,6 @@ fn grok_build_plan_no_subagents_toolset() -> ToolServerConfig {
             (&grok_build::ExitPlanModeTool).into(),
             (&grok_build::AskUserQuestionTool).into(),
         ],
-        behavior_preset: None,
     }
 }
 /// Same as `default_grok_build_toolset` with the `AskUserQuestionTool` added, allowing the agent to ask structured questions without full plan mode.
@@ -538,7 +520,6 @@ fn grok_build_ask_user_toolset() -> ToolServerConfig {
             (&grok_build::WorkflowTool).into(),
             (&grok_build::AskUserQuestionTool).into(),
         ],
-        behavior_preset: None,
     }
 }
 fn opencode_toolset() -> ToolServerConfig {
@@ -555,7 +536,6 @@ fn opencode_toolset() -> ToolServerConfig {
             kill_task_tool_config(),
             task_output_tool_config(),
         ],
-        behavior_preset: None,
     }
 }
 /// Model override for an agent definition. An `Override` ID is resolved against available models at subagent spawn.

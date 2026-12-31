@@ -22,7 +22,6 @@ pub fn tool_config_from_entry(
         params_json,
         name_override,
         params_name_overrides,
-        behavior_version,
         description_override,
     } = entry;
     let params = xai_grok_tools_api::config_validation::parse_params_json(
@@ -45,14 +44,12 @@ pub fn tool_config_from_entry(
             Some(params_name_overrides)
         },
         description_override,
-        behavior_version,
         kind: None,
     })
 }
 
 /// Convert a wire tool-config list to a runtime [`ToolServerConfig`]. Fails on the first invalid
-/// entry. `behavior_preset` is always `None` (the `"current"` default); per-tool `behavior_version`
-/// overrides on individual entries still apply.
+/// entry.
 pub fn tool_server_config_from_entries(
     entries: Vec<xai_grok_tools_api::ToolConfigEntry>,
 ) -> Result<ToolServerConfig, ToolConfigEntryError> {
@@ -61,10 +58,7 @@ pub fn tool_server_config_from_entries(
         .enumerate()
         .map(|(idx, entry)| tool_config_from_entry(idx, entry))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(ToolServerConfig {
-        tools,
-        behavior_preset: None,
-    })
+    Ok(ToolServerConfig { tools })
 }
 
 #[cfg(test)]
@@ -77,7 +71,6 @@ mod tests {
             params_json: None,
             name_override: None,
             params_name_overrides: Default::default(),
-            behavior_version: None,
             description_override: None,
         }
     }
@@ -90,7 +83,6 @@ mod tests {
         assert_eq!(cfg.name_override, None);
         assert_eq!(cfg.params_name_overrides, None);
         assert_eq!(cfg.description_override, None);
-        assert_eq!(cfg.behavior_version, None);
         assert_eq!(cfg.kind, None, "wire entries never carry a kind");
     }
 
@@ -101,7 +93,6 @@ mod tests {
         e.name_override = Some("search".to_owned());
         e.params_name_overrides =
             std::collections::HashMap::from([("pattern".to_owned(), "query".to_owned())]);
-        e.behavior_version = Some("legacy-0.4.10".to_owned());
         e.description_override = Some("Search the codebase".to_owned());
 
         let cfg = tool_config_from_entry(0, e).unwrap();
@@ -122,7 +113,6 @@ mod tests {
                 .map(String::as_str),
             Some("query")
         );
-        assert_eq!(cfg.behavior_version.as_deref(), Some("legacy-0.4.10"));
         assert_eq!(
             cfg.description_override.as_deref(),
             Some("Search the codebase")
@@ -213,10 +203,9 @@ mod tests {
     }
 
     #[test]
-    fn server_config_conversion_maps_all_entries_with_default_preset() {
+    fn server_config_conversion_maps_all_entries() {
         let cfg = tool_server_config_from_entries(vec![entry("a"), entry("b")]).unwrap();
         assert_eq!(cfg.tools.len(), 2);
-        assert_eq!(cfg.behavior_preset, None, "always the 'current' default");
     }
 
     #[test]

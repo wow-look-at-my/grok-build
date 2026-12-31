@@ -48,8 +48,8 @@ pub struct TaskParams {
 
 crate::register_resource!("grok_build", "TaskParams", TaskParams);
 
-/// `ToolMetadata::versioned_definition` for a task tool, over the schema filtered by `TaskParams`.
-pub fn task_versioned_definition(
+/// `ToolMetadata::tool_definition` for a task tool, over the schema filtered by `TaskParams`.
+pub fn task_tool_definition(
     client_name: &str,
     description_override: Option<&str>,
     description_template: &str,

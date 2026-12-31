@@ -680,8 +680,6 @@ pub(crate) struct PreparedToolCall {
     invocation_id: String,
     /// Qualified registry id, or the opaque class.
     tool_id: String,
-    /// Managed behavior version, when the registration has one.
-    tool_version: Option<String>,
     /// Whether concatenated JSON recovery was used, and how many objects were found.
     concatenated_json_count: usize,
     /// Reminder appended to the model-visible tool result. None when this call was left unchanged.

@@ -210,10 +210,6 @@ async fn span_and_product_row_agree_and_product_gate_is_independent() {
         Some("GrokBuild:grep")
     );
     assert_eq!(
-        metadata.get("tool_version").and_then(Value::as_str),
-        Some("current")
-    );
-    assert_eq!(
         metadata.get("source_status").and_then(Value::as_str),
         Some("failed")
     );
@@ -228,7 +224,6 @@ async fn span_and_product_row_agree_and_product_gate_is_independent() {
     assert_eq!(attr(span, "model_id"), Some("grok-4.6"));
     assert_eq!(attr(span, "invocation_id"), Some(ENABLED));
     assert_eq!(attr(span, "tool_id"), Some("GrokBuild:grep"));
-    assert_eq!(attr(span, "tool_version"), Some("current"));
     assert_eq!(attr(span, "source_status"), Some("failed"));
     assert_eq!(
         attr(span, "source_reason"),

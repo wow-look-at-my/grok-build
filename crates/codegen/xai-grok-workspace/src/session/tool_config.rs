@@ -147,7 +147,6 @@ pub(crate) fn resolve_session_toolset_rebuild(
             .filter(|t| !hub_ids.contains(t.id.as_str()))
             .cloned()
             .collect(),
-        behavior_preset: filtered.behavior_preset.clone(),
     };
     let mut ctx = factory.build_session_context(session_id, cwd, session_env, terminal_backend);
     if let Some(lsp_handle) = lsp {
@@ -183,7 +182,6 @@ fn backfill_tool_kinds(
                 tool
             })
             .collect(),
-        behavior_preset: config.behavior_preset.clone(),
     }
 }
 /// Steps 2-4 without finalize: append MCP then hub, skipping ID/name collisions. Baseline wins over MCP, MCP over hub.
@@ -271,10 +269,7 @@ pub(crate) fn merge_and_filter(
         })
         .map(|(t, _)| t)
         .collect();
-    ToolServerConfig {
-        tools: kept,
-        behavior_preset: baseline.behavior_preset.clone(),
-    }
+    ToolServerConfig { tools: kept }
 }
 /// Alias for backward compatibility.
 pub type NoopSessionContextFactory = WorkspaceSessionContextFactory;
@@ -755,7 +750,6 @@ pub mod test_support {
             name_override: None,
             params_name_overrides: None,
             description_override: None,
-            behavior_version: None,
             kind,
         }
     }
@@ -768,7 +762,6 @@ pub mod test_support {
                 tc("GrokBuild:grep", Some(ToolKind::Search)),
                 tc("GrokBuild:list_dir", Some(ToolKind::ListDir)),
             ],
-            behavior_preset: None,
         }
     }
 }
@@ -883,7 +876,6 @@ mod tests {
                 "GrokBuild:read_file",
                 Some(ToolKind::Read),
             )],
-            behavior_preset: None,
         };
         let mut mcp_dup = test_support::tc("GrokBuild:read_file", Some(ToolKind::Read));
         mcp_dup.name_override = Some("mcp_read".into());
@@ -927,7 +919,6 @@ mod tests {
                 // Pre-set kinds must never be overwritten by the registry.
                 test_support::tc("GrokBuild:read_file", Some(ToolKind::Search)),
             ],
-            behavior_preset: Some("current".to_owned()),
         };
         let backfilled = backfill_tool_kinds(&config, &kinds);
         let kind_of = |id: &str| {
@@ -949,7 +940,6 @@ mod tests {
             Some(ToolKind::Search),
             "an explicit kind wins over the registry's"
         );
-        assert_eq!(backfilled.behavior_preset.as_deref(), Some("current"));
     }
     /// Regression: pinned server-bind toolsets arrive kind-less (the gRPC `ToolConfigEntry` has no kind field).
     /// Every baseline entry used to bypass the capability filter, so a `read_only` sub-agent kept edit and execute tools.
@@ -965,7 +955,6 @@ mod tests {
                 test_support::tc("GrokBuild:search_replace", None),
                 test_support::tc("GrokBuild:run_terminal_cmd", None),
             ],
-            behavior_preset: None,
         };
         let (eff, ts, _backend) = resolve_session_toolset(
             baseline,
@@ -1008,7 +997,6 @@ mod tests {
                 "GrokBuild:read_file",
                 Some(ToolKind::Read),
             )],
-            behavior_preset: None,
         };
         let mcp_edit = test_support::tc("mcp.editor", Some(ToolKind::Edit));
         let filtered = merge_and_filter(
@@ -1028,7 +1016,6 @@ mod tests {
                 test_support::tc("GrokBuild:read_file", Some(ToolKind::Read)),
                 test_support::tc("baseline.opaque", None),
             ],
-            behavior_preset: None,
         };
         let mcp = vec![test_support::tc("mcp.opaque", None)];
         let filtered = merge_and_filter(
@@ -1055,10 +1042,7 @@ mod tests {
     }
     #[tokio::test]
     async fn resolve_session_toolset_mcp_kind_none_kept_under_all() {
-        let baseline = ToolServerConfig {
-            tools: vec![],
-            behavior_preset: None,
-        };
+        let baseline = ToolServerConfig { tools: vec![] };
         let mcp = vec![test_support::tc("mcp.opaque", None)];
         let filtered = merge_and_filter(&baseline, &mcp, &[], CapabilityMode::All, "test_session");
         let kept_ids: Vec<&str> = filtered.tools.iter().map(|t| t.id.as_str()).collect();
@@ -1069,10 +1053,7 @@ mod tests {
     }
     #[tokio::test]
     async fn resolve_session_toolset_mcp_name_override_collision_skipped() {
-        let baseline = ToolServerConfig {
-            tools: vec![],
-            behavior_preset: None,
-        };
+        let baseline = ToolServerConfig { tools: vec![] };
         let mut mcp_a = test_support::tc("mcp.tool_a", Some(ToolKind::Read));
         mcp_a.name_override = Some("shared_name".into());
         let mut mcp_b = test_support::tc("mcp.tool_b", Some(ToolKind::Read));
@@ -1094,10 +1075,7 @@ mod tests {
     }
     #[test]
     fn hub_tool_merged_into_empty_baseline() {
-        let baseline = ToolServerConfig {
-            tools: vec![],
-            behavior_preset: None,
-        };
+        let baseline = ToolServerConfig { tools: vec![] };
         let hub = vec![test_support::tc("hub:remote_exec", None)];
         let filtered = merge_and_filter(&baseline, &[], &hub, CapabilityMode::All, "test");
         let ids: Vec<&str> = filtered.tools.iter().map(|t| t.id.as_str()).collect();
@@ -1113,7 +1091,6 @@ mod tests {
                 "GrokBuild:read_file",
                 Some(ToolKind::Read),
             )],
-            behavior_preset: None,
         };
         let hub = vec![test_support::tc("hub:remote_exec", None)];
         let filtered = merge_and_filter(&baseline, &[], &hub, CapabilityMode::ReadOnly, "test");
@@ -1127,7 +1104,6 @@ mod tests {
     fn hub_tool_dedup_baseline_wins() {
         let baseline = ToolServerConfig {
             tools: vec![test_support::tc("hub:read_file", Some(ToolKind::Read))],
-            behavior_preset: None,
         };
         let hub = vec![test_support::tc("hub:read_file", None)];
         let filtered = merge_and_filter(&baseline, &[], &hub, CapabilityMode::All, "test");
@@ -1140,10 +1116,7 @@ mod tests {
     }
     #[test]
     fn hub_tool_dedup_mcp_wins_over_hub() {
-        let baseline = ToolServerConfig {
-            tools: vec![],
-            behavior_preset: None,
-        };
+        let baseline = ToolServerConfig { tools: vec![] };
         let mcp = vec![test_support::tc("hub:shared_tool", Some(ToolKind::Read))];
         let hub = vec![test_support::tc("hub:shared_tool", None)];
         let filtered = merge_and_filter(&baseline, &mcp, &hub, CapabilityMode::All, "test");
@@ -1167,7 +1140,6 @@ mod tests {
                 "GrokBuild:read_file",
                 Some(ToolKind::Read),
             )],
-            behavior_preset: None,
         };
         let mut hub_tool = test_support::tc("hub:read_file_v2", None);
         hub_tool.name_override = Some("read_file".into());

@@ -1130,7 +1130,6 @@ impl SessionActor {
                         turn,
                         prepared.model_id.as_deref(),
                         &prepared.tool_id,
-                        prepared.tool_version.as_deref(),
                     );
                     let latest_slot = std::sync::Arc::new(parking_lot::Mutex::new(
                         xai_grok_tools::types::source_summary::SourceSummarySlot::new(),
@@ -1371,7 +1370,6 @@ impl SessionActor {
                                 requested_model: prepared.model_id.as_deref(),
                                 invocation_id: &prepared.invocation_id,
                                 tool_id: &prepared.tool_id,
-                                tool_version: prepared.tool_version.as_deref(),
                                 args: prepared.authored_arguments(),
                             },
                             output: result.as_ref().ok().map(|tool_result| &tool_result.output),
@@ -2627,9 +2625,9 @@ impl SessionActor {
                 return Ok(Err(ToolLoop::Continue));
             }
         };
-        let (tool_id, tool_version) = {
+        let tool_id = {
             let toolset = self.agent.borrow().tool_bridge().toolset();
-            crate::session::telemetry::tool_identity(&toolset, &call.function.name)
+            crate::session::telemetry::canonical_tool_id(&toolset, &call.function.name)
         };
         let invocation_id = xai_grok_telemetry::events::InvocationId::generate();
         let prepared = PreparedToolCall {
@@ -2642,7 +2640,6 @@ impl SessionActor {
             model_id,
             invocation_id: invocation_id.as_str().to_owned(),
             tool_id,
-            tool_version,
             concatenated_json_count,
             coercion_note,
             dispatch_target_name,

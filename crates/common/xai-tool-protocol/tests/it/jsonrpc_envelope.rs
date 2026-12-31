@@ -220,7 +220,6 @@ fn full_call_envelope_serialises_to_expected_shape() {
             tool_id: ToolId::new("GrokBuild:read_file").unwrap(),
             arguments: json!({"path": "/etc/hosts"}),
             deadline_ms: None,
-            behavior_version: None,
             cwd: None,
             trace_context: None,
         },
