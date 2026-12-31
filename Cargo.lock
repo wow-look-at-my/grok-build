@@ -11240,6 +11240,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "xai-computer-hub-server"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "futures",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
+ "xai-computer-hub-sdk",
+ "xai-spawn",
+ "xai-tool-protocol",
+ "xai-tool-runtime",
+ "xai-tool-types",
+]
+
+[[package]]
 name = "xai-crash-handler"
 version = "0.1.0"
 dependencies = [
