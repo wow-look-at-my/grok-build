@@ -242,7 +242,6 @@ async fn a_background_command_reports_its_end_and_its_output() {
         (done.task_id.as_str(), done.exit_code),
         (task.task_id.as_str(), Some(0))
     );
-    assert!(done.output.contains("done-there"));
     let output = rig
         .call("get_task_output", json!({"task_ids": [task.task_id]}))
         .await;

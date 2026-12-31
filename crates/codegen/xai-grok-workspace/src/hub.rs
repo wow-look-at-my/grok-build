@@ -451,6 +451,19 @@ impl ToolServerHandler for SessionRoutedToolHandler {
     fn input_schema(&self) -> Option<Value> {
         self.schema.clone()
     }
+    /// A cancel that names a tool reaches only that tool's handler.
+    async fn handle_hook(
+        &self,
+        session_id: xai_tool_protocol::SessionId,
+        frame: xai_tool_protocol::HookFrame,
+    ) {
+        if let (xai_tool_protocol::HookEvent::Cancel, Some(call_id)) =
+            (&frame.event, &frame.call_id)
+        {
+            self.workspace
+                .cancel_tool_call(session_id.as_str(), call_id.as_str());
+        }
+    }
     async fn handle_call(&self, ctx: ToolCallContext, args: Value) -> ToolStream<TypedToolOutput> {
         let tool_id = self.tool_id();
         let hub_session = ctx
