@@ -166,6 +166,12 @@ async fn remote_workspace_pty() {
 
     harness.inject_keys(b"@pars").expect("mention");
     wait_for(&mut harness, "src/parser.rs");
+    let screen = harness.screen_contents();
+    println!("{screen}");
+    assert!(
+        !screen.contains("remote-workspaces") && !screen.contains("/tree"),
+        "the screen shows the mirror folder:\n{screen}"
+    );
     harness.quit().expect("quit");
 }
 
