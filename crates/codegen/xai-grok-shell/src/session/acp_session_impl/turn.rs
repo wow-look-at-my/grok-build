@@ -2822,6 +2822,7 @@ impl SessionActor {
         let mut tool_turn_count: usize = 1;
         let mut loop_index: u32 = 0;
         let mut identical_tool_calls = IdenticalToolCallRun::default();
+        let mut read_history_user_items: Option<usize> = None;
         let mut length_salvage_streak = LengthSalvageStreak::default();
         let mut auth_retry_schedule = AuthRetrySchedule::new();
         let mut rate_limit_waits = self.rate_limit_wait_budget(
@@ -3980,6 +3981,11 @@ impl SessionActor {
                 .await;
             // Re-resolve the live per-tool-call output cap from the current remaining context-window budget before these tools run.
             self.reseed_context_budget_output_cap().await;
+            // Pruning ages tool results by the user items after them, so each new one can trim an earlier read.
+            let user_items = self.chat_state_handle.get_conversation_counts().await.user;
+            if read_history_user_items.replace(user_items) != Some(user_items) {
+                self.tool_bridge_handle().restart_read_history().await;
+            }
             let execute_tool_calls_result = {
                 let _tool_phase = turn_phases.begin_tool_blocking();
                 self.execute_tool_calls_with_chains(
