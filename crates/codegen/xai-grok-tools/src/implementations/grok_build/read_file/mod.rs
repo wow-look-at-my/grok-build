@@ -694,13 +694,11 @@ pub(crate) async fn run_read_file(
         observed.reject_tokens();
         return Ok(ReadFileOutput::FileTooLarge(msg));
     }
-    let repeat_notice = if is_legacy {
-        None
-    } else {
-        let mut res = resources.lock().await;
-        res.get_mut::<ReadHistory>()
-            .and_then(|history| history.repeat_notice(&path, &input.path, shown))
-    };
+    let repeat_notice = resources
+        .lock()
+        .await
+        .get_mut::<ReadHistory>()
+        .and_then(|history| history.repeat_notice(&path, &input.path, shown));
     if let Some(notice) = repeat_notice {
         observed.finish_success(observation::line_count(&notice), notice.len());
         return Ok(ReadFileOutput::AlreadyRead(notice));
