@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-use super::config_rows::{PAGER_LOCAL_ROWS, config_key_for, is_generic_row};
-use super::registry::{SettingCategory, SettingKind, SettingsRegistry};
+use super::config_rows::{PAGER_LOCAL_ROWS, config_key_for};
+use super::registry::{SettingKind, SettingsRegistry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Exclusion {
@@ -658,40 +658,4 @@ fn every_config_schema_preference_key_has_a_settings_row() {
             );
         }
     }
-}
-
-/// The generic table rows and their groups register under the kinds the sheet expects,
-/// and every group child is a registered value row.
-#[test]
-fn generic_rows_and_groups_are_registered() {
-    let registry = SettingsRegistry::defaults();
-    let groups = super::config_rows::group_rows();
-    assert!(!groups.is_empty());
-    for group in &groups {
-        let meta = registry.find(group.key).expect("a group row is registered");
-        let SettingKind::Group { children } = &meta.kind else {
-            panic!("`{}` must be a group", group.key);
-        };
-        assert!(
-            !children.is_empty(),
-            "`{}` is a group with no rows",
-            group.key
-        );
-        assert_eq_category(meta.category, group.category);
-        for child in *children {
-            let row = registry
-                .find(child)
-                .unwrap_or_else(|| panic!("`{}` child `{child}` is not registered", group.key));
-            assert!(
-                !matches!(row.kind, SettingKind::Group { .. }),
-                "`{}` child `{child}` is a group",
-                group.key
-            );
-            assert!(is_generic_row(child), "`{child}` is not a generic row");
-        }
-    }
-}
-
-fn assert_eq_category(left: SettingCategory, right: SettingCategory) {
-    assert_eq!(left, right);
 }

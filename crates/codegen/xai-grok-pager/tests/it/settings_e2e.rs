@@ -89,8 +89,6 @@ const ALL_SETTINGS_EXERCISED: &[&str] = &[
     "contextual_hints.ssh_wrap",
     // The "Slow output" group; its Int children are listed above.
     "output_rate_floor",
-    // The Memory group and the rows of its sub-sheet.
-    "memory",
     "memory.embedding.model",
 ];
 
@@ -105,7 +103,7 @@ fn every_registered_setting_is_exercised() {
             || xai_grok_pager::settings::model_groups::group_for_setting_key(meta.key).is_some()
             || xai_grok_pager::settings::subagent_models::is_setting_key(meta.key)
             || xai_grok_pager::settings::config_rows::is_generic_row(meta.key)
-            || xai_grok_pager::settings::config_rows::group_rows()
+            || xai_grok_pager::settings::layout::GROUPS
                 .iter()
                 .any(|group| group.key == meta.key)
         {
@@ -264,8 +262,8 @@ fn every_generic_config_row_is_exercised_by_keyboard_and_mouse() {
         }
     }
 
-    // Each generic group row opens its sub-sheet by keyboard and by mouse.
-    for group in xai_grok_pager::settings::config_rows::group_rows() {
+    // Each group row opens its sub-sheet by keyboard and by mouse.
+    for group in xai_grok_pager::settings::layout::GROUPS {
         let mut s = make_state();
         navigate_to(&mut s, group.key);
         let out = handle_settings_key(&mut s, &press(KeyCode::Enter));
@@ -423,7 +421,27 @@ fn is_group_child(reg: &SettingsRegistry, key: &str) -> bool {
 
 /// Move keyboard selection forward to a given setting key via `j`.
 /// Target must be at-or-after current selection (forward-only).
+/// A row of a sub-sheet is reached through its group row.
 fn navigate_to(state: &mut SettingsModalState, target: &str) {
+    let parent = state
+        .registry
+        .all()
+        .iter()
+        .find_map(|meta| match &meta.kind {
+            SettingKind::Group { children } => children
+                .iter()
+                .position(|child| *child == target)
+                .map(|idx| (meta.key, idx)),
+            _ => None,
+        });
+    if let Some((group, idx)) = parent {
+        navigate_to(state, group);
+        let _ = handle_settings_key(state, &press(KeyCode::Enter));
+        for _ in 0..idx {
+            let _ = handle_settings_key(state, &press(KeyCode::Char('j')));
+        }
+        return;
+    }
     let goal = row_idx_for(state, target);
     assert!(
         state.selected <= goal,
@@ -796,16 +814,16 @@ fn space_on_remember_tool_approvals_dispatches_typed_setter() {
     assert_set_bool_action(outcome, "remember_tool_approvals", false);
 }
 
-/// The Ask-Question timeout row renders in Agent & Approval directly below "Default selected permission" and reads the resolved default ON.
+/// The Ask-Question timeout row sits right after the switch of the tool it times, and reads the resolved default ON.
 /// Space dispatches the typed setter toggling it off.
 #[test]
 fn space_on_ask_user_question_timeout_dispatches_typed_setter() {
     let mut s = make_state();
     let row = row_idx_for(&s, "toolset.ask_user_question.timeout_enabled");
     assert_eq!(
-        row_idx_for(&s, "default_selected_permission") + 1,
+        row_idx_for(&s, "features.ask_user_question") + 1,
         row,
-        "Ask-Question timeout must render directly below Default selected permission"
+        "Ask-Question timeout must render directly below the ask_user_question switch"
     );
     navigate_to(&mut s, "toolset.ask_user_question.timeout_enabled");
     let outcome = handle_settings_key(&mut s, &press(KeyCode::Char(' ')));
@@ -1126,9 +1144,7 @@ fn embedding_catalog() -> xai_grok_shell::extensions::memory::EmbeddingCatalog {
 fn a_typed_embedding_model_is_saved_on_the_provider_that_is_picked() {
     let mut s = make_state();
     s.pager_snapshot.embedding = embedding_catalog();
-    navigate_to(&mut s, "memory");
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Char('j')));
+    navigate_to(&mut s, "memory.embedding.model");
     let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
     assert!(
         matches!(
@@ -1155,23 +1171,13 @@ fn a_typed_embedding_model_is_saved_on_the_provider_that_is_picked() {
     }
 }
 
-/// The Memory group: Enter opens the sub-sheet on the model row. That row opens a picker of the
-/// embedding models the providers list. No row turns memory off, and no row asks for an
-/// endpoint, a key or a size.
+/// The memory row opens a picker of the embedding models the providers list, never a text
+/// editor. No row turns memory off, and no row asks for an endpoint, a key or a size.
 #[test]
-fn enter_on_memory_group_opens_sub_sheet_and_edits_children() {
+fn enter_on_the_memory_row_opens_the_model_picker() {
     let mut s = make_state();
-    navigate_to(&mut s, "memory");
-
-    let out = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    assert!(matches!(out, SettingsKeyOutcome::Changed));
-    assert!(matches!(
-        s.mode(),
-        SettingsModalMode::PickingGroup { child_idx: 0, .. }
-    ));
-
-    // The only child is the embedding model: Enter opens a picker, never a text editor.
     s.pager_snapshot.embedding = embedding_catalog();
+    navigate_to(&mut s, "memory.embedding.model");
     let out = handle_settings_key(&mut s, &press(KeyCode::Enter));
     assert!(matches!(out, SettingsKeyOutcome::Changed));
     assert!(
@@ -1183,7 +1189,7 @@ fn enter_on_memory_group_opens_sub_sheet_and_edits_children() {
                 ..
             }
         ),
-        "Enter on the model child must open the model picker on Automatic, got {:?}",
+        "Enter must open the model picker on Automatic, got {:?}",
         s.mode(),
     );
 
@@ -1201,14 +1207,7 @@ fn enter_on_memory_group_opens_sub_sheet_and_edits_children() {
         other => panic!("Enter on a picker row must save that model, got {other:?}"),
     }
 
-    // The sub-sheet has those rows and no other.
     let registry = xai_grok_pager::settings::SettingsRegistry::defaults();
-    let Some(xai_grok_pager::settings::SettingKind::Group { children }) =
-        registry.find("memory").map(|meta| &meta.kind)
-    else {
-        panic!("memory must be a group");
-    };
-    assert_eq!(*children, ["memory.embedding.model"]);
     for label in [
         "Embedding key variable",
         "Embedding endpoint",
@@ -1221,42 +1220,18 @@ fn enter_on_memory_group_opens_sub_sheet_and_edits_children() {
     }
 }
 
-/// Mouse parity for Memory: clicking the group row's value column opens the
-/// sub-sheet, and clicking the model child opens its picker.
+/// Mouse parity for memory: a click on the value column opens the model picker.
 #[test]
-fn mouse_click_on_memory_group_opens_sub_sheet_and_the_model_picker() {
+fn mouse_click_on_the_memory_row_opens_the_model_picker() {
     let mut s = make_state();
+    s.pager_snapshot.embedding = embedding_catalog();
     synth_rects(&mut s);
-    let group_row = row_idx_for(&s, "memory") as u16;
-
+    let row_y = row_idx_for(&s, "memory.embedding.model") as u16;
     let out = handle_settings_mouse(
         &mut s,
         MouseEventKind::Down(crossterm::event::MouseButton::Left),
         72,
-        group_row,
-    );
-    assert!(matches!(out, SettingsKeyOutcome::Changed));
-    assert!(
-        matches!(s.mode(), SettingsModalMode::PickingGroup { .. }),
-        "click on the group value column must open the sub-sheet, got {:?}",
-        s.mode(),
-    );
-
-    // Synthesize child hit-rects (the renderer doesn't run in tests) and click the model child, which opens the picker.
-    s.pager_snapshot.embedding = embedding_catalog();
-    s.picker_choice_rects = (0..5)
-        .map(|i| Rect {
-            x: 0,
-            y: i as u16,
-            width: 80,
-            height: 1,
-        })
-        .collect();
-    let out = handle_settings_mouse(
-        &mut s,
-        MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        1,
-        0,
+        row_y,
     );
     assert!(matches!(out, SettingsKeyOutcome::Changed));
     assert!(
@@ -1267,7 +1242,7 @@ fn mouse_click_on_memory_group_opens_sub_sheet_and_the_model_picker() {
                 ..
             }
         ),
-        "click on the model child must open the model picker, got {:?}",
+        "click on the row must open the model picker, got {:?}",
         s.mode(),
     );
 }
@@ -1663,12 +1638,12 @@ fn filter_query_stamp_matches_show_timestamps_only() {
     assert_eq!(
         filtered.len(),
         2,
-        "expected exactly 2 visible rows (Appearance header + show_timestamps), \
+        "expected exactly 2 visible rows (Conversation header + show_timestamps), \
          got {filtered:?}"
     );
     // Header must come before its child setting.
     match &s.rows[filtered[0]] {
-        RowEntry::Header { category } => assert_eq!(*category, SettingCategory::Appearance),
+        RowEntry::Header { category } => assert_eq!(*category, SettingCategory::Conversation),
         other => panic!("expected Header at filtered[0], got {other:?}"),
     }
     match &s.rows[filtered[1]] {
@@ -2460,7 +2435,7 @@ fn registry_kind_membership_through_pr_14() {
         std::collections::BTreeMap::new();
     for meta in reg.all() {
         if xai_grok_pager::settings::config_rows::is_generic_row(meta.key)
-            || xai_grok_pager::settings::config_rows::group_rows()
+            || xai_grok_pager::settings::layout::GROUPS
                 .iter()
                 .any(|group| group.key == meta.key)
         {
@@ -2608,12 +2583,9 @@ fn registry_kind_membership_through_pr_14() {
         "Int kind membership drift (PR 8)",
     );
 
-    let mut group_keys = by_kind.remove("Group").unwrap_or_default();
-    group_keys.sort();
-    assert_eq!(
-        group_keys,
-        vec!["contextual_hints", "memory", "output_rate_floor"],
-        "Group kind membership drift",
+    assert!(
+        !by_kind.contains_key("Group"),
+        "a group is declared in settings/layout.rs only",
     );
 
     let limit_keys = by_kind.remove("ModelContextLimits").unwrap_or_default();
@@ -3003,17 +2975,16 @@ fn d_key_emits_open_reset_confirm_for_every_setting() {
     let reg = SettingsRegistry::defaults();
     for meta in reg.all() {
         // Group rows have no scalar value to reset (consistent with the registry reset-arm coverage test)
-        // Their children are hidden from the top-level list; neither is `d`-resettable directly
-        if matches!(meta.kind, SettingKind::Group { .. }) || is_group_child(&reg, meta.key) {
+        if matches!(meta.kind, SettingKind::Group { .. }) {
             continue;
         }
         let mut s = make_state();
         // Some rows are terminal-gated (e.g. `voice_capture_mode` is hidden
         // without key-release reporting, which tests run without).
-        let has_row = s
-            .rows
-            .iter()
-            .any(|r| matches!(r, RowEntry::Setting { key, .. } if *key == meta.key));
+        let has_row = is_group_child(&reg, meta.key)
+            || s.rows
+                .iter()
+                .any(|r| matches!(r, RowEntry::Setting { key, .. } if *key == meta.key));
         if !has_row {
             continue;
         }
@@ -6339,9 +6310,7 @@ fn harness_model_slot_rows_are_discoverable_via_search() {
     }
 }
 
-/// Build a modal whose catalog carries one model, focused on `key`. The slot
-/// rows sit deep in the Models category, past `navigate_to`'s keystroke
-/// guard, so the focus is placed directly.
+/// Build a modal whose catalog carries one model, with the "Helper models" sheet open on `key`.
 fn slot_modal_focused_on(key: &str) -> SettingsModalState {
     let snapshot = PagerLocalSnapshot {
         available_models: vec![(
@@ -6355,7 +6324,18 @@ fn slot_modal_focused_on(key: &str) -> SettingsModalState {
         UiConfig::default(),
         snapshot,
     );
-    state.selected = row_idx_for(&state, key);
+    navigate_to(&mut state, key);
+    assert!(
+        matches!(
+            state.mode(),
+            SettingsModalMode::PickingGroup {
+                key: "helper_models",
+                ..
+            }
+        ),
+        "`{key}` must be a row of the Helper models sheet, got {:?}",
+        state.mode()
+    );
     state
 }
 
@@ -6398,8 +6378,8 @@ fn harness_model_slot_picker_commits_the_catalog_model_for_every_slot() {
             other => panic!("expected a model commit on `{key}`, got {other:?}"),
         }
         assert!(
-            matches!(s.mode(), SettingsModalMode::Browse),
-            "a committed `{key}` pick must return to Browse"
+            matches!(s.mode(), SettingsModalMode::PickingGroup { .. }),
+            "a committed `{key}` pick must return to its sheet"
         );
     }
 }
@@ -6426,32 +6406,28 @@ fn harness_model_slot_picker_row_zero_clears_the_slot() {
     }
 }
 
-/// Mouse parity: a second click on a picker row opens the same picker.
+/// Mouse parity: a click on a row of the sheet opens the same picker.
 #[test]
 fn mouse_click_on_a_harness_model_slot_row_opens_the_picker() {
     for row in model_picker_rows() {
         let key = row.key();
         let mut s = slot_modal_focused_on(key);
-        s.list_area = Rect {
-            x: 0,
-            y: 0,
-            width: 80,
-            height: s.rows.len() as u16,
+        let SettingsModalMode::PickingGroup { child_idx, .. } = s.mode() else {
+            unreachable!("the fixture opens the sheet");
         };
-        s.row_rects.resize(s.rows.len(), Rect::default());
-        let row_idx = row_idx_for(&s, key);
-        s.row_rects[row_idx] = Rect {
-            x: 0,
-            y: row_idx as u16,
-            width: 80,
-            height: 1,
-        };
-        // The row is already focused, so one click opens the picker.
+        s.picker_choice_rects = (0..=child_idx)
+            .map(|i| Rect {
+                x: 0,
+                y: i as u16,
+                width: 80,
+                height: 1,
+            })
+            .collect();
         let outcome = handle_settings_mouse(
             &mut s,
             MouseEventKind::Down(crossterm::event::MouseButton::Left),
             20,
-            row_idx as u16,
+            child_idx as u16,
         );
         assert!(
             matches!(outcome, SettingsKeyOutcome::Changed),

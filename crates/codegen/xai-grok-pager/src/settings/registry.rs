@@ -1968,16 +1968,10 @@ mod tests {
         );
 
         let reg = SettingsRegistry::defaults();
-        let group = reg.find("memory").expect("the Memory group row");
-        let SettingKind::Group { children } = &group.kind else {
-            panic!("memory must be a Group");
-        };
-        assert_eq!(*children, crate::settings::defs::MEMORY_CHILDREN);
-        assert_eq!(*children, ["memory.embedding.model"]);
-        for &key in *children {
-            let meta = reg.find(key).expect("every Memory child is registered");
-            assert_eq!(meta.owner, SettingOwner::Shell);
-        }
+        assert_eq!(
+            reg.find("memory.embedding.model").map(|meta| meta.owner),
+            Some(SettingOwner::Shell)
+        );
         assert!(
             reg.find("memory.v2.recall_enabled").is_none(),
             "memory has no switch row"
@@ -2547,12 +2541,11 @@ mod tests {
     /// Search is a literal substring multi-word AND match.
     /// Search keeps the registry order, so a row above that says "memory" would take the Enter.
     #[test]
-    fn a_search_for_memory_finds_the_memory_group_first() {
+    fn a_search_for_memory_finds_the_memory_row_first() {
         let first = SettingsRegistry::defaults()
             .search("memory")
             .first()
             .map(|meta| meta.key);
-        // The sheet draws a match on a child row as its group.
         assert_eq!(first, Some("memory.embedding.model"));
     }
 

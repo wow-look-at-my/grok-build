@@ -119,13 +119,24 @@ fn contextual_hints_group_sub_sheet_flow() {
     assert!(matches!(s.mode(), SettingsModalMode::Browse));
 }
 
+/// The rows the sub-sheet `group` declares.
+fn sheet_rows(group: &str) -> &'static [SettingKey] {
+    crate::settings::layout::GROUPS
+        .iter()
+        .find_map(|g| match g.rows {
+            crate::settings::layout::GroupRows::Fixed(rows) if g.key == group => Some(rows),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("`{group}` is not a fixed sub-sheet"))
+}
+
 /// The "Slow output" sub-screen owns every rate-floor row. Enter on the max
 /// retries child opens its stepper. The commit dispatches the typed action,
 /// and the modal comes back to the sheet on that same child.
 #[test]
 fn slow_output_sub_screen_edits_max_retries_and_returns_to_the_sheet() {
     let mut s = make_state();
-    for child in crate::settings::defs::OUTPUT_RATE_FLOOR_CHILDREN {
+    for child in sheet_rows("output_rate_floor") {
         assert!(
             !s.rows
                 .iter()
@@ -144,7 +155,7 @@ fn slow_output_sub_screen_edits_max_retries_and_returns_to_the_sheet() {
     let up = KeyEvent::new(KeyCode::Up, KeyModifiers::NONE);
 
     handle_settings_key(&mut s, &enter);
-    let retries_idx = crate::settings::defs::OUTPUT_RATE_FLOOR_CHILDREN
+    let retries_idx = sheet_rows("output_rate_floor")
         .iter()
         .position(|k| *k == "output_rate_max_retries")
         .unwrap();
@@ -1002,189 +1013,70 @@ fn render_setting_row_shows_full_label_when_one_line_fits() {
     );
 }
 
-/// Table-driven config rows are checked by `every_config_schema_preference_key_has_a_settings_row`.
-/// This pins the hand-written rows and the category order.
+/// The sheet draws the sections of `settings/layout.rs` and nothing else, in that order.
+/// Only a row that a gate hides is absent.
 #[test]
-fn rows_contain_categories_and_settings_through_pr_14() {
-    let prev_voice = crate::app::voice_mode_enabled();
-    crate::app::set_voice_mode_enabled_for_test(false);
+fn rows_follow_the_layout() {
     let s = make_state();
-    let headers: Vec<&SettingCategory> = s
-        .rows
-        .iter()
-        .filter_map(|r| {
-            if let RowEntry::Header { category } = r {
-                Some(category)
-            } else {
-                None
+    let gates = RowGates::current();
+    let mut expected: Vec<String> = Vec::new();
+    for section in crate::settings::layout::SECTIONS {
+        expected.push(format!("# {}", section.category.label()));
+        for key in section.rows {
+            let meta = s.registry.find(key).expect("a placed row is registered");
+            if setting_row_visible(meta, gates) {
+                expected.push((*key).to_string());
             }
-        })
-        .collect();
-    assert_eq!(
-        headers,
-        vec![
-            &SettingCategory::Appearance,
-            &SettingCategory::Mouse,
-            &SettingCategory::Editor,
-            &SettingCategory::Agent,
-            &SettingCategory::Models,
-            &SettingCategory::Session,
-            &SettingCategory::Advanced,
-        ]
-    );
-
-    let settings: Vec<SettingKey> = s
-        .rows
-        .iter()
-        .filter_map(|r| {
-            if let RowEntry::Setting { key, .. } = r {
-                (!crate::settings::config_rows::is_generic_key(key)).then_some(*key)
-            } else {
-                None
-            }
-        })
-        .collect();
-    let group_children: Vec<SettingKey> = crate::settings::config_rows::group_rows()
-        .iter()
-        .flat_map(|group| match &group.kind {
-            SettingKind::Group { children } => children.to_vec(),
-            _ => Vec::new(),
-        })
-        .collect();
-    for def in crate::settings::config_rows::CONFIG_ROWS.iter() {
-        assert!(
-            s.rows
-                .iter()
-                .any(|r| matches!(r, RowEntry::Setting { key, .. } if *key == def.key))
-                || group_children.contains(&def.key),
-            "`{}` from the config table is listed",
-            def.key
-        );
-    }
-    for group in crate::settings::config_rows::group_rows() {
-        if group.key == "voice_details" && !crate::app::voice_mode_enabled() {
-            continue;
         }
-        assert!(
-            s.rows
-                .iter()
-                .any(|r| matches!(r, RowEntry::Setting { key, .. } if *key == group.key)),
-            "`{}` from the config table is listed",
-            group.key
-        );
     }
-    // The harness model slots are spliced in from their own table below. What this
-    // pins is WHERE they sit — under Models, after `subagent_model_inheritance`.
-    // And a literal list of them would go stale the moment a slot is added.
-    let mut expected: Vec<SettingKey> = vec![
-        // Booleans.
-        "compact_mode",
-        "show_timestamps",
-        "show_timeline",
-        "dashboard_preview",
-        // PAGER-owned page_flip_on_send (Appearance).
-        "page_flip_on_send",
-        // PAGER-owned vim_mode (Appearance, paired with simple_mode). Theme enums.
-        "theme",
-        "auto_dark_theme",
-        "auto_light_theme",
-        // SHELL-owned render_mermaid (Appearance, declared after the theme enums).
-        "render_mermaid",
-        // Int in Appearance category.
-        "max_thoughts_width",
-        // SHELL-owned show_thinking_blocks (Appearance; live cache).
-        "show_thinking_blocks",
-        // PAGER-owned respect_manual_folds (Appearance, persisted to pager.json).
-        "respect_manual_folds",
-        // SHELL-owned group_tool_verbs (Appearance; live cache).
-        "group_tool_verbs",
-        // SHELL-owned collapsed_edit_blocks (Appearance; live cache, default OFF rollout flag).
-        "collapsed_edit_blocks",
-        // SHARED-owned thinking_summaries (Appearance; below collapsed_edit_blocks, because those rows above it are pinned into one adjacency chain).
-        "thinking_summaries",
-        // SHARED-owned thinking-summary history window and count floor (Appearance; registered directly after thinking_summaries).
-        "thinking_summary_history_window_secs",
-        "thinking_summary_history_min_count",
-        // SHELL-owned model_input_display (Appearance; live cache, after the thinking-summary rows).
-        "model_input_display",
-        // SHELL-owned display_refresh_auto_cadence (Appearance).
-        "display_refresh_auto_cadence",
-        // Mouse — scroll + drag selection. The scroll classification/lines/direction knobs follow scroll_speed.
-        "scroll_speed",
-        "scroll_mode",
-        "scroll_lines",
-        "invert_scroll",
-        "keep_text_selection",
-        "copy_format",
-        // SHARED-owned combine_queued_prompts (Editor category; read by both the pager drain and the shell promote.
-        "combine_queued_prompts",
-        "follow_up_behavior",
-        "confirm_before_rewind",
-        // PAGER-owned multiline (Editor category).
-        "multiline_mode",
-        // SHELL-owned prompt_suggestions (Editor; tab autocomplete ghost text, live cache).
-        "prompt_suggestions",
-        // PAGER-owned keep_awake (Agent).
-        "keep_awake",
-        // voice_keybind_enabled + voice_capture_mode + voice_stt_language hidden when the voice gate is off.
-        "stop_gate_unfinished_todos",
-        "stop_gate_ci_failing",
-        "required_answer",
-        "todo_structure",
-        "peer_messaging",
-        "split_and_tee_commands",
-        // The "Slow output" group. Its rows show only inside its sheet.
-        "output_rate_floor",
-        "request_priority",
-        "background_request_priority",
-        "permission_mode",
-        // SHELL-owned remember_tool_approvals (Agent category, registered right after permission_mode).
-        "remember_tool_approvals",
-        // SHELL-owned default_selected_permission (Agent category, colocated with permission_mode).
-        "default_selected_permission",
-        // SHELL-owned ask_user_question timeout (Agent category).
-        "toolset.ask_user_question.timeout_enabled",
-        // SHELL-owned `[features]` rows (Agent category, registered right after the ask_user_question timeout).
-        "two_pass_compaction",
-        "compact_on_model_switch",
-        "session_recap",
-        // SHELL-owned memory options, one group row (Agent category, registered right after session_recap).
-        "memory",
-        // SHELL-owned default_model (Models category).
-        "default_model",
-        // SHELL-owned `[model."<id>"] context_window` chooser (Models category).
-        "model_context_window",
-        // SHELL-owned `[features]` row (Models category, registered right after the context limit row).
-        "subagent_model_inheritance",
-    ];
-    expected.extend(
-        xai_grok_models::HARNESS_MODEL_SLOTS
-            .iter()
-            .filter_map(
-                |slot| match crate::settings::model_groups::group_holding_slot(slot.id) {
-                    None => Some(slot.setting_key()),
-                    Some(group) if group.members.first() == Some(&slot.id) => {
-                        Some(group.setting_key)
-                    }
-                    Some(_) => None,
-                },
-            ),
+    let drawn: Vec<String> = s
+        .rows
+        .iter()
+        .map(|row| match row {
+            RowEntry::Header { category } => format!("# {}", category.label()),
+            RowEntry::Setting { key, .. } => (*key).to_string(),
+        })
+        .collect();
+    assert_eq!(drawn, expected);
+}
+
+/// `d` in a sub-sheet asks to reset the row in focus, as it does in the main list.
+#[test]
+fn d_in_a_sub_sheet_resets_the_row_in_focus() {
+    let mut s = make_state();
+    assert!(s.focus_key("agents.goal.verifier_count"));
+    let out = handle_settings_key(
+        &mut s,
+        &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),
     );
-    expected.extend(
-        crate::settings::subagent_models::rows()
-            .iter()
-            .map(|row| row.setting_key),
+    assert!(
+        matches!(
+            out,
+            SettingsKeyOutcome::Action(Action::OpenResetConfirm {
+                key: "agents.goal.verifier_count"
+            })
+        ),
+        "got {out:?}"
     );
-    expected.extend_from_slice(&[
-        // Advanced category.
-        "show_tips",
-        // Per-tip contextual-hints GROUP row, repositioned right after `show_tips`.
-        "contextual_hints",
-        // SHELL-owned hunk_tracker_mode (Advanced; `off` disables it).
-        "hunk_tracker_mode",
-    ]);
-    assert_eq!(settings, expected);
-    crate::app::set_voice_mode_enabled_for_test(prev_voice);
+}
+
+/// A sub-sheet that is taller than the screen scrolls: the row in focus is always drawn.
+#[test]
+fn a_tall_sub_sheet_keeps_the_row_in_focus_on_screen() {
+    let mut s = make_state();
+    let children = sheet_rows("goal_tuning");
+    assert!(s.focus_key(children[0]));
+    let area = Rect::new(0, 0, 80, 14);
+    for (idx, key) in children.iter().enumerate() {
+        let mut buf = Buffer::empty(area);
+        render_settings_modal(&mut buf, area, &mut s, false, None);
+        let label = s.registry.find(key).expect("registered").label;
+        let rect = s.picker_choice_rects[idx];
+        assert_eq!(rect.height, 1, "`{key}` is in focus but not drawn");
+        let drawn = buf_row_text(&buf, rect.y, area.x, area.width);
+        assert!(drawn.contains(label), "row {idx}: {drawn:?}");
+        handle_settings_key(&mut s, &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    }
 }
 
 #[test]
@@ -1194,7 +1086,7 @@ fn initial_selection_skips_header() {
         panic!("selected row {} missing", s.selected);
     };
     match row {
-        RowEntry::Setting { key, .. } => assert_eq!(*key, "compact_mode"),
+        RowEntry::Setting { key, .. } => assert_eq!(*key, "theme"),
         RowEntry::Header { .. } => panic!("selection landed on a header"),
     }
 }
