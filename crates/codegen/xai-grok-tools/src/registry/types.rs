@@ -2451,9 +2451,7 @@ mod tests {
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:search_replace".to_string(),
@@ -2465,9 +2463,7 @@ mod tests {
                     ),
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
             ],
             behavior_preset: None,
@@ -2512,18 +2508,14 @@ mod tests {
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:search_replace".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
             ],
             behavior_preset: None,
@@ -2854,9 +2846,7 @@ mod tests {
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:search_replace".to_string(),
@@ -2866,9 +2856,7 @@ mod tests {
                         "old_string".to_string(),
                         "find".to_string(),
                     )])),
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
             ],
             behavior_preset: None,
@@ -2913,98 +2901,55 @@ mod tests {
             "replace_all description should reference the renamed param: {replace_all_desc}"
         );
     }
-    /// Bash descriptions under `pre-block-until-ms` and `current` change with the client's system-reminders setting.
-    /// With reminders disabled they name the get-output tool when one is served.
+    /// The bash description changes with the client's system-reminders setting.
+    /// With reminders disabled it names the get-output tool when one is served.
     #[tokio::test]
     async fn bash_descriptions_track_system_reminders_setting() {
-        let config_with = |ids: &[&str]| ToolServerConfig {
-            tools: ids
-                .iter()
-                .map(|id| {
-                    let mut tc = ToolConfig::from_id((*id).to_string());
-                    if *id == "GrokBuild:run_terminal_cmd" {
-                        tc.behavior_version = Some("pre-block-until-ms".to_string());
-                    }
-                    tc
-                })
-                .collect(),
-            behavior_preset: None,
+        let config = ToolServerConfig {
+            tools: vec![
+                ToolConfig::from_id("GrokBuild:run_terminal_cmd"),
+                ToolConfig::from_id("GrokBuild:get_task_output"),
+                ToolConfig::from_id("GrokBuild:kill_task"),
+            ],
         };
-        let bash_texts = |toolset: &FinalizedToolset| {
-            let defs = toolset.tool_definitions();
-            let bash = defs
-                .iter()
+        let bash_definition = |toolset: &FinalizedToolset| {
+            toolset
+                .tool_definitions()
+                .into_iter()
                 .find(|d| d.function.name == "run_terminal_cmd")
                 .expect("run_terminal_cmd definition not found")
-                .clone();
-            let desc = bash.function.description.clone().unwrap_or_default();
-            let field_desc = bash
-                .function
-                .parameters
-                .pointer("/properties/is_background/description")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string();
-            (desc, field_desc)
         };
-        let ids = [
-            "GrokBuild:run_terminal_cmd",
-            "GrokBuild:get_task_output",
-            "GrokBuild:kill_task",
-        ];
         let tmp = TempDir::new().unwrap();
         let toolset = ToolRegistryBuilder::new()
-            .finalize(config_with(&ids), test_session_context(&tmp))
+            .finalize(config.clone(), test_session_context(&tmp))
             .expect("finalize");
-        let (desc_on, field_on) = bash_texts(&toolset);
+        let on = bash_definition(&toolset);
         let tmp = TempDir::new().unwrap();
         let mut builder = ToolRegistryBuilder::new();
         builder.set_system_reminders_enabled(false);
         let toolset = builder
-            .finalize(config_with(&ids), test_session_context(&tmp))
+            .finalize(config, test_session_context(&tmp))
             .expect("finalize");
-        let (desc_off, field_off) = bash_texts(&toolset);
+        let off = bash_definition(&toolset);
+        let desc_on = on.function.description.unwrap_or_default();
+        let desc_off = off.function.description.unwrap_or_default();
         assert_ne!(desc_on, desc_off);
-        assert_ne!(field_on, field_off);
-        assert!(
-            desc_off.contains("get_task_output"),
-            "reminders off: description should name get_task_output: {desc_off}"
-        );
-        assert!(
-            field_off.contains("get_task_output"),
-            "reminders off: is_background description should name get_task_output: {field_off}"
-        );
-        let current_config = ToolServerConfig {
-            tools: ids
-                .iter()
-                .map(|id| ToolConfig::from_id((*id).to_string()))
-                .collect(),
-            behavior_preset: None,
-        };
-        let tmp = TempDir::new().unwrap();
-        let toolset = ToolRegistryBuilder::new()
-            .finalize(current_config.clone(), test_session_context(&tmp))
-            .expect("finalize");
-        let (current_on, field_on) = bash_texts(&toolset);
-        let tmp = TempDir::new().unwrap();
-        let mut builder = ToolRegistryBuilder::new();
-        builder.set_system_reminders_enabled(false);
-        let toolset = builder
-            .finalize(current_config, test_session_context(&tmp))
-            .expect("finalize");
-        let (current_off, field_off) = bash_texts(&toolset);
-        assert_ne!(current_on, current_off);
-        for text in [&current_on, &current_off] {
+        for text in [&desc_on, &desc_off] {
             assert!(
                 text.contains("block_until_ms") && !text.contains("is_background"),
                 "{text}"
             );
         }
         assert!(
-            current_off.contains("Use get_task_output to monitor it or wait for it to finish"),
-            "{current_off}"
+            desc_off.contains("Use get_task_output to monitor it or wait for it to finish"),
+            "{desc_off}"
         );
-        assert!(field_on.is_empty() && field_off.is_empty());
+        for parameters in [&on.function.parameters, &off.function.parameters] {
+            assert!(
+                parameters.pointer("/properties/is_background").is_none(),
+                "{parameters}"
+            );
+        }
     }
     /// Each assertion pattern-matches on the exact `ToolOutput::SearchReplace`
     /// variant so the test fails if the renderer silently returns empty strings
@@ -3023,18 +2968,14 @@ mod tests {
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:search_replace".to_string(),
                     params: None, // default: skip_read_before_edit = false
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
             ],
             behavior_preset: None,
@@ -3112,62 +3053,38 @@ mod tests {
     #[tokio::test]
     async fn search_replace_block_edit_and_more_edits_through_the_registry() {
         use crate::types::output::{SearchReplaceOutput, ToolOutput};
-        let tool = |id: &str, behavior_version: Option<&str>| ToolConfig {
-            id: id.to_string(),
-            params: None,
-            name_override: None,
-            params_name_overrides: None,
-            description_override: None,
-            behavior_version: behavior_version.map(str::to_string),
-            kind: None,
-        };
-        let finalize = |tmp: &TempDir, behavior_version: Option<&str>| {
-            let config = ToolServerConfig {
-                tools: vec![
-                    tool("GrokBuild:read_file", None),
-                    tool("GrokBuild:search_replace", behavior_version),
-                ],
-                behavior_preset: None,
-            };
-            Arc::new(
-                ToolRegistryBuilder::new()
-                    .finalize(config, test_session_context(tmp))
-                    .expect("finalize should succeed with read_file + search_replace"),
-            )
-        };
-        let definition = |toolset: &FinalizedToolset| {
-            let definition = toolset
-                .tool_definitions()
-                .into_iter()
-                .find(|d| d.function.name == "search_replace")
-                .expect("search_replace tool definition not found");
-            let properties: Vec<String> = definition
-                .function
-                .parameters
-                .get("properties")
-                .and_then(|p| p.as_object())
-                .map(|p| p.keys().cloned().collect())
-                .unwrap_or_default();
-            (
-                definition.function.description.unwrap_or_default(),
-                properties,
-                definition.function.parameters.to_string(),
-            )
-        };
-        let newer = ["old_string_end", "start_line", "end_line", "more_edits"];
-
         let tmp = TempDir::new().unwrap();
         std::fs::write(
             tmp.path().join("a.rs"),
             "fn a() {\n    one();\n    two();\n}\n\nfn b() {\n    three();\n}\n",
         )
         .unwrap();
-        let toolset = finalize(&tmp, None);
-        let (description, properties, schema_text) = definition(&toolset);
-        for param in newer {
+        let config = ToolServerConfig {
+            tools: vec![
+                ToolConfig::from_id("GrokBuild:read_file"),
+                ToolConfig::from_id("GrokBuild:search_replace"),
+            ],
+        };
+        let toolset = Arc::new(
+            ToolRegistryBuilder::new()
+                .finalize(config, test_session_context(&tmp))
+                .expect("finalize should succeed with read_file + search_replace"),
+        );
+        let definition = toolset
+            .tool_definitions()
+            .into_iter()
+            .find(|d| d.function.name == "search_replace")
+            .expect("search_replace tool definition not found");
+        let description = definition.function.description.unwrap_or_default();
+        let schema_text = definition.function.parameters.to_string();
+        for param in ["old_string_end", "start_line", "end_line", "more_edits"] {
             assert!(
-                properties.iter().any(|name| name == param),
-                "{param} must be advertised: {properties:?}"
+                definition
+                    .function
+                    .parameters
+                    .get("properties")
+                    .is_some_and(|properties| properties.get(param).is_some()),
+                "{param} must be advertised: {schema_text}"
             );
             assert!(
                 description.contains(&format!("`{param}`")),
@@ -3210,16 +3127,6 @@ mod tests {
             std::fs::read_to_string(tmp.path().join("a.rs")).unwrap(),
             "fn a() {}\n\nfn b() {\n    tres();\n}\n"
         );
-
-        let legacy_tmp = TempDir::new().unwrap();
-        let legacy = finalize(&legacy_tmp, Some("legacy-0.4.10"));
-        let (description, properties, _) = definition(&legacy);
-        for param in newer {
-            assert!(
-                !properties.iter().any(|name| name == param) && !description.contains(param),
-                "the legacy contract must not know {param}: {properties:?}\n{description}"
-            );
-        }
     }
     /// Verify GrokBuildConcise tools can be finalized and produce concise output.
     #[tokio::test]
@@ -3235,18 +3142,14 @@ mod tests {
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuildConcise:search_replace".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuildConcise:run_terminal_cmd".to_string(),
@@ -3258,9 +3161,7 @@ mod tests {
                     ),
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig::for_tool::<grok_build::GrepTool>(),
                 ToolConfig::for_tool::<grok_build::KillTaskTool>(),
@@ -3270,9 +3171,7 @@ mod tests {
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
             ],
             behavior_preset: None,
@@ -3371,18 +3270,14 @@ mod tests {
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuildConcise:read_file".to_string(),
                     params: None,
                     name_override: None, // both resolve to "read_file"
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
             ],
             behavior_preset: None,
@@ -3471,18 +3366,14 @@ mod tests {
                     params: None,
                     name_override: None, // client_name = "read_file"
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuildConcise:read_file".to_string(),
                     params: None,
                     name_override: Some("concise_read_file".to_string()), // disambiguated
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
             ],
             behavior_preset: None,
@@ -3510,18 +3401,14 @@ mod tests {
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuildConcise:read_file".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
             ],
             behavior_preset: None,
@@ -4142,18 +4029,14 @@ mod tests {
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:get_task_output".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
             ],
             behavior_preset: None,
@@ -4178,18 +4061,14 @@ mod tests {
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:kill_task".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
             ],
             behavior_preset: None,
@@ -4216,27 +4095,21 @@ mod tests {
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:get_task_output".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:kill_task".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
             ],
             behavior_preset: None,
@@ -4374,27 +4247,21 @@ mod tests {
                     ),
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:get_task_output".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:kill_task".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
             ],
             behavior_preset: None,
@@ -4518,37 +4385,6 @@ mod tests {
             .filter(|id| id.rsplit(':').next() == Some("wait_tasks"))
             .collect();
         assert!(wait.is_empty(), "a wait tool is registered: {wait:?}");
-    }
-    /// With bash at `pre-block-until-ms`, the task tools still say `is_background=true`.
-    #[tokio::test]
-    async fn task_tools_name_is_background_under_pre_block_until_ms_bash() {
-        let mut bash = ToolConfig::from_id("GrokBuild:run_terminal_cmd");
-        bash.behavior_version = Some("pre-block-until-ms".to_string());
-        let config = ToolServerConfig {
-            tools: vec![
-                bash,
-                ToolConfig::from_id("GrokBuild:get_task_output"),
-                ToolConfig::from_id("GrokBuild:kill_task"),
-            ],
-            behavior_preset: None,
-        };
-        let tmp = TempDir::new().unwrap();
-        let toolset = ToolRegistryBuilder::new()
-            .finalize(config, test_session_context(&tmp))
-            .expect("finalize should succeed");
-        let defs = toolset.tool_definitions();
-        for name in ["get_task_output"] {
-            let desc = defs
-                .iter()
-                .find(|d| d.function.name == name)
-                .and_then(|d| d.function.description.clone())
-                .unwrap_or_default();
-            assert!(
-                desc.contains("is_background=true commands"),
-                "`{name}` under the pinned bash must name is_background: {desc}"
-            );
-            assert!(!desc.contains("block_until_ms"), "{name}: {desc}");
-        }
     }
     #[test]
     fn validate_config_rejects_auto_bg_without_background_enabled() {
@@ -4821,81 +4657,63 @@ mod tests {
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:read_file".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:search_replace".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:list_dir".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:grep".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:web_search".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:task".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:get_task_output".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig {
                     id: "GrokBuild:kill_task".to_string(),
                     params: None,
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
             ],
             behavior_preset: None,
@@ -5103,9 +4921,7 @@ mod tests {
                     ),
                     name_override: None,
                     params_name_overrides: None,
-                    description_override: None,
-                    behavior_version: None,
-                    kind: None,
+                    description_override: None,                    kind: None,
                 },
                 ToolConfig::for_tool::<grok_build_hashline::HashlineEditTool>(),
                 ToolConfig::for_tool::<grok_build_hashline::HashlineGrepTool>(),

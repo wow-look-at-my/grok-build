@@ -3272,7 +3272,8 @@ impl WorkspaceHandle {
                         (cwd, None) => cwd,
                     };
                     let empty_toolset = || xai_grok_tools::registry::types::ToolServerConfig {
-                        tools: vec![],                    };
+                        tools: vec![],
+                    };
                     let mut resolve_zero_reason: Option<&'static str> = None;
                     let mut resolve_error: Option<String> = None;
                     let mut unserved_tool_ids: Vec<String> = Vec::new();
