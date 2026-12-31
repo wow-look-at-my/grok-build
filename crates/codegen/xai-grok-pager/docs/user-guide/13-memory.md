@@ -44,7 +44,7 @@ You do not tell Grok to remember. You do not run a command to save.
 
 Recall matches on words by default, and a word match counts only when your prompt names what the note is about. This covers its title, a heading or its keywords. Set `memory.embedding.model` to an embedding model to add meaning-based matches. Recall then also finds a note that shares no word with what you typed. It adjusts to the model you chose, so no similarity threshold needs tuning.
 
-A match is only a candidate. Before a note reaches the conversation, a model reads it beside your prompt and decides whether the prompt is about it. Most candidates are refused, and a short remark or a status question gets none. Pick that model in `/settings` → **Memory recall model** (`models.memory_recall`). Unset, it is the session's model. The turn waits for its answer, so a small, fast model is the right choice.
+A match is only a candidate. Before a note reaches the conversation, a model reads it beside your prompt and decides whether the prompt is about it. Most candidates are refused, and a short remark or a status question gets none. Pick that model in `/settings` → **Memory** → **Memory recall model** (`models.memory_recall`). Unset, it is the session's model. The turn waits for its answer, so a small, fast model is the right choice.
 
 When it gives no answer in time, recall shows only a shares a specific name with your prompt.
 
@@ -245,7 +245,7 @@ Each topic file in the directory replaces the topic of that name. A line you kep
 | `base_url` | unset | For an endpoint that is no configured provider: an OpenAI-style base URL. `model` then goes there as written. |
 | `api_key_env` | unset | Name of the environment variable that holds the key for `base_url`. |
 
-`/settings` → **Memory embedding model** opens a picker. It lists every embedding model that your configured providers serve, with the provider and the endpoint of each. There is no endpoint, key or size to type: the provider you already use for chat gives the first two. The model gives the third. A picked model applies at the next prompt, in every running session.
+`/settings` → **Memory** → **Memory embedding model** opens a picker. It lists every embedding model that your configured providers serve, with the provider and the endpoint of each. There is no endpoint, key or size to type: the provider you already use for chat gives the first two. The model gives the third. A picked model applies at the next prompt, in every running session.
 
 A provider can serve a model that its listing leaves out. Type the model name in the picker: it then offers that name on each configured provider.
 

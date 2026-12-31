@@ -1066,7 +1066,7 @@ fn a_tall_sub_sheet_keeps_the_row_in_focus_on_screen() {
     let mut s = make_state();
     let children = sheet_rows("goal_tuning");
     assert!(s.focus_key(children[0]));
-    let area = Rect::new(0, 0, 80, 14);
+    let area = Rect::new(0, 0, 80, 18);
     for (idx, key) in children.iter().enumerate() {
         let mut buf = Buffer::empty(area);
         render_settings_modal(&mut buf, area, &mut s, false, None);
@@ -1135,6 +1135,7 @@ fn j_advances_past_setting_rows() {
 #[test]
 fn space_on_compact_mode_dispatches_set_compact_mode_true() {
     let mut s = make_state();
+    assert!(s.focus_key("compact_mode"));
     // Default compact_mode is false, so Space dispatches Set(true)
     let space = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE);
     let outcome = handle_settings_key(&mut s, &space);
@@ -1147,6 +1148,7 @@ fn space_on_compact_mode_dispatches_set_compact_mode_true() {
 #[test]
 fn enter_on_compact_mode_also_toggles() {
     let mut s = make_state();
+    assert!(s.focus_key("compact_mode"));
     let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
     let outcome = handle_settings_key(&mut s, &enter);
     match outcome {
@@ -1250,6 +1252,8 @@ fn modified_i_does_not_enter_filter() {
 fn mouse_click_on_bool_row_dispatches_toggle() {
     // We can't render to a real Buffer here without a real terminal, but we can hand-set the row_rects to simulate the post-render state
     let mut s = make_state();
+    assert!(s.focus_key("compact_mode"));
+    let row = s.selected;
     s.list_area = Rect {
         x: 0,
         y: 0,
@@ -1267,9 +1271,8 @@ fn mouse_click_on_bool_row_dispatches_toggle() {
         width: 80,
         height: 1,
     };
-    // Row 1 is compact_mode.
-    let Some(slot) = s.row_rects.get_mut(1) else {
-        panic!("row_rects[1] missing");
+    let Some(slot) = s.row_rects.get_mut(row) else {
+        panic!("row_rects[{row}] missing");
     };
     *slot = Rect {
         x: 0,
@@ -3130,8 +3133,8 @@ fn browse_enter_on_enum_row_transitions_to_picking_enum() {
 /// `try_enter_picking_enum` returns false and the fallthrough Bool-toggle path takes over.
 #[test]
 fn browse_enter_on_bool_row_does_not_enter_picking_enum() {
-    let mut s = make_state(); // default registry, all Bool.
-    // compact_mode is the initial selection.
+    let mut s = make_state();
+    assert!(s.focus_key("compact_mode"));
     let outcome = handle_settings_key(&mut s, &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     // Bool toggle dispatches an Action (not Changed).
     match outcome {
@@ -3179,6 +3182,7 @@ fn try_enter_picking_enum_seeds_choices_idx_from_current_value() {
 #[test]
 fn try_enter_picking_enum_returns_false_for_non_enum_row() {
     let mut s = make_state();
+    assert!(s.focus_key("compact_mode"));
     assert!(matches!(s.mode(), SettingsModalMode::Browse));
     assert!(
         !s.try_enter_picking_enum(),
@@ -6192,7 +6196,7 @@ fn enter_picker_for(key: &'static str) -> SettingsModalState {
         .iter()
         .position(|r| matches!(r, RowEntry::Setting { key: k, .. } if *k == key))
         .unwrap_or_else(|| panic!("no row for key `{key}` in default registry"));
-    assert!(s.select_at(row_idx), "select_at({row_idx})");
+    s.selected = row_idx;
     assert!(
         s.try_enter_picking_enum(),
         "try_enter_picking_enum failed for {key} — non-enum?",

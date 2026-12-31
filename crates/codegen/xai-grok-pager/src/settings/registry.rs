@@ -2323,7 +2323,7 @@ mod tests {
         assert_eq!(value, SettingValue::Enum("groknight"));
     }
 
-    /// Every harness model slot has a row, under Models, that reads and
+    /// Every harness model slot has a row, under Models or with memory, that reads and
     /// writes as a model picker. A slot with no row is a model the user
     /// cannot change from the settings modal.
     #[test]
@@ -2347,8 +2347,11 @@ mod tests {
                 .unwrap_or_else(|| panic!("slot `{}` has no settings row at `{key}`", slot.id));
             assert_eq!(
                 meta.category,
-                SettingCategory::Models,
-                "`{key}` must live under Models"
+                match slot.id {
+                    "memory_flush" | "memory_recall" => SettingCategory::Context,
+                    _ => SettingCategory::Models,
+                },
+                "`{key}` is in the wrong section"
             );
             assert_eq!(
                 meta.owner,
@@ -2541,12 +2544,12 @@ mod tests {
     /// Search is a literal substring multi-word AND match.
     /// Search keeps the registry order, so a row above that says "memory" would take the Enter.
     #[test]
-    fn a_search_for_memory_finds_the_memory_row_first() {
+    fn a_search_for_memory_finds_the_memory_sheet_first() {
         let first = SettingsRegistry::defaults()
             .search("memory")
             .first()
             .map(|meta| meta.key);
-        assert_eq!(first, Some("memory.embedding.model"));
+        assert_eq!(first, Some("memory"));
     }
 
     #[test]

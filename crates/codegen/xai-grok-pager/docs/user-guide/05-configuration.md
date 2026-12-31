@@ -263,7 +263,7 @@ See [Authentication](02-authentication.md) for the full story.
 
 The harness sends requests to a model for many jobs beside your own turns. Each job is a slot in `models`. Set a slot and that job runs on the model you name. Leave it alone and the job inherits your session model, so it follows `/model`.
 
-Every slot also has a picker in the settings modal, under **Models** → **Helper models**, or shares its group's picker (see [Model groups](#model-groups)). A slot is read when a session starts. So a change applies to the next session.
+Every slot also has a picker in the settings modal, under **Models** → **Helper models** (**Context & Memory** → **Memory** for the memory slots), or shares its group's picker (see [Model groups](#model-groups)). A slot is read when a session starts. So a change applies to the next session.
 
 ```json
 {
@@ -436,7 +436,7 @@ MCP servers can also be set per-project in `.grok/config.json`. Every other sect
 
 ### Memory
 
-Persist knowledge across sessions. Memory is always on and needs no setup: no key turns it off. The only choice is the embedding model that recall matches meaning with, in `/settings` → **Memory embedding model**. Notes recorded by earlier versions are carried over automatically. See [13-memory.md](13-memory.md).
+Persist knowledge across sessions. Memory is always on and needs no setup: no key turns it off. The only choice is the embedding model that recall matches meaning with, in `/settings` → **Memory**. Notes recorded by earlier versions are carried over automatically. See [13-memory.md](13-memory.md).
 
 ### Subagents
 

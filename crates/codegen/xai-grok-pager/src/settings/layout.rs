@@ -21,6 +21,8 @@ pub enum GroupRows {
     HelperModels,
     /// One row for each subagent type the session can spawn.
     SubagentModels,
+    /// The embedding model, then each memory slot that is in no model group.
+    MemoryModels,
 }
 
 /// One sub-sheet.
@@ -194,7 +196,7 @@ pub const SECTIONS: &[Section] = &[
             "two_pass_compaction",
             "compact_on_model_switch",
             "compaction_details",
-            "memory.embedding.model",
+            "memory",
         ],
     },
     Section {
@@ -490,6 +492,13 @@ pub const GROUPS: &[Group] = &[
         ]),
     },
     Group {
+        key: "memory",
+        label: "Memory",
+        description: "The models that write memory notes and find them again.",
+        keywords: &["memory", "recall", "embedding", "note"],
+        rows: GroupRows::MemoryModels,
+    },
+    Group {
         key: "worktree_cleanup",
         label: "Worktree cleanup",
         description: "When old worktrees are deleted automatically, and what else the cleanup removes.",
@@ -633,16 +642,26 @@ fn fixed_places() -> &'static HashMap<SettingKey, Place> {
     })
 }
 
+fn is_memory_model(key: &str) -> bool {
+    matches!(
+        key,
+        "memory.embedding.model" | "models.memory_flush" | "models.memory_recall"
+    )
+}
+
 fn is_helper_model(key: &str) -> bool {
-    key.starts_with(super::model_groups::GROUP_KEY_PREFIX)
-        || xai_grok_models::slot_for_setting_key(key).is_some()
+    !is_memory_model(key)
+        && (key.starts_with(super::model_groups::GROUP_KEY_PREFIX)
+            || xai_grok_models::slot_for_setting_key(key).is_some())
 }
 
 fn place_of(key: &str) -> Option<Place> {
     if let Some(place) = fixed_places().get(key) {
         return Some(*place);
     }
-    let group = if is_helper_model(key) {
+    let group = if is_memory_model(key) {
+        "memory"
+    } else if is_helper_model(key) {
         "helper_models"
     } else if super::subagent_models::is_setting_key(key) {
         "subagent_models"
@@ -682,6 +701,7 @@ pub fn arrange(mut rows: Vec<SettingMeta>) -> Vec<SettingMeta> {
                 children: match group.rows {
                     GroupRows::Fixed(children) => children,
                     GroupRows::HelperModels => keys_where(is_helper_model),
+                    GroupRows::MemoryModels => keys_where(is_memory_model),
                     GroupRows::SubagentModels => keys_where(super::subagent_models::is_setting_key),
                 },
             },
