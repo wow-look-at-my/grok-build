@@ -343,6 +343,12 @@ fn handle_picking_group(state: &mut SettingsModalState, key: &KeyEvent) -> Setti
                 SettingsKeyOutcome::Unchanged
             }
         }
+        KeyCode::Char('d') if key.modifiers.is_empty() => match children.get(child_idx) {
+            Some(child_key) => {
+                SettingsKeyOutcome::Action(Action::OpenResetConfirm { key: child_key })
+            }
+            None => SettingsKeyOutcome::Unchanged,
+        },
         KeyCode::Esc => {
             state.transition_to_browse();
             SettingsKeyOutcome::Changed

@@ -1306,6 +1306,26 @@ pub(super) fn take_picker_choice_rects() -> Vec<Rect> {
     PICKER_RECTS_SCRATCH.with(|cell| std::mem::take(&mut *cell.borrow_mut()))
 }
 
+/// The first row a group sub-sheet draws, so that the row in focus stays on screen.
+/// The list gives up the lines the focused row's description needs, but never more than half of them.
+/// Returns that row and the number of rows to draw.
+fn group_rows_shown(
+    rows: usize,
+    focused: usize,
+    height: usize,
+    description: usize,
+) -> (usize, usize) {
+    let below = if description == 0 { 0 } else { description + 1 };
+    let list = height.saturating_sub(below.min(height / 2)).max(1);
+    if rows <= list {
+        return (0, rows);
+    }
+    ((focused + 1).saturating_sub(list), list)
+}
+
+/// A sub-sheet with fewer lines than this draws its rows only. The breadcrumb still names the sheet.
+const GROUP_HEADER_MIN_HEIGHT: u16 = 6;
+
 /// Render the group sub-sheet: title, description, and one row per child Bool toggle (`<marker> <Label> … <on/off>`).
 /// Returns the per-child hit-rects (parallel to the group's children) for mouse routing.
 /// Mirrors the enum chooser's title/description/list shape but for independent toggles.
@@ -1327,23 +1347,38 @@ fn render_picking_group(
         return Vec::new();
     }
 
-    // Chooser shape: title + gap (2 rows) before the description renders
-    let header_rows = render_sub_pane_header(
-        buf,
-        area,
-        theme,
-        group_meta.label,
-        group_meta.description,
-        2,
-    );
-    if area.height <= header_rows {
-        return Vec::new();
-    }
+    // The title and its gap take a couple of rows. The description gives way when it would leave few rows for the list.
+    let header_rows = if area.height < GROUP_HEADER_MIN_HEIGHT {
+        0
+    } else {
+        render_sub_pane_header(
+            buf,
+            area,
+            theme,
+            group_meta.label,
+            group_meta.description,
+            GROUP_HEADER_MIN_HEIGHT,
+        )
+    };
     let mut y = area.y + header_rows;
     let area_end = area.y + area.height;
 
+    let focused_description: Vec<String> = children
+        .get(child_idx)
+        .and_then(|k| state.registry.find(k))
+        .map(|m| m.description)
+        .filter(|d| !d.trim().is_empty())
+        .map(|d| wrap_description(d, area.width.saturating_sub(PICKER_PREFIX_W)))
+        .unwrap_or_default();
+    let (first, shown) = group_rows_shown(
+        children.len(),
+        child_idx,
+        usize::from(area_end - y),
+        focused_description.len(),
+    );
+
     let mut rects: Vec<Rect> = vec![Rect::default(); children.len()];
-    for (i, child_key) in children.iter().enumerate() {
+    for (i, child_key) in children.iter().enumerate().skip(first).take(shown) {
         if y >= area_end {
             break;
         }
@@ -1391,10 +1426,6 @@ fn render_picking_group(
         let value = state.value_for(child_key);
         let on = matches!(value, Some(SettingValue::Bool(true)));
         let value_owned = match &value {
-            // The row names the model that the automatic choice resolves to.
-            Some(SettingValue::String(model)) if *child_key == "memory.embedding.model" => {
-                crate::settings::embedding_model_value_text(model, &state.pager_snapshot)
-            }
             Some(v @ (SettingValue::Int(_) | SettingValue::String(_) | SettingValue::Enum(_))) => {
                 value_display(
                     child_meta,
@@ -1452,15 +1483,10 @@ fn render_picking_group(
     }
 
     // The focused child's description, under the list after one blank row.
-    let focused_description = children
-        .get(child_idx)
-        .and_then(|k| state.registry.find(k))
-        .map(|m| m.description)
-        .filter(|d| !d.trim().is_empty());
-    if let Some(description) = focused_description {
+    if !focused_description.is_empty() {
         y = y.saturating_add(1);
         let text_w = area.width.saturating_sub(PICKER_PREFIX_W);
-        for line in wrap_description(description, text_w) {
+        for line in &focused_description {
             if y >= area_end {
                 break;
             }
@@ -2216,6 +2242,14 @@ fn shown_value(
             },
             SettingValue::String(id),
         ) if !id.is_empty() => SettingValue::String(snapshot.model_label(id)),
+        // The row names the model that the automatic choice resolves to.
+        (
+            SettingKind::DynamicEnum {
+                source: crate::settings::DynamicEnumSource::EmbeddingModels,
+                ..
+            },
+            SettingValue::String(model),
+        ) => SettingValue::String(crate::settings::embedding_model_value_text(model, snapshot)),
         _ => value.clone(),
     }
 }
@@ -2831,6 +2865,11 @@ pub(super) fn build_shortcuts(state: &SettingsModalState) -> Vec<Shortcut<'stati
             },
             Shortcut {
                 label: "Space/Enter toggle/edit",
+                clickable: false,
+                id: 0,
+            },
+            Shortcut {
+                label: "d reset",
                 clickable: false,
                 id: 0,
             },

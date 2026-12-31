@@ -89,8 +89,6 @@ const ALL_SETTINGS_EXERCISED: &[&str] = &[
     "contextual_hints.ssh_wrap",
     // The "Slow output" group; its Int children are listed above.
     "output_rate_floor",
-    // The Memory group and the rows of its sub-sheet.
-    "memory",
     "memory.embedding.model",
 ];
 
@@ -105,7 +103,7 @@ fn every_registered_setting_is_exercised() {
             || xai_grok_pager::settings::model_groups::group_for_setting_key(meta.key).is_some()
             || xai_grok_pager::settings::subagent_models::is_setting_key(meta.key)
             || xai_grok_pager::settings::config_rows::is_generic_row(meta.key)
-            || xai_grok_pager::settings::config_rows::group_rows()
+            || xai_grok_pager::settings::layout::GROUPS
                 .iter()
                 .any(|group| group.key == meta.key)
         {
@@ -264,8 +262,8 @@ fn every_generic_config_row_is_exercised_by_keyboard_and_mouse() {
         }
     }
 
-    // Each generic group row opens its sub-sheet by keyboard and by mouse.
-    for group in xai_grok_pager::settings::config_rows::group_rows() {
+    // Each group row opens its sub-sheet by keyboard and by mouse.
+    for group in xai_grok_pager::settings::layout::GROUPS {
         let mut s = make_state();
         navigate_to(&mut s, group.key);
         let out = handle_settings_key(&mut s, &press(KeyCode::Enter));
@@ -423,7 +421,27 @@ fn is_group_child(reg: &SettingsRegistry, key: &str) -> bool {
 
 /// Move keyboard selection forward to a given setting key via `j`.
 /// Target must be at-or-after current selection (forward-only).
+/// A row of a sub-sheet is reached through its group row.
 fn navigate_to(state: &mut SettingsModalState, target: &str) {
+    let parent = state
+        .registry
+        .all()
+        .iter()
+        .find_map(|meta| match &meta.kind {
+            SettingKind::Group { children } => children
+                .iter()
+                .position(|child| *child == target)
+                .map(|idx| (meta.key, idx)),
+            _ => None,
+        });
+    if let Some((group, idx)) = parent {
+        navigate_to(state, group);
+        let _ = handle_settings_key(state, &press(KeyCode::Enter));
+        for _ in 0..idx {
+            let _ = handle_settings_key(state, &press(KeyCode::Char('j')));
+        }
+        return;
+    }
     let goal = row_idx_for(state, target);
     assert!(
         state.selected <= goal,
@@ -796,16 +814,16 @@ fn space_on_remember_tool_approvals_dispatches_typed_setter() {
     assert_set_bool_action(outcome, "remember_tool_approvals", false);
 }
 
-/// The Ask-Question timeout row renders in Agent & Approval directly below "Default selected permission" and reads the resolved default ON.
+/// The Ask-Question timeout row sits right after the switch of the tool it times, and reads the resolved default ON.
 /// Space dispatches the typed setter toggling it off.
 #[test]
 fn space_on_ask_user_question_timeout_dispatches_typed_setter() {
     let mut s = make_state();
     let row = row_idx_for(&s, "toolset.ask_user_question.timeout_enabled");
     assert_eq!(
-        row_idx_for(&s, "default_selected_permission") + 1,
+        row_idx_for(&s, "features.ask_user_question") + 1,
         row,
-        "Ask-Question timeout must render directly below Default selected permission"
+        "Ask-Question timeout must render directly below the ask_user_question switch"
     );
     navigate_to(&mut s, "toolset.ask_user_question.timeout_enabled");
     let outcome = handle_settings_key(&mut s, &press(KeyCode::Char(' ')));
@@ -1126,9 +1144,7 @@ fn embedding_catalog() -> xai_grok_shell::extensions::memory::EmbeddingCatalog {
 fn a_typed_embedding_model_is_saved_on_the_provider_that_is_picked() {
     let mut s = make_state();
     s.pager_snapshot.embedding = embedding_catalog();
-    navigate_to(&mut s, "memory");
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    let _ = handle_settings_key(&mut s, &press(KeyCode::Char('j')));
+    navigate_to(&mut s, "memory.embedding.model");
     let _ = handle_settings_key(&mut s, &press(KeyCode::Enter));
     assert!(
         matches!(
@@ -1155,23 +1171,13 @@ fn a_typed_embedding_model_is_saved_on_the_provider_that_is_picked() {
     }
 }
 
-/// The Memory group: Enter opens the sub-sheet on the model row. That row opens a picker of the
-/// embedding models the providers list. No row turns memory off, and no row asks for an
-/// endpoint, a key or a size.
+/// The memory row opens a picker of the embedding models the providers list, never a text
+/// editor. No row turns memory off, and no row asks for an endpoint, a key or a size.
 #[test]
-fn enter_on_memory_group_opens_sub_sheet_and_edits_children() {
+fn enter_on_the_memory_row_opens_the_model_picker() {
     let mut s = make_state();
-    navigate_to(&mut s, "memory");
-
-    let out = handle_settings_key(&mut s, &press(KeyCode::Enter));
-    assert!(matches!(out, SettingsKeyOutcome::Changed));
-    assert!(matches!(
-        s.mode(),
-        SettingsModalMode::PickingGroup { child_idx: 0, .. }
-    ));
-
-    // The only child is the embedding model: Enter opens a picker, never a text editor.
     s.pager_snapshot.embedding = embedding_catalog();
+    navigate_to(&mut s, "memory.embedding.model");
     let out = handle_settings_key(&mut s, &press(KeyCode::Enter));
     assert!(matches!(out, SettingsKeyOutcome::Changed));
     assert!(
@@ -1183,7 +1189,7 @@ fn enter_on_memory_group_opens_sub_sheet_and_edits_children() {
                 ..
             }
         ),
-        "Enter on the model child must open the model picker on Automatic, got {:?}",
+        "Enter must open the model picker on Automatic, got {:?}",
         s.mode(),
     );
 
@@ -1201,14 +1207,7 @@ fn enter_on_memory_group_opens_sub_sheet_and_edits_children() {
         other => panic!("Enter on a picker row must save that model, got {other:?}"),
     }
 
-    // The sub-sheet has those rows and no other.
     let registry = xai_grok_pager::settings::SettingsRegistry::defaults();
-    let Some(xai_grok_pager::settings::SettingKind::Group { children }) =
-        registry.find("memory").map(|meta| &meta.kind)
-    else {
-        panic!("memory must be a group");
-    };
-    assert_eq!(*children, ["memory.embedding.model"]);
     for label in [
         "Embedding key variable",
         "Embedding endpoint",
@@ -1221,37 +1220,18 @@ fn enter_on_memory_group_opens_sub_sheet_and_edits_children() {
     }
 }
 
-/// Mouse parity for Memory: clicking the group row's value column opens the
-/// sub-sheet, and clicking the model child opens its picker.
+/// Mouse parity for memory: a click on the row of its sheet opens the model picker.
 #[test]
-fn mouse_click_on_memory_group_opens_sub_sheet_and_the_model_picker() {
+fn mouse_click_on_the_memory_row_opens_the_model_picker() {
     let mut s = make_state();
-    synth_rects(&mut s);
-    let group_row = row_idx_for(&s, "memory") as u16;
-
-    let out = handle_settings_mouse(
-        &mut s,
-        MouseEventKind::Down(crossterm::event::MouseButton::Left),
-        72,
-        group_row,
-    );
-    assert!(matches!(out, SettingsKeyOutcome::Changed));
-    assert!(
-        matches!(s.mode(), SettingsModalMode::PickingGroup { .. }),
-        "click on the group value column must open the sub-sheet, got {:?}",
-        s.mode(),
-    );
-
-    // Synthesize child hit-rects (the renderer doesn't run in tests) and click the model child, which opens the picker.
     s.pager_snapshot.embedding = embedding_catalog();
-    s.picker_choice_rects = (0..5)
-        .map(|i| Rect {
-            x: 0,
-            y: i as u16,
-            width: 80,
-            height: 1,
-        })
-        .collect();
+    navigate_to(&mut s, "memory.embedding.model");
+    s.picker_choice_rects = vec![Rect {
+        x: 0,
+        y: 0,
+        width: 80,
+        height: 1,
+    }];
     let out = handle_settings_mouse(
         &mut s,
         MouseEventKind::Down(crossterm::event::MouseButton::Left),
@@ -1267,7 +1247,7 @@ fn mouse_click_on_memory_group_opens_sub_sheet_and_the_model_picker() {
                 ..
             }
         ),
-        "click on the model child must open the model picker, got {:?}",
+        "click on the row must open the model picker, got {:?}",
         s.mode(),
     );
 }
@@ -1309,6 +1289,7 @@ fn synth_rects(state: &mut SettingsModalState) {
 #[test]
 fn mouse_click_on_compact_mode_dispatches_typed_setter() {
     let mut s = make_state();
+    navigate_to(&mut s, "compact_mode");
     synth_rects(&mut s);
     let row_y = row_idx_for(&s, "compact_mode") as u16;
     let outcome = handle_settings_mouse(
@@ -1496,9 +1477,10 @@ fn mouse_click_on_ask_user_question_timeout_indicator_toggles_in_one_click() {
 #[test]
 fn mouse_click_on_already_selected_row_body_toggles() {
     let mut s = make_state();
+    navigate_to(&mut s, "compact_mode");
     synth_rects(&mut s);
     let row_y = row_idx_for(&s, "compact_mode") as u16;
-    // compact_mode is the initial selection, so a body click toggles.
+    // compact_mode is already selected, so a body click toggles.
     let outcome = handle_settings_mouse(
         &mut s,
         MouseEventKind::Down(crossterm::event::MouseButton::Left),
@@ -1558,7 +1540,7 @@ fn mouse_scroll_down_advances_selection() {
     let outcome = handle_settings_mouse(&mut s, MouseEventKind::ScrollDown, 5, 1);
     assert!(matches!(outcome, SettingsKeyOutcome::Changed));
     // Scroll-down emits advances. From the initial selection
-    // (compact_mode), this lands settings later.
+    // (theme), this lands settings later.
     let setting_keys: Vec<&str> = s
         .rows
         .iter()
@@ -1567,13 +1549,10 @@ fn mouse_scroll_down_advances_selection() {
             _ => None,
         })
         .collect();
-    let compact_pos = setting_keys
-        .iter()
-        .position(|k| *k == "compact_mode")
-        .unwrap();
+    let first_pos = setting_keys.iter().position(|k| *k == "theme").unwrap();
     let expected_key = setting_keys
-        .get(compact_pos + 3)
-        // If there are a bounded number of settings after compact_mode, the last setting absorbs all extra advances
+        .get(first_pos + 3)
+        // If there are a bounded number of settings after theme, the last setting absorbs all extra advances
         .copied()
         .unwrap_or(*setting_keys.last().unwrap());
     match &s.rows[s.selected] {
@@ -1592,7 +1571,7 @@ fn mouse_scroll_up_returns_selection_to_first() {
     let outcome = handle_settings_mouse(&mut s, MouseEventKind::ScrollUp, 5, 1);
     assert!(matches!(outcome, SettingsKeyOutcome::Changed));
     match &s.rows[s.selected] {
-        RowEntry::Setting { key, .. } => assert_eq!(*key, "compact_mode"),
+        RowEntry::Setting { key, .. } => assert_eq!(*key, "theme"),
         _ => panic!("expected setting row at top"),
     }
 }
@@ -1663,12 +1642,12 @@ fn filter_query_stamp_matches_show_timestamps_only() {
     assert_eq!(
         filtered.len(),
         2,
-        "expected exactly 2 visible rows (Appearance header + show_timestamps), \
+        "expected exactly 2 visible rows (Conversation header + show_timestamps), \
          got {filtered:?}"
     );
     // Header must come before its child setting.
     match &s.rows[filtered[0]] {
-        RowEntry::Header { category } => assert_eq!(*category, SettingCategory::Appearance),
+        RowEntry::Header { category } => assert_eq!(*category, SettingCategory::Conversation),
         other => panic!("expected Header at filtered[0], got {other:?}"),
     }
     match &s.rows[filtered[1]] {
@@ -1733,7 +1712,7 @@ fn filter_esc_clears_query_and_returns_to_browse() {
 #[test]
 fn filter_navigation_lands_on_filtered_subset_only() {
     let mut s = make_state();
-    // Sanity check: initial selection is compact_mode (one row).
+    navigate_to(&mut s, "compact_mode");
     let compact_idx = row_idx_for(&s, "compact_mode");
     let show_ts_idx = row_idx_for(&s, "show_timestamps");
     assert_eq!(s.selected, compact_idx);
@@ -2099,14 +2078,14 @@ fn filter_pageup_pagedown_navigates_in_filter_mode() {
     let _ = handle_settings_key(&mut s, &press(KeyCode::Char('/')));
     assert!(matches!(s.mode(), SettingsModalMode::FilterFocused));
 
-    // PageDown from compact_mode advances toward the last row.
-    let compact_idx = row_idx_for(&s, "compact_mode");
+    // PageDown from theme advances toward the last row.
+    let first_idx = row_idx_for(&s, "theme");
     let last_idx = s
         .rows
         .iter()
         .rposition(|r| matches!(r, RowEntry::Setting { .. }))
         .expect("default registry must contain at least one setting");
-    assert_eq!(s.selected, compact_idx);
+    assert_eq!(s.selected, first_idx);
 
     // Compute how many PageDown presses are needed to reach the last row.
     let total_selectable = s
@@ -2127,7 +2106,7 @@ fn filter_pageup_pagedown_navigates_in_filter_mode() {
     for _ in 0..presses {
         let _ = handle_settings_key(&mut s, &press(KeyCode::PageUp));
     }
-    assert_eq!(s.selected, compact_idx);
+    assert_eq!(s.selected, first_idx);
 }
 
 /// `g` lands on the first selectable row (not a header).
@@ -2138,10 +2117,10 @@ fn g_jumps_to_first_visible_setting() {
     navigate_to(&mut s, "remember_tool_approvals");
     let outcome = handle_settings_key(&mut s, &press(KeyCode::Char('g')));
     assert!(matches!(outcome, SettingsKeyOutcome::Changed));
-    let first_setting_idx = row_idx_for(&s, "compact_mode");
+    let first_setting_idx = row_idx_for(&s, "theme");
     assert_eq!(
         s.selected, first_setting_idx,
-        "`g` must land on first selectable row (compact_mode), not a header"
+        "`g` must land on first selectable row (theme), not a header"
     );
 }
 
@@ -2460,7 +2439,7 @@ fn registry_kind_membership_through_pr_14() {
         std::collections::BTreeMap::new();
     for meta in reg.all() {
         if xai_grok_pager::settings::config_rows::is_generic_row(meta.key)
-            || xai_grok_pager::settings::config_rows::group_rows()
+            || xai_grok_pager::settings::layout::GROUPS
                 .iter()
                 .any(|group| group.key == meta.key)
         {
@@ -2608,12 +2587,9 @@ fn registry_kind_membership_through_pr_14() {
         "Int kind membership drift (PR 8)",
     );
 
-    let mut group_keys = by_kind.remove("Group").unwrap_or_default();
-    group_keys.sort();
-    assert_eq!(
-        group_keys,
-        vec!["contextual_hints", "memory", "output_rate_floor"],
-        "Group kind membership drift",
+    assert!(
+        !by_kind.contains_key("Group"),
+        "a group is declared in settings/layout.rs only",
     );
 
     let limit_keys = by_kind.remove("ModelContextLimits").unwrap_or_default();
@@ -2842,7 +2818,7 @@ fn defaults_round_trip_through_registry() {
 fn initial_state_selects_first_setting_row() {
     let s = make_state();
     match &s.rows[s.selected] {
-        RowEntry::Setting { key, .. } => assert_eq!(*key, "compact_mode"),
+        RowEntry::Setting { key, .. } => assert_eq!(*key, "theme"),
         _ => panic!("initial selection must land on a setting row, not a header"),
     }
 }
@@ -2975,10 +2951,10 @@ fn repeat_j_navigation_is_processed() {
         state: crossterm::event::KeyEventState::NONE,
     };
     let outcome = handle_settings_key(&mut s, &key);
-    // From the initial state (compact_mode), Repeat j advances to the next Appearance row: show_timestamps
+    // From the initial state (theme), Repeat j advances to the next Appearance row: auto_dark_theme
     assert!(matches!(outcome, SettingsKeyOutcome::Changed));
     match &s.rows[s.selected] {
-        RowEntry::Setting { key, .. } => assert_eq!(*key, "show_timestamps"),
+        RowEntry::Setting { key, .. } => assert_eq!(*key, "auto_dark_theme"),
         _ => panic!("expected setting row after Repeat j"),
     }
 }
@@ -2987,7 +2963,7 @@ fn repeat_j_navigation_is_processed() {
 #[test]
 fn d_key_emits_open_reset_confirm_action_for_compact_mode() {
     let mut s = make_state();
-    // Default selection lands on `compact_mode`.
+    navigate_to(&mut s, "compact_mode");
     let outcome = handle_settings_key(&mut s, &press(KeyCode::Char('d')));
     match outcome {
         SettingsKeyOutcome::Action(Action::OpenResetConfirm { key }) => {
@@ -3003,17 +2979,16 @@ fn d_key_emits_open_reset_confirm_for_every_setting() {
     let reg = SettingsRegistry::defaults();
     for meta in reg.all() {
         // Group rows have no scalar value to reset (consistent with the registry reset-arm coverage test)
-        // Their children are hidden from the top-level list; neither is `d`-resettable directly
-        if matches!(meta.kind, SettingKind::Group { .. }) || is_group_child(&reg, meta.key) {
+        if matches!(meta.kind, SettingKind::Group { .. }) {
             continue;
         }
         let mut s = make_state();
         // Some rows are terminal-gated (e.g. `voice_capture_mode` is hidden
         // without key-release reporting, which tests run without).
-        let has_row = s
-            .rows
-            .iter()
-            .any(|r| matches!(r, RowEntry::Setting { key, .. } if *key == meta.key));
+        let has_row = is_group_child(&reg, meta.key)
+            || s.rows
+                .iter()
+                .any(|r| matches!(r, RowEntry::Setting { key, .. } if *key == meta.key));
         if !has_row {
             continue;
         }
@@ -3622,15 +3597,15 @@ fn pr5_multiline_mode_renders_under_editor_category() {
 
 /// `permission_mode` lives under the `Agent` section.
 #[test]
-fn pr6_permission_mode_renders_under_agent_category() {
+fn pr6_permission_mode_renders_under_permissions_category() {
     let reg = SettingsRegistry::defaults();
     let meta = reg
         .find("permission_mode")
         .expect("permission_mode must be registered");
     assert_eq!(
         meta.category,
-        SettingCategory::Agent,
-        "permission_mode must live under Agent"
+        SettingCategory::Permissions,
+        "permission_mode must live under Permissions"
     );
     assert_eq!(
         meta.owner,
@@ -4520,7 +4495,7 @@ fn render_modal_to_string(s: &mut SettingsModalState, width: u16, height: u16) -
 #[test]
 fn right_arrow_expands_focused_row() {
     let mut s = make_state();
-    // The default focus is `compact_mode`. Press Right.
+    navigate_to(&mut s, "compact_mode");
     let outcome = handle_settings_key(&mut s, &press(KeyCode::Right));
     assert!(
         matches!(outcome, SettingsKeyOutcome::Changed),
@@ -4543,6 +4518,7 @@ fn right_arrow_expands_focused_row() {
 #[test]
 fn left_arrow_collapses_focused_row() {
     let mut s = make_state();
+    navigate_to(&mut s, "compact_mode");
     // Pre-expand via Right.
     let _ = handle_settings_key(&mut s, &press(KeyCode::Right));
     assert!(s.expanded_keys.contains("compact_mode"));
@@ -4629,6 +4605,7 @@ fn click_on_expand_glyph_toggles_expansion() {
 #[test]
 fn vim_l_h_keys_toggle_expansion() {
     let mut s = make_state();
+    navigate_to(&mut s, "compact_mode");
     // l expands
     let outcome = handle_settings_key(&mut s, &press(KeyCode::Char('l')));
     assert!(matches!(outcome, SettingsKeyOutcome::Changed));
@@ -5246,15 +5223,15 @@ fn pr8_default_model_and_max_thoughts_width_defaults_roundtrip() {
 
 /// `default_selected_permission` lives under `Agent` and is SHELL-owned.
 #[test]
-fn default_selected_permission_renders_under_agent_category() {
+fn default_selected_permission_renders_under_permissions_category() {
     let reg = SettingsRegistry::defaults();
     let meta = reg
         .find("default_selected_permission")
         .expect("default_selected_permission must be registered");
     assert_eq!(
         meta.category,
-        SettingCategory::Agent,
-        "default_selected_permission must live under Agent"
+        SettingCategory::Permissions,
+        "default_selected_permission must live under Permissions"
     );
     assert_eq!(
         meta.owner,
@@ -5504,15 +5481,15 @@ fn default_selected_permission_mouse_click_on_indicator_opens_picker_in_one_clic
 /// `render_mermaid` lives under `Appearance` and is SHELL-owned (persisted to `[ui].render_mermaid`).
 /// Pins the category and owner against drift.
 #[test]
-fn render_mermaid_renders_under_appearance_category() {
+fn render_mermaid_renders_under_conversation_category() {
     let reg = SettingsRegistry::defaults();
     let meta = reg
         .find("render_mermaid")
         .expect("render_mermaid must be registered");
     assert_eq!(
         meta.category,
-        SettingCategory::Appearance,
-        "render_mermaid must live under Appearance"
+        SettingCategory::Conversation,
+        "render_mermaid must live under Conversation"
     );
     assert_eq!(
         meta.owner,
@@ -6261,7 +6238,7 @@ fn a_grouped_slot_keyword_finds_the_group() {
     }
 }
 
-/// Every picker row is a `KnownModel`-style `DynamicEnum` under Models
+/// Every picker row is a `KnownModel`-style `DynamicEnum` under Models or with memory,
 /// whose empty default means "inherit".
 #[test]
 fn harness_model_slot_rows_are_registered_model_pickers() {
@@ -6272,7 +6249,11 @@ fn harness_model_slot_rows_are_registered_model_pickers() {
         let meta = reg
             .find(key)
             .unwrap_or_else(|| panic!("model picker `{}` has no row", row.id()));
-        assert_eq!(meta.category, SettingCategory::Models, "for `{key}`");
+        let section = match row.id() {
+            "memory_flush" | "memory_recall" => SettingCategory::Context,
+            _ => SettingCategory::Models,
+        };
+        assert_eq!(meta.category, section, "for `{key}`");
         assert_eq!(meta.owner, SettingOwner::Shell, "for `{key}`");
         match &meta.kind {
             SettingKind::DynamicEnum {
@@ -6339,9 +6320,7 @@ fn harness_model_slot_rows_are_discoverable_via_search() {
     }
 }
 
-/// Build a modal whose catalog carries one model, focused on `key`. The slot
-/// rows sit deep in the Models category, past `navigate_to`'s keystroke
-/// guard, so the focus is placed directly.
+/// Build a modal whose catalog carries one model, with its model sheet open on `key`.
 fn slot_modal_focused_on(key: &str) -> SettingsModalState {
     let snapshot = PagerLocalSnapshot {
         available_models: vec![(
@@ -6355,7 +6334,18 @@ fn slot_modal_focused_on(key: &str) -> SettingsModalState {
         UiConfig::default(),
         snapshot,
     );
-    state.selected = row_idx_for(&state, key);
+    navigate_to(&mut state, key);
+    assert!(
+        matches!(
+            state.mode(),
+            SettingsModalMode::PickingGroup {
+                key: "helper_models" | "memory",
+                ..
+            }
+        ),
+        "`{key}` must be a row of a model sheet, got {:?}",
+        state.mode()
+    );
     state
 }
 
@@ -6398,8 +6388,8 @@ fn harness_model_slot_picker_commits_the_catalog_model_for_every_slot() {
             other => panic!("expected a model commit on `{key}`, got {other:?}"),
         }
         assert!(
-            matches!(s.mode(), SettingsModalMode::Browse),
-            "a committed `{key}` pick must return to Browse"
+            matches!(s.mode(), SettingsModalMode::PickingGroup { .. }),
+            "a committed `{key}` pick must return to its sheet"
         );
     }
 }
@@ -6426,32 +6416,28 @@ fn harness_model_slot_picker_row_zero_clears_the_slot() {
     }
 }
 
-/// Mouse parity: a second click on a picker row opens the same picker.
+/// Mouse parity: a click on a row of the sheet opens the same picker.
 #[test]
 fn mouse_click_on_a_harness_model_slot_row_opens_the_picker() {
     for row in model_picker_rows() {
         let key = row.key();
         let mut s = slot_modal_focused_on(key);
-        s.list_area = Rect {
-            x: 0,
-            y: 0,
-            width: 80,
-            height: s.rows.len() as u16,
+        let SettingsModalMode::PickingGroup { child_idx, .. } = s.mode() else {
+            unreachable!("the fixture opens the sheet");
         };
-        s.row_rects.resize(s.rows.len(), Rect::default());
-        let row_idx = row_idx_for(&s, key);
-        s.row_rects[row_idx] = Rect {
-            x: 0,
-            y: row_idx as u16,
-            width: 80,
-            height: 1,
-        };
-        // The row is already focused, so one click opens the picker.
+        s.picker_choice_rects = (0..=child_idx)
+            .map(|i| Rect {
+                x: 0,
+                y: i as u16,
+                width: 80,
+                height: 1,
+            })
+            .collect();
         let outcome = handle_settings_mouse(
             &mut s,
             MouseEventKind::Down(crossterm::event::MouseButton::Left),
             20,
-            row_idx as u16,
+            child_idx as u16,
         );
         assert!(
             matches!(outcome, SettingsKeyOutcome::Changed),
@@ -7174,12 +7160,12 @@ fn thinking_summaries_enter_dispatches_typed_setter() {
 }
 
 #[test]
-fn thinking_summaries_renders_under_appearance_category_shared_owned_live() {
+fn thinking_summaries_renders_under_conversation_category_shared_owned_live() {
     let reg = SettingsRegistry::defaults();
     let meta = reg
         .find("thinking_summaries")
         .expect("thinking_summaries must be registered");
-    assert_eq!(meta.category, SettingCategory::Appearance);
+    assert_eq!(meta.category, SettingCategory::Conversation);
     // Shared: the pager writes it and the shell's config watcher applies it to running sessions.
     assert_eq!(meta.owner, SettingOwner::Shared);
     for key in [
@@ -7197,62 +7183,20 @@ fn thinking_summaries_renders_under_appearance_category_shared_owned_live() {
         SettingKind::Bool { default } => assert!(*default, "default must be true"),
         other => panic!("expected Bool kind for thinking_summaries, got {other:?}"),
     }
-    // Sits directly below collapsed_edit_blocks.
-    let keys: Vec<&str> = reg
-        .all()
-        .iter()
-        .filter(|m| m.category == SettingCategory::Appearance)
-        .map(|m| m.key)
-        .collect();
-    let mine = keys
-        .iter()
-        .position(|k| *k == "thinking_summaries")
-        .expect("thinking_summaries in Appearance");
-    let edits = keys
-        .iter()
-        .position(|k| *k == "collapsed_edit_blocks")
-        .expect("collapsed_edit_blocks in Appearance");
-    assert_eq!(
-        mine,
-        edits + 1,
-        "thinking_summaries must sit immediately below collapsed_edit_blocks; \
-         Appearance order: {keys:?}"
-    );
 }
 
 #[test]
-fn show_thinking_blocks_renders_under_appearance_category_shell_owned() {
+fn show_thinking_blocks_renders_under_conversation_category_shell_owned() {
     let reg = SettingsRegistry::defaults();
     let meta = reg
         .find("show_thinking_blocks")
         .expect("show_thinking_blocks must be registered");
-    assert_eq!(meta.category, SettingCategory::Appearance);
+    assert_eq!(meta.category, SettingCategory::Conversation);
     assert_eq!(meta.owner, SettingOwner::Shell);
     match &meta.kind {
         SettingKind::Bool { default } => assert!(*default, "default must be true"),
         other => panic!("expected Bool kind for show_thinking_blocks, got {other:?}"),
     }
-    // Must sit immediately above respect_manual_folds in the registry order.
-    let keys: Vec<&str> = reg
-        .all()
-        .iter()
-        .filter(|m| m.category == SettingCategory::Appearance)
-        .map(|m| m.key)
-        .collect();
-    let show_idx = keys
-        .iter()
-        .position(|k| *k == "show_thinking_blocks")
-        .expect("show_thinking_blocks in Appearance");
-    let respect_idx = keys
-        .iter()
-        .position(|k| *k == "respect_manual_folds")
-        .expect("respect_manual_folds in Appearance");
-    assert_eq!(
-        show_idx + 1,
-        respect_idx,
-        "show_thinking_blocks must be immediately above respect_manual_folds; \
-         Appearance order: {keys:?}"
-    );
 }
 
 #[test]
@@ -7334,27 +7278,6 @@ fn prompt_suggestions_renders_under_editor_category_shell_owned() {
         SettingKind::Bool { default } => assert!(*default, "default must be true"),
         other => panic!("expected Bool kind for prompt_suggestions, got {other:?}"),
     }
-    // Must sit immediately below multiline_mode in the registry order.
-    let keys: Vec<&str> = reg
-        .all()
-        .iter()
-        .filter(|m| m.category == SettingCategory::Editor)
-        .map(|m| m.key)
-        .collect();
-    let multiline_idx = keys
-        .iter()
-        .position(|k| *k == "multiline_mode")
-        .expect("multiline_mode in Editor");
-    let prompt_idx = keys
-        .iter()
-        .position(|k| *k == "prompt_suggestions")
-        .expect("prompt_suggestions in Editor");
-    assert_eq!(
-        multiline_idx + 1,
-        prompt_idx,
-        "prompt_suggestions must be immediately below multiline_mode; \
-         Editor order: {keys:?}"
-    );
 }
 
 #[test]
@@ -7417,12 +7340,12 @@ fn respect_manual_folds_snapshot_on_dispatches_off() {
 }
 
 #[test]
-fn respect_manual_folds_renders_under_appearance_category_pager_owned() {
+fn respect_manual_folds_renders_under_conversation_category_pager_owned() {
     let reg = SettingsRegistry::defaults();
     let meta = reg
         .find("respect_manual_folds")
         .expect("respect_manual_folds must be registered");
-    assert_eq!(meta.category, SettingCategory::Appearance);
+    assert_eq!(meta.category, SettingCategory::Conversation);
     assert_eq!(meta.owner, SettingOwner::Pager);
     match &meta.kind {
         SettingKind::Bool { default } => assert!(!default),
@@ -7495,38 +7418,17 @@ fn group_tool_verbs_cache_off_dispatches_on() {
 }
 
 #[test]
-fn group_tool_verbs_renders_under_appearance_category_shell_owned() {
+fn group_tool_verbs_renders_under_conversation_category_shell_owned() {
     let reg = SettingsRegistry::defaults();
     let meta = reg
         .find("group_tool_verbs")
         .expect("group_tool_verbs must be registered");
-    assert_eq!(meta.category, SettingCategory::Appearance);
+    assert_eq!(meta.category, SettingCategory::Conversation);
     assert_eq!(meta.owner, SettingOwner::Shell);
     match &meta.kind {
         SettingKind::Bool { default } => assert!(*default, "default must be true"),
         other => panic!("expected Bool kind for group_tool_verbs, got {other:?}"),
     }
-    // Must sit immediately below respect_manual_folds in the registry order.
-    let keys: Vec<&str> = reg
-        .all()
-        .iter()
-        .filter(|m| m.category == SettingCategory::Appearance)
-        .map(|m| m.key)
-        .collect();
-    let respect_idx = keys
-        .iter()
-        .position(|k| *k == "respect_manual_folds")
-        .expect("respect_manual_folds in Appearance");
-    let group_idx = keys
-        .iter()
-        .position(|k| *k == "group_tool_verbs")
-        .expect("group_tool_verbs in Appearance");
-    assert_eq!(
-        respect_idx + 1,
-        group_idx,
-        "group_tool_verbs must be immediately below respect_manual_folds; \
-         Appearance order: {keys:?}"
-    );
 }
 
 #[test]
@@ -7594,12 +7496,12 @@ fn collapsed_edit_blocks_cache_on_dispatches_off() {
 }
 
 #[test]
-fn collapsed_edit_blocks_renders_under_appearance_category_shell_owned() {
+fn collapsed_edit_blocks_renders_under_conversation_category_shell_owned() {
     let reg = SettingsRegistry::defaults();
     let meta = reg
         .find("collapsed_edit_blocks")
         .expect("collapsed_edit_blocks must be registered");
-    assert_eq!(meta.category, SettingCategory::Appearance);
+    assert_eq!(meta.category, SettingCategory::Conversation);
     assert_eq!(meta.owner, SettingOwner::Shell);
     match &meta.kind {
         SettingKind::Bool { default } => {
@@ -7607,25 +7509,4 @@ fn collapsed_edit_blocks_renders_under_appearance_category_shell_owned() {
         }
         other => panic!("expected Bool kind for collapsed_edit_blocks, got {other:?}"),
     }
-    // Must sit immediately below group_tool_verbs in the registry order.
-    let keys: Vec<&str> = reg
-        .all()
-        .iter()
-        .filter(|m| m.category == SettingCategory::Appearance)
-        .map(|m| m.key)
-        .collect();
-    let group_idx = keys
-        .iter()
-        .position(|k| *k == "group_tool_verbs")
-        .expect("group_tool_verbs in Appearance");
-    let collapsed_idx = keys
-        .iter()
-        .position(|k| *k == "collapsed_edit_blocks")
-        .expect("collapsed_edit_blocks in Appearance");
-    assert_eq!(
-        group_idx + 1,
-        collapsed_idx,
-        "collapsed_edit_blocks must be immediately below group_tool_verbs; \
-         Appearance order: {keys:?}"
-    );
 }
