@@ -150,6 +150,14 @@ pub fn fill_thought_signatures(body: &mut Value) -> usize {
     };
     let mut filled = 0;
     for message in messages {
+        // The turn's own entries hold the real signature.
+        if message
+            .get("reasoning_details")
+            .and_then(Value::as_array)
+            .is_some_and(|details| !details.is_empty())
+        {
+            continue;
+        }
         let Some(call) = message
             .get_mut("tool_calls")
             .and_then(Value::as_array_mut)
@@ -549,6 +557,19 @@ mod tests {
             Some(&real)
         );
         assert_eq!(body.pointer("/messages/4/tool_calls/0/extra_content"), None);
+    }
+
+    #[test]
+    fn a_turn_that_carries_its_reasoning_details_gets_no_skip_signature() {
+        let mut body = json!({ "model": "google/gemini-4-neon", "messages": [
+            { "role": "assistant", "content": "",
+              "reasoning_details": [{ "type": "reasoning.encrypted", "data": "c2ln" }],
+              "tool_calls": [
+                { "id": "a", "type": "function", "function": { "name": "f", "arguments": "{}" } },
+            ] },
+        ] });
+        assert_eq!(fill_thought_signatures(&mut body), 0);
+        assert_eq!(body.pointer("/messages/0/tool_calls/0/extra_content"), None);
     }
 
     #[test]

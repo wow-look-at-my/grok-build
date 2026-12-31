@@ -74,6 +74,7 @@ mod tests {
             choices: vec![ChatChunkChoice {
                 index: 0,
                 delta: ChatChunkDelta {
+                    reasoning_details: Vec::new(),
                     role: Some(Role::Assistant),
                     content: Some(text.to_string()),
                     reasoning_content: None,

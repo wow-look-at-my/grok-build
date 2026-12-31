@@ -134,6 +134,7 @@ pub fn conversation_item_to_chat_message_with_profile(
                 model_id: None,
                 reasoning_content: None,
                 reasoning_alias: None,
+                reasoning_details: None,
             }
         }
         ConversationItem::Assistant(a) => {
@@ -161,6 +162,7 @@ pub fn conversation_item_to_chat_message_with_profile(
                 },
                 reasoning_content: None,
                 reasoning_alias: None,
+                reasoning_details: None,
             }
         }
         ConversationItem::ToolResult(t) => {
@@ -188,6 +190,7 @@ pub fn conversation_item_to_chat_message_with_profile(
                     model_id: None,
                     reasoning_content: None,
                     reasoning_alias: None,
+                    reasoning_details: None,
                 }
             }
         }
@@ -202,6 +205,7 @@ pub fn conversation_item_to_chat_message_with_profile(
             model_id: None,
             reasoning_content: None,
             reasoning_alias: None,
+            reasoning_details: None,
         },
         // The only caller folds `Reasoning` into the following assistant.
         ConversationItem::Reasoning(_) => unreachable!(
@@ -232,10 +236,20 @@ pub fn conversation_to_chat_messages_with_profile(
 ) -> Vec<ChatRequestMessage> {
     let mut out: Vec<ChatRequestMessage> = Vec::with_capacity(items.len());
     let mut pending_reasoning: Vec<String> = Vec::new();
+    // A turn's own entries go back whole. They hold its text, so the text does not go a second time.
+    let mut pending_details: Vec<serde_json::Value> = Vec::new();
 
     for item in items {
         match item {
             ConversationItem::Reasoning(r) => {
+                let details = r
+                    .encrypted_content
+                    .as_deref()
+                    .and_then(crate::reasoning_details::details_from_blob);
+                if let Some(details) = details {
+                    pending_details.extend(details);
+                    continue;
+                }
                 let text = reasoning_item_text(&r);
                 if !text.is_empty() {
                     pending_reasoning.push(text);
@@ -243,7 +257,10 @@ pub fn conversation_to_chat_messages_with_profile(
             }
             ConversationItem::Assistant(_) => {
                 let mut msg = conversation_item_to_chat_message_with_profile(item, profile);
-                if !pending_reasoning.is_empty() {
+                if !pending_details.is_empty() {
+                    msg.reasoning_details = Some(std::mem::take(&mut pending_details));
+                    pending_reasoning.clear();
+                } else if !pending_reasoning.is_empty() {
                     // Fold first, then let the profile decide whether the target sees it.
                     let text = pending_reasoning.join("\n");
                     msg.reasoning_content = profile.accepts_reasoning_content.then(|| text.clone());
@@ -261,6 +278,7 @@ pub fn conversation_to_chat_messages_with_profile(
             }
             other => {
                 pending_reasoning.clear();
+                pending_details.clear();
                 out.push(conversation_item_to_chat_message_with_profile(
                     other, profile,
                 ));
@@ -297,6 +315,37 @@ impl From<ChatResponseMessage> for ConversationItem {
     }
 }
 
+/// A signature is valid only for the model that made it. The entries of another model lose their
+/// blob here, and the words of that turn go as text.
+fn without_entries_of_another_model(
+    mut items: Vec<ConversationItem>,
+    target: Option<&str>,
+) -> Vec<ConversationItem> {
+    let Some(target) = target else {
+        return items;
+    };
+    let foreign: Vec<usize> = items
+        .iter()
+        .enumerate()
+        .filter(|(idx, item)| {
+            matches!(item, ConversationItem::Reasoning(r)
+                if r.encrypted_content
+                    .as_deref()
+                    .and_then(crate::reasoning_details::details_from_blob)
+                    .is_some())
+                && thinking_replay::reasoning_origin_model(&items, *idx)
+                    .is_some_and(|origin| !thinking_replay::same_model(origin, target))
+        })
+        .map(|(idx, _)| idx)
+        .collect();
+    for idx in foreign {
+        if let Some(ConversationItem::Reasoning(r)) = items.get_mut(idx) {
+            r.encrypted_content = None;
+        }
+    }
+    items
+}
+
 impl From<ConversationRequest> for ChatCompletionRequest {
     fn from(req: ConversationRequest) -> Self {
         // `reasoning_content` is unverified text, so `Native` and `TextOnly`
@@ -305,6 +354,7 @@ impl From<ConversationRequest> for ChatCompletionRequest {
             ThinkingReplay::Scrubbed => apply_thinking_replay(req.items, ThinkingReplay::Scrubbed),
             ThinkingReplay::Native | ThinkingReplay::TextOnly => req.items,
         };
+        let items = without_entries_of_another_model(items, req.model.as_deref());
         let messages: Vec<ChatRequestMessage> =
             conversation_to_chat_messages_with_profile(items, req.chat_message_profile);
 
