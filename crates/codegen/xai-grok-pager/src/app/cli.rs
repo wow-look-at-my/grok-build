@@ -297,6 +297,37 @@ impl AgentArgs {
             .collect()
     }
 }
+impl AgentArgs {
+    /// The set flags that configure an agent in this process. Proxy mode runs none, so it has no use for them.
+    pub fn local_agent_flags(&self) -> Vec<&'static str> {
+        let serve_headless = match &self.mode {
+            Some(AgentCmd::Serve(serve)) => Some(&serve.headless),
+            _ => None,
+        };
+        let relay = |pick: fn(&HeadlessArgs) -> bool| {
+            pick(&self.headless) || serve_headless.is_some_and(pick)
+        };
+        [
+            ("--reauth", self.reauthenticate),
+            ("--model", self.model.is_some()),
+            ("--reasoning-effort", self.reasoning_effort.is_some()),
+            ("--always-approve", self.yolo),
+            ("--agent-profile", self.agent_profile.is_some()),
+            ("--plugin-dir", !self.plugin_dirs.is_empty()),
+            ("--leader", self.leader),
+            ("--grok-ws-origin", relay(|h| h.grok_ws_origin.is_some())),
+            ("--grok-ws-url", relay(|h| h.grok_ws_url.is_some())),
+            (
+                "--cli-chat-proxy-base-url",
+                self.cli_chat_proxy_base_url.is_some(),
+            ),
+            ("--xai-api-base-url", self.xai_api_base_url.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(flag, set)| set.then_some(flag))
+        .collect()
+    }
+}
 /// Agent sub-subcommands.
 #[derive(Debug, Subcommand, Clone)]
 pub enum AgentCmd {
@@ -326,9 +357,20 @@ pub struct ServeArgs {
     /// Secret token for client authentication (auto-generated if not provided)
     #[arg(long, env = "GROK_AGENT_SECRET")]
     pub secret: Option<String>,
-    /// Remote agent URL for proxy mode
-    #[arg(long)]
+    /// Forward every client to the agent at this URL instead of running one here (proxy mode).
+    /// Takes ws:// or wss://. A URL without a path gets /ws.
+    #[arg(long, value_name = "URL")]
     pub remote: Option<String>,
+    /// Secret token of the remote agent in proxy mode.
+    /// Defaults to the server-key in the --remote URL, then to --secret.
+    #[arg(
+        long,
+        value_name = "SECRET",
+        requires = "remote",
+        env = "GROK_AGENT_REMOTE_SECRET",
+        hide_env_values = true
+    )]
+    pub remote_secret: Option<String>,
     /// Authentication and WebSocket URL overrides
     #[command(flatten)]
     pub headless: HeadlessArgs,
@@ -339,6 +381,19 @@ impl ServeArgs {
         self.secret
             .clone()
             .unwrap_or_else(|| generate_random_key(12))
+    }
+    /// The agent that `--remote` names, or `None` when this process runs the agent.
+    pub fn remote_agent(&self) -> anyhow::Result<Option<RemoteAgent>> {
+        let Some(url) = &self.remote else {
+            return Ok(None);
+        };
+        // A generated local secret is never sent: the remote cannot know it.
+        let secret = match &self.remote_secret {
+            Some(secret) => Some(secret.clone()),
+            None if RemoteAgent::url_has_key(url) => None,
+            None => self.secret.clone(),
+        };
+        RemoteAgent::new(url, secret).map(Some)
     }
 }
 /// Generate a random alphanumeric key of the given length.
@@ -1185,6 +1240,63 @@ mod tests {
         assert_eq!(
             agent.canonical_plugin_dirs(),
             vec![dunce::canonicalize(&dir).unwrap()]
+        );
+    }
+    fn serve_args(extra: &[&str]) -> Result<AgentArgs, clap::Error> {
+        let args = PagerArgs::try_parse_from(["grok", "agent"].iter().chain(extra))?;
+        let Some(Command::Agent(agent)) = args.command else {
+            panic!("expected agent subcommand");
+        };
+        Ok(*agent)
+    }
+    fn remote_of(agent: &AgentArgs) -> Option<RemoteAgent> {
+        let Some(AgentCmd::Serve(serve)) = &agent.mode else {
+            panic!("expected serve");
+        };
+        serve.remote_agent().expect("valid remote")
+    }
+    #[test]
+    fn serve_remote_picks_the_secret_it_sends() {
+        let remote = "ws://box:2419";
+        let keyed = "ws://box:2419/ws?server-key=in-url";
+        for (extra, sent) in [
+            (vec!["serve", "--remote", remote], None),
+            (vec!["serve", "--remote", remote, "--secret", "local"], Some("local")),
+            (
+                vec!["serve", "--remote", remote, "--secret", "local", "--remote-secret", "far"],
+                Some("far"),
+            ),
+            (vec!["serve", "--remote", keyed, "--secret", "local"], None),
+            (
+                vec!["serve", "--remote", keyed, "--remote-secret", "far"],
+                Some("far"),
+            ),
+        ] {
+            let agent = serve_args(&extra).unwrap();
+            let picked = remote_of(&agent).expect("proxy mode");
+            assert_eq!(picked.secret(), sent, "{extra:?}");
+        }
+        assert!(remote_of(&serve_args(&["serve"]).unwrap()).is_none());
+        assert!(serve_args(&["serve", "--remote-secret", "far"]).is_err());
+    }
+    #[test]
+    fn local_agent_flags_names_every_flag_a_proxy_cannot_honor() {
+        let plain = serve_args(&["--no-leader", "serve", "--remote", "ws://box"]).unwrap();
+        assert!(plain.local_agent_flags().is_empty());
+        let agent = serve_args(&[
+            "--always-approve",
+            "--model",
+            "m",
+            "serve",
+            "--remote",
+            "ws://box",
+            "--grok-ws-url",
+            "wss://relay",
+        ])
+        .unwrap();
+        assert_eq!(
+            agent.local_agent_flags(),
+            ["--model", "--always-approve", "--grok-ws-url"]
         );
     }
     #[test]

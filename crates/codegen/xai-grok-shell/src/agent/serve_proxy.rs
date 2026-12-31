@@ -81,6 +81,11 @@ impl RemoteAgent {
         Ok(Self { url, secret })
     }
 
+    /// The bearer token that the remote gets.
+    pub fn secret(&self) -> Option<&str> {
+        self.secret.as_deref()
+    }
+
     /// Whether the URL itself carries the remote's `server-key`.
     pub fn url_has_key(url: &str) -> bool {
         url::Url::parse(url.trim())
