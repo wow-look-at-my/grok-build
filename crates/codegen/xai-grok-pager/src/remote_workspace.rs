@@ -36,6 +36,8 @@ pub async fn enter(args: &mut PagerArgs) -> anyhow::Result<()> {
     // A leader is a process of its own, and its sessions belong to folders of this machine.
     args.leader = false;
     args.no_leader = true;
+    let shown = remote.clone();
+    crate::util::set_path_name(Box::new(move |path| shown.shown_path(path)));
     activate(remote)
 }
 

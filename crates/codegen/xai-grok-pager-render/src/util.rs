@@ -49,8 +49,19 @@ fn display_user_grok_path_for(home: &Path, relative: impl AsRef<Path>) -> String
     format!("{prefix}/{}", rel.display())
 }
 
+type PathName = Box<dyn Fn(&Path) -> Option<String> + Send + Sync>;
+static PATH_NAME: std::sync::OnceLock<PathName> = std::sync::OnceLock::new();
+
+/// Show some paths under another name: a folder here can stand for one on another machine. Only the first call counts.
+pub fn set_path_name(name: PathName) {
+    let _ = PATH_NAME.set(name);
+}
+
 /// Abbreviate an absolute path for display: prefer [`grok_home()`], then `$HOME`.
 pub fn abbreviate_path(path: &str) -> Cow<'_, str> {
+    if let Some(name) = PATH_NAME.get().and_then(|name| name(Path::new(path))) {
+        return Cow::Owned(name);
+    }
     let path_buf = Path::new(path);
     let grok = grok_home();
     if let Ok(rest) = path_buf.strip_prefix(&grok) {

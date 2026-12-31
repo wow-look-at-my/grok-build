@@ -158,6 +158,10 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 [docs/debug-feature-notes.md](docs/debug-feature-notes.md) holds this section.
 
+## Remote-workspace notes (proxy mode)
+
+[docs/remote-workspace-notes.md](docs/remote-workspace-notes.md) holds this section. `grok workspace serve` runs the project tools on one machine, and `grok --workspace <url>` runs the TUI and the agent on another. It is self-hosted. It also covers the hub, the mirror folder, and which tool runs where.
+
 ## Shift+Tab mode ring notes
 
 [docs/shift-tab-mode-ring-notes.md](docs/shift-tab-mode-ring-notes.md) holds this section.

@@ -188,6 +188,12 @@ pub static USER_GUIDE: &[Doc] = &[
         description: "Depth-1 Grove clone, --full-history, and safe deepen/switch commands",
         content: include_str!("../docs/user-guide/27-grok-clone.md"),
     },
+    Doc {
+        filename: "28-remote-workspace.md",
+        title: "Remote Workspace",
+        description: "Run grok here and its tools on another machine, self-hosted",
+        content: include_str!("../docs/user-guide/28-remote-workspace.md"),
+    },
 ];
 
 /// Non-user-guide reference docs. Bundled via `include_str!` so they are available at runtime without a docs path.
