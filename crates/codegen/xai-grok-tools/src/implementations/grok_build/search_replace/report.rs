@@ -1,6 +1,6 @@
 //! Builds the text that a `search_replace` call returns to the model.
 
-use super::resolve::{Failure, LINE_HINT_TOLERANCE, MatchKind};
+use super::resolve::{EditSpec, Failure, LINE_HINT_TOLERANCE, MatchKind};
 
 /// A result lists at most this many line numbers or ranges.
 const MAX_LISTED: usize = 8;
@@ -8,8 +8,8 @@ const MAX_LISTED: usize = 8;
 const UNCHANGED_LINES_NOTE: usize = 4;
 /// The unchanged lines must also hold this many characters.
 const UNCHANGED_CHARS_NOTE: usize = 240;
-/// An edit that sends this many lines of old text whole gets a note.
-const LONG_OLD_TEXT_LINES: usize = 12;
+/// An edit that sends this many lines of old text whole is told about the block form.
+const LONG_OLD_TEXT_LINES: usize = 8;
 
 /// The names the model knows the edit parameters by. A `None` is a parameter the toolset hides.
 #[derive(Debug, Clone, Default)]
@@ -156,6 +156,20 @@ pub(crate) fn waste_note(wastes: &[Waste], names: &EditParamNames) -> Option<Str
             ))
         }
     }
+}
+
+/// Points an edit whose long old text was not found at the block form, which needs only its ends to match.
+/// `None` for a short text, for a block edit, and when the toolset hides the block form.
+pub(crate) fn missed_long_text_hint(spec: &EditSpec<'_>, names: &EditParamNames) -> Option<String> {
+    let old_string_end = names.old_string_end.as_deref()?;
+    let old_string = &names.old_string;
+    let lines = line_count(spec.old_string);
+    let is_block = spec.old_string_end.is_some_and(|end| !end.is_empty());
+    (!is_block && lines >= LONG_OLD_TEXT_LINES).then(|| {
+        format!(
+            "\n\n{old_string} held {lines} lines, and every one must match. Send only the first line in {old_string} and the last line in {old_string_end} instead."
+        )
+    })
 }
 
 /// The model-facing text for a failure that is not `NotFound`. `NotFound` has its own hints.
