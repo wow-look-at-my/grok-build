@@ -104,8 +104,8 @@ fn shell_output_is_decodable(namespace: ToolNamespace) -> bool {
     )
 }
 /// Whether the call asks for the background up front, as its tool exposes the request: the
-/// `is_background` flag or a zero wait (`block_until_ms`, or the legacy `timeout` the single-knob
-/// contract reads the same way). A wait a contract ignores costs one prompt, never loses one.
+/// `is_background` flag or a zero wait (`block_until_ms`, or a `timeout`, which the bash tool reads
+/// the same way). A wait the tool ignores costs one prompt, never loses one.
 fn requests_background(input: &ToolInput) -> bool {
     match input {
         ToolInput::Bash(bash) => {

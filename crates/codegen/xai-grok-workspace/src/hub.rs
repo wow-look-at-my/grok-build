@@ -1231,24 +1231,14 @@ mod tests {
         );
     }
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn auto_background_on_timeout_increments_then_decrements_through_real_wiring() {
-        let mut cfg = bg_config();
-        let Some(tool) = cfg.tools.first_mut() else {
-            panic!("expected at least one tool in bg_config");
-        };
-        tool.params = serde_json::json!({
-            "enabled_background": true,
-            "auto_background_on_timeout": true,
-        })
-        .as_object()
-        .cloned();
-        let handle = make_bg_handle_with_config(cfg);
+    async fn expired_block_increments_then_decrements_through_real_wiring() {
+        let handle = make_bg_handle_with_config(bg_config());
         let tracker = handle.activity_tracker().clone();
         run_tool_in_session(
             &handle,
             "main",
             "run_terminal_cmd",
-            serde_json::json!({ "command": "sleep 2", "description": "test", "timeout": 300 }),
+            serde_json::json!({ "command": "sleep 2", "description": "test", "block_until_ms": 300 }),
         )
         .await;
         let busy = wait_until(

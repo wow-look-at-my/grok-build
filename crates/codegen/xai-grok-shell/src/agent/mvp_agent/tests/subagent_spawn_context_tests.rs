@@ -192,7 +192,7 @@ async fn subagent_spawn_context_carries_parent_bash_tool_params() {
         cfg.toolset.bash.max_timeout_secs = Some(36_000.0);
         cfg.toolset.bash.output_byte_limit = Some(65_536);
         cfg.remote_settings = Some(crate::util::config::RemoteSettings {
-            auto_background_on_timeout: Some(false),
+            allow_background_operator: Some(false),
             ..Default::default()
         });
     }
@@ -202,8 +202,7 @@ async fn subagent_spawn_context_carries_parent_bash_tool_params() {
     let expected_bash = serde_json::json!({
         "max_timeout_secs": 36_000.0,
         "output_byte_limit": 65_536,
-        "auto_background_on_timeout": false,
-        "allow_background_operator": true,
+        "allow_background_operator": false,
     });
     assert_eq!(
         ctx.tool_params_json.bash,

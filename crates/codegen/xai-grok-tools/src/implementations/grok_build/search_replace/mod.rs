@@ -790,8 +790,8 @@ async fn handle_replacement(
         SearchReplaceEditsApplied {
             old_string,
             new_string,
+            tool_output_for_prompt_concise: Some(tool_output_for_prompt.clone()),
             tool_output_for_prompt,
-            tool_output_for_prompt_concise: Some(tool_output_for_prompt_concise),
             absolute_path: path.to_path_buf(),
             edits: SearchReplaceEditContextInformation { details },
             patch: None,

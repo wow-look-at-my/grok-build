@@ -142,23 +142,12 @@ pub struct BashParams {
     pub cmd_prefix: Option<String>,
     #[serde(default = "default_true")]
     pub enabled_background: bool,
-    /// When true (and [`Self::enabled_background`]), a foreground command that hits its FG wait deadline is **moved to the
-    /// background** instead of killed. Set `foreground_block_budget_ms: 0` to disable the short budget so only the resolved
-    /// timeout triggers auto-bg (reference-compatible).
-    #[serde(default)]
-    pub auto_background_on_timeout: bool,
-    /// Max FG block before auto-bg when [`Self::auto_background_on_timeout`] is true (milliseconds). Independent of model
-    /// `timeout`. `None` → 15_000 (default short budget). `Some(0)` → no short budget; auto-bg only when model/default
-    /// timeout elapses. `Some(ms)` → auto-bg after `ms` if still running.
-    #[serde(default)]
-    pub foreground_block_budget_ms: Option<u64>,
-    /// Ceiling for `Shell` model `block_until_ms` (and OLD-variant `timeout`) in **milliseconds**. `None` or `Some(0)` → no dedicated block_until
+    /// Ceiling for the model's `block_until_ms` in **milliseconds**. `None` or `Some(0)` → no dedicated block_until
     /// ceiling (omit still defaults to 30s; bash FG still respects [`Self::max_timeout_secs`]). `Some(ms)` with `ms > 0` → clamp positive block
     /// waits to `ms`. Model `block_until_ms: 0` (immediate background) is never clamped.
     #[serde(default)]
     pub max_block_until_ms: Option<u64>,
-    /// Foreground wait in ms when the model omits `block_until_ms` under the `current` contract.
-    /// `None` means [`DEFAULT_BLOCK_UNTIL_MS`] (30s). The two-knob versions ignore this and use [`Self::timeout_secs`].
+    /// Foreground wait in ms when the model omits `block_until_ms`. `None` means [`DEFAULT_BLOCK_UNTIL_MS`] (30s).
     #[serde(default)]
     pub default_block_until_ms: Option<u64>,
     /// Allow a background `&` operator in foreground commands (default `true`). Defaults `true` at the struct level so
@@ -184,8 +173,6 @@ impl Default for BashParams {
             output_byte_limit: None,
             cmd_prefix: None,
             enabled_background: true,
-            auto_background_on_timeout: false,
-            foreground_block_budget_ms: None,
             max_block_until_ms: None,
             default_block_until_ms: None,
             allow_background_operator: true,
@@ -197,21 +184,6 @@ impl Default for BashParams {
 
 impl crate::types::resources::ResourceType for BashParams {
     const ID: &'static str = "grok_build.Bash";
-
-    fn validate_params_value(
-        value: &Self,
-    ) -> Result<(), crate::types::params_validation::ParamValidationError> {
-        if value.auto_background_on_timeout && !value.enabled_background {
-            return Err(crate::types::params_validation::ParamValidationError::new(
-                "auto_background_on_timeout requires enabled_background to be true",
-                "params_constraint",
-            )
-            .with_field_path("auto_background_on_timeout")
-            .with_expected("false (when enabled_background is false)")
-            .with_bad_value(serde_json::Value::Bool(true)));
-        }
-        Ok(())
-    }
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -270,8 +242,7 @@ pub struct BashToolInput {
     )]
     pub is_background: bool,
 
-    /// Foreground wait in ms under the `current` contract. `0` starts the command in the background at once.
-    /// It overrides `is_background` and `timeout`. The two-knob versions ignore it.
+    /// Foreground wait in ms. `0` starts the command in the background at once.
     #[schemars(
         description = "How long to block and wait for the command to complete before moving it to background (in milliseconds). Defaults to 30000ms. Set to 0 to immediately run the command in the background. The timer includes the shell startup time."
     )]
@@ -450,14 +421,7 @@ fn millis_as_secs_label(ms: u64) -> String {
     }
 }
 
-fn auto_backgrounded_summary(label: &str, wait_ms: u64) -> String {
-    let wait_secs = millis_as_secs_label(wait_ms);
-    format!(
-        "Command \"{label}\" has been automatically moved to background because it exceeded auto-background timeout limit of {wait_secs}s. Process is still running."
-    )
-}
-
-/// The auto-background summary for the `current` contract. It names the block parameter the model set.
+/// The auto-background summary. It names the block parameter the model set.
 fn block_expired_summary(label: &str, wait_ms: u64, block_param: &str, task_id: &str) -> String {
     let wait_secs = millis_as_secs_label(wait_ms);
     format!(
@@ -465,44 +429,12 @@ fn block_expired_summary(label: &str, wait_ms: u64, block_param: &str, task_id: 
     )
 }
 
-/// Internal version discriminant for run_terminal_cmd. Use `from_contract()` instead of raw string
-/// comparisons against `ctx.contract_version`. If additional version-sensitive schema or validation
-/// behavior accumulates, consider promoting to a full `versions/` module structure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BashVersion {
-    /// One wait knob, `block_until_ms`. `is_background` and `timeout` are still accepted but not advertised.
-    Current,
-    /// The `current` contract as it was before `block_until_ms` replaced `is_background` and `timeout`.
-    PreBlockUntilMs,
-    Legacy0_4_10,
-}
-
-impl BashVersion {
-    pub(crate) fn from_contract(v: Option<&str>) -> Self {
-        match v {
-            Some("legacy-0.4.10") => Self::Legacy0_4_10,
-            Some("pre-block-until-ms") => Self::PreBlockUntilMs,
-            _ => Self::Current,
-        }
-    }
-
-    pub(crate) fn is_legacy(self) -> bool {
-        self == Self::Legacy0_4_10
-    }
-
-    /// Whether this version uses the single `block_until_ms` knob for its schema, description, and auto-background.
-    pub(crate) fn single_knob(self) -> bool {
-        self == Self::Current
-    }
-}
-
 // ───────────────────────────────────────────────────────────────────────────
 // Background operator detection
 // ───────────────────────────────────────────────────────────────────────────
 
-/// Detects only a trailing `&` (after trimming), excluding `&&` and `>&`. Used where only a trailing `&` backgrounds a command: the
-/// legacy-0.4.10 bash contract, and PowerShell (a *leading* `&` is the call operator, so only a trailing `&` is the job operator). The current
-/// bash contract uses `contains_background_operator()`, which detects `&` anywhere.
+/// Detects only a trailing `&` (after trimming), excluding `&&` and `>&`. PowerShell uses it: a *leading* `&` is the call operator there, so only a
+/// trailing `&` is the job operator.
 fn has_trailing_background_operator(command: &str) -> bool {
     let trimmed = command.trim();
     // Must end with `&` but NOT `&&` (logical AND) or `>&`/`&>` (redirects).
@@ -515,20 +447,10 @@ fn contains_unwaited_background_operator(command: &str) -> bool {
     contains_background_operator(command) && !ends_with_wait_builtin(command)
 }
 
-/// Whether `command` uses `&` as a bash background operator under the given contract version: legacy (0.4.10) flags
-/// only a trailing `&`; current flags an unwaited `&` anywhere. Callers apply this only when
-/// [`xai_grok_config::shell::ampersand_semantics`] reports POSIX `&` semantics (Unix + Git Bash).
-fn command_has_bash_background_operator(command: &str, is_legacy: bool) -> bool {
-    if is_legacy {
-        has_trailing_background_operator(command)
-    } else {
-        contains_unwaited_background_operator(command)
-    }
-}
-
 /// PowerShell trailing-`&` detection: a leading `&` is the call operator, so only a trailing `&` backgrounds. Strips
 /// trailing statement separators (`;`, newlines) before reusing [`has_trailing_background_operator`] so `cmd &;` and
-/// `cmd & ;` are caught too. Distinct from the bash legacy check, which must keep its frozen `0.4.10` behavior.
+/// `cmd & ;` are caught too.
+
 fn powershell_has_trailing_background(command: &str) -> bool {
     let stripped = command.trim_end().trim_end_matches([';', '\n']);
     has_trailing_background_operator(stripped)
@@ -551,12 +473,10 @@ enum BackgroundOpViolation {
 fn detect_background_op_violation(
     semantics: AmpersandSemantics,
     command: &str,
-    is_legacy: bool,
 ) -> Option<BackgroundOpViolation> {
     match semantics {
         AmpersandSemantics::PosixBackground => {
-            command_has_bash_background_operator(command, is_legacy)
-                .then_some(BackgroundOpViolation::Bash)
+            contains_unwaited_background_operator(command).then_some(BackgroundOpViolation::Bash)
         }
         AmpersandSemantics::PowerShellCore => powershell_has_trailing_background(command)
             .then_some(BackgroundOpViolation::PowerShell {
@@ -579,12 +499,11 @@ fn should_reject_background_op(
     background_enabled: bool,
     semantics: AmpersandSemantics,
     command: &str,
-    is_legacy: bool,
 ) -> Option<BackgroundOpViolation> {
     if is_background || (allow_background_operator && background_enabled) {
         return None;
     }
-    detect_background_op_violation(semantics, command, is_legacy)
+    detect_background_op_violation(semantics, command)
 }
 
 /// Returns `true` when the command's last statement is the `wait` builtin. `wait` makes the shell block until all
@@ -1203,7 +1122,7 @@ impl BashTool {
         params.enabled_background
     }
 
-    /// The foreground wait in ms when the model omits `block_until_ms` under the `current` contract.
+    /// The foreground wait in ms when the model omits `block_until_ms`.
     pub(crate) fn effective_default_block_until_ms(params: &BashParams) -> u64 {
         params
             .default_block_until_ms
@@ -1242,21 +1161,14 @@ impl BashTool {
         }
     }
 
-    /// Sets the params the `current` contract needs. The command moves to the background exactly at the block, with no short budget.
-    /// The foreground kill ceiling rises to the background cap unless an operator set one.
-    fn apply_single_knob_params(params: &mut BashParams) {
-        params.auto_background_on_timeout = true;
-        params.foreground_block_budget_ms = Some(0);
+    /// Converts `block_until_ms` into the internal `is_background` and `timeout` pair.
+    /// The command then moves to the background exactly at the block.
+    /// The foreground ceiling rises to the background cap unless an operator set one.
+    fn apply_block_until_ms(input: &mut BashToolInput, params: &mut BashParams) {
+        let block_ms = Self::resolve_block_until_ms(input, params);
         if !Self::max_timeout_configured(params) {
             params.max_timeout_secs = Some(ABSOLUTE_MAX_TIMEOUT_MS as f64 / 1000.0);
         }
-    }
-
-    /// Converts `block_until_ms` into the internal `is_background` and `timeout` pair.
-    /// The command then moves to the background exactly at the block.
-    fn fold_single_knob_into_legacy_knobs(input: &mut BashToolInput, params: &mut BashParams) {
-        let block_ms = Self::resolve_block_until_ms(input, params);
-        Self::apply_single_knob_params(params);
         if block_ms == 0 {
             input.is_background = true;
             input.timeout = None;
@@ -1264,66 +1176,6 @@ impl BashTool {
             input.is_background = false;
             input.timeout = Some(block_ms);
         }
-    }
-
-    fn auto_background_on_timeout_enabled(params: &BashParams) -> bool {
-        params.auto_background_on_timeout && Self::background_enabled(params)
-    }
-
-    /// Per-request FG auto-bg budget for the terminal when auto_bg is on. Do not materialize a
-    /// fixed 15s here; that would override the env. `Some(Duration::MAX)` when budget is `0`
-    /// (timeout-only auto-bg). `Some(ms)` when an explicit budget is configured.
-    pub(crate) fn effective_foreground_block_budget(
-        params: &BashParams,
-    ) -> Option<std::time::Duration> {
-        if !Self::auto_background_on_timeout_enabled(params) {
-            return None;
-        }
-        match params.foreground_block_budget_ms {
-            // 0 = disable short budget: only model/default timeout auto-bgs.
-            Some(0) => Some(std::time::Duration::MAX),
-            Some(ms) => Some(std::time::Duration::from_millis(ms)),
-            // Unset → backend default (env-overridable).
-            None => None,
-        }
-    }
-
-    /// Wait actually applied for this FG timeout: min(timeout, budget). Unset budget uses the
-    /// terminal env/default; the request still sends `foreground_block_budget: None`.
-    fn resolved_auto_bg_wait_ms(params: &BashParams, timeout: Duration) -> u64 {
-        let timeout_ms = timeout.as_millis().min(u128::from(u64::MAX)) as u64;
-        let budget_ms = match params.foreground_block_budget_ms {
-            Some(0) => return timeout_ms.max(1),
-            Some(ms) => ms,
-            None => crate::computer::local::terminal::foreground_block_budget_from_env()
-                .as_millis()
-                .min(u128::from(u64::MAX)) as u64,
-        };
-        timeout_ms.min(budget_ms).max(1)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn effective_auto_bg_wait_ms(params: &BashParams) -> Option<u64> {
-        if !Self::auto_background_on_timeout_enabled(params) {
-            return None;
-        }
-        Some(Self::resolved_auto_bg_wait_ms(
-            params,
-            Duration::from_millis(Self::effective_default_timeout_ms(params)),
-        ))
-    }
-
-    /// FG wait ceiling advertised in schema/usage notes (the budget, not min(default timeout, budget)).
-    fn advertised_fg_budget_ms(params: &BashParams) -> Option<u64> {
-        if !Self::auto_background_on_timeout_enabled(params)
-            || params.foreground_block_budget_ms == Some(0)
-        {
-            return None;
-        }
-        Some(Self::resolved_auto_bg_wait_ms(
-            params,
-            Duration::from_millis(Self::effective_max_timeout_ms(params)),
-        ))
     }
 
     /// Background retrieval hint naming the get-output tool and its task-ids param. Kind-wide
@@ -1359,78 +1211,42 @@ impl BashTool {
             .to_string()
     }
 
-    /// The setting the model uses to request the background. It is `block_until_ms=0` under `current` and `is_background=true` otherwise.
-    async fn background_setting_hint(resources: &SharedResources, single_knob: bool) -> String {
-        let (canonical, value) = if single_knob {
-            ("block_until_ms", "0")
-        } else {
-            ("is_background", "true")
-        };
-        let name = Self::execute_param_name(resources, canonical).await;
-        format!("{name}={value}")
+    /// The setting the model uses to request the background, such as `block_until_ms=0`.
+    async fn background_setting_hint(resources: &SharedResources) -> String {
+        let name = Self::execute_param_name(resources, "block_until_ms").await;
+        format!("{name}=0")
     }
 
-    /// Model-facing input schema. `timeout_param_name` is the client-facing
-    /// timeout field (canonical or alias) — must match the remapped key.
+    /// Model-facing input schema. It advertises `block_until_ms`, or `timeout` when backgrounding is
+    /// disabled and there is no background to move the command to. `timeout_param_name` is the
+    /// client-facing timeout field (canonical or alias) — must match the remapped key.
     fn exported_input_schema(
         input_schema: &serde_json::Value,
         params: &BashParams,
         timeout_param_name: &str,
-        version: BashVersion,
     ) -> serde_json::Value {
-        let background_enabled = Self::background_enabled(params);
-        let auto_bg = Self::auto_background_on_timeout_enabled(params);
-        let single_knob = version.single_knob() && background_enabled;
         let mut schema = input_schema.clone();
-        if let Some(obj) = schema.as_object_mut() {
-            if let Some(props) = obj.get_mut("properties").and_then(|p| p.as_object_mut()) {
-                if single_knob {
-                    // Input still accepts both. Only the two-knob versions advertise them
-                    props.remove("is_background");
-                    props.remove("timeout");
-                    Self::apply_single_knob_property_copy(props, params);
-                } else {
-                    props.remove("block_until_ms");
-                }
-                if !background_enabled {
-                    props.remove("is_background");
-                }
-                if let Some(timeout_prop) = props.get_mut("timeout").and_then(|t| t.as_object_mut())
-                {
-                    let max_ms = Self::effective_max_timeout_ms(params);
-                    let default_ms = Self::effective_default_timeout_ms(params);
-                    // The default and max ceiling are foreground-only. Background semantics live in the tool-description usage notes (single copy); the
-                    // "foreground only" scoping here keeps the property from contradicting them.
-                    let desc = if !background_enabled {
-                        format!(
-                            "Optional {timeout_param_name} in milliseconds (max {max_ms}). Default: {default_ms}."
-                        )
-                    } else if auto_bg && params.foreground_block_budget_ms == Some(0) {
-                        let cap_hours = background_cap_hours();
-                        format!(
-                            "Optional {timeout_param_name} in milliseconds (max {max_ms}). Default: {default_ms}. Kill deadline while the command is still in the foreground. A foreground command still running at this deadline is moved to the background instead of killed; once backgrounded it runs until it exits (background cap {cap_hours}h). If you do not receive a task id, the command was killed at timeout instead."
-                        )
-                    } else if let Some(wait_ms) = Self::advertised_fg_budget_ms(params) {
-                        let fg_budget_secs = millis_as_secs_label(wait_ms);
-                        let cap_hours = background_cap_hours();
-                        format!(
-                            "Optional {timeout_param_name} in milliseconds (max {max_ms}). Default: {default_ms}. Kill deadline for a command that is still in the foreground. This does not extend how long the tool waits: a foreground command still running after about {fg_budget_secs}s is moved to the background and you receive a task id. Once backgrounded, the command is no longer bound by this value; it runs until it exits (background cap {cap_hours}h). If you do not receive a task id, the command was killed at timeout instead."
-                        )
-                    } else {
-                        format!(
-                            "Optional {timeout_param_name} in milliseconds (max {max_ms}). Default: {default_ms}, enforced for foreground commands only."
-                        )
-                    };
-                    timeout_prop.insert("description".to_string(), serde_json::json!(desc));
-                    if Self::max_timeout_configured(params) {
-                        timeout_prop.insert("maximum".to_string(), serde_json::json!(max_ms));
-                    }
-                }
-            }
-            if let Some(required) = obj.get_mut("required").and_then(|r| r.as_array_mut())
-                && !background_enabled
-            {
-                required.retain(|v| v.as_str() != Some("is_background"));
+        let Some(props) = schema.get_mut("properties").and_then(|p| p.as_object_mut()) else {
+            return schema;
+        };
+        props.remove("is_background");
+        if Self::background_enabled(params) {
+            props.remove("timeout");
+            Self::apply_block_property_copy(props, params);
+            return schema;
+        }
+        props.remove("block_until_ms");
+        if let Some(timeout_prop) = props.get_mut("timeout").and_then(|t| t.as_object_mut()) {
+            let max_ms = Self::effective_max_timeout_ms(params);
+            let default_ms = Self::effective_default_timeout_ms(params);
+            timeout_prop.insert(
+                "description".to_string(),
+                serde_json::json!(format!(
+                    "Optional {timeout_param_name} in milliseconds (max {max_ms}). Default: {default_ms}."
+                )),
+            );
+            if Self::max_timeout_configured(params) {
+                timeout_prop.insert("maximum".to_string(), serde_json::json!(max_ms));
             }
         }
         schema
@@ -1438,7 +1254,7 @@ impl BashTool {
 
     /// Writes the `block_until_ms` property description with the configured default.
     /// An operator cap becomes a JSON Schema `maximum`.
-    fn apply_single_knob_property_copy(
+    fn apply_block_property_copy(
         props: &mut serde_json::Map<String, serde_json::Value>,
         params: &BashParams,
     ) {
@@ -1464,38 +1280,18 @@ impl BashTool {
         description_override: Option<&str>,
         renderer: &TemplateRenderer,
         params: &BashParams,
-        version: BashVersion,
     ) -> String {
-        let background_enabled = Self::background_enabled(params);
-        let auto_bg = Self::auto_background_on_timeout_enabled(params);
         let raw_desc = match description_override {
             Some(desc) => desc,
-            None => Self::description_template_for(version, background_enabled),
+            None if Self::background_enabled(params) => Self::background_description_template(),
+            None => Self::foreground_only_description_template(),
         };
-        let fg_budget_disabled = auto_bg && matches!(params.foreground_block_budget_ms, Some(0));
-        let mut extras = serde_json::json!({
-            "auto_background_on_timeout": auto_bg,
+        let extras = serde_json::json!({
             "max_timeout_ms": Self::effective_max_timeout_ms(params),
             "default_timeout_ms": Self::effective_default_timeout_ms(params),
-            "max_timeout_configured": Self::max_timeout_configured(params),
-            "fg_budget_disabled": fg_budget_disabled,
             "background_cap_hours": background_cap_hours(),
             "max_block_until_ms": Self::block_until_ceiling_ms(params),
         });
-        if auto_bg
-            && !fg_budget_disabled
-            && let Some(wait_ms) = Self::advertised_fg_budget_ms(params)
-            && let Some(obj) = extras.as_object_mut()
-        {
-            obj.insert(
-                "fg_budget_secs".to_owned(),
-                if wait_ms.is_multiple_of(1000) {
-                    serde_json::json!(wait_ms / 1000)
-                } else {
-                    serde_json::json!(wait_ms as f64 / 1000.0)
-                },
-            );
-        }
         renderer
             .render_with_extra(raw_desc, &extras)
             .unwrap_or_else(|e| {
@@ -1503,18 +1299,8 @@ impl BashTool {
             })
     }
 
-    fn description_template_for(version: BashVersion, background_enabled: bool) -> &'static str {
-        match (version.single_knob(), background_enabled) {
-            (true, true) => Self::single_knob_description_template_enabled(),
-            (true, false) => Self::two_knob_description_template_disabled(),
-            (false, true) => Self::two_knob_description_template_enabled(),
-            (false, false) => Self::two_knob_description_template_disabled(),
-        }
-    }
-
-    /// The `current` template. It is the two-knob enabled template with `block_until_ms` in place of `is_background` and `timeout`.
-    /// The kill-at-timeout sentences are gone. Under `current` the foreground command is never killed.
-    fn single_knob_description_template_enabled() -> &'static str {
+    /// The template when backgrounding is enabled. The block never kills a foreground command.
+    fn background_description_template() -> &'static str {
         r#"Run a ${%- if is_windows %} shell command${%- else %} bash command${%- endif %} and return its output.
 
 Usage notes:
@@ -1533,29 +1319,8 @@ ${%- if tools.by_kind.edit or tools.by_kind.write %}
 ${%- endif %}"#
     }
 
-    /// The `is_background` and `timeout` template for `pre-block-until-ms` and older versions.
-    fn two_knob_description_template_enabled() -> &'static str {
-        r#"Run a ${%- if is_windows %} shell command${%- else %} bash command${%- endif %} and return its output.
-
-Usage notes:
-  - You can specify an optional ${{ params.execute.timeout }} in milliseconds (up to ${{ max_timeout_ms | default(300000) }}ms). ${%- if auto_background_on_timeout %} ${%- if fg_budget_disabled %} A foreground command still running at ${{ params.execute.timeout }} is moved to the background instead of killed; once backgrounded it runs until it exits (background cap ${{ background_cap_hours }}h). You will receive a task id; a completion message is delivered when it exits; to wait for it, end your turn. If you do not receive a task id, the command was killed at timeout instead.${%- else %} Foreground commands block this tool for at most about ${{ fg_budget_secs }}s. A command still running at that point is moved to the background — it is not killed and has not timed out — and you receive a task id; a completion message is delivered when it exits; to wait for it, end your turn. If you do not receive a task id, the command was killed at timeout instead. ${{ params.execute.timeout }} is a separate kill deadline that only applies while the command is still in the foreground; once backgrounded the command runs until it exits (background cap ${{ background_cap_hours }}h). Setting ${{ params.execute.timeout }} never makes this tool wait longer than about ${{ fg_budget_secs }}s.${%- endif %} Commands launched with ${{ params.execute.is_background }}: true are not bounded by the default: with ${{ params.execute.timeout }} omitted or 0 they run until they exit or are killed; a positive ${{ params.execute.timeout }} still applies.${%- else %} If not specified, foreground commands will timeout after ${{ default_timeout_ms | default(120000) }}ms. Background tasks are not bounded by the default: with ${{ params.execute.timeout }} omitted or 0 they run until they exit or are killed; a positive ${{ params.execute.timeout }} still applies.${%- endif %}
-  - Timeout enforcement: ${%- if auto_background_on_timeout %}when the timeout fires on an explicit `${{ params.execute.is_background }}: true` command, the wrapper${%- else %}when the timeout fires, the wrapper${%- endif %}${%- if is_windows %} terminates the child's Job Object, killing every descendant process immediately (no graceful-termination grace period).${%- else %} kills the child process group (SIGTERM, escalated to SIGKILL after a ~1s grace period). Descendants that did not detach via `setsid` / `nohup` will also be killed.${%- endif %} `${{ params.execute.timeout }}: 0` in `${%- if params is defined and params.execute is defined and params.execute.is_background %}${{ params.execute.is_background }}${%- else %}background${%- endif %}: true` mode disables the wrapper timeout entirely${%- if tools.by_kind.kill_task_action %}; the child's lifetime is owned by the model via ${{ tools.by_kind.kill_task_action }}${%- endif %}.
-  - If the output exceeds {max_output_bytes} characters, the middle is truncated (you keep the beginning and end) and the result includes the path to a log file with the full output, which you can read or search.
-  - You can use the ${{ params.execute.is_background }} parameter to run the command in the background (e.g., dev servers, long builds): it returns a task id immediately and keeps running in the background.${%- if system_reminders_enabled %} You are notified on completion, so do not poll or sleep-wait for it.${%- elif tools.by_kind.background_task_action %} Check on it later with the ${{ tools.by_kind.background_task_action }} tool.${%- endif %}${%- if has_unix_utilities %} You do not need to use '&' at the end of the command when using this parameter.${%- endif %}
-${%- if shell_uses_semicolon %}
-  - '&&' is not supported in this shell; chain sequential commands with ';'.
-${%- endif %}
-${%- if not has_unix_utilities %}
-  - The Unix utilities `grep`, `head`, `tail`, `sed`, `awk`, and `find` are NOT available in this shell. Use the dedicated tools instead.
-${%- endif %}
-  - Never `rm` a non-ignored file in a git repo (tracked or untracked). Commit first, then `git rm`. Do not hide a deletion with `git commit --amend` after `git rm`, `git reset --hard`, `git filter-branch`, or a force-push of rewritten history.
-  - Relocating an existing file is `git mv`/`cp` (or copy_file/move_file), never rewriting it with a write/edit tool.
-${%- if tools.by_kind.edit or tools.by_kind.write %}
-  - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content with${%- if tools.by_kind.edit %} ${{ tools.by_kind.edit }}${%- endif %}${%- if tools.by_kind.edit and tools.by_kind.write %} or${%- endif %}${%- if tools.by_kind.write %} ${{ tools.by_kind.write }}${%- endif %}. A command may still send its own output to a log file.
-${%- endif %}"#
-    }
-
-    fn two_knob_description_template_disabled() -> &'static str {
+    /// The template when backgrounding is disabled. The command is killed at `timeout`.
+    fn foreground_only_description_template() -> &'static str {
         r#"Run a ${%- if is_windows %} shell command${%- else %} bash command${%- endif %} and return its output.
 
 Usage notes:
@@ -1576,25 +1341,14 @@ ${%- endif %}"#
 
     /// `bg_setting` is the setting the model uses to request the background, such as `block_until_ms=0`.
     fn background_operator_validation_message(
-        is_legacy: bool,
         background_enabled: bool,
         bg_setting: &str,
     ) -> String {
-        match (background_enabled, is_legacy) {
-            (true, true) => format!(
-                "Command must not end with '&'. Remove the '&' and set {} to run the command in the background.",
-                bg_setting
-            ),
-            (true, false) => {
-                format!("Remove the background '&' from your command and set {} instead.", bg_setting)
-            }
-            (false, true) => {
-                "Command must not end with '&' because background execution is disabled. Remove the '&' and run the command in the foreground."
-                    .to_string()
-            }
-            (false, false) => {
-                "Remove the background '&' from your command; background execution is disabled.".to_string()
-            }
+        if background_enabled {
+            format!("Remove the background '&' from your command and set {bg_setting} instead.")
+        } else {
+            "Remove the background '&' from your command; background execution is disabled."
+                .to_string()
         }
     }
 
@@ -1640,7 +1394,7 @@ impl crate::types::tool_metadata::ToolMetadata for BashTool {
     }
 
     fn description_template(&self) -> &str {
-        Self::single_knob_description_template_enabled()
+        Self::background_description_template()
     }
 
     fn emitted_notifications(&self) -> &'static [&'static str] {
@@ -1656,7 +1410,6 @@ impl crate::types::tool_metadata::ToolMetadata for BashTool {
 
     fn advertised_input_schema(
         &self,
-        contract_version: Option<&str>,
         input_schema: &serde_json::Value,
         effective_params: &serde_json::Value,
     ) -> Option<serde_json::Value> {
@@ -1665,13 +1418,11 @@ impl crate::types::tool_metadata::ToolMetadata for BashTool {
             input_schema,
             &params,
             "timeout",
-            BashVersion::from_contract(contract_version),
         ))
     }
 
-    fn versioned_definition(
+    fn tool_definition(
         &self,
-        contract_version: Option<&str>,
         client_name: &str,
         description_override: Option<&str>,
         renderer: &TemplateRenderer,
@@ -1681,9 +1432,7 @@ impl crate::types::tool_metadata::ToolMetadata for BashTool {
     ) -> ToolDefinition {
         let params: BashParams =
             serde_json::from_value(effective_params.clone()).unwrap_or_default();
-        let version = BashVersion::from_contract(contract_version);
-        let description =
-            Self::rendered_description(description_override, renderer, &params, version);
+        let description = Self::rendered_description(description_override, renderer, &params);
         // Only this tool's param_map renames schema property keys — do not fall back to kind-wide
         // renderer aliases (another Execute tool's override could advertise e.g. max_wait while
         // this schema still exposes timeout).
@@ -1692,7 +1441,7 @@ impl crate::types::tool_metadata::ToolMetadata for BashTool {
             .map(String::as_str)
             .unwrap_or("timeout");
         let exported_schema =
-            Self::exported_input_schema(input_schema, &params, timeout_param_name, version);
+            Self::exported_input_schema(input_schema, &params, timeout_param_name);
         let remapped_schema = if param_map.is_empty() {
             exported_schema
         } else {
@@ -1928,16 +1677,12 @@ impl xai_tool_runtime::Tool for BashTool {
             .unwrap_or_default();
 
         let background_enabled = Self::background_enabled(&params);
-        let version = BashVersion::from_contract(
-            crate::types::tool_metadata::behavior_version(&ctx).as_deref(),
-        );
 
-        // With backgrounding disabled the legacy `timeout` contract still applies. There is no background to move the command to
-        let single_knob = version.single_knob() && background_enabled;
+        // With backgrounding disabled `timeout` applies. There is no background to move the command.
         let mut params = params;
         let mut input = input;
-        if single_knob {
-            Self::fold_single_knob_into_legacy_knobs(&mut input, &mut params);
+        if background_enabled {
+            Self::apply_block_until_ms(&mut input, &mut params);
             tracing::Span::current().record("is_background", input.is_background);
         }
         let params = params;
@@ -1960,7 +1705,6 @@ impl xai_tool_runtime::Tool for BashTool {
             .unwrap_or(config_output_byte_limit);
 
         // --- Validate: reject commands that use `&` as a background operator ---
-        let is_legacy = version.is_legacy();
         // `&` means different things per shell, so detection and remediation are shell-specific: bash/POSIX backgrounds with a
         // bare `&`; PowerShell backgrounds only with a trailing `&` (a leading `&` is the call operator); cmd.exe uses `&` as
         // a sequential separator (never rejected).
@@ -1971,15 +1715,12 @@ impl xai_tool_runtime::Tool for BashTool {
             background_enabled,
             ampersand,
             &input.command,
-            is_legacy,
         ) {
-            let bg_setting = Self::background_setting_hint(&resources, single_knob).await;
+            let bg_setting = Self::background_setting_hint(&resources).await;
             let message = match violation {
-                BackgroundOpViolation::Bash => Self::background_operator_validation_message(
-                    is_legacy,
-                    background_enabled,
-                    &bg_setting,
-                ),
+                BackgroundOpViolation::Bash => {
+                    Self::background_operator_validation_message(background_enabled, &bg_setting)
+                }
                 BackgroundOpViolation::PowerShell {
                     trailing_is_syntax_error,
                 } => Self::powershell_background_operator_message(
@@ -2154,10 +1895,9 @@ impl xai_tool_runtime::Tool for BashTool {
                 config_timeout,
                 &params,
             );
-            // Backgroundable commands get the terminal's short budget (the requested `timeout` stays as the kill backstop, nothing
-            // to clamp). Non-backgroundable ones have no background path, so a large `timeout` would wedge the turn — clamp it to
-            // `MAX_FOREGROUND_BLOCK`.
-            let timeout = if Self::auto_background_on_timeout_enabled(&params) {
+            // A backgroundable command moves to the background at its block,
+            // so there is nothing to clamp.
+            let timeout = if background_enabled {
                 timeout
             } else {
                 clamp_foreground_block(timeout, config_timeout, max_foreground_block())
@@ -2187,11 +1927,9 @@ impl xai_tool_runtime::Tool for BashTool {
                 notification_handle: notification_handle.clone(),
                 tool_call_id: tool_call_id.as_str().to_owned(),
                 display_command,
-                // Honour `auto_background_on_timeout` regardless of whether the model supplied an explicit `timeout`. The relaxed
-                // semantics matter here: every Shell call carries an explicit `block_until_ms` and the harness's observed behavior is
-                // to auto-background past that deadline rather than kill the process.
-                auto_background_on_timeout: Self::auto_background_on_timeout_enabled(&params),
-                foreground_block_budget: Self::effective_foreground_block_budget(&params),
+                auto_background_on_timeout: background_enabled,
+                // `MAX`: `timeout` holds the block, so the terminal's own short budget must not cut it.
+                foreground_block_budget: background_enabled.then_some(Duration::MAX),
                 kind: crate::computer::types::TaskKind::Bash,
                 owner_session_id: owner_session_id.clone(),
                 description: Some(input.description.clone()).filter(|d| !d.trim().is_empty()),
@@ -2245,14 +1983,9 @@ impl xai_tool_runtime::Tool for BashTool {
                     } else {
                         desc
                     };
-                    let wait_ms = Self::resolved_auto_bg_wait_ms(&params, timeout);
-                    if single_knob {
-                        let block_param =
-                            Self::execute_param_name(&resources, "block_until_ms").await;
-                        block_expired_summary(label, wait_ms, &block_param, tool_call_id.as_str())
-                    } else {
-                        auto_backgrounded_summary(label, wait_ms)
-                    }
+                    let wait_ms = timeout.as_millis().min(u128::from(u64::MAX)) as u64;
+                    let block_param = Self::execute_param_name(&resources, "block_until_ms").await;
+                    block_expired_summary(label, wait_ms, &block_param, tool_call_id.as_str())
                 } else {
                     format!(
                         "User moved command \"{}\" to background. Process is still running.",
@@ -2733,19 +2466,6 @@ mod tests {
             is_background: true,
             block_until_ms: None,
         }
-    }
-
-    /// A `test_ctx` with a contract version set. `None` means `current`.
-    fn versioned_ctx(
-        resources: crate::types::resources::SharedResources,
-        version: Option<&str>,
-    ) -> xai_tool_runtime::ToolCallContext {
-        let mut ctx = test_ctx(resources);
-        if let Some(v) = version {
-            ctx.extensions
-                .insert(xai_tool_runtime::BehaviorVersion(v.to_string()));
-        }
-        ctx
     }
 
     // ─── Streaming (BashTool::execute) test scaffolding ─── `test_ctx` stamps
@@ -3478,51 +3198,6 @@ mod tests {
         }
     }
 
-    /// Under `current` a legacy `timeout: 0` starts the command in the background at once.
-    /// The host's `auto_background_on_timeout` settings do not matter.
-    #[tokio::test]
-    async fn foreground_timeout_zero_runs_in_background() {
-        for params in [
-            BashParams::default(),
-            BashParams {
-                auto_background_on_timeout: true,
-                ..BashParams::default()
-            },
-            BashParams {
-                auto_background_on_timeout: true,
-                foreground_block_budget_ms: Some(0),
-                ..BashParams::default()
-            },
-        ] {
-            let (mock, captured) = MockTerminal::background_ok_capturing("bg-zero");
-            let resources = make_resources_with_params(mock, params);
-
-            let result = xai_tool_runtime::Tool::run(
-                &BashTool,
-                test_ctx(resources.into_shared()),
-                BashToolInput {
-                    timeout: Some(0),
-                    ..make_input("npx next start -p 3456")
-                },
-            )
-            .await
-            .unwrap();
-
-            match result {
-                BashToolOutput::Background(bg) => {
-                    assert_eq!(bg.task_id, "bg-zero");
-                    assert_eq!(bg.status, "running");
-                }
-                BashToolOutput::Foreground(_) => {
-                    panic!("timeout: 0 must not run in the foreground")
-                }
-            }
-            let request = captured.lock().unwrap().take().expect("background request");
-            assert_eq!(request.timeout, Duration::MAX);
-            assert!(!request.auto_background_on_timeout);
-        }
-    }
-
     #[tokio::test]
     async fn foreground_timeout_zero_uses_default_when_background_disabled() {
         let (mock, captured) = MockTerminal::success_capturing("ok\n", 0);
@@ -3550,66 +3225,42 @@ mod tests {
         assert_eq!(request.timeout, DEFAULT_TIMEOUT);
     }
 
-    #[test]
-    fn bash_version_from_contract() {
-        assert_eq!(BashVersion::from_contract(None), BashVersion::Current);
-        assert_eq!(
-            BashVersion::from_contract(Some("current")),
-            BashVersion::Current
-        );
-        assert_eq!(
-            BashVersion::from_contract(Some("pre-block-until-ms")),
-            BashVersion::PreBlockUntilMs
-        );
-        assert_eq!(
-            BashVersion::from_contract(Some("legacy-0.4.10")),
-            BashVersion::Legacy0_4_10
-        );
-        assert_eq!(
-            BashVersion::from_contract(Some("unknown-version")),
-            BashVersion::Current,
-            "unknown versions fall back to current"
-        );
-        assert!(BashVersion::Current.single_knob());
-        assert!(!BashVersion::PreBlockUntilMs.single_knob());
-        assert!(!BashVersion::Legacy0_4_10.single_knob());
-        assert!(!BashVersion::PreBlockUntilMs.is_legacy());
-        assert!(BashVersion::Legacy0_4_10.is_legacy());
-    }
-
-    /// Under the two-knob versions an omitted or `0` timeout uses the default kill timeout. A positive timeout is the kill timeout.
-    /// Auto-background stays off.
+    /// With backgrounding disabled an omitted or `0` timeout uses the default kill timeout. A positive timeout is the kill timeout.
     #[tokio::test]
-    async fn foreground_timeouts_unchanged_under_two_knob_versions() {
-        for version in ["pre-block-until-ms", "legacy-0.4.10"] {
-            for (timeout, expected) in [
-                (None, DEFAULT_TIMEOUT),
-                (Some(0), DEFAULT_TIMEOUT),
-                (Some(5_000), Duration::from_millis(5_000)),
-            ] {
-                let (mock, captured) = MockTerminal::success_capturing("ok\n", 0);
-                let resources = make_resources(mock);
+    async fn foreground_only_timeout_is_the_kill_timeout() {
+        for (timeout, expected) in [
+            (None, DEFAULT_TIMEOUT),
+            (Some(0), DEFAULT_TIMEOUT),
+            (Some(5_000), Duration::from_millis(5_000)),
+        ] {
+            let (mock, captured) = MockTerminal::success_capturing("ok\n", 0);
+            let resources = make_resources_with_params(
+                mock,
+                BashParams {
+                    enabled_background: false,
+                    ..BashParams::default()
+                },
+            );
 
-                let result = xai_tool_runtime::Tool::run(
-                    &BashTool,
-                    versioned_ctx(resources.into_shared(), Some(version)),
-                    BashToolInput {
-                        timeout,
-                        ..make_input("echo ok")
-                    },
-                )
-                .await
-                .unwrap();
+            let result = xai_tool_runtime::Tool::run(
+                &BashTool,
+                test_ctx(resources.into_shared()),
+                BashToolInput {
+                    timeout,
+                    ..make_input("echo ok")
+                },
+            )
+            .await
+            .unwrap();
 
-                assert!(
-                    matches!(result, BashToolOutput::Foreground(_)),
-                    "{version}: timeout {timeout:?} must stay in the foreground"
-                );
-                let request = captured.lock().unwrap().take().expect("foreground request");
-                assert_eq!(request.timeout, expected, "{version}: timeout {timeout:?}");
-                assert!(!request.auto_background_on_timeout, "{version}");
-                assert_eq!(request.foreground_block_budget, None, "{version}");
-            }
+            assert!(
+                matches!(result, BashToolOutput::Foreground(_)),
+                "timeout {timeout:?} must stay in the foreground"
+            );
+            let request = captured.lock().unwrap().take().expect("foreground request");
+            assert_eq!(request.timeout, expected, "timeout {timeout:?}");
+            assert!(!request.auto_background_on_timeout);
+            assert_eq!(request.foreground_block_budget, None);
         }
     }
 
@@ -3757,33 +3408,21 @@ mod tests {
     }
 
     /// The `&` rejection names the setting from the template.
-    /// That is `block_until_ms=0` under `current` and `is_background=true` under the two-knob versions.
     #[cfg(unix)]
     #[tokio::test]
     async fn background_operator_rejection_names_background_setting() {
-        for (version, expected) in [
-            (None, "block_until_ms=0"),
-            (Some("pre-block-until-ms"), "is_background=true"),
-        ] {
-            let resources = make_resources_reject_bg_op(MockTerminal::success("", 0));
+        let resources = make_resources_reject_bg_op(MockTerminal::success("", 0));
 
-            let result = xai_tool_runtime::Tool::run(
-                &BashTool,
-                versioned_ctx(resources.into_shared(), version),
-                make_input("sleep 10 &"),
-            )
-            .await;
+        let result = xai_tool_runtime::Tool::run(
+            &BashTool,
+            test_ctx(resources.into_shared()),
+            make_input("sleep 10 &"),
+        )
+        .await;
 
-            let err = result.unwrap_err().to_string();
-            assert!(
-                err.contains(expected),
-                "{version:?}: rejection must name the real setting {expected}: {err}"
-            );
-            assert!(
-                !err.contains(" =true") && !err.contains(" =0"),
-                "{version:?}: rejection must never render a blank param: {err}"
-            );
-        }
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("block_until_ms=0"), "{err}");
+        assert!(!err.contains(" =0"), "blank param name: {err}");
     }
 
     #[tokio::test]
@@ -4049,35 +3688,13 @@ mod tests {
     // ─── contains_background_operator unit tests ───
 
     mod background_operator_tests {
-        use super::super::{
-            command_has_bash_background_operator, contains_background_operator,
-            contains_unwaited_background_operator,
-        };
+        use super::super::{contains_background_operator, contains_unwaited_background_operator};
 
         // ── Should detect (true) ──
 
         #[test]
         fn trailing_ampersand() {
             assert!(contains_background_operator("sleep 600 &"));
-        }
-
-        #[test]
-        fn helper_dispatches_on_contract_version() {
-            // current: flags an unwaited `&` anywhere, allows `&&`.
-            assert!(command_has_bash_background_operator(
-                "echo a & echo b",
-                false
-            ));
-            assert!(!command_has_bash_background_operator(
-                "echo a && echo b",
-                false
-            ));
-            // legacy: only a trailing `&`.
-            assert!(command_has_bash_background_operator("sleep 1 &", true));
-            assert!(!command_has_bash_background_operator(
-                "echo a & echo b",
-                true
-            ));
         }
 
         #[test]
@@ -4580,23 +4197,16 @@ mod tests {
         }
     }
 
-    // ─── FG block budget + schema description unit tests ───
-    // These test the two-knob versions. `single_knob_tests` covers the `current` contract
+    // ─── Schema and description with backgrounding disabled ───
 
-    mod foreground_block_budget_tests {
+    mod foreground_only_tests {
         use super::*;
-        use std::sync::{Mutex, MutexGuard};
-        use std::time::Duration;
 
-        static ENV_LOCK: Mutex<()> = Mutex::new(());
-
-        fn env_lock() -> MutexGuard<'static, ()> {
-            ENV_LOCK.lock().unwrap()
-        }
-
-        fn auto_bg_wait_ms(params: &BashParams) -> Option<u64> {
-            let _g = env_lock();
-            BashTool::effective_auto_bg_wait_ms(params)
+        fn foreground_only() -> BashParams {
+            BashParams {
+                enabled_background: false,
+                ..BashParams::default()
+            }
         }
 
         fn base_schema() -> serde_json::Value {
@@ -4615,109 +4225,6 @@ mod tests {
             })
         }
 
-        fn timeout_desc(params: &BashParams) -> String {
-            timeout_desc_for(params, BashVersion::PreBlockUntilMs)
-        }
-
-        fn timeout_desc_for(params: &BashParams, version: BashVersion) -> String {
-            let _g = env_lock();
-            let schema =
-                BashTool::exported_input_schema(&base_schema(), params, "timeout", version);
-            schema
-                .get("properties")
-                .and_then(|p| p.get("timeout"))
-                .and_then(|t| t.get("description"))
-                .and_then(|d| d.as_str())
-                .expect("timeout description")
-                .to_string()
-        }
-
-        fn tool_desc(params: &BashParams) -> String {
-            tool_desc_for(params, BashVersion::PreBlockUntilMs)
-        }
-
-        fn tool_desc_for(params: &BashParams, version: BashVersion) -> String {
-            let _g = env_lock();
-            let renderer = TemplateRenderer::new(
-                HashMap::from([
-                    (
-                        ToolKind::BackgroundTaskAction,
-                        "get_task_output".to_string(),
-                    ),
-                    (ToolKind::KillTaskAction, "kill_task".to_string()),
-                ]),
-                HashMap::from([(
-                    ToolKind::Execute,
-                    HashMap::from([
-                        ("is_background".to_string(), "is_background".to_string()),
-                        ("timeout".to_string(), "timeout".to_string()),
-                    ]),
-                )]),
-            );
-            BashTool::rendered_description(None, &renderer, params, version)
-        }
-
-        #[test]
-        fn budget_none_when_auto_bg_off() {
-            let params = BashParams::default();
-            assert!(!params.auto_background_on_timeout);
-            assert!(BashTool::effective_foreground_block_budget(&params).is_none());
-            assert!(auto_bg_wait_ms(&params).is_none());
-        }
-
-        #[test]
-        fn unset_budget_leaves_request_none_for_backend_default() {
-            let params = BashParams {
-                auto_background_on_timeout: true,
-                foreground_block_budget_ms: None,
-                ..BashParams::default()
-            };
-            // Must not pin 15s on the request — backend applies env/default.
-            assert!(BashTool::effective_foreground_block_budget(&params).is_none());
-            assert_eq!(auto_bg_wait_ms(&params), Some(15_000));
-        }
-
-        #[test]
-        fn budget_zero_disables_short_budget() {
-            let params = BashParams {
-                auto_background_on_timeout: true,
-                foreground_block_budget_ms: Some(0),
-                timeout_secs: Some(30.0),
-                ..BashParams::default()
-            };
-            assert_eq!(
-                BashTool::effective_foreground_block_budget(&params),
-                Some(Duration::MAX),
-            );
-            assert_eq!(auto_bg_wait_ms(&params), Some(30_000));
-        }
-
-        #[test]
-        fn custom_budget_and_timeout_min() {
-            let params = BashParams {
-                auto_background_on_timeout: true,
-                foreground_block_budget_ms: Some(5_000),
-                timeout_secs: Some(60.0),
-                ..BashParams::default()
-            };
-            assert_eq!(
-                BashTool::effective_foreground_block_budget(&params),
-                Some(Duration::from_millis(5_000)),
-            );
-            assert_eq!(auto_bg_wait_ms(&params), Some(5_000));
-        }
-
-        #[test]
-        fn budget_larger_than_default_timeout_uses_timeout() {
-            let params = BashParams {
-                auto_background_on_timeout: true,
-                foreground_block_budget_ms: Some(600_000),
-                timeout_secs: Some(10.0),
-                ..BashParams::default()
-            };
-            assert_eq!(auto_bg_wait_ms(&params), Some(10_000));
-        }
-
         #[test]
         fn millis_as_secs_label_keeps_subsecond_precision() {
             assert_eq!(millis_as_secs_label(15_000), "15");
@@ -4726,217 +4233,22 @@ mod tests {
         }
 
         #[test]
-        fn advertised_wait_caps_at_effective_max_timeout() {
-            let params = BashParams {
-                auto_background_on_timeout: true,
-                foreground_block_budget_ms: Some(600_000),
-                ..BashParams::default()
-            };
-            let desc = timeout_desc(&params);
-            assert!(
-                desc.contains("after about 300s"),
-                "budget above max timeout must advertise the max-timeout ceiling: {desc}"
-            );
-            assert!(
-                !desc.contains("after about 600s"),
-                "must not advertise a budget the FG timeout cannot reach: {desc}"
-            );
-        }
-
-        #[test]
-        fn advertised_wait_is_budget_ceiling_not_default_timeout() {
-            let params = BashParams {
-                auto_background_on_timeout: true,
-                timeout_secs: Some(10.0),
-                foreground_block_budget_ms: Some(15_000),
-                ..BashParams::default()
-            };
-            assert_eq!(auto_bg_wait_ms(&params), Some(10_000));
-            let desc = timeout_desc(&params);
-            assert!(
-                desc.contains("after about 15s"),
-                "schema must advertise the budget ceiling, not min(default timeout, budget): {desc}"
-            );
-            assert!(
-                !desc.contains("after about 10s"),
-                "schema must not advertise the session default timeout as the wait cap: {desc}"
-            );
-            let tool = tool_desc(&params);
-            assert!(
-                tool.contains("at most about 15s"),
-                "usage notes must advertise the budget ceiling: {tool}"
-            );
-            assert!(
-                tool.contains("never makes this tool wait longer than about 15s"),
-                "usage notes must treat timeout as unable to exceed the budget: {tool}"
-            );
-        }
-
-        #[test]
         fn schema_timeout_numbers_track_config() {
             let params = BashParams {
                 max_timeout_secs: Some(60.0),
                 timeout_secs: Some(30.0),
-                ..BashParams::default()
+                ..foreground_only()
             };
-            let desc = timeout_desc(&params);
-            assert!(
-                desc.contains("max 60000") || desc.contains("60000"),
-                "max must track config: {desc}"
-            );
-            assert!(
-                desc.contains("Default: 30000") || desc.contains("30000"),
-                "default must track config: {desc}"
-            );
-            let schema = BashTool::exported_input_schema(
-                &base_schema(),
-                &params,
-                "timeout",
-                BashVersion::PreBlockUntilMs,
+            let schema = BashTool::exported_input_schema(&base_schema(), &params, "timeout");
+            assert_eq!(
+                schema.pointer("/properties/timeout/description"),
+                Some(&serde_json::json!(
+                    "Optional timeout in milliseconds (max 60000). Default: 30000."
+                ))
             );
             assert_eq!(
-                schema
-                    .get("properties")
-                    .and_then(|p| p.get("timeout"))
-                    .and_then(|t| t.get("maximum"))
-                    .and_then(|v| v.as_u64()),
-                Some(60_000)
-            );
-            let auto = BashParams {
-                auto_background_on_timeout: true,
-                max_timeout_secs: Some(60.0),
-                foreground_block_budget_ms: Some(2_000),
-                ..BashParams::default()
-            };
-            let auto_desc = timeout_desc(&auto);
-            assert_ne!(
-                desc, auto_desc,
-                "auto-bg flag must change timeout property copy"
-            );
-            assert!(
-                auto_desc.contains("after about 2s"),
-                "auto-bg copy must advertise the FG wait in seconds: {auto_desc}"
-            );
-        }
-
-        #[test]
-        fn schema_timeout_description_matches_effective_auto_bg_wait() {
-            let default_params = BashParams {
-                auto_background_on_timeout: true,
-                ..BashParams::default()
-            };
-            assert_eq!(auto_bg_wait_ms(&default_params), Some(15_000));
-            let desc = timeout_desc(&default_params);
-            assert!(
-                desc.contains("after about 15s"),
-                "default budget must be advertised as 15s: {desc}"
-            );
-            assert!(
-                desc.contains("does not extend how long the tool waits"),
-                "timeout must not be advertised as extending the FG wait: {desc}"
-            );
-            assert!(
-                desc.contains("background cap 10h"),
-                "copy must match the post-background cap, not the FG timeout: {desc}"
-            );
-
-            let disabled = BashParams {
-                auto_background_on_timeout: true,
-                foreground_block_budget_ms: Some(0),
-                ..BashParams::default()
-            };
-            let disabled_desc = timeout_desc(&disabled);
-            assert!(
-                disabled_desc.contains("moved to the background instead of killed"),
-                "disabled short budget must auto-bg at the FG deadline: {disabled_desc}"
-            );
-            assert!(
-                !disabled_desc.contains("after about"),
-                "disabled short budget must not advertise a 15s wait: {disabled_desc}"
-            );
-            assert!(
-                disabled_desc.contains("background cap 10h"),
-                "disabled short budget still uses the 10h cap after backgrounding: {disabled_desc}"
-            );
-
-            let custom = BashParams {
-                auto_background_on_timeout: true,
-                foreground_block_budget_ms: Some(60_000),
-                ..BashParams::default()
-            };
-            assert_eq!(auto_bg_wait_ms(&custom), Some(60_000));
-            let custom_desc = timeout_desc(&custom);
-            assert!(
-                custom_desc.contains("after about 60s"),
-                "custom budget seconds must be advertised: {custom_desc}"
-            );
-        }
-
-        #[test]
-        fn advertised_wait_tracks_env_budget() {
-            let _g = env_lock();
-            let key = "GROK_FOREGROUND_BLOCK_BUDGET_MS";
-            let prev = std::env::var(key).ok();
-            // SAFETY: test-only env mutation; restored below.
-            unsafe { std::env::set_var(key, "60000") };
-            let params = BashParams {
-                auto_background_on_timeout: true,
-                foreground_block_budget_ms: None,
-                ..BashParams::default()
-            };
-            let wait = BashTool::effective_auto_bg_wait_ms(&params);
-            let schema = BashTool::exported_input_schema(
-                &base_schema(),
-                &params,
-                "timeout",
-                BashVersion::PreBlockUntilMs,
-            );
-            let desc = schema
-                .get("properties")
-                .and_then(|p| p.get("timeout"))
-                .and_then(|t| t.get("description"))
-                .and_then(|d| d.as_str())
-                .expect("timeout description")
-                .to_string();
-            match prev {
-                Some(v) => unsafe { std::env::set_var(key, v) },
-                None => unsafe { std::env::remove_var(key) },
-            }
-            assert_eq!(wait, Some(60_000));
-            assert!(
-                desc.contains("after about 60s"),
-                "schema must advertise the env budget, not the 15s default: {desc}"
-            );
-        }
-
-        #[test]
-        fn auto_backgrounded_summary_uses_configured_wait_secs() {
-            let summary = auto_backgrounded_summary("search the API", 15_000);
-            assert_eq!(
-                summary,
-                "Command \"search the API\" has been automatically moved to background because it exceeded auto-background timeout limit of 15s. Process is still running."
-            );
-            let custom = auto_backgrounded_summary("search the API", 60_000);
-            assert!(
-                custom.contains("auto-background timeout limit of 60s"),
-                "{custom}"
-            );
-        }
-
-        #[test]
-        fn resolved_wait_uses_this_call_timeout_when_shorter_than_budget() {
-            let _g = env_lock();
-            let params = BashParams {
-                auto_background_on_timeout: true,
-                ..BashParams::default()
-            };
-            assert_eq!(
-                BashTool::resolved_auto_bg_wait_ms(&params, Duration::from_millis(5_000)),
-                5_000
-            );
-            assert_eq!(
-                BashTool::resolved_auto_bg_wait_ms(&params, Duration::from_millis(120_000)),
-                15_000
+                schema.pointer("/properties/timeout/maximum"),
+                Some(&serde_json::json!(60_000))
             );
         }
 
@@ -4946,12 +4258,8 @@ mod tests {
         fn schema_property_description_tracks_renamed_timeout() {
             let param_map =
                 std::collections::HashMap::from([("timeout".to_string(), "max_wait".to_string())]);
-            let exported = BashTool::exported_input_schema(
-                &base_schema(),
-                &BashParams::default(),
-                "max_wait",
-                BashVersion::PreBlockUntilMs,
-            );
+            let exported =
+                BashTool::exported_input_schema(&base_schema(), &foreground_only(), "max_wait");
             let remapped = crate::util::remap::remap_schema_properties(&exported, &param_map);
             let desc = remapped
                 .get("properties")
@@ -4985,15 +4293,14 @@ mod tests {
                     HashMap::from([("timeout".to_string(), "max_wait".to_string())]),
                 )]),
             );
-            let def = ToolMetadata::versioned_definition(
+            let def = ToolMetadata::tool_definition(
                 &BashTool,
-                Some("pre-block-until-ms"),
                 "run_terminal_cmd",
                 None,
                 &renderer,
                 &HashMap::new(),
                 &base_schema(),
-                &serde_json::json!({}),
+                &serde_json::json!({ "enabled_background": false }),
             );
             let props = def
                 .function
@@ -5024,129 +4331,25 @@ mod tests {
             let params = BashParams {
                 max_timeout_secs: Some(90.0),
                 timeout_secs: Some(45.0),
-                auto_background_on_timeout: false,
-                ..BashParams::default()
+                ..foreground_only()
             };
-            let desc = tool_desc(&params);
-            assert!(
-                desc.contains("90000") || desc.contains("90_000"),
-                "tool desc max must track config: {desc}"
+            let renderer = TemplateRenderer::new(
+                HashMap::new(),
+                HashMap::from([(
+                    ToolKind::Execute,
+                    HashMap::from([("timeout".to_string(), "timeout".to_string())]),
+                )]),
             );
-            assert!(
-                desc.contains("45000") || desc.contains("45_000"),
-                "tool desc default must track config when auto_bg off: {desc}"
-            );
-            assert!(
-                !desc.contains("after about") && !desc.contains("fg_budget"),
-                "auto-bg-off copy must not advertise an FG wait: {desc}"
-            );
-        }
-
-        #[test]
-        fn tool_description_auto_bg_advertises_fg_budget_secs() {
-            let params = BashParams {
-                auto_background_on_timeout: true,
-                timeout_secs: Some(120.0),
-                ..BashParams::default()
-            };
-            let desc = tool_desc(&params);
-            assert!(
-                desc.contains("at most about 15s"),
-                "tool desc must advertise the default FG wait: {desc}"
-            );
-            assert!(
-                desc.contains("never makes this tool wait longer than about 15s"),
-                "tool desc must say timeout does not extend the FG wait: {desc}"
-            );
-            assert!(
-                desc.contains("background cap 10h"),
-                "tool desc must match the post-background cap: {desc}"
-            );
-            assert!(
-                desc.contains(
-                    "a completion message is delivered when it exits; to wait for it, end your turn."
-                ),
-                "tool desc must tell the model to end its turn to wait: {desc}"
-            );
-            assert!(
-                desc.contains("when the timeout fires on an explicit"),
-                "kill copy must not apply to auto-backgrounded foreground commands: {desc}"
-            );
-            assert!(
-                desc.contains(
-                    "If you do not receive a task id, the command was killed at timeout instead."
-                ),
-                "ACP terminals kill at timeout; copy must not promise a task id in that case: {desc}"
-            );
-        }
-
-        /// The two-knob description keeps its wording from before `block_until_ms` existed.
-        #[test]
-        fn two_knob_copy_is_frozen() {
-            for version in [BashVersion::PreBlockUntilMs, BashVersion::Legacy0_4_10] {
-                for params in [
-                    BashParams::default(),
-                    BashParams {
-                        auto_background_on_timeout: true,
-                        ..BashParams::default()
-                    },
-                ] {
-                    let desc = tool_desc_for(&params, version);
-                    assert!(
-                        !desc.contains("runs the command in the background immediately")
-                            && !desc.contains("`timeout: 0` runs the command in the background"),
-                        "{version:?}: frozen copy must not claim timeout 0 backgrounds: {desc}"
-                    );
-                    if !params.auto_background_on_timeout {
-                        assert!(
-                            desc.contains("will timeout after")
-                                && !desc.contains("are killed after"),
-                            "{version:?}: frozen copy keeps the original default-timeout wording: {desc}"
-                        );
-                    }
-                    assert!(
-                        desc.contains("`timeout: 0` in `is_background: true` mode disables"),
-                        "{version:?}: frozen copy keeps the is_background-scoped sentence: {desc}"
-                    );
-
-                    let prop = timeout_desc_for(&params, version);
-                    assert!(
-                        !prop.contains("0 runs the command in the background"),
-                        "{version:?}: frozen property copy must not claim timeout 0 backgrounds: {prop}"
-                    );
-                }
-
-                assert!(
-                    timeout_desc_for(&BashParams::default(), version)
-                        .ends_with("enforced for foreground commands only."),
-                    "{version:?}: frozen property copy keeps the original wording"
-                );
-
-                let disabled = BashParams {
-                    enabled_background: false,
-                    ..BashParams::default()
-                };
-                assert!(!tool_desc_for(&disabled, version).contains("background"));
-                assert!(!timeout_desc_for(&disabled, version).contains("background"));
-            }
-        }
-
-        #[test]
-        fn serde_accepts_foreground_block_budget_ms() {
-            let p: BashParams = serde_json::from_str(
-                r#"{"enabled_background":true,"auto_background_on_timeout":true,"foreground_block_budget_ms":0}"#,
-            )
-            .unwrap();
-            assert_eq!(p.foreground_block_budget_ms, Some(0));
-            // Omitted → None (server default)
-            let p2: BashParams = serde_json::from_str(r#"{"enabled_background":true}"#).unwrap();
-            assert!(p2.foreground_block_budget_ms.is_none());
+            let desc = BashTool::rendered_description(None, &renderer, &params);
+            assert!(desc.contains("90000"), "max must track config: {desc}");
+            assert!(desc.contains("45000"), "default must track config: {desc}");
+            assert!(!desc.contains("background"), "{desc}");
         }
     }
 
-    // ─── Single-knob `current` contract (`block_until_ms`) ───
+    // ─── `block_until_ms` ───
 
-    mod single_knob_tests {
+    mod block_until_ms_tests {
         use super::*;
 
         fn block_input(command: &str, block_until_ms: Option<u64>) -> BashToolInput {
@@ -5211,9 +4414,9 @@ mod tests {
         }
 
         /// The internal schema keeps every knob.
-        /// The exported `current` schema advertises only `command`, `description`, and `block_until_ms`.
+        /// The exported schema advertises only `command`, `description`, and `block_until_ms`.
         #[test]
-        fn current_schema_exposes_only_the_single_knob() {
+        fn schema_exposes_only_block_until_ms() {
             assert_eq!(
                 property_names(&schema()),
                 [
@@ -5225,12 +4428,8 @@ mod tests {
                 ]
             );
 
-            let exported = BashTool::exported_input_schema(
-                &schema(),
-                &BashParams::default(),
-                "timeout",
-                BashVersion::Current,
-            );
+            let exported =
+                BashTool::exported_input_schema(&schema(), &BashParams::default(), "timeout");
 
             assert_eq!(
                 property_names(&exported),
@@ -5261,18 +4460,13 @@ mod tests {
         }
 
         #[test]
-        fn current_schema_tracks_configured_default_and_cap() {
+        fn schema_tracks_configured_default_and_cap() {
             let params = BashParams {
                 default_block_until_ms: Some(10_000),
                 max_block_until_ms: Some(60_000),
                 ..BashParams::default()
             };
-            let exported = BashTool::exported_input_schema(
-                &schema(),
-                &params,
-                "timeout",
-                BashVersion::Current,
-            );
+            let exported = BashTool::exported_input_schema(&schema(), &params, "timeout");
 
             assert!(property_desc(&exported, "block_until_ms").contains("Defaults to 10000ms."));
             assert_eq!(
@@ -5285,12 +4479,7 @@ mod tests {
                 max_timeout_secs: Some(300.0),
                 ..BashParams::default()
             };
-            let exported = BashTool::exported_input_schema(
-                &schema(),
-                &capped,
-                "timeout",
-                BashVersion::Current,
-            );
+            let exported = BashTool::exported_input_schema(&schema(), &capped, "timeout");
 
             assert_eq!(
                 exported.pointer("/properties/block_until_ms/maximum"),
@@ -5300,17 +4489,12 @@ mod tests {
 
         /// With backgrounding disabled the schema keeps `timeout` and does not advertise `block_until_ms`.
         #[test]
-        fn current_schema_without_background_keeps_legacy_timeout() {
+        fn schema_without_background_advertises_timeout() {
             let params = BashParams {
                 enabled_background: false,
                 ..BashParams::default()
             };
-            let exported = BashTool::exported_input_schema(
-                &schema(),
-                &params,
-                "timeout",
-                BashVersion::Current,
-            );
+            let exported = BashTool::exported_input_schema(&schema(), &params, "timeout");
 
             assert_eq!(
                 property_names(&exported),
@@ -5320,24 +4504,6 @@ mod tests {
                 property_desc(&exported, "timeout"),
                 "Optional timeout in milliseconds (max 300000). Default: 120000."
             );
-        }
-
-        /// The two-knob versions never advertise `block_until_ms`.
-        #[test]
-        fn pinned_schemas_hide_block_until_ms() {
-            for version in [BashVersion::PreBlockUntilMs, BashVersion::Legacy0_4_10] {
-                let exported = BashTool::exported_input_schema(
-                    &schema(),
-                    &BashParams::default(),
-                    "timeout",
-                    version,
-                );
-                assert_eq!(
-                    property_names(&exported),
-                    ["command", "description", "is_background", "timeout"],
-                    "{version:?}"
-                );
-            }
         }
 
         #[test]
@@ -5378,10 +4544,10 @@ mod tests {
                 )
             };
 
-            // `block_until_ms` takes precedence over the legacy knobs
+            // `block_until_ms` takes precedence over the others
             assert_eq!(resolve(Some(5_000), true, Some(9_000)), 5_000);
             assert_eq!(resolve(Some(0), false, Some(9_000)), 0);
-            // A legacy `is_background: true` means a zero block. A legacy `timeout` is the block
+            // `is_background: true` means a zero block. `timeout` is the block
             assert_eq!(resolve(None, true, Some(9_000)), 0);
             assert_eq!(resolve(None, false, Some(9_000)), 9_000);
             // An omitted block uses the configured default of 30s
@@ -5457,16 +4623,8 @@ mod tests {
                 (block_input("cargo build", None), DEFAULT_BLOCK_UNTIL_MS),
                 (block_input("cargo build", Some(3_600_000)), 3_600_000),
             ] {
-                // These params would shorten or kill the wait under the two-knob versions. `current` ignores them
                 let (mock, captured) = MockTerminal::success_capturing("ok\n", 0);
-                let resources = make_resources_with_params(
-                    mock,
-                    BashParams {
-                        auto_background_on_timeout: false,
-                        foreground_block_budget_ms: Some(500),
-                        ..BashParams::default()
-                    },
-                );
+                let resources = make_resources(mock);
 
                 let result = xai_tool_runtime::Tool::run(
                     &BashTool,
@@ -5516,13 +4674,7 @@ mod tests {
                 r.exit_code = None;
                 r.pid = Some(4242);
             }
-            let resources = make_resources_with_params(
-                mock,
-                BashParams {
-                    foreground_block_budget_ms: Some(500),
-                    ..BashParams::default()
-                },
-            );
+            let resources = make_resources(mock);
             let ctx = crate::types::tool_metadata::test_ctx_with_call_id(
                 resources.into_shared(),
                 "call-9",
@@ -5551,7 +4703,7 @@ mod tests {
             assert!(bg.retrieval_hint.contains("get_task_output"));
         }
 
-        /// With backgrounding disabled `block_until_ms` is ignored. The legacy `timeout` contract applies.
+        /// With backgrounding disabled `block_until_ms` is ignored and `timeout` applies.
         #[tokio::test]
         async fn block_ignored_when_background_disabled() {
             let (mock, captured) = MockTerminal::success_capturing("ok\n", 0);
@@ -5577,61 +4729,26 @@ mod tests {
             assert!(!request.auto_background_on_timeout);
         }
 
-        /// The two-knob versions ignore `block_until_ms`.
-        #[tokio::test]
-        async fn pinned_versions_ignore_block_until_ms() {
-            for version in ["pre-block-until-ms", "legacy-0.4.10"] {
-                let (mock, captured) = MockTerminal::success_capturing("ok\n", 0);
-                let resources = make_resources(mock);
-
-                let result = xai_tool_runtime::Tool::run(
-                    &BashTool,
-                    versioned_ctx(resources.into_shared(), Some(version)),
-                    block_input("echo ok", Some(0)),
-                )
-                .await
-                .unwrap();
-
-                assert!(
-                    matches!(result, BashToolOutput::Foreground(_)),
-                    "{version}: block_until_ms must not background under a pinned version"
-                );
-                let request = captured.lock().unwrap().take().expect("foreground request");
-                assert_eq!(request.timeout, DEFAULT_TIMEOUT, "{version}");
-                assert!(!request.auto_background_on_timeout, "{version}");
-            }
-        }
-
         // ─── Description copy ───
 
         fn desc(params: &BashParams, reminders: bool) -> String {
-            BashTool::rendered_description(None, &renderer(reminders), params, BashVersion::Current)
+            BashTool::rendered_description(None, &renderer(reminders), params)
         }
 
-        const CURRENT_DESCRIPTION_PRODUCT: &str = "Run a bash command and return its output.\n\nUsage notes:\n  - You can specify an optional block_until_ms in milliseconds (up to 36000000ms). A foreground command still running at block_until_ms is moved to the background instead of killed; once backgrounded it runs until it exits (background cap 10h). You will receive a task id; wait for it with get_task_output. `block_until_ms: 0` runs the command in the background immediately.\n  - Background commands run until they exit, until you stop them with kill_task, or until the 10h background cap. kill_task sends SIGTERM to the process group, then SIGKILL after ~1s; processes that did not detach via `setsid` / `nohup` are killed with it.\n  - If the output exceeds {max_output_bytes} characters, the middle is truncated (you keep the beginning and end) and the result includes the path to a log file with the full output, which you can read or search.\n  - Set `block_until_ms` to 0 to run the command in the background (e.g., dev servers, long builds): it returns a task id immediately and keeps running in the background. You are notified when it completes, so you can keep working; only poll it with get_task_output when it needs close monitoring (long-running jobs that can hang or degrade before finishing), and poll later if you end up blocked on the result. You do not need to use '&' at the end of the command when using this parameter.";
+        #[cfg(unix)]
+        const DESCRIPTION: &str = "Run a bash command and return its output.\n\nUsage notes:\n  - You can specify an optional block_until_ms in milliseconds (up to 36000000ms). A foreground command still running at block_until_ms is moved to the background instead of killed; once backgrounded it runs until it exits (background cap 10h). You will receive a task id; wait for it with get_task_output. `block_until_ms: 0` runs the command in the background immediately.\n  - Background commands run until they exit, until you stop them with kill_task, or until the 10h background cap. kill_task sends SIGTERM to the process group, then SIGKILL after ~1s; processes that did not detach via `setsid` / `nohup` are killed with it.\n  - If the output exceeds {max_output_bytes} characters, the middle is truncated (you keep the beginning and end) and the result includes the path to a log file with the full output, which you can read or search.\n  - Set `block_until_ms` to 0 to run the command in the background (e.g., dev servers, long builds): it returns a task id immediately and keeps running in the background. You are notified when it completes, so you can keep working; only poll it with get_task_output when it needs close monitoring (long-running jobs that can hang or degrade before finishing), and poll later if you end up blocked on the result. You do not need to use '&' at the end of the command when using this parameter.";
 
-        /// The `current` description is the two-knob text with `block_until_ms` in place of `timeout` and `is_background`.
-        /// The kill-at-timeout sentences are gone. Nothing else changed.
         #[cfg(unix)]
         #[test]
-        fn current_description_is_the_two_knob_text_with_minimal_edits() {
+        fn description_text() {
             let out = desc(&BashParams::default(), true);
-            assert_eq!(out, CURRENT_DESCRIPTION_PRODUCT);
-            for retired in [
-                "is_background",
-                "timeout:",
-                "killed at timeout",
-                "will timeout after",
-                "not bounded by the default",
-            ] {
-                assert!(!out.contains(retired), "{retired:?} must not appear: {out}");
-            }
+            assert_eq!(out, DESCRIPTION);
 
             // With system reminders off only the notification sentence differs
             let off = desc(&BashParams::default(), false);
             assert_eq!(
                 off,
-                CURRENT_DESCRIPTION_PRODUCT.replace(
+                DESCRIPTION.replace(
                     " You are notified when it completes, so you can keep working; only poll it with get_task_output when it needs close monitoring (long-running jobs that can hang or degrade before finishing), and poll later if you end up blocked on the result.",
                     " Use get_task_output to monitor it or wait for it to finish."
                 )
@@ -5639,9 +4756,8 @@ mod tests {
         }
 
         /// The `up to` figure is the block ceiling, an operator cap or the background cap.
-        /// It is not the old 5-minute foreground kill ceiling.
         #[test]
-        fn current_description_advertises_the_block_ceiling() {
+        fn description_advertises_the_block_ceiling() {
             let out = desc(
                 &BashParams {
                     max_block_until_ms: Some(60_000),
@@ -5653,27 +4769,8 @@ mod tests {
             assert!(!out.contains("300000"), "{out}");
         }
 
-        /// With backgrounding disabled `current` renders the two-knob disabled template.
         #[test]
-        fn current_description_background_disabled_is_unchanged() {
-            let params = BashParams {
-                enabled_background: false,
-                timeout_secs: Some(60.0),
-                ..BashParams::default()
-            };
-            assert_eq!(
-                desc(&params, true),
-                BashTool::rendered_description(
-                    None,
-                    &renderer(true),
-                    &params,
-                    BashVersion::PreBlockUntilMs
-                )
-            );
-        }
-
-        #[test]
-        fn current_description_tracks_renamed_block_param() {
+        fn description_tracks_renamed_block_param() {
             let renamed = TemplateRenderer::new(
                 HashMap::from([
                     (ToolKind::Execute, "run_terminal_command".to_string()),
@@ -5691,12 +4788,7 @@ mod tests {
                     HashMap::from([("block_until_ms".to_string(), "wait_ms".to_string())]),
                 )]),
             );
-            let out = BashTool::rendered_description(
-                None,
-                &renamed,
-                &BashParams::default(),
-                BashVersion::Current,
-            );
+            let out = BashTool::rendered_description(None, &renamed, &BashParams::default());
 
             assert!(
                 out.contains("optional wait_ms in milliseconds")
@@ -5713,10 +4805,9 @@ mod tests {
             assert!(!out.contains("block_until_ms"), "{out}");
         }
 
-        /// On Windows the `current` template takes the same branches as the two-knob template.
         #[test]
-        fn current_description_windows_branches() {
-            let template = BashTool::single_knob_description_template_enabled();
+        fn description_windows_branches() {
+            let template = BashTool::background_description_template();
             let extras = |has_unix: bool| {
                 serde_json::json!({
                     "background_cap_hours": background_cap_hours(),
@@ -5755,47 +4846,27 @@ mod tests {
             assert!(!git_bash.contains("'&&' is not supported"), "{git_bash}");
         }
 
-        /// `current` and `pre-block-until-ms` produce different schemas and descriptions from the same internal schema.
-        /// This goes through `versioned_definition`, the way the registry calls it.
+        /// This goes through `tool_definition`, the way the registry calls it.
         #[test]
-        fn versioned_definition_switches_on_contract_version() {
+        fn tool_definition_advertises_block_until_ms() {
             use crate::types::tool_metadata::ToolMetadata;
-            let build = |version: Option<&str>| {
-                ToolMetadata::versioned_definition(
-                    &BashTool,
-                    version,
-                    "run_terminal_cmd",
-                    None,
-                    &renderer(true),
-                    &HashMap::new(),
-                    &schema(),
-                    &serde_json::json!({}),
-                )
-            };
-
-            let current = build(None);
+            let definition = ToolMetadata::tool_definition(
+                &BashTool,
+                "run_terminal_cmd",
+                None,
+                &renderer(true),
+                &HashMap::new(),
+                &schema(),
+                &serde_json::json!({}),
+            );
             assert_eq!(
-                property_names(&current.function.parameters),
+                property_names(&definition.function.parameters),
                 ["block_until_ms", "command", "description"]
             );
-            let current_desc = current.function.description.as_deref().unwrap();
+            let desc = definition.function.description.as_deref().unwrap();
             assert!(
-                current_desc.contains("block_until_ms") && !current_desc.contains("is_background"),
-                "{current_desc}"
-            );
-
-            let pinned = build(Some("pre-block-until-ms"));
-            assert_eq!(
-                property_names(&pinned.function.parameters),
-                ["command", "description", "is_background", "timeout"]
-            );
-            assert!(
-                pinned
-                    .function
-                    .description
-                    .as_deref()
-                    .unwrap()
-                    .contains("Usage notes:")
+                desc.contains("block_until_ms") && !desc.contains("is_background"),
+                "{desc}"
             );
         }
 
@@ -5943,9 +5014,9 @@ mod tests {
         }
     }
 
-    // ─── Legacy trailing-only `&` detection ───
+    // ─── Trailing-only `&` detection ───
 
-    mod legacy_trailing_ampersand {
+    mod trailing_ampersand {
         use super::*;
 
         #[test]
@@ -5960,7 +5031,6 @@ mod tests {
 
         #[test]
         fn mid_command_ampersand_not_detected() {
-            // Legacy only checks trailing — mid-command `&` is allowed.
             assert!(!has_trailing_background_operator("echo a & echo b"));
         }
 
@@ -6048,9 +5118,8 @@ mod tests {
     mod gate_decision {
         use super::*;
 
-        /// The pure gate decision is exercised for every shell semantics (and
-        /// both contract versions) on all platforms; the `.run()` integration
-        /// path can only cover Unix/Git Bash.
+        /// The pure gate decision is exercised for every shell semantics on all
+        /// platforms; the `.run()` integration path can only cover Unix/Git Bash.
         #[test]
         fn detect_background_op_violation_per_shell() {
             use AmpersandSemantics::*;
@@ -6062,62 +5131,27 @@ mod tests {
                 trailing_is_syntax_error: true,
             });
 
-            // bash/POSIX current contract: an unwaited `&` anywhere is rejected.
-            assert_eq!(
-                detect_background_op_violation(PosixBackground, "sleep 10 &", false),
-                Some(Bash)
-            );
-            assert_eq!(
-                detect_background_op_violation(PosixBackground, "echo a & echo b", false),
-                Some(Bash)
-            );
-            assert_eq!(
-                detect_background_op_violation(PosixBackground, "echo a && echo b", false),
-                None
-            );
-            // bash/POSIX legacy contract: only a trailing `&` (mid-command allowed).
-            assert_eq!(
-                detect_background_op_violation(PosixBackground, "sleep 10 &", true),
-                Some(Bash)
-            );
-            assert_eq!(
-                detect_background_op_violation(PosixBackground, "echo a & echo b", true),
-                None
-            );
-            // PowerShell: only a trailing `&`; call operator allowed; the edition
-            // bit is independent of the bash contract version (`is_legacy`).
-            for legacy in [false, true] {
+            for (semantics, command, expected) in [
+                // bash/POSIX: an unwaited `&` anywhere is rejected.
+                (PosixBackground, "sleep 10 &", Some(Bash)),
+                (PosixBackground, "echo a & echo b", Some(Bash)),
+                (PosixBackground, "echo a && echo b", None),
+                // PowerShell: only a trailing `&`, also before a separator. The call operator is allowed.
+                (PowerShellCore, "Start-Sleep 10 &", ps_core),
+                (PowerShellCore, "Start-Sleep 10 &;", ps_core),
+                (WindowsPowerShell, "Start-Sleep 10 &", ps_51),
+                (PowerShellCore, r#"& "C:\app.exe""#, None),
+                (WindowsPowerShell, "echo a 2>&1", None),
+                // cmd.exe: `&` is a sequential separator, never rejected.
+                (CmdSeparator, "dir & echo done", None),
+                (CmdSeparator, "ping -n 1 x &", None),
+            ] {
                 assert_eq!(
-                    detect_background_op_violation(PowerShellCore, "Start-Sleep 10 &", legacy),
-                    ps_core
-                );
-                // Trailing `&` before a separator is still caught.
-                assert_eq!(
-                    detect_background_op_violation(PowerShellCore, "Start-Sleep 10 &;", legacy),
-                    ps_core
-                );
-                assert_eq!(
-                    detect_background_op_violation(WindowsPowerShell, "Start-Sleep 10 &", legacy),
-                    ps_51
-                );
-                assert_eq!(
-                    detect_background_op_violation(PowerShellCore, r#"& "C:\app.exe""#, legacy),
-                    None
-                );
-                assert_eq!(
-                    detect_background_op_violation(WindowsPowerShell, "echo a 2>&1", legacy),
-                    None
+                    detect_background_op_violation(semantics, command),
+                    expected,
+                    "{command}"
                 );
             }
-            // cmd.exe: `&` is a sequential separator, never rejected.
-            assert_eq!(
-                detect_background_op_violation(CmdSeparator, "dir & echo done", false),
-                None
-            );
-            assert_eq!(
-                detect_background_op_violation(CmdSeparator, "ping -n 1 x &", false),
-                None
-            );
         }
 
         /// The flag ships on by default — via both the `Default` impl and, critically, the serde default: hosts that omit the
@@ -6141,51 +5175,39 @@ mod tests {
             use AmpersandSemantics::PosixBackground as P;
             // is_background bypasses regardless of flag/backgrounding.
             assert_eq!(
-                should_reject_background_op(true, false, false, P, "sleep 10 &", false),
+                should_reject_background_op(true, false, false, P, "sleep 10 &"),
                 None
             );
             // Default: flag on + backgrounding on + foreground → accepted.
             assert_eq!(
-                should_reject_background_op(false, true, true, P, "sleep 10 &", false),
+                should_reject_background_op(false, true, true, P, "sleep 10 &"),
                 None
             );
             // Backgrounding disabled rejects a foreground `&` even with the flag on.
             assert_eq!(
-                should_reject_background_op(false, true, false, P, "sleep 10 &", false),
+                should_reject_background_op(false, true, false, P, "sleep 10 &"),
                 Some(BackgroundOpViolation::Bash)
             );
             // Flag off (backgrounding on) + foreground delegates by construction.
-            for (s, c, l) in [(P, "sleep 10 &", false), (P, "echo a 2>&1", false)] {
+            for command in ["sleep 10 &", "echo a 2>&1"] {
                 assert_eq!(
-                    should_reject_background_op(false, false, true, s, c, l),
-                    detect_background_op_violation(s, c, l)
+                    should_reject_background_op(false, false, true, P, command),
+                    detect_background_op_violation(P, command)
                 );
             }
         }
     }
 
-    // ─── Versioned `&` detection integration ───
+    // ─── `&` detection integration ───
 
-    mod versioned_background_check {
+    mod background_operator_run_check {
         use super::*;
 
-        fn legacy_rt_ctx(
-            resources: crate::types::resources::SharedResources,
-        ) -> xai_tool_runtime::ToolCallContext {
-            let mut ctx =
-                xai_tool_runtime::ToolCallContext::new(xai_tool_protocol::ToolCallId::new_v7());
-            ctx.extensions.insert(resources);
-            ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
-                "legacy-0.4.10".to_string(),
-            ));
-            ctx
-        }
-
-        /// Under current version, mid-command `&` is rejected (Unix/Git Bash only;
+        /// Mid-command `&` is rejected (Unix/Git Bash only;
         /// PowerShell/cmd give `&` other meanings — see `ampersand_semantics`).
         #[cfg(unix)]
         #[tokio::test]
-        async fn current_rejects_mid_command_ampersand() {
+        async fn rejects_mid_command_ampersand() {
             let resources = make_resources_reject_bg_op(MockTerminal::success("", 0));
             let tool = BashTool;
             let result = xai_tool_runtime::Tool::run(
@@ -6202,60 +5224,16 @@ mod tests {
             );
         }
 
-        /// Under legacy version, mid-command `&` is allowed.
         #[tokio::test]
-        async fn legacy_allows_mid_command_ampersand() {
+        async fn allows_logical_and() {
             let resources = make_resources_reject_bg_op(MockTerminal::success("output", 0));
-            let tool = BashTool;
             let result = xai_tool_runtime::Tool::run(
-                &tool,
-                legacy_rt_ctx(resources.into_shared()),
-                make_input("echo a & echo b"),
-            )
-            .await;
-            assert!(
-                result.is_ok(),
-                "legacy should allow mid-command &, got: {:?}",
-                result.err()
-            );
-        }
-
-        /// Under legacy version, trailing `&` is still rejected (Unix/Git Bash only).
-        #[cfg(unix)]
-        #[tokio::test]
-        async fn legacy_rejects_trailing_ampersand() {
-            let resources = make_resources_reject_bg_op(MockTerminal::success("", 0));
-            let tool = BashTool;
-            let result = xai_tool_runtime::Tool::run(
-                &tool,
-                legacy_rt_ctx(resources.into_shared()),
-                make_input("sleep 600 &"),
-            )
-            .await;
-            assert!(result.is_err());
-            let err = result.unwrap_err().to_string();
-            assert!(
-                err.contains("must not end with"),
-                "expected 'must not end with' error, got: {err}"
-            );
-        }
-
-        /// Under legacy version, logical AND (&&) is not rejected.
-        #[tokio::test]
-        async fn legacy_allows_logical_and() {
-            let resources = make_resources_reject_bg_op(MockTerminal::success("output", 0));
-            let tool = BashTool;
-            let result = xai_tool_runtime::Tool::run(
-                &tool,
-                legacy_rt_ctx(resources.into_shared()),
+                &BashTool,
+                test_ctx(resources.into_shared()),
                 make_input("ls && echo done"),
             )
             .await;
-            assert!(
-                result.is_ok(),
-                "legacy should allow &&, got: {:?}",
-                result.err()
-            );
+            assert!(result.is_ok(), "{:?}", result.err());
         }
     }
 
@@ -6283,7 +5261,9 @@ mod tests {
                 ]),
                 HashMap::from([(
                     ToolKind::Execute,
-                    HashMap::from([("is_background".to_string(), "is_background".to_string())]),
+                    HashMap::from(
+                        ["timeout", "block_until_ms"].map(|p| (p.to_string(), p.to_string())),
+                    ),
                 )]),
             )
         }
@@ -6298,9 +5278,6 @@ mod tests {
         fn render_flags(template: &str, is_windows: bool, has_unix_utilities: bool) -> String {
             let renderer = full_renderer();
             let extras = serde_json::json!({
-                "auto_background_on_timeout": true,
-                "fg_budget_disabled": false,
-                "fg_budget_secs": 15,
                 "background_cap_hours": background_cap_hours(),
                 "is_windows": is_windows,
                 "shell_uses_semicolon": !has_unix_utilities,
@@ -6309,10 +5286,9 @@ mod tests {
             renderer.render_with_extra(template, &extras).unwrap()
         }
 
-        const EVERY_TEMPLATE: [fn() -> &'static str; 3] = [
-            BashTool::single_knob_description_template_enabled,
-            BashTool::two_knob_description_template_enabled,
-            BashTool::two_knob_description_template_disabled,
+        const EVERY_TEMPLATE: [fn() -> &'static str; 2] = [
+            BashTool::background_description_template,
+            BashTool::foreground_only_description_template,
         ];
 
         #[test]
@@ -6341,7 +5317,7 @@ mod tests {
                     "shell_uses_semicolon": false,
                     "has_unix_utilities": true,
                 });
-                let execute_params = ["timeout", "is_background", "block_until_ms"]
+                let execute_params = ["timeout", "block_until_ms"]
                     .map(|param| (param.to_string(), param.to_string()));
                 TemplateRenderer::new(
                     tools,
@@ -6369,47 +5345,29 @@ mod tests {
         #[test]
         fn description_tracks_renamed_timeout() {
             let renderer = TemplateRenderer::new(
-                HashMap::from([
-                    (ToolKind::Execute, "run_terminal_cmd".to_string()),
-                    (ToolKind::KillTaskAction, "kill_task".to_string()),
-                    (
-                        ToolKind::BackgroundTaskAction,
-                        "get_task_output".to_string(),
-                    ),
-                ]),
+                HashMap::from([(ToolKind::Execute, "run_terminal_cmd".to_string())]),
                 HashMap::from([(
                     ToolKind::Execute,
-                    HashMap::from([
-                        ("timeout".to_string(), "max_wait".to_string()),
-                        ("is_background".to_string(), "is_background".to_string()),
-                    ]),
+                    HashMap::from([("timeout".to_string(), "max_wait".to_string())]),
                 )]),
             );
             let extras = serde_json::json!({
-                "auto_background_on_timeout": true,
-                "fg_budget_disabled": false,
-                "fg_budget_secs": 15,
-                "background_cap_hours": background_cap_hours(),
                 "is_windows": false,
                 "shell_uses_semicolon": false,
                 "has_unix_utilities": true,
             });
             let out = renderer
-                .render_with_extra(BashTool::two_knob_description_template_enabled(), &extras)
+                .render_with_extra(BashTool::foreground_only_description_template(), &extras)
                 .unwrap();
             assert!(
-                out.contains("max_wait") && out.contains("`max_wait: 0`"),
+                out.contains("optional max_wait in milliseconds"),
                 "renamed timeout must appear:\n{out}"
-            );
-            assert!(
-                !out.contains("`timeout: 0`"),
-                "canonical timeout must not remain after rename:\n{out}"
             );
         }
 
         #[test]
         fn unix_shell_omits_utility_and_chaining_notes() {
-            let out = render(BashTool::two_knob_description_template_enabled(), true);
+            let out = render(BashTool::background_description_template(), true);
             // On a real bash/unix shell the utilities exist and `&&` works,
             // so neither the unavailable-utilities note nor the `;`-chaining
             // note renders.
@@ -6421,8 +5379,6 @@ mod tests {
                 !out.contains("'&&' is not supported"),
                 "must not emit the `;`-chaining note on Unix, got:\n{out}"
             );
-            // The OS-neutral contract (timeout/kill mechanics) is still present.
-            assert!(out.contains("disables the wrapper timeout"));
             assert!(
                 out.contains("Never `rm` a non-ignored file in a git repo"),
                 "git-rm policy must be in the bash description:\n{out}"
@@ -6431,7 +5387,7 @@ mod tests {
 
         #[test]
         fn timeout_and_ampersand_text_branch_on_shell() {
-            let enabled = BashTool::two_knob_description_template_enabled();
+            let enabled = BashTool::background_description_template();
             let unix = render_flags(enabled, false, true);
             let pwsh = render_flags(enabled, true, false);
             let git_bash = render_flags(enabled, true, true);
@@ -6440,9 +5396,9 @@ mod tests {
         }
 
         #[test]
-        fn disabled_template_also_branches_on_shell() {
-            let unix = render(BashTool::two_knob_description_template_disabled(), true);
-            let pwsh = render(BashTool::two_knob_description_template_disabled(), false);
+        fn foreground_only_template_also_branches_on_shell() {
+            let unix = render(BashTool::foreground_only_description_template(), true);
+            let pwsh = render(BashTool::foreground_only_description_template(), false);
             assert_ne!(unix, pwsh);
         }
     }

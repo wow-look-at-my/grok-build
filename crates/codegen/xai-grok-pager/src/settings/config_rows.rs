@@ -1493,16 +1493,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
             validator: StringValidator::Any,
         },
     ));
-    rows.push(row(
-        "tools.bash.auto_background_on_timeout",
-        "tools.bash.auto_background_on_timeout",
-        C::Agent,
-        "Auto-background bash on timeout",
-        "Move a foreground command to the background when its timeout fires.",
-        &["bash", "background", "timeout"],
-        RowKindDef::Bool { default: true },
-    ));
-    rows.push(row("tools.bash.foreground_block_budget_ms", "tools.bash.foreground_block_budget_ms", C::Agent, "Bash foreground budget (ms)", "How long a command may block the foreground before auto-backgrounding, in milliseconds; 0 disables the short budget.", &["bash", "foreground", "budget"], RowKindDef::Int { default: 15000, min: 0, max: 86400000 }));
     rows.push(row("tools.bash.default_block_until_ms", "tools.bash.default_block_until_ms", C::Agent, "Bash block-until default (ms)", "How long a command may block the foreground when the model omits block_until_ms, in milliseconds.", &["bash", "block", "default"], RowKindDef::Int { default: 30000, min: 0, max: 86400000 }));
     rows.push(row(
         "tools.bash.allow_background_operator",

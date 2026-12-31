@@ -75,7 +75,6 @@ pub(super) async fn dispatch_tool(
         None,
         prepared.model_id.as_deref(),
         &prepared.tool_id,
-        prepared.tool_version.as_deref(),
     );
     dispatch_observed(
         workspace_ops,

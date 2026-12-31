@@ -3498,7 +3498,7 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn registered_identity_uses_the_qualified_id_not_the_alias() {
+    async fn registered_tool_id_is_the_qualified_id_not_the_alias() {
         let tmp = TempDir::new().unwrap();
         let toolset = ToolRegistryBuilder::new()
             .finalize(
@@ -3513,14 +3513,11 @@ mod tests {
             )
             .expect("grep should finalize");
         assert_eq!(
-            toolset.registered_identity("search_code"),
-            Some(RegisteredToolIdentity {
-                tool_id: "GrokBuild:grep".into(),
-                version: Some("current".into()),
-            })
+            toolset.registered_tool_id("search_code").as_deref(),
+            Some("GrokBuild:grep")
         );
-        assert_eq!(toolset.registered_identity("grep"), None);
-        assert_eq!(toolset.registered_identity("not_a_tool"), None);
+        assert_eq!(toolset.registered_tool_id("grep"), None);
+        assert_eq!(toolset.registered_tool_id("not_a_tool"), None);
         toolset
             .register_tool(
                 "docs__search".into(),
@@ -3530,7 +3527,7 @@ mod tests {
                 None,
             )
             .expect("dynamic tool should register");
-        assert_eq!(toolset.registered_identity("docs__search"), None);
+        assert_eq!(toolset.registered_tool_id("docs__search"), None);
     }
     #[tokio::test]
     async fn call_sets_effective_tool_name_for_use_tool_dispatch() {
@@ -4375,40 +4372,6 @@ mod tests {
             .collect();
         assert!(wait.is_empty(), "a wait tool is registered: {wait:?}");
     }
-    #[test]
-    fn validate_config_rejects_auto_bg_without_background_enabled() {
-        let builder = ToolRegistryBuilder::new();
-        let config = ToolServerConfig {
-            tools: vec![ToolConfig {
-                id: "GrokBuild:run_terminal_cmd".to_string(),
-                params: Some(
-                    serde_json::json!({ "enabled_background": false, "auto_background_on_timeout": true })
-                        .as_object()
-                        .unwrap()
-                        .clone(),
-                ),
-                name_override: None,
-                params_name_overrides: None,
-                description_override: None,                kind: None,
-            }],        };
-        let errors = builder.validate_config(&config);
-        assert_eq!(errors.len(), 1, "expected exactly one validation error");
-        let Some(error) = errors.first() else {
-            panic!("expected one validation error");
-        };
-        assert_eq!(
-            error.field_path.as_deref(),
-            Some("params.auto_background_on_timeout")
-        );
-        assert_eq!(error.category.as_deref(), Some("params_constraint"));
-        assert!(
-            error
-                .message
-                .contains("auto_background_on_timeout requires enabled_background"),
-            "error message should explain the invariant, got: {}",
-            error.message
-        );
-    }
     #[tokio::test]
     async fn bash_definition_preserves_override_and_hides_is_background_when_disabled() {
         let builder = ToolRegistryBuilder::new();
@@ -4416,15 +4379,17 @@ mod tests {
             tools: vec![ToolConfig {
                 id: "GrokBuild:run_terminal_cmd".to_string(),
                 params: Some(
-                    serde_json::json!({ "enabled_background": false, "auto_background_on_timeout": false })
+                    serde_json::json!({ "enabled_background": false })
                         .as_object()
                         .unwrap()
                         .clone(),
                 ),
                 name_override: None,
                 params_name_overrides: None,
-                description_override: Some("custom bash description".to_string()),                kind: None,
-            }],        };
+                description_override: Some("custom bash description".to_string()),
+                kind: None,
+            }],
+        };
         let tmp = TempDir::new().unwrap();
         let ctx = test_session_context(&tmp);
         let toolset = builder
@@ -4457,15 +4422,17 @@ mod tests {
             tools: vec![ToolConfig {
                 id: "GrokBuild:run_terminal_cmd".to_string(),
                 params: Some(
-                    serde_json::json!({ "enabled_background": false, "auto_background_on_timeout": false })
+                    serde_json::json!({ "enabled_background": false })
                         .as_object()
                         .unwrap()
                         .clone(),
                 ),
                 name_override: None,
                 params_name_overrides: None,
-                description_override: None,                kind: None,
-            }],        };
+                description_override: None,
+                kind: None,
+            }],
+        };
         let errors = builder.validate_config(&config);
         assert!(
             errors.is_empty(),

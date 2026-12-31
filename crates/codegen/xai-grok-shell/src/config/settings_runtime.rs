@@ -470,20 +470,6 @@ const CONFIG_ROWS: &[(&str, StaticRuntime)] = &[
         Watched(SESSION, "[toolset.bash]\ncmd_prefix = \"x\""),
     ),
     (
-        "tools.bash.auto_background_on_timeout",
-        Watched(
-            SESSION,
-            "[toolset.bash]\nauto_background_on_timeout = false",
-        ),
-    ),
-    (
-        "tools.bash.foreground_block_budget_ms",
-        Watched(
-            SESSION,
-            "[toolset.bash]\nforeground_block_budget_ms = 15001",
-        ),
-    ),
-    (
         "tools.bash.default_block_until_ms",
         Watched(SESSION, "[toolset.bash]\ndefault_block_until_ms = 30001"),
     ),

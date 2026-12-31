@@ -18,7 +18,6 @@ fn system_origin_leaves_the_model_absent_unless_it_is_known() {
         None,
         None,
         "opaque",
-        None,
     );
     assert!(absent.requested_model().is_none());
     let known = direct_origin(
@@ -28,7 +27,6 @@ fn system_origin_leaves_the_model_absent_unless_it_is_known() {
         Some(4),
         Some("grok-4.6"),
         "GrokBuild:read_file",
-        None,
     );
     assert_eq!(known.requested_model(), Some("grok-4.6"));
     assert_eq!(known.source(), InvocationSource::UserDirect);
