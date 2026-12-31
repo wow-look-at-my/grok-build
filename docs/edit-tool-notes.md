@@ -38,7 +38,10 @@
 
 ## Description
 
-- The description leaves out a bullet when the toolset hides the parameter it needs.
+- The description opens with the block form and a JSON example of it. A test parses the example as a call.
+- The schema text of `old_string` points at `old_string_end`, and the block parameters come right after it. Every field of a `more_edits` item has its own text.
+- An edit that sends a long old text whole is told about the block form. That edit is in the note on success and in the error when the text is not found (`LONG_OLD_TEXT_LINES`).
+- The description, the schema text and the errors leave out what the toolset hides.
 
 ## File writes through the shell
 
