@@ -65,8 +65,6 @@ pub enum ToolErrorKind {
     NetworkError,
     /// Tool body returned an error.
     Execution,
-    /// Requested behavior version not supported.
-    BehaviorVersionUnsupported,
     /// Render-card budget exceeded.
     RenderLimited,
     /// Terminal subprocess failure.
