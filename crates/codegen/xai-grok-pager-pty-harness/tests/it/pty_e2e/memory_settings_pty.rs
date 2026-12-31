@@ -125,8 +125,10 @@ async fn memory_settings_pick_a_listed_embedding_model_and_show_it_after_a_resta
         listed,
         "the row must name the embedding model of the provider\n{sheet}"
     );
+    // "Memory recall" was a switch. The picker of the recall model is a different row.
+    let rows = sheet.replace("Memory recall model", "");
     for row in REMOVED_ROWS {
-        assert!(!sheet.contains(row), "`{row}` must not be a row\n{sheet}");
+        assert!(!rows.contains(row), "`{row}` must not be a row\n{sheet}");
     }
 
     // Enter on the model row opens a picker of the listed models, with no text field.
