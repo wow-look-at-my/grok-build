@@ -358,12 +358,10 @@ pub struct ServeArgs {
     /// Secret token for client authentication (auto-generated if not provided)
     #[arg(long, env = "GROK_AGENT_SECRET")]
     pub secret: Option<String>,
-    /// Forward every client to the agent at this URL instead of running one here (proxy mode).
-    /// Takes ws:// or wss://. A URL without a path gets /ws.
+    /// Forward every client to the agent at this URL instead of running one here (proxy mode). Takes ws:// or wss://.
     #[arg(long, value_name = "URL")]
     pub remote: Option<String>,
     /// Secret token of the remote agent in proxy mode.
-    /// Defaults to the server-key in the --remote URL, then to --secret.
     #[arg(
         long,
         value_name = "SECRET",

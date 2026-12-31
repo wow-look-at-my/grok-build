@@ -83,7 +83,7 @@ This is a server you run yourself — Grok's hosted cloud sandboxes do not run `
 
 ### Proxy mode
 
-With `--remote`, `serve` runs no agent. It forwards every client to a `grok agent serve` on another machine. Use it to give local tools a local address, to keep the remote's secret away from the clients, or to reach a `wss://` agent from a client that has no TLS or HTTPS proxy support.
+With `--remote`, `serve` runs no agent. It forwards every client to a `grok agent serve` on another machine. Use it to give local tools a local address. To keep the remote's secret away from the clients, or to reach. A `wss://` agent from a client that has no TLS or HTTPS proxy support.
 
 ```bash
 # On the machine that runs the agent
@@ -102,7 +102,7 @@ Clients then connect to `ws://127.0.0.1:2419/ws` with the local token.
 
 - **The session runs on the remote.** Its files, tools, login, models and permissions apply, and `cwd` is a path on that machine. Agent options such as `--model` or `--always-approve` are an error next to `--remote`: set them on the remote.
 - **Each client gets its own connection to the remote.** When either side closes, the proxy closes the other side with the same close code. When the remote disappears, the client gets close code `1013` and can reconnect and load its session again.
-- **A failed remote refuses the client.** The upgrade gets `502` (unreachable, or the remote rejected the secret) or `504` (no answer in time) with the reason in the body. The proxy also prints the reason. A `401` always means the client's own token is wrong.
+- **A failed remote refuses the client.** The upgrade gets `502` (unreachable, or the remote rejected the secret) or `504` (no answer in time) with the reason in the body. The proxy also prints the reason. A `401` always means the client's own token is incorrect.
 - **`wss://` honors `HTTPS_PROXY` and `NO_PROXY`.** A `ws://` remote is dialed directly and sends the secret in clear text, so use it only on a network you trust.
 
 ---
