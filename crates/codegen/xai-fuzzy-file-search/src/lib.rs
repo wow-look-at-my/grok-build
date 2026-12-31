@@ -236,10 +236,9 @@ impl FuzzyFileMatcher {
     /// A matcher over paths that something else lists, such as another machine.
     /// The listing runs where the walk restarts: on the daemon's thread.
     pub fn from_listing(listing: Listing) -> Self {
-        Self {
-            listing: Some(listing),
-            ..Self::new(Path::new(""))
-        }
+        let mut matcher = Self::new(Path::new(""));
+        matcher.listing = Some(listing);
+        matcher
     }
 
     fn restart_listing(&mut self, listing: &Listing, hidden: bool) {

@@ -9,6 +9,7 @@ mod serve;
 mod tests;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -43,6 +44,7 @@ pub(crate) use route::Side;
 pub use serve::{ServeOptions, Serving, serve};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const REFRESH_DELAY: Duration = Duration::from_secs(3);
 const LISTING_TIMEOUT: Duration = Duration::from_secs(20);
 
 static ACTIVE: OnceLock<Arc<RemoteWorkspace>> = OnceLock::new();
@@ -157,6 +159,8 @@ pub struct RemoteWorkspace {
     /// The mirror's folder for the workspace root. The local session runs in it.
     local_cwd: PathBuf,
     control: WorkspaceClient,
+    refreshing: tokio::sync::Mutex<()>,
+    refresh_pending: AtomicBool,
     runtime: tokio::runtime::Handle,
     sessions: DashMap<String, Arc<RemoteSession>>,
 }
@@ -234,6 +238,8 @@ impl RemoteWorkspace {
             mirror,
             local_cwd,
             control,
+            refreshing: tokio::sync::Mutex::new(()),
+            refresh_pending: AtomicBool::new(false),
             runtime: tokio::runtime::Handle::current(),
             sessions: DashMap::new(),
         }))
@@ -265,6 +271,14 @@ impl RemoteWorkspace {
     /// The path that the remote machine uses for `path`, a path in the mirror. Other paths stay as they are.
     pub fn remote_path(&self, path: &Path) -> String {
         self.to_remote_text(&path.to_string_lossy())
+    }
+
+    /// `host:/path` for a path in the mirror, to show to the user. `None` for a path of this machine.
+    pub fn shown_path(&self, path: &Path) -> Option<String> {
+        path.starts_with(self.mirror.tree()).then(|| {
+            let host = self.url.host_str().unwrap_or("remote");
+            format!("{host}:{}", self.remote_path(path))
+        })
     }
 
     fn to_remote_text(&self, text: &str) -> String {
@@ -320,6 +334,7 @@ impl RemoteWorkspace {
 
     /// Fetch the project's context again. Returns whether it changed.
     pub async fn refresh_context(&self) -> anyhow::Result<bool> {
+        let _one_at_a_time = self.refreshing.lock().await;
         let snapshot = self
             .control
             .rpc(&ContextSnapshotReq {
@@ -467,6 +482,22 @@ impl RemoteWorkspace {
         route::side_of(kind, args, &home, &self.mirror.tree())
     }
 
+    /// Update the mirror a moment after a call, which can switch the branch or change a skill.
+    /// The calls of a burst share one update.
+    fn refresh_soon(self: &Arc<Self>) {
+        if self.refresh_pending.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let remote = Arc::clone(self);
+        xai_spawn::spawn(async move {
+            tokio::time::sleep(REFRESH_DELAY).await;
+            remote.refresh_pending.store(false, Ordering::Relaxed);
+            if let Err(e) = remote.refresh_context().await {
+                tracing::warn!("the project context of the remote workspace is out of date: {e:#}");
+            }
+        });
+    }
+
     async fn forget_binding(&self, session_id: &str) {
         let session = self.sessions.get(session_id).map(|s| Arc::clone(&s));
         if let Some(session) = session
@@ -511,6 +542,7 @@ impl RemoteWorkspace {
             }
             bound_again = true;
         };
+        self.refresh_soon();
         serde_json::from_value(output.value).map_err(|e| {
             ToolError::custom(
                 "tool_result_deserialize",
