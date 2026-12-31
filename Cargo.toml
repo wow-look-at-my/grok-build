@@ -209,7 +209,7 @@ image = { version = "0.25.10", default-features = false }
 indexmap = { version = "2", features = ["serde"] }
 infer = "0.22.0"
 insta = "1"
-itertools = "0.14"
+itertools = "0.16"
 jsonschema = "0.30.0"
 libc = "0.2"
 linkify = "0.10"
