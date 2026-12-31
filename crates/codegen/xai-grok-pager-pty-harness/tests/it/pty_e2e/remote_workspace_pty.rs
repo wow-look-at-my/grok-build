@@ -91,7 +91,7 @@ async fn remote_workspace_pty() {
     });
     let _read = expect_tool_turn(&content, "call_1", "read_file", read);
     let _edit = expect_tool_turn(&content, "call_2", "search_replace", edit.to_string());
-    let _run = expect_tool_turn(&content, "call_3", "run_terminal_cmd", run.to_string());
+    let _run = expect_tool_turn(&content, "call_3", "run_terminal_command", run.to_string());
     content.set_response("REMOTE_TURN_DONE");
 
     let mut harness = PtyHarness::spawn_with_content_env(
