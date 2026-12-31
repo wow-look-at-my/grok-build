@@ -4426,7 +4426,7 @@ checksum = "46fdb647ebde000f43b5b53f773c30cf9b0cb4300453208713fa38b2c70935a0"
 dependencies = [
  "console",
  "once_cell",
- "similar",
+ "similar 2.7.0",
 ]
 
 [[package]]
@@ -5216,7 +5216,7 @@ dependencies = [
  "regex",
  "serde_json",
  "serde_urlencoded",
- "similar",
+ "similar 2.7.0",
  "tokio",
 ]
 
@@ -8345,6 +8345,15 @@ name = "similar"
 version = "2.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bbbb5d9659141646ae647b42fe094daf6c6192d1620870b449d9557f748b2daa"
+
+[[package]]
+name = "similar"
+version = "3.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bfe70f49889649adf3570fc2c89c7c8a858f05539d5b5befe3707c66483f24e"
+dependencies = [
+ "bstr",
+]
 
 [[package]]
 name = "simple_asn1"
@@ -12124,7 +12133,7 @@ dependencies = [
  "shellexpand",
  "shlex 2.0.1",
  "signal-hook 0.4.4",
- "similar",
+ "similar 3.3.0",
  "strip-ansi-escapes",
  "strum 0.27.2",
  "syntect",
@@ -12234,7 +12243,7 @@ version = "0.1.0"
 dependencies = [
  "agent-client-protocol",
  "serde_json",
- "similar",
+ "similar 3.3.0",
  "tracing",
  "xai-grok-tools",
 ]
@@ -12991,7 +13000,7 @@ dependencies = [
  "serde_yaml",
  "sha2 0.10.9",
  "shellexpand",
- "similar",
+ "similar 3.3.0",
  "strip-ansi-escapes",
  "strum 0.26.3",
  "tempfile",
@@ -13284,7 +13293,7 @@ dependencies = [
  "rustc-hash 2.1.1",
  "serde",
  "serde_json",
- "similar",
+ "similar 3.3.0",
  "tempfile",
  "thiserror 2.0.27",
  "tokio",
