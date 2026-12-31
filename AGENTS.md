@@ -145,6 +145,12 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 [docs/leader-notes.md](docs/leader-notes.md) holds this section. The leader is the TUI default, a newer client retires an older leader, and each session runs in its own client's environment. Each sandbox has its own confined leader. A panic ends only the session it happens in.
 
+## `agent serve` proxy mode
+
+- `grok agent serve --remote <url>` runs no agent. `agent/serve_proxy.rs` opens one WebSocket to the remote for each client, before it accepts that client's upgrade. A refused client gets 502 or 504 with the reason.
+- Never probe the remote at startup. A `grok agent serve` sends session updates to its newest connection only. A probe takes them from the client that is attached.
+- Agent flags next to `--remote` are an error (`AgentArgs::local_agent_flags`). Add a new agent flag to that list. User guide: `15-agent-mode.md`.
+
 ## MCP server sharing notes
 
 [docs/mcp-server-sharing-notes.md](docs/mcp-server-sharing-notes.md) holds this section. Sessions in one agent process share a process of the stdio MCP server, and `mcp.servers.<name>.share` sets how far.

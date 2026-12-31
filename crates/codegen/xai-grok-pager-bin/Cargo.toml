@@ -57,6 +57,9 @@ serial_test = { workspace = true }
 # `PagerArgs::try_parse_from` in the CLI-parsing unit tests (needs the
 # `clap::Parser` trait in scope).
 clap = { workspace = true, features = ["derive"] }
+futures-util = { workspace = true }
+tempfile = { workspace = true }
+xai-grok-net = { workspace = true }
 
 [features]
 default = [
