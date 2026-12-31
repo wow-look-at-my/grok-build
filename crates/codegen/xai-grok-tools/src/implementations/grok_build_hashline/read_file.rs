@@ -114,9 +114,8 @@ impl crate::types::tool_metadata::ToolMetadata for HashlineReadTool {
         DESCRIPTION
     }
 
-    fn versioned_definition(
+    fn tool_definition(
         &self,
-        _contract_version: Option<&str>,
         client_name: &str,
         description_override: Option<&str>,
         renderer: &crate::types::template_renderer::TemplateRenderer,
@@ -193,7 +192,6 @@ impl xai_tool_runtime::Tool for HashlineReadTool {
         let result = run_read_file(
             input,
             cwd_override,
-            None,
             resources.clone(),
             None,
             &invoking,

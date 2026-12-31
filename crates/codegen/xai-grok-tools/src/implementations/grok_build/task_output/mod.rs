@@ -147,7 +147,6 @@ impl TaskOutputTool {
     async fn run_single_task(
         &self,
         task_id: &str,
-        ctx: &xai_tool_runtime::ToolCallContext,
         resources: SharedResources,
         output_byte_limit: Option<usize>,
     ) -> Result<TaskOutputOutput, xai_tool_runtime::ToolError> {
@@ -760,9 +759,7 @@ impl TaskOutputTool {
             if input.wants_view() {
                 return self.run_view(id, &input, resources).await;
             }
-            return self
-                .run_single_task(id, &ctx, resources, output_byte_limit)
-                .await;
+            return self.run_single_task(id, resources, output_byte_limit).await;
         }
 
         if input.wants_view() {

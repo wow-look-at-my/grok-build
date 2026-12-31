@@ -238,9 +238,8 @@ impl crate::types::tool_metadata::ToolMetadata for HashlineEditTool {
         DESCRIPTION
     }
 
-    fn versioned_definition(
+    fn tool_definition(
         &self,
-        _contract_version: Option<&str>,
         client_name: &str,
         description_override: Option<&str>,
         renderer: &crate::types::template_renderer::TemplateRenderer,

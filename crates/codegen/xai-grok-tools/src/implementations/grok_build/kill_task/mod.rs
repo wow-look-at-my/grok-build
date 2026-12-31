@@ -254,17 +254,6 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    fn make_ctx_with_version(
-        call_id: &str,
-        resources: SharedResources,
-        version: &str,
-    ) -> xai_tool_runtime::ToolCallContext {
-        let mut ctx = test_ctx_with_call_id(resources, call_id);
-        ctx.extensions
-            .insert(xai_tool_runtime::BehaviorVersion(version.to_owned()));
-        ctx
-    }
-
     /// Minimal mock backend for testing kill_task.
     struct MockTerminal {
         /// Pre-configured outcome for `kill_task` calls.

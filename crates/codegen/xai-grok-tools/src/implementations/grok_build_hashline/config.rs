@@ -149,7 +149,7 @@ impl HashlineSchemeParams {
 
     /// Build a `ToolDefinition` with scheme-aware description rendering.
     ///
-    /// Shared by all 3 hashline tools' `versioned_definition` overrides.
+    /// Shared by the `tool_definition` override of every hashline tool.
     pub fn build_tool_definition(
         &self,
         template: &str,
