@@ -5,15 +5,18 @@ use crate::implementations::grok_build::search_replace::{SearchReplaceInput, run
 /// Concise description — no read-before-edit enforcement, simplified formatting guidance.
 const DESCRIPTION_CONCISE: &str = r#"Replace text in a file.
 
+${% if params.edit.old_string_end -%}
+To replace or delete a block of several lines, send ONLY its first line in ${{ params.edit.old_string }} and ONLY its last line in ${{ params.edit.old_string_end }}, never the lines between. Example, a function on lines 120-159:
+{"${{ params.edit.old_string }}": "fn parse(input: &str) -> Ast {", "${{ params.edit.old_string_end }}": "}",${% if params.edit.start_line and params.edit.end_line %} "${{ params.edit.start_line }}": 120, "${{ params.edit.end_line }}": 159,${% endif %} "${{ params.edit.new_string }}": ""}
+
+- The last line of a block is the first later line equal to ${{ params.edit.old_string_end }}.${% if params.edit.start_line and params.edit.end_line %} ${{ params.edit.start_line }} and ${{ params.edit.end_line }} pick the right one when several are equal.${% endif %}
+${% endif -%}
 - Do not include the "LINE_NUMBER→" prefixes from file reads in ${{ params.edit.old_string }} or ${{ params.edit.new_string }}; keep the exact indentation.
 - ${{ params.edit.old_string }} must match exactly one place in the file. Keep it short, and never send the same unchanged lines in both ${{ params.edit.old_string }} and ${{ params.edit.new_string }}.
 ${% if params.edit.start_line -%}
 - If it appears more than once, set ${{ params.edit.start_line }} to the line it starts on, or set ${{ params.edit.replace_all }} to change every occurrence (handy for renaming an identifier).
 ${% else -%}
 - If it appears more than once, add surrounding lines to make it unique, or set ${{ params.edit.replace_all }} to change every occurrence (handy for renaming an identifier).
-${% endif -%}
-${% if params.edit.old_string_end -%}
-- To replace or delete a block of several lines, send only its first line in ${{ params.edit.old_string }} and its last line in ${{ params.edit.old_string_end }}. The last line is the first later line equal to ${{ params.edit.old_string_end }}${% if params.edit.end_line %}; set ${{ params.edit.start_line }} and ${{ params.edit.end_line }} so the tool can check the length of the block${% endif %}.
 ${% endif -%}
 ${% if params.edit.more_edits -%}
 - To change several places in one file, make one call and put the other changes in ${{ params.edit.more_edits }}.
