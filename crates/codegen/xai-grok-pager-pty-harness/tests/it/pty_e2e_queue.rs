@@ -52,6 +52,8 @@ mod goal_plan_is_published_in_explore_mode;
 mod goal_starts_in_explore_mode;
 #[path = "pty_e2e/goal_waits_on_background_work.rs"]
 mod goal_waits_on_background_work;
+#[path = "pty_e2e/interjection_keeps_the_cached_prefix.rs"]
+mod interjection_keeps_the_cached_prefix;
 #[path = "pty_e2e/mid_turn_slash_dropdown_esc_dismisses_not_cancel.rs"]
 mod mid_turn_slash_dropdown_esc_dismisses_not_cancel;
 #[path = "pty_e2e/queue_and_interjection_lifecycle.rs"]

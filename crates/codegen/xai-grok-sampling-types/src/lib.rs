@@ -22,6 +22,7 @@ pub mod model_endpoint;
 pub mod ollama;
 pub mod output_rate;
 pub mod provider_error;
+pub mod reasoning_details;
 pub mod request_priority;
 pub mod serde_helpers;
 pub mod tool_overrides;
