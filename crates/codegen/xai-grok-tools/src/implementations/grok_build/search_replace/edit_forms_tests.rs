@@ -541,6 +541,88 @@ fn the_description_names_each_form_and_forbids_writes_through_the_shell() {
     assert_eq!(property_names(&parameters).len(), 8);
 }
 
+/// The example in the description must be a call the tool takes.
+#[test]
+fn the_description_opens_with_the_block_form_and_a_valid_example() {
+    let (description, _) = definition(&renderer(&EVERY_PARAM, true));
+    let first_bullet = description
+        .find("\n- ")
+        .expect("the description has bullets");
+    let example_start = description
+        .find("\n{\"")
+        .expect("the description has an example")
+        + 1;
+    assert!(
+        description.find("ONLY its last line in `old_string_end`") < Some(example_start)
+            && example_start < first_bullet,
+        "the block form and its example come before the bullets: {description}"
+    );
+    let example = description
+        .get(example_start..)
+        .and_then(|rest| rest.lines().next())
+        .expect("one line of example");
+    let mut call: serde_json::Value = serde_json::from_str(example).expect(example);
+    call["file_path"] = "a.rs".into();
+    let input: SearchReplaceInput = serde_json::from_value(call).unwrap();
+    assert_eq!(input.old_string_end.as_deref(), Some("}"));
+    assert_eq!((input.start_line, input.end_line), (Some(120), Some(159)));
+}
+
+#[test]
+fn the_schema_text_points_at_the_block_form_and_describes_every_nested_field() {
+    let rendered = |params: &[&str]| {
+        let mut schema = input_schema();
+        renderer(params, true).render_schema_descriptions(&mut schema);
+        schema
+    };
+    let text = |schema: &serde_json::Value, path: &str| {
+        schema
+            .pointer(&format!("{path}/description"))
+            .and_then(|description| description.as_str())
+            .unwrap_or_else(|| panic!("{path} has a description: {schema}"))
+            .to_owned()
+    };
+    let schema = rendered(&EVERY_PARAM);
+    assert!(text(&schema, "/properties/old_string").contains("last line in old_string_end"));
+    for field in EVERY_PARAM.iter().filter(|param| **param != "more_edits") {
+        text(
+            &schema,
+            &format!("/properties/more_edits/items/properties/{field}"),
+        );
+    }
+    let hidden = rendered(&["old_string", "new_string", "replace_all"]);
+    assert_eq!(
+        text(&hidden, "/properties/old_string"),
+        "The text to replace."
+    );
+}
+
+#[tokio::test]
+async fn a_long_text_that_is_not_found_is_told_about_the_block_form() {
+    let fixture = Fixture::new(SOURCE);
+    match fixture.run(edit(&numbered(0..8), "x")).await {
+        SearchReplaceOutput::NoMatchesFound(error) => assert!(
+            error
+                .message
+                .contains("old_string held 8 lines, and every one must match")
+                && error.message.contains("the last line in old_string_end"),
+            "{}",
+            error.message
+        ),
+        other => panic!("expected NoMatchesFound, got {other:?}"),
+    }
+    match fixture.run(edit("no such text", "x")).await {
+        SearchReplaceOutput::NoMatchesFound(error) => {
+            assert!(
+                !error.message.contains("old_string_end"),
+                "{}",
+                error.message
+            );
+        }
+        other => panic!("expected NoMatchesFound, got {other:?}"),
+    }
+}
+
 #[test]
 fn the_description_leaves_out_what_the_toolset_hides() {
     let hidden = renderer(&["old_string", "new_string", "replace_all"], false);
