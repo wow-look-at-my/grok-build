@@ -122,9 +122,17 @@ async fn remote_workspace_pty() {
     let requests = bodies();
     assert!(requests.contains("RULE_FROM_THE_REMOTE"));
     assert!(requests.contains(root.to_str().unwrap()));
+    let leaks: Vec<String> = requests
+        .match_indices("remote-workspaces")
+        .map(|(at, _)| {
+            let from = requests.floor_char_boundary(at.saturating_sub(200));
+            let to = requests.floor_char_boundary(at + 100);
+            requests[from..to].to_owned()
+        })
+        .collect();
     assert!(
-        !requests.contains("remote-workspaces"),
-        "the model sees the mirror folder"
+        leaks.is_empty(),
+        "the model sees the mirror folder: {leaks:#?}"
     );
 
     // The end of the background command wakes the agent with the output.
