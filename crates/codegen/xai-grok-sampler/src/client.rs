@@ -1973,7 +1973,10 @@ impl SamplingClient {
                 serde_json::to_value(&streaming_request).map_err(SamplingError::Serialization)?;
             xai_grok_sampling_types::merge_extra_body(&mut body, &self.extra_body);
             // After the merge, so a `thinking_config` from the config wins.
-            gemini_thoughts = xai_grok_sampling_types::gemini_thinking::request_thoughts(&mut body);
+            gemini_thoughts = xai_grok_sampling_types::gemini_thinking::request_thoughts(
+                &mut body,
+                &self.endpoint("chat/completions"),
+            );
             let filled =
                 xai_grok_sampling_types::gemini_thinking::fill_thought_signatures(&mut body);
             if filled > 0 {

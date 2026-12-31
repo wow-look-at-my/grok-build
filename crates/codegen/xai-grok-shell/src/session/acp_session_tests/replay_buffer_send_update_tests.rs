@@ -144,6 +144,7 @@ pub(super) async fn make_replay_send_update_fixture() -> ReplaySendUpdateFixture
             delay: crate::session::long_reasoning_reminder::DEFAULT_DELAY,
         },
         long_reasoning_turn_state: Default::default(),
+        lost_thinking: Default::default(),
         memory: crate::session::memory_state::SessionMemory {
             configured_mode: None,
             v2_config: Default::default(),
