@@ -13,8 +13,7 @@
 //!
 //! Tools access session state through `xai_tool_runtime::ToolCallContext`
 //! extensions. This module provides helper functions to extract
-//! `SharedResources`, resolve the working directory, and read the
-//! behavior version.
+//! `SharedResources` and resolve the working directory.
 
 use std::path::PathBuf;
 
@@ -26,7 +25,7 @@ use crate::types::tool::{ToolKind, ToolNamespace};
 
 /// Grok-tools-specific metadata trait. Each tool struct implements this alongside `xai_tool_runtime::Tool`. Only `kind()`, `namespace()`, and
 /// `description_template()` are required; all other methods have defaults. The `ToolRegistry` stores a type-erased handle to each tool's
-/// `ToolMetadata` impl so it can call `versioned_definition()`, etc. after dispatch.
+/// `ToolMetadata` impl so it can call `tool_definition()`, etc. after dispatch.
 pub trait ToolMetadata: Send + Sync {
     /// High-level category (Read, Edit, Search, Execute, ...).
     /// Drives template rendering (`${{ tools.by_kind.search }}`) and the
@@ -89,29 +88,26 @@ pub trait ToolMetadata: Send + Sync {
     }
 
     /// Model-safe fallback description for `xai_tool_runtime::Tool::description()` implementations: the raw template with all `${{ … }}` / `${% …
-    /// %}` markers stripped. The registry path (`versioned_definition`) renders templates properly with the finalized toolset context; this is only
+    /// %}` markers stripped. The registry path (`tool_definition`) renders templates properly with the finalized toolset context; this is only
     /// for consumers that bypass the registry, which must never see raw template syntax.
     fn sanitized_description_template(&self) -> String {
         crate::types::template_renderer::strip_template_markers(self.description_template())
     }
 
-    /// The input schema this tool advertises under `contract_version`, when it differs from `input_schema`.
+    /// The input schema this tool advertises, when it differs from `input_schema`.
     /// The registry fills `${{ params.<kind>.* }}` from this schema.
     fn advertised_input_schema(
         &self,
-        _contract_version: Option<&str>,
         _input_schema: &serde_json::Value,
         _effective_params: &serde_json::Value,
     ) -> Option<serde_json::Value> {
         None
     }
 
-    /// Build the tool definition for a given contract version. Default: renders `description_template()` via the
-    /// `TemplateRenderer` and remaps schema parameter names. Override for tools that need params-aware descriptions or
-    /// schemas (e.g., BashTool removes `is_background` when disabled).
-    fn versioned_definition(
+    /// Build the tool definition. Default: renders `description_template()` via the `TemplateRenderer` and remaps schema
+    /// parameter names. Override for tools that need params-aware descriptions or schemas.
+    fn tool_definition(
         &self,
-        _contract_version: Option<&str>,
         client_name: &str,
         description_override: Option<&str>,
         renderer: &TemplateRenderer,
@@ -195,13 +191,6 @@ pub fn test_ctx_with_call_id(
             stream_tool_progress: true,
         });
     ctx
-}
-
-/// Read the behavior version from the runtime context, if set.
-pub fn behavior_version(ctx: &xai_tool_runtime::ToolCallContext) -> Option<String> {
-    ctx.extensions
-        .get::<xai_tool_runtime::BehaviorVersion>()
-        .map(|v| v.0.clone())
 }
 
 /// This tool's own canonical→client param-name map, stamped on the dispatch context by

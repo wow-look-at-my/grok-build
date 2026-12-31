@@ -23,7 +23,6 @@ use std::sync::LazyLock;
 mod observation;
 #[cfg(test)]
 mod observation_tests;
-mod versions;
 use crate::types::schema::GrokIntegerSchema;
 /// Configuration for the ReadFile tool, stored as `Params<ReadFileParams>` in Resources.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -40,25 +39,6 @@ pub struct ReadFileParams {
     pub max_output_bytes: Option<usize>,
 }
 crate::register_resource!("grok_build", "ReadFile", ReadFileParams);
-/// Internal version discriminant for read_file. `read_file` has cross-cutting version divergence:
-/// gitignore enforcement and error mapping. If extracting into version modules, this tool is the
-/// highest-risk candidate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ReadFileVersion {
-    Current,
-    Legacy0_4_10,
-}
-impl ReadFileVersion {
-    pub(crate) fn from_contract(v: Option<&str>) -> Self {
-        match v {
-            Some("legacy-0.4.10") => Self::Legacy0_4_10,
-            _ => Self::Current,
-        }
-    }
-    pub(crate) fn is_legacy(self) -> bool {
-        self == Self::Legacy0_4_10
-    }
-}
 /// Per-call token cap on the returned window.
 pub const READ_FILE_MAX_TOKENS: usize = 25_000;
 pub const READ_FILE_MAX_BYTES: usize =
@@ -416,7 +396,6 @@ pub fn extract_file_content_lines(
 pub(crate) async fn run_read_file(
     input: ReadFileInput,
     cwd_override: Option<std::path::PathBuf>,
-    contract_version: Option<&str>,
     resources: SharedResources,
     streamable_out: Option<&mut bool>,
     invoking_param_names: &crate::types::resources::InvokingToolParamNames,
@@ -444,15 +423,12 @@ pub(crate) async fn run_read_file(
         .classify_before_io(&resources, &joined_path, max_lines)
         .await;
     let (path, _unicode_note) = crate::util::read_policy::resolve_read_path(&joined_path).await;
-    let version = ReadFileVersion::from_contract(contract_version);
-    let is_legacy = version.is_legacy();
-    let skip_gitignore = is_legacy && versions::legacy_0_4_10::allows_gitignored_reads();
     let display_path = display_cwd_or_cwd(&cwd, display_cwd.as_deref()).join(&input.path);
     match crate::util::read_policy::inspect_read_paths(
         &resources,
         &joined_path,
         &path,
-        (!skip_gitignore).then_some(display_path.as_path()),
+        Some(display_path.as_path()),
     )
     .await
     {
@@ -475,12 +451,6 @@ pub(crate) async fn run_read_file(
         }
         Err(e) => {
             tracing::debug!(?e, "Failed to read file");
-            if is_legacy {
-                observed.note_untyped_failure();
-                return Ok(ReadFileOutput::FileReadError(
-                    versions::legacy_0_4_10::render_read_error(&path),
-                ));
-            }
             let display_dcwd = display_cwd_or_cwd(&cwd, display_cwd.as_deref());
             let display_path = display_dcwd.join(&input.path);
             return Ok(match e.io_error_kind() {
@@ -873,14 +843,12 @@ impl ReadFileTool {
             .extensions
             .get::<xai_tool_runtime::Cwd>()
             .map(|c| c.0.clone());
-        let bv = crate::types::tool_metadata::behavior_version(ctx);
         let mut streamable_text = false;
         let invoking = crate::types::tool_metadata::invoking_param_names(ctx);
         let slot = ctx.get::<crate::types::source_summary::SourceSummarySlot>();
         let output = run_read_file(
             input,
             cwd_override.clone(),
-            bv.as_deref(),
             resources.clone(),
             Some(&mut streamable_text),
             &invoking,
@@ -1152,35 +1120,7 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn legacy_read_file_not_found_returns_exact_historical_message() {
-        let tmp = TempDir::new().unwrap();
-        let tool = ReadFileTool;
-        let resources = test_resources(tmp.path());
-        let input = ReadFileInput {
-            path: "nonexistent.txt".to_string(),
-            offset: None,
-            limit: None,
-        };
-        let mut ctx = test_ctx(resources.into_shared());
-        ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
-            "legacy-0.4.10".to_string(),
-        ));
-        let result = xai_tool_runtime::Tool::run(&tool, ctx, input)
-            .await
-            .unwrap();
-        let expected = format!(
-            "Failed to read file: {}",
-            tmp.path().join("nonexistent.txt").display()
-        );
-        match result {
-            ReadFileOutput::FileReadError(msg) => {
-                assert_eq!(msg, expected);
-            }
-            other => panic!("Expected legacy FileReadError, got {:?}", other),
-        }
-    }
-    #[tokio::test]
-    async fn current_read_file_not_found_returns_structured_not_found() {
+    async fn read_file_not_found_returns_structured_not_found() {
         let tmp = TempDir::new().unwrap();
         let tool = ReadFileTool;
         let resources = test_resources(tmp.path());
@@ -1330,35 +1270,7 @@ mod tests {
         );
     }
     #[tokio::test]
-    async fn legacy_read_file_directory_returns_exact_historical_message() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::create_dir(tmp.path().join("subdir")).unwrap();
-        let tool = ReadFileTool;
-        let resources = test_resources(tmp.path());
-        let input = ReadFileInput {
-            path: "subdir".to_string(),
-            offset: None,
-            limit: None,
-        };
-        let mut ctx = test_ctx(resources.into_shared());
-        ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
-            "legacy-0.4.10".to_string(),
-        ));
-        let result = xai_tool_runtime::Tool::run(&tool, ctx, input)
-            .await
-            .unwrap();
-        let expected_path = dunce::canonicalize(tmp.path().join("subdir"))
-            .unwrap_or_else(|_| tmp.path().join("subdir"));
-        let expected = format!("Failed to read file: {}", expected_path.display());
-        match result {
-            ReadFileOutput::FileReadError(msg) => {
-                assert_eq!(msg, expected);
-            }
-            other => panic!("Expected legacy FileReadError, got {:?}", other),
-        }
-    }
-    #[tokio::test]
-    async fn current_read_file_is_directory_returns_structured_error() {
+    async fn read_file_is_directory_returns_structured_error() {
         let tmp = TempDir::new().unwrap();
         std::fs::create_dir(tmp.path().join("subdir")).unwrap();
         let tool = ReadFileTool;
@@ -1901,39 +1813,6 @@ mod tests {
             other => {
                 panic!(
                     "Expected FileReadError for gitignored file with RespectGitignore(true), got {:?}",
-                    other
-                )
-            }
-        }
-    }
-    #[tokio::test]
-    async fn legacy_read_file_allows_gitignored_files() {
-        let tmp = TempDir::new().unwrap();
-        let canonical_root = dunce::canonicalize(tmp.path()).unwrap();
-        let build_dir = canonical_root.join("build");
-        std::fs::create_dir(&build_dir).unwrap();
-        std::fs::write(build_dir.join("output.txt"), "build output data\n").unwrap();
-        let tool = ReadFileTool;
-        let resources = test_resources_with_gitignore(tmp.path());
-        let input = ReadFileInput {
-            path: "build/output.txt".to_string(),
-            offset: None,
-            limit: None,
-        };
-        let mut ctx = test_ctx(resources.into_shared());
-        ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
-            "legacy-0.4.10".to_string(),
-        ));
-        let result = xai_tool_runtime::Tool::run(&tool, ctx, input)
-            .await
-            .unwrap();
-        match result {
-            ReadFileOutput::FileContent(content) => {
-                assert!(content.raw_output.contains("build output data"));
-            }
-            other => {
-                panic!(
-                    "Expected FileContent for legacy gitignored file, got {:?}",
                     other
                 )
             }
