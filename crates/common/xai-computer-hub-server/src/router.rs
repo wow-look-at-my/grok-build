@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
-use tracing::debug;
+use tracing::{debug, warn};
 use xai_tool_protocol::error_codes::{
     WORKSPACE_UNAVAILABLE_JSONRPC_CODE, WORKSPACE_UNAVAILABLE_MESSAGE, WorkspaceGonePhase,
     WorkspaceGoneReason, workspace_unavailable_wire,
@@ -21,6 +21,8 @@ pub(crate) type ConnId = u64;
 
 const METHOD_NOT_FOUND: i32 = -32601;
 const INVALID_PARAMS: i32 = -32602;
+/// The inbox of a harness has room for this many at once.
+const MAX_MISSED: usize = 1000;
 
 /// One secret means one user, so every connection gets the same user id.
 const USER_ID: &str = "workspace";
@@ -291,6 +293,35 @@ impl State {
         held
     }
 
+    /// Send a tool event, or keep it for the next bind. A finished task must still wake an agent that was away.
+    fn notify_or_hold(&mut self, session: &str, params: &Value) {
+        let Some(bound) = self.sessions.get_mut(session) else {
+            return;
+        };
+        if bound.harnesses.is_empty() || !bound.missed.is_empty() {
+            if bound.missed.len() >= MAX_MISSED {
+                warn!(
+                    session,
+                    "too many tool events for a session with no harness; dropped the oldest"
+                );
+                bound.missed.remove(0);
+            }
+            bound.missed.push(params.clone());
+        } else {
+            self.to_harnesses(session, Method::SystemNotify.as_wire_str(), params);
+        }
+    }
+
+    fn send_missed(&mut self, session: &str) {
+        let missed = self
+            .sessions
+            .get_mut(session)
+            .map(|bound| std::mem::take(&mut bound.missed));
+        for params in missed.unwrap_or_default() {
+            self.to_harnesses(session, Method::SystemNotify.as_wire_str(), &params);
+        }
+    }
+
     fn release(&mut self, harness: ConnId, session: &str) {
         if let Some(held) = self.sessions.get_mut(session)
             && held.harnesses.remove(&harness)
@@ -358,7 +389,11 @@ impl State {
             }
             _ => {}
         }
+        let bound = matches!(forwarded.purpose, Purpose::Bind { .. }) && outcome.is_ok();
         self.respond(&forwarded.reply_to, outcome);
+        if bound {
+            self.send_missed(&session);
+        }
     }
 
     fn from_harness(&mut self, from: ConnId, method: &str, request: Request) {

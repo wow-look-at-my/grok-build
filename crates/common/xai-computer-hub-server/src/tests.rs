@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use xai_computer_hub_sdk::pool::HubConnectionPool;
 use xai_computer_hub_sdk::{
-    AuthCredential, ClientError, ToolHarness, ToolHarnessBuilder, ToolServer, ToolServerBuilder,
-    ToolServerHandler, is_workspace_unavailable,
+    AuthCredential, ClientError, HubNotification, ToolHarness, ToolHarnessBuilder, ToolServer,
+    ToolServerBuilder, ToolServerHandler, is_workspace_unavailable,
 };
 use xai_tool_protocol::{ServerId, SessionId, ToolId};
 use xai_tool_runtime::{
@@ -263,6 +263,38 @@ async fn a_harness_that_leaves_cancels_its_call() {
     pending.abort();
     assert_eq!(within(workspace.events.recv()).await, Some("dropped"));
     assert!(!workspace.unbound.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn an_event_for_an_absent_harness_arrives_when_it_binds_again() {
+    let hub = start_hub(LONG).await;
+    let workspace = start_workspace(&hub).await;
+    let harness = bound_harness(&hub, "away").await;
+    let mut events = harness.subscribe_notifications().await.unwrap();
+    let notify = |n: u32| {
+        workspace.server.send_system_notification(
+            SessionId::new("away").unwrap(),
+            serde_json::from_value(json!({"payload": {"n": n}})).unwrap(),
+        )
+    };
+    let number = |event: Option<HubNotification>| match event {
+        Some(HubNotification::Unknown { method, params }) if method == "system.notify" => {
+            params["payload"]["n"].as_u64().unwrap()
+        }
+        other => panic!("expected a tool event, got {other:?}"),
+    };
+    notify(1).await.unwrap();
+    assert_eq!(number(within(events.recv()).await), 1);
+    drop(events);
+    drop(harness);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    notify(2).await.unwrap();
+    notify(3).await.unwrap();
+    let harness = harness_with(&hub, "away", HARNESS).await.unwrap();
+    let mut events = harness.subscribe_notifications().await.unwrap();
+    harness.session_bind("box", None, None).await.unwrap();
+    assert_eq!(number(within(events.recv()).await), 2);
+    assert_eq!(number(within(events.recv()).await), 3);
 }
 
 #[tokio::test]

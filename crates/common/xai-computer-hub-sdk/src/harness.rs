@@ -75,6 +75,8 @@ pub const PERMISSION_REQUEST_KIND: &str = "permission_request";
 /// inbound dispatch loop. A slow stream consumer surfaces as
 /// `RouteOutcome::ProgressFull` and the dropped frame is logged.
 const PROGRESS_BUFFER: usize = 64;
+/// A full inbox drops frames, and a hub can send a backlog of tool events after a bind.
+const NOTIFICATION_BUFFER: usize = 1024;
 
 /// Opt-in per-call flag (a [`ToolCallContext`] extension): when set to
 /// `true`, the remote call's [`ToolStream`] emits one best-effort
@@ -1720,7 +1722,8 @@ impl ToolHarness {
             ));
         }
 
-        let (inbox_tx, mut inbox_rx) = mpsc::channel::<crate::demux::InboundFrame>(64);
+        let (inbox_tx, mut inbox_rx) =
+            mpsc::channel::<crate::demux::InboundFrame>(NOTIFICATION_BUFFER);
         // Weak only: the demux entry holds the sole strong sender, so
         // identity-guarded unregister on teardown closes the channel and the
         // inbox loop sees EOF. The stack-local copy backs the undo below.
@@ -1754,7 +1757,8 @@ impl ToolHarness {
             ));
         }
 
-        let (event_tx, event_rx) = mpsc::channel::<crate::notification::HubNotification>(64);
+        let (event_tx, event_rx) =
+            mpsc::channel::<crate::notification::HubNotification>(NOTIFICATION_BUFFER);
         // Clone only the handler slot (a standalone `Arc`), never `inner`:
         // an `inner` clone here would keep the strong count above 1 and
         // suppress the `Drop` teardown gate.
