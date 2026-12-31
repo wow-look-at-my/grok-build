@@ -603,6 +603,7 @@ impl WorkspaceHandle {
             default_tool_config: config.default_tool_config,
             require_explicit_toolset: config.require_explicit_toolset,
             confine_fs_to_workspace_root: config.confine_fs_to_workspace_root,
+            project_env: config.project_env,
             tool_approval: config.tool_approval,
             host_kind: config.host_kind,
             root_cwd: config.root_cwd.clone(),
@@ -3344,13 +3345,17 @@ impl WorkspaceHandle {
                         "session.bind: resolving workspace session toolset"
                     );
                     let bind_cwd_for_rebind = bind_cwd.clone();
-                    let session_env = path_virt
-                        .as_ref()
-                        .and_then(|v| crate::bind_env::bind_session_env(
-                            v.real_root(),
-                            &sid_str,
-                        ))
-                        .unwrap_or_default();
+                    let mut session_env = ws.shared.project_env.clone();
+                    session_env
+                        .extend(
+                            path_virt
+                                .as_ref()
+                                .and_then(|v| crate::bind_env::bind_session_env(
+                                    v.real_root(),
+                                    &sid_str,
+                                ))
+                                .unwrap_or_default(),
+                        );
                     let expected_jwt_file = session_env
                         .get(crate::bind_env::TERMINAL_JWT_FILE)
                         .cloned();
@@ -4456,6 +4461,8 @@ pub struct LocalWorkspaceConnectOptions {
     /// Confine `example.invalid/fs/*` resolution to the workspace root (remote
     /// sandboxes, where the root is a tenant boundary).
     pub confine_fs_to_workspace_root: bool,
+    /// See [`WorkspaceConfig::project_env`](crate::config::WorkspaceConfig::project_env).
+    pub project_env: std::collections::HashMap<String, String>,
     /// MCP servers every admitted hub session binds; hot-swappable via
     /// [`WorkspaceHandle::reload_bind_mcp`].
     pub bind_mcp: Option<crate::config::BindMcpConfig>,
@@ -4519,6 +4526,7 @@ pub(crate) async fn build_local_workspace(
         diag,
         require_explicit_toolset,
         confine_fs_to_workspace_root,
+        project_env,
         bind_mcp,
         on_handshake_refused,
         host_kind,
@@ -4568,6 +4576,7 @@ pub(crate) async fn build_local_workspace(
     ws_config.project_lsp_trusted = project_lsp_trusted;
     ws_config.require_explicit_toolset = require_explicit_toolset || host_kind.is_hub_only();
     ws_config.confine_fs_to_workspace_root = confine_fs_to_workspace_root;
+    ws_config.project_env = project_env;
     ws_config.bind_mcp = bind_mcp;
     if host_kind.is_hub_only() {
         ws_config.auth_provider = None;
@@ -5152,6 +5161,7 @@ impl WorkspaceHandle {
             project_lsp_trusted,
             require_explicit_toolset: false,
             confine_fs_to_workspace_root: false,
+            project_env: Default::default(),
             bind_mcp: None,
             tool_approval: crate::permission::ToolApprovalGate::Off,
             host_kind: Default::default(),
@@ -5198,6 +5208,7 @@ impl WorkspaceHandle {
             project_lsp_trusted: true,
             require_explicit_toolset: false,
             confine_fs_to_workspace_root: false,
+            project_env: Default::default(),
             bind_mcp: None,
             tool_approval: crate::permission::ToolApprovalGate::Off,
             host_kind: Default::default(),

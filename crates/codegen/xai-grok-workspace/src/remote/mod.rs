@@ -1,8 +1,10 @@
 //! Proxy mode: the agent runs here, and the project is on a machine that runs `grok workspace serve`.
 
 pub(crate) mod context;
+mod fs;
 mod mirror;
 mod route;
+mod serve;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -27,7 +29,9 @@ use xai_tool_protocol::{SessionId, ToolId};
 use xai_tool_runtime::{ToolCallContext, ToolError};
 
 use crate::error::{WorkspaceError, WorkspaceResult};
+pub use fs::RemoteFs;
 pub use mirror::Mirror;
+pub use serve::{ServeOptions, Serving, serve};
 pub(crate) use route::Side;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -285,7 +289,7 @@ impl RemoteWorkspace {
     }
 
     /// The remote half of `session_id`, bound with the machine tools of its current toolset.
-    async fn bound(&self, session_id: &str) -> Result<ToolHarness, ToolError> {
+    async fn bound(self: &Arc<Self>, session_id: &str) -> Result<ToolHarness, ToolError> {
         let session = self
             .sessions
             .get(session_id)
@@ -312,7 +316,11 @@ impl RemoteWorkspace {
                     .subscribe_notifications()
                     .await
                     .map_err(connection_error)?;
-                let task = xai_spawn::spawn(pass_events(events, Arc::downgrade(&session)));
+                let task = xai_spawn::spawn(pass_events(
+                    events,
+                    Arc::clone(self),
+                    Arc::downgrade(&session),
+                ));
                 (harness, tokio_util::task::AbortOnDropHandle::new(task))
             }
         };
@@ -338,13 +346,26 @@ impl RemoteWorkspace {
         Ok(harness)
     }
 
+    pub(crate) fn is_agent_file(&self, text: &str) -> bool {
+        let home = xai_grok_tools::util::grok_home::grok_home();
+        route::is_agent_file(text, &home, &self.mirror.tree())
+    }
+
+    /// The mirror path that stands for `path` of the remote machine. Other paths stay as they are.
+    fn mirror_path(&self, path: &Path) -> PathBuf {
+        match path.strip_prefix(&self.base) {
+            Ok(relative) => self.mirror.tree().join(relative),
+            Err(_) => path.to_path_buf(),
+        }
+    }
+
     pub(crate) fn side_of(&self, kind: Option<ToolKind>, args: &Value) -> Side {
         let home = xai_grok_tools::util::grok_home::grok_home();
         route::side_of(kind, args, &home, &self.mirror.tree())
     }
 
     pub(crate) async fn call(
-        &self,
+        self: &Arc<Self>,
         name: &str,
         args: Value,
         session_id: &str,
@@ -374,7 +395,7 @@ impl RemoteWorkspace {
 
     /// A `workspace.*` request. A request about a session must come from that session.
     pub(crate) async fn rpc_raw(
-        &self,
+        self: &Arc<Self>,
         method: &str,
         params: Value,
         session_id: Option<&str>,
@@ -396,7 +417,7 @@ impl RemoteWorkspace {
     }
 
     pub async fn rpc<R: WorkspaceRpc>(
-        &self,
+        self: &Arc<Self>,
         request: &R,
         session_id: Option<&str>,
     ) -> WorkspaceResult<R::Response> {
@@ -450,6 +471,7 @@ async fn apply(mirror: Mirror, snapshot: ContextSnapshot) -> anyhow::Result<Path
 /// Hand each tool event of the remote session to the local one, as if the tool ran here.
 async fn pass_events(
     mut events: tokio::sync::mpsc::Receiver<HubNotification>,
+    remote: Arc<RemoteWorkspace>,
     session: std::sync::Weak<RemoteSession>,
 ) {
     while let Some(event) = events.recv().await {

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc::UnboundedReceiver;
 use xai_grok_tools::notification::AcknowledgedToolNotification;
-use xai_grok_tools::notification::types::{FileWritten, ToolNotification, ToolNotificationHandle};
+use xai_grok_tools::notification::types::{ToolNotification, ToolNotificationHandle};
 use xai_tool_protocol::{MAX_SYSTEM_NOTIFY_PAYLOAD_BYTES, SessionId, SystemNotifyParams};
 
 use crate::session::{WorkspaceSession, WorkspaceShared};
@@ -47,24 +47,15 @@ async fn forward(shared: Weak<WorkspaceShared>, session: Weak<WorkspaceSession>)
     };
     drop(strong);
     while let Some(event) = events.recv().await {
-        let result = match event.notification {
-            ToolNotification::FileWritten(written) => match session.upgrade() {
-                Some(session) => {
-                    record_write(&session, written).await;
-                    Ok(())
-                }
-                None => return,
-            },
-            notification => match payload(notification) {
-                Ok(payload) => {
-                    send(&shared, &session_id, payload).await;
-                    Ok(())
-                }
-                Err(e) => {
-                    tracing::error!(%session_id, "dropped a tool event: {e}");
-                    Err(e)
-                }
-            },
+        let result = match payload(event.notification) {
+            Ok(payload) => {
+                send(&shared, &session_id, payload).await;
+                Ok(())
+            }
+            Err(e) => {
+                tracing::error!(%session_id, "dropped a tool event: {e}");
+                Err(e)
+            }
         };
         if let Some(acknowledgement) = event.acknowledgement {
             let _ = acknowledgement.send(result);
@@ -72,53 +63,63 @@ async fn forward(shared: Weak<WorkspaceShared>, session: Weak<WorkspaceSession>)
     }
 }
 
-async fn record_write(session: &WorkspaceSession, written: FileWritten) {
-    let tracker = session.file_state_tracker();
-    let Some(prompt_index) = tracker.current_prompt_index().await else {
-        tracing::warn!(
-            path = %written.absolute_path.display(),
-            "a file was written outside a prompt; rewind cannot restore it"
-        );
-        return;
-    };
-    session.hunk_tracker().record_agent_write(
-        written.absolute_path.clone(),
-        written.content,
-        prompt_index,
-        written.previous_content.clone(),
-    );
-    if written.previous_content.is_some() || written.is_new_file {
-        tracker
-            .add_before_snapshot_for_prompt(
-                prompt_index,
-                &written.absolute_path,
-                &session.cwd(),
-                written.previous_content,
-            )
-            .await;
-    }
+/// An event on the wire. The contents of a large file do not fit in a frame, so the agent fetches them.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SentEvent {
+    pub notification: ToolNotification,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub large_write: Option<LargeWrite>,
 }
 
-fn payload(mut notification: ToolNotification) -> Result<serde_json::Value, String> {
-    let encode = |n: &ToolNotification| serde_json::to_value(n).map_err(|e| e.to_string());
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct LargeWrite {
+    /// Holds the content before the write. The agent deletes it. `None` for a new file.
+    pub previous_content_file: Option<std::path::PathBuf>,
+}
+
+fn payload(notification: ToolNotification) -> Result<serde_json::Value, String> {
+    let mut event = SentEvent {
+        notification,
+        large_write: None,
+    };
+    let encode = |event: &SentEvent| serde_json::to_value(event).map_err(|e| e.to_string());
     let fits = |v: &serde_json::Value| v.to_string().len() <= MAX_SYSTEM_NOTIFY_PAYLOAD_BYTES;
-    let value = encode(&notification)?;
+    let value = encode(&event)?;
     if fits(&value) {
         return Ok(value);
     }
-    if let ToolNotification::TaskCompleted(task) = &mut notification {
+    if let ToolNotification::TaskCompleted(task) = &mut event.notification {
         // The full output stays in `output_file`, which `read_file` opens on this machine.
         let from = task
             .output
             .ceil_char_boundary(task.output.len().saturating_sub(TRIMMED_OUTPUT_BYTES));
         task.output = task.output.split_off(from);
         task.truncated = true;
-        let value = encode(&notification)?;
+        let value = encode(&event)?;
         if fits(&value) {
             return Ok(value);
         }
+    } else if let ToolNotification::FileWritten(written) = &mut event.notification {
+        written.content = String::new();
+        event.large_write = Some(LargeWrite {
+            previous_content_file: written
+                .previous_content
+                .take()
+                .map(keep_aside)
+                .transpose()
+                .map_err(|e| format!("cannot keep the content before the write: {e}"))?,
+        });
+        return encode(&event);
     }
     Err("the event is larger than the hub accepts".to_owned())
+}
+
+fn keep_aside(content: String) -> std::io::Result<std::path::PathBuf> {
+    let mut file = tempfile::Builder::new()
+        .prefix("grok-before-write-")
+        .tempfile()?;
+    std::io::Write::write_all(&mut file, content.as_bytes())?;
+    Ok(file.into_temp_path().keep()?)
 }
 
 /// Send until the hub takes the event. The hub holds it for a harness that is away.
@@ -156,11 +157,12 @@ async fn send(shared: &Weak<WorkspaceShared>, session_id: &SessionId, payload: s
 #[cfg(test)]
 mod tests {
     use super::*;
+    use xai_grok_tools::notification::types::FileWritten;
 
     fn finished(output: String) -> ToolNotification {
         ToolNotification::TaskCompleted(xai_grok_tools::types::TaskSnapshot {
             output,
-            ..crate::system_notify::tests::snapshot()
+            ..snapshot()
         })
     }
 
@@ -181,14 +183,40 @@ mod tests {
         .unwrap()
     }
 
+    fn task(value: serde_json::Value) -> xai_grok_tools::types::TaskSnapshot {
+        match serde_json::from_value::<SentEvent>(value)
+            .unwrap()
+            .notification
+        {
+            ToolNotification::TaskCompleted(task) => task,
+            other => panic!("the event changed its type: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_large_write_keeps_the_old_content_in_a_file() {
+        let old = "a\n".repeat(MAX_SYSTEM_NOTIFY_PAYLOAD_BYTES);
+        let value = payload(ToolNotification::FileWritten(FileWritten {
+            tool_call_id: "c1".to_owned(),
+            absolute_path: "/work/a.txt".into(),
+            content: old.replace('a', "b"),
+            previous_content: Some(old.clone()),
+            is_new_file: false,
+        }))
+        .unwrap();
+        assert!(value.to_string().len() <= MAX_SYSTEM_NOTIFY_PAYLOAD_BYTES);
+        let event: SentEvent = serde_json::from_value(value).unwrap();
+        let kept = event.large_write.unwrap().previous_content_file.unwrap();
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), old);
+        std::fs::remove_file(kept).unwrap();
+    }
+
     #[test]
     fn a_large_task_output_is_cut_to_its_end_and_marked() {
         let output = format!("{}end", "é\u{1}".repeat(400_000));
         let value = payload(finished(output)).unwrap();
         assert!(value.to_string().len() <= MAX_SYSTEM_NOTIFY_PAYLOAD_BYTES);
-        let ToolNotification::TaskCompleted(task) = serde_json::from_value(value).unwrap() else {
-            panic!("the event changed its type");
-        };
+        let task = task(value);
         assert!(task.truncated);
         assert!(task.output.ends_with("end"));
         assert_eq!(task.exit_code, Some(0));
@@ -197,9 +225,7 @@ mod tests {
     #[test]
     fn a_small_task_output_is_sent_whole() {
         let value = payload(finished("done".to_owned())).unwrap();
-        let ToolNotification::TaskCompleted(task) = serde_json::from_value(value).unwrap() else {
-            panic!("the event changed its type");
-        };
+        let task = task(value);
         assert_eq!((task.output.as_str(), task.truncated), ("done", false));
     }
 
