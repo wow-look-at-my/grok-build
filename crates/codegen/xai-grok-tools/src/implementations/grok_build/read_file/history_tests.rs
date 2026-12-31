@@ -159,3 +159,42 @@ async fn a_window_past_the_end_is_never_a_repeat() {
     assert_full(&read(&shared, Some(50), Some(5)).await);
     assert_full(&read(&shared, Some(50), Some(5)).await);
 }
+
+async fn assert_repeats_get_the_notice<T>(tool: T, path_key: &str)
+where
+    T: xai_tool_runtime::Tool<Output = ReadFileOutput>,
+    T::Args: serde::de::DeserializeOwned,
+{
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("a.txt");
+    std::fs::write(&path, numbered(100)).unwrap();
+    let name = path.to_str().unwrap();
+    let shared = resources(tmp.path()).into_shared();
+    let args = serde_json::json!({path_key: name, "offset": 30, "limit": 20});
+    let call = || {
+        let args = serde_json::from_value(args.clone()).unwrap();
+        tool.run(test_ctx(shared.clone()), args)
+    };
+    assert_full(&call().await.unwrap());
+    let ReadFileOutput::AlreadyRead(notice) = call().await.unwrap() else {
+        panic!("{path_key}: a repeat read must return the notice");
+    };
+    assert_eq!(
+        notice,
+        format!("You already read lines 30-49 of {name}; they have not changed.")
+    );
+    std::fs::write(&path, numbered(100).replace("line 40\n", "changed\n")).unwrap();
+    assert_full(&call().await.unwrap());
+}
+
+#[tokio::test]
+async fn every_read_tool_gives_the_notice() {
+    use crate::implementations::{
+        grok_build_concise::read_file::ReadFileConciseTool,
+        grok_build_hashline::read_file::HashlineReadTool, opencode::read::ReadTool,
+    };
+    assert_repeats_get_the_notice(ReadFileTool, "target_file").await;
+    assert_repeats_get_the_notice(ReadFileConciseTool, "target_file").await;
+    assert_repeats_get_the_notice(HashlineReadTool, "target_file").await;
+    assert_repeats_get_the_notice(ReadTool, "filePath").await;
+}
