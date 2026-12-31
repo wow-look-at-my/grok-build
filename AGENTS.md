@@ -345,7 +345,7 @@ CI is the source of truth and builds every pushed branch. A branch that is only 
 
 ## Settings apply at runtime
 
-[docs/settings-apply-at-runtime.md](docs/settings-apply-at-runtime.md) holds this section. No Settings row needs a restart. The pager applies its own rows, the config watcher reloads the agent's, and a tool parameter rebuilds the agent of a running session.
+[docs/settings-apply-at-runtime.md](docs/settings-apply-at-runtime.md) holds this section. `settings/layout.rs` places every row. A row it does not name fails the registry tests. No Settings row needs a restart. The pager applies its own rows, the config watcher reloads the agent's, and a tool parameter rebuilds the agent of a running session.
 
 ## Split-and-tee notes (experimental)
 

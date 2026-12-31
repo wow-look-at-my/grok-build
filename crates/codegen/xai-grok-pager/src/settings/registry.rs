@@ -30,28 +30,45 @@ pub enum SettingOwner {
     Shared,
 }
 
-/// Categorization mirroring `shortcuts_help::CATEGORY_ORDER`.
-/// The settings modal renders one section per category in `ALL` order.
+/// A section of the Settings sheet. `settings/layout.rs` puts each row in one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingCategory {
     Appearance,
-    Mouse,
-    Editor,
-    Agent,
+    Conversation,
     Models,
+    Permissions,
+    Editor,
+    Mouse,
+    Voice,
+    Agent,
+    Subagents,
+    Tools,
+    Integrations,
+    Context,
     Session,
+    Git,
+    Reliability,
     Advanced,
 }
 
 impl SettingCategory {
-    /// Render order: Appearance first (most-touched), then Mouse, then the rest.
+    /// Render order: how grok looks, then what it runs and may do, then how you type, then the rest.
     pub const ALL: &'static [Self] = &[
         Self::Appearance,
-        Self::Mouse,
-        Self::Editor,
-        Self::Agent,
+        Self::Conversation,
         Self::Models,
+        Self::Permissions,
+        Self::Editor,
+        Self::Mouse,
+        Self::Voice,
+        Self::Agent,
+        Self::Subagents,
+        Self::Tools,
+        Self::Integrations,
+        Self::Context,
         Self::Session,
+        Self::Git,
+        Self::Reliability,
         Self::Advanced,
     ];
 
@@ -59,11 +76,20 @@ impl SettingCategory {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
-            Self::Mouse => "Mouse",
-            Self::Editor => "Editor & Input",
-            Self::Agent => "Agent & Approval",
+            Self::Conversation => "Conversation View",
             Self::Models => "Models",
-            Self::Session => "Session",
+            Self::Permissions => "Permissions & Safety",
+            Self::Editor => "Prompt & Input",
+            Self::Mouse => "Mouse, Scrolling & Copy",
+            Self::Voice => "Voice",
+            Self::Agent => "Agent Behavior",
+            Self::Subagents => "Subagents",
+            Self::Tools => "Tools",
+            Self::Integrations => "MCP & Integrations",
+            Self::Context => "Context & Memory",
+            Self::Session => "Sessions & Dashboard",
+            Self::Git => "Git & Worktrees",
+            Self::Reliability => "Speed & Reliability",
             Self::Advanced => "Advanced",
         }
     }
@@ -1942,16 +1968,10 @@ mod tests {
         );
 
         let reg = SettingsRegistry::defaults();
-        let group = reg.find("memory").expect("the Memory group row");
-        let SettingKind::Group { children } = &group.kind else {
-            panic!("memory must be a Group");
-        };
-        assert_eq!(*children, crate::settings::defs::MEMORY_CHILDREN);
-        assert_eq!(*children, ["memory.embedding.model"]);
-        for &key in *children {
-            let meta = reg.find(key).expect("every Memory child is registered");
-            assert_eq!(meta.owner, SettingOwner::Shell);
-        }
+        assert_eq!(
+            reg.find("memory.embedding.model").map(|meta| meta.owner),
+            Some(SettingOwner::Shell)
+        );
         assert!(
             reg.find("memory.v2.recall_enabled").is_none(),
             "memory has no switch row"
@@ -2303,7 +2323,7 @@ mod tests {
         assert_eq!(value, SettingValue::Enum("groknight"));
     }
 
-    /// Every harness model slot has a row, under Models, that reads and
+    /// Every harness model slot has a row, under Models or with memory, that reads and
     /// writes as a model picker. A slot with no row is a model the user
     /// cannot change from the settings modal.
     #[test]
@@ -2327,8 +2347,11 @@ mod tests {
                 .unwrap_or_else(|| panic!("slot `{}` has no settings row at `{key}`", slot.id));
             assert_eq!(
                 meta.category,
-                SettingCategory::Models,
-                "`{key}` must live under Models"
+                match slot.id {
+                    "memory_flush" | "memory_recall" => SettingCategory::Context,
+                    _ => SettingCategory::Models,
+                },
+                "`{key}` is in the wrong section"
             );
             assert_eq!(
                 meta.owner,
@@ -2521,13 +2544,12 @@ mod tests {
     /// Search is a literal substring multi-word AND match.
     /// Search keeps the registry order, so a row above that says "memory" would take the Enter.
     #[test]
-    fn a_search_for_memory_finds_the_memory_group_first() {
+    fn a_search_for_memory_finds_the_memory_sheet_first() {
         let first = SettingsRegistry::defaults()
             .search("memory")
             .first()
             .map(|meta| meta.key);
-        // The sheet draws a match on a child row as its group.
-        assert_eq!(first, Some("memory.embedding.model"));
+        assert_eq!(first, Some("memory"));
     }
 
     #[test]
