@@ -2991,6 +2991,9 @@ impl SessionActor {
             // A `/compact` the user sent while this turn was running.
             self.run_pending_manual_compact().await;
             self.compact_for_model_switch_before_request().await?;
+            if !salvage.awaiting_continuation() {
+                self.repair_lost_thinking().await;
+            }
             if self.tool_context.task_output_token_budget.is_none()
                 && !turn_parked.is_parked()
                 && !salvage.awaiting_continuation()
@@ -3497,6 +3500,7 @@ impl SessionActor {
                 reasoning_tokens.unwrap_or(0),
                 completion_tokens.unwrap_or(0),
             );
+            self.record_call_thinking(reasoning_tokens).await;
             let ttft_ms = latency.time_to_first_token_ms;
             let tokens_per_sec = match completion_tokens {
                 Some(ct) if ct > 0 => {

@@ -228,3 +228,22 @@ fn a_corrupt_cache_file_reads_as_empty() {
     std::fs::write(&path, "not json").expect("write");
     assert!(read_cache_file(&path).entries.is_empty());
 }
+
+#[test]
+fn a_document_that_nests_its_prices_is_priced() {
+    let document: ModelinfoDocument = serde_json::from_str(
+        r#"{
+            "id": "google/gemini-4-neon",
+            "pricing": {
+                "prompt": "0.000003",
+                "completion": "0.000015",
+                "input_cache_read": "0.00000015"
+            }
+        }"#,
+    )
+    .expect("parse");
+    let pricing = document.to_pricing().expect("priced");
+    assert_eq!(pricing.input_per_token_usd, 0.000003);
+    assert_eq!(pricing.output_per_token_usd, 0.000015);
+    assert_eq!(pricing.cached_read_per_token_usd, 0.00000015);
+}
