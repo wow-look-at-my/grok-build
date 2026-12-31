@@ -161,7 +161,7 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `features.non_git_warning` | `boolean` | `yes` | `user` | Show a blocking warning when Grok starts outside a Git repository. |
 | `features.remember_mode` | `boolean` | `—` | `—` | Remember the last permission mode across sessions. Read from user `config.toml` only. |
 | `features.remote_fetch` | `boolean` | `pin` | `fleet` | Pin remote model-catalog and asset fetch. Managed wins over the user file when both set. |
-| `features.session_recap` | `boolean` | `pin` | `user` | Enable or disable `session_recap`: `/recap` and the automatic recap when you return. Default true. Also `GROK_SESSION_RECAP`. Also a `/settings` → Agent row ("Session recaps"); a change applies without a restart. Recaps use the `dense_summarization` model group. |
+| `features.session_recap` | `boolean` | `pin` | `user` | Enable or disable `session_recap`: `/recap` and the automatic recap when you return. Default true. Also `GROK_SESSION_RECAP`. Also a `/settings` → Sessions & Dashboard row ("Session recaps"); a change applies without a restart. Recaps use the `dense_summarization` model group. |
 | `features.session_search` | `boolean` | `pin` | `user` | Enable or disable `session_search`. Default true. Also `GROK_SESSION_SEARCH`. |
 | `features.subagent_model_inheritance` | `boolean` | `pin` | `user` | Hide the subagent `model` argument, so Grok cannot pick a subagent's model. Default false. Also `GROK_SUBAGENT_MODEL_INHERITANCE`. A change applies to a running session after its current turn. |
 | `features.subagent_worktree_snapshot` | `boolean` | `pin` | `user` | Enable or disable `subagent_worktree_snapshot`. Default false. Also `GROK_SUBAGENT_WORKTREE_SNAPSHOT`. |
@@ -170,7 +170,7 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `features.terminal_theme` | `boolean` | `pin` | `user` | Reveal the terminal-native `terminal` color theme during its rollout. Default false. Also `GROK_TERMINAL_THEME`. |
 | `features.title_refresh` | `boolean` | `pin` | `user` | Early-session auto-title refresh. Pin this in requirements to beat GROK_TITLE_REFRESH. |
 | `features.turn_summary` | `boolean` | `pin` | `user` | Enable or disable `turn_summary`. Default true. Also `GROK_TURN_SUMMARY`. |
-| `features.two_pass_compaction` | `boolean` | `pin` | `user` | Enable or disable `two_pass_compaction`. Default true. Also `GROK_TWO_PASS_COMPACTION`. Also a `/settings` → Agent row ("Two-pass compaction"); a change applies without a restart. |
+| `features.two_pass_compaction` | `boolean` | `pin` | `user` | Enable or disable `two_pass_compaction`. Default true. Also `GROK_TWO_PASS_COMPACTION`. Also a `/settings` → Context & Memory row ("Two-pass compaction"); a change applies without a restart. |
 | `features.video_gen` | `boolean` | `pin` | `user` | Enable video tools / `/imagine-video`. |
 | `features.voice_mode` | `boolean` | `pin` | `user` | Enable or disable `voice_mode`. Default true. Also `GROK_VOICE_MODE`. |
 | `features.web_fetch` | `boolean` | `pin` | `user` | Enable or disable `web_fetch`. Default false. Also `GROK_WEB_FETCH`. |
@@ -444,7 +444,7 @@ User-level configuration lives in `$GROK_HOME/config.json` (default `~/.grok/con
 | `ui.cursor_blink` | `boolean` | `yes` | `user` | Force blinking (true) or steady (false) block cursor. Unset inherits the terminal. |
 | `ui.dashboard.enabled` | `boolean` | `yes` | `user` | Show the agent dashboard. |
 | `ui.dashboard.grouping` | `state / directory` | `yes` | `user` | How dashboard rows group. |
-| `ui.dashboard_preview` | `boolean` | `yes` | `user` | The dashboard preview and reply panel appear by default (Appearance in `/settings`). |
+| `ui.dashboard_preview` | `boolean` | `yes` | `user` | The dashboard preview and reply panel appear by default (Sessions & Dashboard in `/settings`). |
 | `ui.default_selected_permission` | `string` | `yes` | `user` | Preselected approval row on the first prompt of a session. Also GROK_DEFAULT_SELECTED_PERMISSION. |
 | `ui.display_refresh.auto_cadence_enabled` | `boolean` | `yes` | `user` | Match stream/scroll cadence to display refresh rate. Also GROK_DISPLAY_REFRESH_AUTO_CADENCE. It acts on a local macOS, Windows or Linux (Wayland or X11) session whose display reports a refresh rate. Settings lists its row only there. GROK_MIN_DRAW_MS and GROK_SCROLL_CADENCE_MS each pin one clock. With both set, the setting has no effect and Settings hides its row. |
 | `ui.follow_up_behavior` | `queue / steer` | `yes` | `user` | Mid-turn follow-up routing. |

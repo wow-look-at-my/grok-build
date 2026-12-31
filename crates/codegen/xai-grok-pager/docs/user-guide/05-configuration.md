@@ -136,7 +136,7 @@ You can also override this with `GROK_DEFAULT_SELECTED_PERMISSION`, which is han
 
 #### Snap prompt to top on send
 
-By default, sending a prompt scrolls it to the top of the viewport so the response starts on a fresh page. Set `ui.page_flip_on_send` to `false` (or toggle **Snap prompt to top on send** in `/settings` → Appearance) to leave the scroll position alone when you send. It takes effect on the next send — no restart.
+By default, sending a prompt scrolls it to the top of the viewport so the response starts on a fresh page. Set `ui.page_flip_on_send` to `false` (or toggle **Snap prompt to top on send** in `/settings` → Conversation View) to leave the scroll position alone when you send. It takes effect on the next send — no restart.
 
 #### Scrolling
 
@@ -183,7 +183,7 @@ The older `agents.output_rate_floor` object (`window_secs`, `max_retries`) still
 
 #### Request priority
 
-Some providers serve the same model at more than one priority. Pick one in `/settings` → **Agent**, or in `ui`. The main session and background work each have their own setting. Neither follows the other. A change applies to the next request of every running session.
+Some providers serve the same model at more than one priority. Pick one in `/settings` → **Speed & Reliability**, or in `ui`. The main session and background work each have their own setting. Neither follows the other. A change applies to the next request of every running session.
 
 ```json
 {
@@ -263,7 +263,7 @@ See [Authentication](02-authentication.md) for the full story.
 
 The harness sends requests to a model for many jobs beside your own turns. Each job is a slot in `models`. Set a slot and that job runs on the model you name. Leave it alone and the job inherits your session model, so it follows `/model`.
 
-Every slot also has a picker in the settings modal, under **Models**, or shares its group's picker (see [Model groups](#model-groups)). A slot is read when a session starts. So a change applies to the next session.
+Every slot also has a picker in the settings modal, under **Models** → **Helper models**, or shares its group's picker (see [Model groups](#model-groups)). A slot is read when a session starts. So a change applies to the next session.
 
 ```json
 {
@@ -436,7 +436,7 @@ MCP servers can also be set per-project in `.grok/config.json`. Every other sect
 
 ### Memory
 
-Persist knowledge across sessions. Memory is always on and needs no setup: no key turns it off. The only choice is the embedding model that recall matches meaning with, in `/settings` → **Memory**. Notes recorded by earlier versions are carried over automatically. See [13-memory.md](13-memory.md).
+Persist knowledge across sessions. Memory is always on and needs no setup: no key turns it off. The only choice is the embedding model that recall matches meaning with, in `/settings` → **Memory embedding model**. Notes recorded by earlier versions are carried over automatically. See [13-memory.md](13-memory.md).
 
 ### Subagents
 

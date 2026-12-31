@@ -56,7 +56,7 @@ A row stays **Working** while it has live background work even if its turn has f
 
 There are no inline group headers. Sort order keeps same-state rows adjacent, and the per-row dot + color shows the group.
 
-**Dashboard preview** is under **Appearance** in `/settings` (search for "preview"). The list gains space when you turn off the preview and reply panel. You must open a session to reply or answer permissions with the preview off. The new-agent prompt stays available. The setting persists across restarts. You can turn it back on in the same place.
+**Dashboard preview** is under **Sessions & Dashboard** in `/settings` (search for "preview"). The list gains space when you turn off the preview and reply panel. You must open a session to reply or answer permissions with the preview off. The new-agent prompt stays available. The setting persists across restarts. You can turn it back on in the same place.
 
 `ui.dashboard_preview` set to `true` in `config.json` also enables it.
 
