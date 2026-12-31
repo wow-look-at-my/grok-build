@@ -4416,7 +4416,6 @@ mod tests {
         }
 
         /// The internal schema keeps every knob.
-        /// The exported schema advertises only `command`, `description`, and `block_until_ms`.
         #[test]
         fn schema_exposes_only_block_until_ms() {
             assert_eq!(
