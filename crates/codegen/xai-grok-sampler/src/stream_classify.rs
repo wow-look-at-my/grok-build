@@ -13,6 +13,7 @@ fn chat_chunk_has_content(chunk: &ChatCompletionChunk) -> bool {
             reasoning_content,
             tool_calls,
             tool_call_id: _,
+            reasoning_details: _,
         } = &choice.delta;
         content.as_deref().is_some_and(|text| !text.is_empty())
             || reasoning_content

@@ -63,6 +63,7 @@ pub fn stream_chat_completions<'a>(
 
         let mut content_acc = String::new();
         let mut reasoning_acc = String::new();
+        let mut details_acc = xai_grok_sampling_types::reasoning_details::DetailsAccumulator::default();
         // Tool call deltas keyed by positional index.
         let mut tool_call_acc: BTreeMap<
             u32,
@@ -150,6 +151,7 @@ pub fn stream_chat_completions<'a>(
                 }
 
                 let delta = choice.delta;
+                details_acc.push(&delta.reasoning_details);
 
                 if let Some(text) = delta.content
                     && !text.is_empty()
@@ -275,10 +277,16 @@ pub fn stream_chat_completions<'a>(
         // Build the trailing Assistant and any reasoning sibling
         let mut items: Vec<ConversationItem> = Vec::new();
         if first_choice_seen {
-            if !reasoning_acc.is_empty() {
-                items.push(ConversationItem::Reasoning(
-                    xai_grok_sampling_types::synthesized_reasoning_item(reasoning_acc),
-                ));
+            // The entries go back with the turn on every later request.
+            let details = details_acc.finish();
+            if !reasoning_acc.is_empty() || details.is_some() {
+                let mut reasoning =
+                    xai_grok_sampling_types::synthesized_reasoning_item(reasoning_acc);
+                if xai_grok_sampling_types::reasoning_item_text(&reasoning).is_empty() {
+                    reasoning.summary.clear();
+                }
+                reasoning.encrypted_content = details;
+                items.push(ConversationItem::Reasoning(reasoning));
             }
             items.push(ConversationItem::Assistant(AssistantItem {
                 content: std::sync::Arc::<str>::from(content_acc),
@@ -383,6 +391,7 @@ mod tests {
 
     fn text_chunk(text: &str) -> ChatCompletionChunk {
         make_chunk(vec![ChatChunkDelta {
+            reasoning_details: Vec::new(),
             role: Some(Role::Assistant),
             content: Some(text.to_string()),
             reasoning_content: None,
@@ -601,6 +610,7 @@ mod tests {
     #[tokio::test]
     async fn reasoning_chunk_emits_reasoning_channel_and_first_token_once() {
         let mut reasoning_chunk = make_chunk(vec![ChatChunkDelta {
+            reasoning_details: Vec::new(),
             role: Some(Role::Assistant),
             content: None,
             reasoning_content: Some("thinking...".into()),
@@ -683,6 +693,7 @@ mod tests {
         use xai_grok_sampling_types::conversation_to_chat_messages;
 
         let mut thinking_chunk = make_chunk(vec![ChatChunkDelta {
+            reasoning_details: Vec::new(),
             role: Some(Role::Assistant),
             content: None,
             reasoning_content: Some("deep chain of thought".into()),
@@ -829,6 +840,86 @@ mod tests {
         );
     }
 
+    /// A gateway sends a provider's signature for a turn in `reasoning_details`. The next request
+    /// must send the entries back with that turn, and it must keep sending them after a user message.
+    #[tokio::test]
+    async fn reasoning_details_go_back_with_their_turn_on_every_later_request() {
+        use xai_grok_sampling_types::ChatCompletionRequest;
+        use xai_grok_sampling_types::conversation::ConversationRequest;
+
+        let details_chunk = |details: serde_json::Value| {
+            wire_chunk(serde_json::json!({
+                "id": "chunk", "object": "chat.completion.chunk", "created": 0,
+                "model": "google/gemini-4-neon",
+                "choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_details": details}, "finish_reason": null}]
+            }))
+        };
+        let mut answer = text_chunk("the answer");
+        answer.model = "google/gemini-4-neon".into();
+        answer.choices[0].finish_reason = None;
+        let chunks = vec![
+            details_chunk(
+                serde_json::json!([{"type": "reasoning.text", "index": 0, "text": "I read "}]),
+            ),
+            details_chunk(
+                serde_json::json!([{"type": "reasoning.text", "index": 0, "text": "the file."}]),
+            ),
+            details_chunk(
+                serde_json::json!([{"type": "reasoning.encrypted", "index": 1, "data": "c2lnbmF0dXJl", "format": "google-gemini-v1"}]),
+            ),
+            Ok(answer),
+            Ok(final_chunk(FinishReason::Stop)),
+        ];
+        let events = collect(stream_chat_completions(
+            stream::iter(chunks).boxed(),
+            None,
+            rid(),
+            Duration::from_secs(60),
+        ))
+        .await;
+        let response = match events.last().unwrap() {
+            SamplingEvent::Completed { response, .. } => response,
+            other => panic!("expected Completed, got {other:?}"),
+        };
+
+        let sent_entries = serde_json::json!([
+            {"type": "reasoning.text", "index": 0, "text": "I read the file."},
+            {"type": "reasoning.encrypted", "index": 1, "data": "c2lnbmF0dXJl", "format": "google-gemini-v1"},
+        ]);
+        let assistant_of = |items: Vec<ConversationItem>| {
+            let mut request = ConversationRequest::from_items(items);
+            request.model = Some("google/gemini-4-neon".into());
+            let body = serde_json::to_value(ChatCompletionRequest::from(request)).unwrap();
+            body["messages"][1].clone()
+        };
+        let mut history = vec![ConversationItem::user("read the file")];
+        history.extend(response.items.clone());
+        let in_the_turn = assistant_of(history.clone());
+        assert_eq!(in_the_turn["reasoning_details"], sent_entries);
+        assert!(
+            in_the_turn.get("reasoning").is_none()
+                && in_the_turn.get("reasoning_content").is_none(),
+            "the entries hold the text, so it must not go a second time: {in_the_turn}"
+        );
+
+        history.push(ConversationItem::interjection("also read the log"));
+        assert_eq!(
+            assistant_of(history.clone()),
+            in_the_turn,
+            "a user message after the turn must not change how the turn is sent"
+        );
+
+        // Another model cannot read this signature.
+        let mut other = ConversationRequest::from_items(history);
+        other.model = Some("deepseek/deepseek-v4.1-flash".into());
+        let body = serde_json::to_value(ChatCompletionRequest::from(other)).unwrap();
+        assert!(
+            body["messages"][1].get("reasoning_details").is_none(),
+            "another model must not get these entries: {}",
+            body["messages"][1]
+        );
+    }
+
     /// A text-only `length` finish completes with `stop_reason=Length` and the partial text preserved.
     /// Deciding whether to fail or salvage the truncation belongs to `drive_l2`, not this transform.
     #[tokio::test]
@@ -860,6 +951,7 @@ mod tests {
     #[tokio::test]
     async fn tool_calls_override_length_finish() {
         let tool_chunk = make_chunk(vec![ChatChunkDelta {
+            reasoning_details: Vec::new(),
             role: None,
             content: None,
             reasoning_content: None,
@@ -901,6 +993,7 @@ mod tests {
     async fn tool_call_stream_emits_deltas_and_assembles_final_call() {
         // First chunk has id, name, and part of arguments
         let chunk1 = make_chunk(vec![ChatChunkDelta {
+            reasoning_details: Vec::new(),
             role: None,
             content: None,
             reasoning_content: None,
@@ -918,6 +1011,7 @@ mod tests {
         }]);
         // Second chunk has only an argument fragment
         let chunk2 = make_chunk(vec![ChatChunkDelta {
+            reasoning_details: Vec::new(),
             role: None,
             content: None,
             reasoning_content: None,

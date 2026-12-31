@@ -248,6 +248,9 @@ pub struct ChatRequestMessage {
         skip_serializing_if = "Option::is_none"
     )]
     pub reasoning_alias: Option<String>,
+    /// The reasoning entries of the turn as the gateway sent them. See [`crate::reasoning_details`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_details: Option<Vec<serde_json::Value>>,
 }
 
 impl ChatRequestMessage {
@@ -261,6 +264,7 @@ impl ChatRequestMessage {
             model_id: None,
             reasoning_content: None,
             reasoning_alias: None,
+            reasoning_details: None,
         }
     }
 
@@ -274,6 +278,7 @@ impl ChatRequestMessage {
             model_id: None,
             reasoning_content: None,
             reasoning_alias: None,
+            reasoning_details: None,
         }
     }
 
@@ -291,6 +296,7 @@ impl ChatRequestMessage {
             model_id: Some(model_id.into()),
             reasoning_content,
             reasoning_alias: None,
+            reasoning_details: None,
         }
     }
 
@@ -304,6 +310,7 @@ impl ChatRequestMessage {
             model_id: None,
             reasoning_content: None,
             reasoning_alias: None,
+            reasoning_details: None,
         }
     }
 
@@ -317,6 +324,7 @@ impl ChatRequestMessage {
             model_id: None,
             reasoning_content: None,
             reasoning_alias: None,
+            reasoning_details: None,
         }
     }
 
@@ -952,6 +960,9 @@ pub struct ChatChunkDelta {
     pub tool_calls: Vec<ToolCallDelta>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
+    /// Pieces of the turn's reasoning entries. See [`crate::reasoning_details`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasoning_details: Vec<serde_json::Value>,
 }
 
 impl ChatChunkDelta {
@@ -980,6 +991,8 @@ struct ChatChunkDeltaWire {
     /// Google's own fields. `google.thought: true` marks the `content` of this delta as thought text.
     #[serde(default)]
     extra_content: Option<serde_json::Value>,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    reasoning_details: Vec<serde_json::Value>,
 }
 
 impl TryFrom<ChatChunkDeltaWire> for ChatChunkDelta {
@@ -1007,6 +1020,7 @@ impl TryFrom<ChatChunkDeltaWire> for ChatChunkDelta {
             reasoning_content,
             tool_calls: wire.tool_calls,
             tool_call_id: wire.tool_call_id,
+            reasoning_details: wire.reasoning_details,
         })
     }
 }
@@ -2714,6 +2728,7 @@ mod tests {
     #[test]
     fn delta_serializes_the_canonical_reasoning_key_and_never_the_alias() {
         let json = serde_json::to_value(ChatChunkDelta {
+            reasoning_details: Vec::new(),
             reasoning_content: Some("We".into()),
             ..Default::default()
         })
