@@ -154,6 +154,7 @@ async fn persist_ack_waits_for_disk_flush_before_success() {
                         delay: crate::session::long_reasoning_reminder::DEFAULT_DELAY,
                     },
                 long_reasoning_turn_state: Default::default(),
+                lost_thinking: Default::default(),
                 memory: crate::session::memory_state::SessionMemory {
                     configured_mode: None,
                     v2_config: Default::default(),
@@ -699,6 +700,7 @@ async fn first_turn_memory_injection_disabled_does_not_persist_to_chat_history()
                         delay: crate::session::long_reasoning_reminder::DEFAULT_DELAY,
                     },
                 long_reasoning_turn_state: Default::default(),
+                lost_thinking: Default::default(),
                 memory: crate::session::memory_state::SessionMemory {
                     configured_mode: Some(crate::config::MemoryMode::Legacy),
                     v2_config: Default::default(),
@@ -1040,6 +1042,7 @@ async fn cancel_running_task_teardown_clears_running_and_pending_work() {
                     delay: crate::session::long_reasoning_reminder::DEFAULT_DELAY,
                 },
                 long_reasoning_turn_state: Default::default(),
+                lost_thinking: Default::default(),
                 memory: crate::session::memory_state::SessionMemory {
                     configured_mode: None,
                     v2_config: Default::default(),
@@ -2660,6 +2663,7 @@ async fn cancel_propagates_to_sampler_handle_so_no_further_emission() {
                     delay: crate::session::long_reasoning_reminder::DEFAULT_DELAY,
                 },
                 long_reasoning_turn_state: Default::default(),
+                lost_thinking: Default::default(),
                 memory: crate::session::memory_state::SessionMemory {
                     configured_mode: None,
                     v2_config: Default::default(),

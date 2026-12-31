@@ -217,3 +217,49 @@ async fn flatten_history_leaves_a_plain_conversation_alone() {
         })
         .await;
 }
+
+/// A Gemini session whose calls stop thinking gets its history as text, one time.
+#[tokio::test(flavor = "current_thread")]
+async fn a_gemini_history_is_folded_after_a_run_of_calls_without_thinking() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            for (model, signed, repaired) in [
+                ("openrouter/google/gemini-4-neon", true, true),
+                ("openrouter/google/gemini-4-neon", false, false),
+                ("anthropic/claude-opus-5.5", true, false),
+            ] {
+                let (gateway_tx, _) = mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
+                let (persistence_tx, _) = mpsc::unbounded_channel::<PersistenceMsg>();
+                let actor =
+                    create_test_actor(1_000, 1_000_000, 85, gateway_tx, persistence_tx).await;
+                let mut cfg = actor.chat_state_handle.get_sampling_config().await.unwrap();
+                cfg.model = model.to_owned();
+                actor.chat_state_handle.update_sampling_config(cfg);
+                let mut history = history_with_provider_state();
+                if !signed {
+                    history.retain(|item| !matches!(item, ConversationItem::Reasoning(_)));
+                }
+                actor.chat_state_handle.replace_conversation(history);
+
+                for _ in 0..3 {
+                    actor.record_call_thinking(Some(0)).await;
+                }
+                assert!(!actor.repair_lost_thinking().await, "{model}: too early");
+                actor.record_call_thinking(Some(0)).await;
+                assert_eq!(actor.repair_lost_thinking().await, repaired, "{model}");
+
+                let after = actor.chat_state_handle.get_conversation().await;
+                assert_eq!(
+                    xai_grok_sampling_types::conversation::needs_flattening(&after),
+                    !repaired,
+                    "{model}: {after:?}"
+                );
+                assert!(
+                    !actor.repair_lost_thinking().await,
+                    "{model}: repaired again"
+                );
+            }
+        })
+        .await;
+}

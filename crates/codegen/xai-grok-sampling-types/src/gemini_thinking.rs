@@ -51,13 +51,22 @@ fn thinking_budget(effort: &str) -> u32 {
     }
 }
 
+/// True when OpenRouter serves the request: a gateway names it in the model id,
+/// and a direct request names it in the host.
+fn is_openrouter(model: &str, url: &str) -> bool {
+    model.split('/').any(|part| part == "openrouter") || url.contains("://openrouter.ai/")
+}
+
 /// Ask a Gemini model for its thought summaries. Returns true when the body
 /// now asks for them, so the caller knows to split the reply.
 ///
 /// Gemini refuses `reasoning_effort` beside a `thinking_config`, so the effort
 /// moves into the config. An effort of `none` asks for no thinking, and a
 /// `thinking_config` the caller wrote is the caller's: both stay as written.
-pub fn request_thoughts(body: &mut Value) -> bool {
+///
+/// OpenRouter takes the effort in `reasoning` and returns thoughts in their own
+/// field, so its replies need no split.
+pub fn request_thoughts(body: &mut Value, url: &str) -> bool {
     let Some(object) = body.as_object_mut() else {
         return false;
     };
@@ -85,6 +94,16 @@ pub fn request_thoughts(body: &mut Value) -> bool {
         .and_then(Value::as_str)
         .map(str::to_owned);
     if effort.as_deref() == Some("none") {
+        return false;
+    }
+
+    if is_openrouter(&model, url) {
+        if let Some(effort) = effort {
+            object.remove("reasoning_effort");
+            object
+                .entry("reasoning")
+                .or_insert_with(|| json!({ "effort": thinking_level(&model, &effort) }));
+        }
         return false;
     }
 
@@ -319,6 +338,8 @@ fn tag_prefix_at_end(text: &str, tag: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
+    const GATEWAY: &str = "https://gateway.example/v1/chat/completions";
+
     use super::*;
 
     fn run(pieces: &[&str]) -> (String, String) {
@@ -479,7 +500,7 @@ mod tests {
     #[test]
     fn a_gemini_3_request_moves_the_effort_into_the_thinking_config() {
         let mut body = json!({ "model": "google/gemini-4-neon", "reasoning_effort": "xhigh" });
-        assert!(request_thoughts(&mut body));
+        assert!(request_thoughts(&mut body, GATEWAY));
         assert_eq!(
             body,
             json!({
@@ -491,14 +512,14 @@ mod tests {
         );
 
         let mut body = json!({ "model": "gemini-3-pro-preview", "reasoning_effort": "medium" });
-        assert!(request_thoughts(&mut body));
+        assert!(request_thoughts(&mut body, GATEWAY));
         assert_eq!(
             body.pointer("/extra_body/google/thinking_config/thinking_level"),
             Some(&json!("high"))
         );
 
         let mut body = json!({ "model": "gemini-3.1-flash-lite", "reasoning_effort": "max" });
-        assert!(request_thoughts(&mut body));
+        assert!(request_thoughts(&mut body, GATEWAY));
         assert_eq!(
             body.pointer("/extra_body/google/thinking_config/thinking_level"),
             Some(&json!("high"))
@@ -506,9 +527,42 @@ mod tests {
     }
 
     #[test]
+    fn an_openrouter_request_carries_the_effort_in_reasoning() {
+        for (model, url) in [
+            ("openrouter/google/gemini-4-neon", GATEWAY),
+            (
+                "google/gemini-4-neon",
+                "https://openrouter.ai/api/v1/chat/completions",
+            ),
+        ] {
+            let mut body = json!({ "model": model, "reasoning_effort": "xhigh" });
+            assert!(!request_thoughts(&mut body, url));
+            assert_eq!(
+                body,
+                json!({ "model": model, "reasoning": { "effort": "xhigh" } })
+            );
+        }
+
+        let mut body = json!({
+            "model": "openrouter/google/gemini-4-neon",
+            "reasoning_effort": "xhigh",
+            "reasoning": { "effort": "low" }
+        });
+        request_thoughts(&mut body, GATEWAY);
+        assert_eq!(
+            body,
+            json!({
+                "model": "openrouter/google/gemini-4-neon",
+                "reasoning": { "effort": "low" }
+            }),
+            "a configured reasoning object wins"
+        );
+    }
+
+    #[test]
     fn a_gemini_2_request_gets_a_budget_in_place_of_a_level() {
         let mut body = json!({ "model": "models/gemini-2.5-pro", "reasoning_effort": "medium" });
-        assert!(request_thoughts(&mut body));
+        assert!(request_thoughts(&mut body, GATEWAY));
         assert_eq!(body.get("reasoning_effort"), None);
         assert_eq!(
             body.pointer("/extra_body/google/thinking_config"),
@@ -519,7 +573,7 @@ mod tests {
     #[test]
     fn a_request_with_no_effort_asks_for_thoughts_only() {
         let mut body = json!({ "model": "gemini-3-flash" });
-        assert!(request_thoughts(&mut body));
+        assert!(request_thoughts(&mut body, GATEWAY));
         assert_eq!(
             body.pointer("/extra_body/google/thinking_config"),
             Some(&json!({ "include_thoughts": true }))
@@ -596,7 +650,7 @@ mod tests {
 				"google": { "thinking_config": { "thinking_budget": 512 } } } }),
         ] {
             let mut sent = body.clone();
-            assert!(!request_thoughts(&mut sent), "{body}");
+            assert!(!request_thoughts(&mut sent, GATEWAY), "{body}");
             assert_eq!(sent, body);
         }
 
@@ -604,7 +658,7 @@ mod tests {
 			"google": { "thinking_config": { "include_thoughts": true } } } });
         let mut sent = written.clone();
         assert!(
-            request_thoughts(&mut sent),
+            request_thoughts(&mut sent, GATEWAY),
             "the caller asked for thoughts itself"
         );
         assert_eq!(sent, written);

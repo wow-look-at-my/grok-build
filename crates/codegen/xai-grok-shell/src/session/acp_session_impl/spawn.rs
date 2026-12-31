@@ -2034,6 +2034,7 @@ pub(crate) async fn spawn_session_actor(
         },
         long_reasoning_reminder,
         long_reasoning_turn_state: Default::default(),
+        lost_thinking: Default::default(),
         memory: super::memory_state::SessionMemory {
             configured_mode: memory_config.as_ref().map(|mc| mc.mode),
             v2_config: memory_config

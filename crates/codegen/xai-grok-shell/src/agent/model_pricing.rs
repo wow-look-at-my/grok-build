@@ -6,7 +6,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use xai_grok_sampling_types::ModelPricing;
 
-pub(crate) const PRICING_CACHE_FILE: &str = "model_pricing_cache.json";
+pub(crate) const PRICING_CACHE_FILE: &str = "model_prices.json";
 /// How long a price stays good. Prices move on the scale of a release.
 const POSITIVE_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// How long "modelinfo does not know this model" stays good.
@@ -56,6 +56,9 @@ pub(crate) struct ModelinfoDocument {
     pub(crate) cache_read_input_token_cost: Option<f64>,
     #[serde(default)]
     pub(crate) cache_creation_input_token_cost: Option<f64>,
+    /// The other fields. A document with no flat price has it in a listing's shape here.
+    #[serde(flatten)]
+    pub(crate) listing: serde_json::Map<String, serde_json::Value>,
 }
 
 impl ModelinfoDocument {
@@ -68,6 +71,11 @@ impl ModelinfoDocument {
             output_per_token_usd: self.output_cost_per_token.unwrap_or(0.0),
             cached_read_per_token_usd: self.cache_read_input_token_cost.unwrap_or(0.0),
             cache_creation_per_token_usd: self.cache_creation_input_token_cost.unwrap_or(0.0),
+        };
+        let pricing = if pricing.is_unusable() {
+            crate::remote::client::parse_listing_pricing(&self.listing)
+        } else {
+            pricing
         };
         (!pricing.is_unusable()).then_some(pricing)
     }

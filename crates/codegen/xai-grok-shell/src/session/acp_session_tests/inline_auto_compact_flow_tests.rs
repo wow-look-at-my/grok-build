@@ -121,6 +121,7 @@ async fn create_test_actor(
             delay: crate::session::long_reasoning_reminder::DEFAULT_DELAY,
         },
         long_reasoning_turn_state: Default::default(),
+        lost_thinking: Default::default(),
         memory: crate::session::memory_state::SessionMemory {
             configured_mode: None,
             v2_config: Default::default(),
@@ -587,6 +588,7 @@ async fn create_test_actor_with_memory(
             delay: crate::session::long_reasoning_reminder::DEFAULT_DELAY,
         },
         long_reasoning_turn_state: Default::default(),
+        lost_thinking: Default::default(),
         memory: crate::session::memory_state::SessionMemory {
             configured_mode: memory_config.as_ref().map(|mc| mc.mode),
             v2_config: memory_config

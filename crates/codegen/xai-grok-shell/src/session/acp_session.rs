@@ -177,6 +177,8 @@ mod mcp_failed_reminder;
 mod model_switch;
 #[path = "acp_session_impl/slash_exec.rs"]
 mod slash_exec;
+#[path = "acp_session_impl/thinking_repair.rs"]
+mod thinking_repair;
 use super::PromptOrigin;
 use super::chat_persistence;
 use super::compaction_config;
@@ -877,6 +879,8 @@ pub(crate) struct SessionActor {
     /// Per-turn reminder state; owned here so every round of one logical turn shares it.
     pub(crate) long_reasoning_turn_state:
         parking_lot::Mutex<super::long_reasoning_reminder::LongReasoningTurnState>,
+    /// Kept across turns: a key change breaks the whole session, not one turn.
+    pub(crate) lost_thinking: parking_lot::Mutex<super::lost_thinking::LostThinking>,
     /// Memory subsystem: storage, flush config, injection state, telemetry.
     pub(crate) memory: super::memory_state::SessionMemory,
     /// Telemetry counters for session summary.
