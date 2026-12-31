@@ -401,8 +401,6 @@ pub const GROUPS: &[Group] = &[
         rows: GroupRows::Fixed(&[
             "tools.bash.timeout_secs",
             "tools.bash.max_timeout_secs",
-            "tools.bash.auto_background_on_timeout",
-            "tools.bash.foreground_block_budget_ms",
             "tools.bash.default_block_until_ms",
             "tools.bash.allow_background_operator",
             "tools.bash.output_byte_limit",

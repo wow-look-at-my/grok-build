@@ -20,10 +20,6 @@ fn main() {
             "#[serde(default)]",
         )
         .field_attribute(
-            ".xai.grok.tools.v1.ToolConfigEntry.behavior_version",
-            "#[serde(default)]",
-        )
-        .field_attribute(
             ".xai.grok.tools.v1.ToolConfigEntry.description_override",
             "#[serde(default)]",
         )

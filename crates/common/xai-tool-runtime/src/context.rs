@@ -117,11 +117,6 @@ impl ListToolsContext {
 #[derive(Clone, Debug)]
 pub struct Cwd(pub PathBuf);
 
-/// Opaque behaviour version. Tools that branch on this MUST treat
-/// unknown values as a hard error.
-#[derive(Clone, Debug)]
-pub struct BehaviorVersion(pub String);
-
 /// Distributed-trace correlation context (e.g. W3C `traceparent`).
 ///
 /// Receive-side carrier only: stamped from the inbound wire value for

@@ -215,10 +215,7 @@ impl WorkspaceBindConfig {
                 );
             }
             return ResolvedToolset::Toolset(ResolvedTools {
-                toolset: ToolServerConfig {
-                    tools: served,
-                    behavior_preset: None,
-                },
+                toolset: ToolServerConfig { tools: served },
                 unserved_tool_ids,
             });
         }
@@ -473,7 +470,6 @@ mod bind_config_tests {
                     "params_json": "{\"max_results\":50}",
                     "name_override": "search",
                     "params_name_overrides": {"pattern": "query"},
-                    "behavior_version": "legacy-0.4.10",
                     "description_override": "Search the codebase",
                 },
                 {"id": "GrokBuild:read_file"},
@@ -485,10 +481,6 @@ mod bind_config_tests {
         };
         assert!(resolved.unserved_tool_ids.is_empty());
         let toolset = resolved.toolset;
-        assert_eq!(
-            toolset.behavior_preset, None,
-            "always the 'current' default"
-        );
         assert_eq!(toolset.tools.len(), 2);
         let Some(grep) = toolset.tools.first() else {
             panic!("expected grep tool: {:?}", toolset.tools);
@@ -506,7 +498,6 @@ mod bind_config_tests {
                 .map(String::as_str),
             Some("query")
         );
-        assert_eq!(grep.behavior_version.as_deref(), Some("legacy-0.4.10"));
         assert_eq!(
             grep.description_override.as_deref(),
             Some("Search the codebase")

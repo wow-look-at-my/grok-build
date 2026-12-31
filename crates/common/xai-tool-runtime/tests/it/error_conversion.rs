@@ -194,13 +194,12 @@ fn variant_name_covers_all_kinds() {
         ToolErrorKind::ServiceUnavailable,
         ToolErrorKind::NetworkError,
         ToolErrorKind::Execution,
-        ToolErrorKind::BehaviorVersionUnsupported,
         ToolErrorKind::RenderLimited,
         ToolErrorKind::TerminalError,
         ToolErrorKind::Custom,
     ];
     let names: std::collections::HashSet<_> = kinds.iter().map(|k| k.as_str()).collect();
-    assert_eq!(names.len(), 15);
+    assert_eq!(names.len(), 14);
 }
 
 #[test]

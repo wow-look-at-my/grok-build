@@ -9,8 +9,8 @@ pub(crate) use read_profile::model_origin;
 #[cfg(not(feature = "test-support"))]
 pub(crate) use tool_call::tool_execution_span;
 pub(crate) use tool_call::{
-    CompletedTool, PreparedToolFacts, ToolCallProjection, ToolExecutionInput, coarse_span_outcome,
-    completed_event, record_tool_execution, requested_model_snapshot, tool_identity,
+    CompletedTool, PreparedToolFacts, ToolCallProjection, ToolExecutionInput, canonical_tool_id,
+    coarse_span_outcome, completed_event, record_tool_execution, requested_model_snapshot,
 };
 #[cfg(feature = "test-support")]
 pub use tool_call::{complete_projected_call, grep_output, tool_execution_span};

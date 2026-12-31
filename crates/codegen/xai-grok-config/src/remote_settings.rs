@@ -655,9 +655,6 @@ pub struct RemoteSettings {
     pub default_model: Option<String>,
     #[serde(default)]
     pub campaigns: Vec<CampaignOverride>,
-    /// When `Some(true)`, foreground commands that hit the default timeout are auto-backgrounded instead of killed.
-    #[serde(default)]
-    pub auto_background_on_timeout: Option<bool>,
     /// When `Some(false)`, foreground commands containing a background `&` operator are rejected.
     /// It is the fallback when no local `[toolset.bash] allow_background_operator` is set; absent uses the client default (allow).
     #[serde(default)]

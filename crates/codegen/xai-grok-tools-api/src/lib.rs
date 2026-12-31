@@ -97,8 +97,6 @@ pub use pb::{
     ToolStreamChunk,
     ToolSuccess,
     TruncationConfig,
-    // Version lifecycle warnings
-    VersionWarning,
     WholeReadPolicy,
 };
 

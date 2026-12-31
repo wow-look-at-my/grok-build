@@ -49,7 +49,6 @@ pub mod session_output_dirs;
 pub mod tool_taxonomy;
 pub mod types;
 pub mod util;
-pub mod versions;
 
 pub use attribution::{
     Auth401AttributionCallback, BEARER_SUFFIX_LEN, SharedAttributionCallback, ToolConsumer,

@@ -277,9 +277,8 @@ impl crate::types::tool_metadata::ToolMetadata for TaskTool {
         &DESC
     }
 
-    fn versioned_definition(
+    fn tool_definition(
         &self,
-        _contract_version: Option<&str>,
         client_name: &str,
         description_override: Option<&str>,
         renderer: &crate::types::template_renderer::TemplateRenderer,
@@ -287,7 +286,7 @@ impl crate::types::tool_metadata::ToolMetadata for TaskTool {
         input_schema: &serde_json::Value,
         effective_params: &serde_json::Value,
     ) -> crate::types::definition::ToolDefinition {
-        model_policy::task_versioned_definition(
+        model_policy::task_tool_definition(
             client_name,
             description_override,
             self.description_template(),
@@ -2449,7 +2448,6 @@ mod tests {
                 tc("bash", ToolKind::Execute),
                 tc("task", ToolKind::Task),
             ],
-            behavior_preset: None,
         };
         SubagentCapabilityMode::ReadOnly.filter_tool_config(&mut config);
         let ids: Vec<&str> = config.tools.iter().map(|t| t.id.as_str()).collect();
@@ -2471,7 +2469,6 @@ mod tests {
                 tc("search_replace", ToolKind::Edit),
                 tc("bash", ToolKind::Execute),
             ],
-            behavior_preset: None,
         };
         SubagentCapabilityMode::ReadWrite.filter_tool_config(&mut config);
         let ids: Vec<&str> = config.tools.iter().map(|t| t.id.as_str()).collect();
@@ -2490,7 +2487,6 @@ mod tests {
                 tc("search_replace", ToolKind::Edit),
                 tc("bash", ToolKind::Execute),
             ],
-            behavior_preset: None,
         };
         SubagentCapabilityMode::Execute.filter_tool_config(&mut config);
         let ids: Vec<&str> = config.tools.iter().map(|t| t.id.as_str()).collect();
@@ -2509,7 +2505,6 @@ mod tests {
                 tc("search_replace", ToolKind::Edit),
                 tc("bash", ToolKind::Execute),
             ],
-            behavior_preset: None,
         };
         SubagentCapabilityMode::All.filter_tool_config(&mut config);
         assert_eq!(config.tools.len(), 3);
@@ -2524,7 +2519,6 @@ mod tests {
                 tc("read_file", ToolKind::Read),
                 crate::registry::types::ToolConfig::from_id("mcp_custom_tool"),
             ],
-            behavior_preset: None,
         };
         SubagentCapabilityMode::ReadOnly.filter_tool_config(&mut config);
         let ids: Vec<&str> = config.tools.iter().map(|t| t.id.as_str()).collect();

@@ -25,8 +25,8 @@ pub mod streaming;
 pub mod tool;
 
 pub use context::{
-    BehaviorVersion, Cancellation, Cwd, ListToolsContext, SessionContext, ToolApprovalPolicy,
-    ToolCallContext, TraceContext, TypedExtensions, WorkspaceBindMetadata, WorkspaceViewerContext,
+    Cancellation, Cwd, ListToolsContext, SessionContext, ToolApprovalPolicy, ToolCallContext,
+    TraceContext, TypedExtensions, WorkspaceBindMetadata, WorkspaceViewerContext,
 };
 pub use dispatch::ToolDispatch;
 pub use error::{ToolError, ToolErrorKind};

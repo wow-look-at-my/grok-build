@@ -88,7 +88,6 @@ fn direct_origin_omits_the_model_unless_the_caller_knows_one() {
         None,
         None,
         "opaque",
-        None,
     );
     assert!(absent.requested_model().is_none());
     assert_eq!(absent.source(), InvocationSource::System);
@@ -99,11 +98,9 @@ fn direct_origin_omits_the_model_unless_the_caller_knows_one() {
         None,
         None,
         "opaque",
-        None,
     )
     .with_known_model("grok-4.6");
     assert_eq!(known.requested_model(), Some("grok-4.6"));
-    let blank =
-        ToolCallOrigin::model_call("call-3", "session", None, Some(String::new()), "id", None);
+    let blank = ToolCallOrigin::model_call("call-3", "session", None, Some(String::new()), "id");
     assert!(blank.requested_model().is_none());
 }
