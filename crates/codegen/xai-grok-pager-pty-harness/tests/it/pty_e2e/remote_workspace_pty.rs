@@ -141,7 +141,16 @@ async fn remote_workspace_pty() {
         bodies().contains("task-completed") || bodies().contains("completed (exit code: 0)")
     });
     let where_there = std::fs::read_to_string(root.join("where.txt")).unwrap_or_default();
-    assert_eq!(where_there.trim(), root.to_str().unwrap());
+    let last = bodies();
+    let answer = last.rfind("call_3").map(|at| {
+        let to = last.floor_char_boundary(at + 1500);
+        last[at..to].to_owned()
+    });
+    assert_eq!(
+        where_there.trim(),
+        root.to_str().unwrap(),
+        "the background command did not run: {answer:?}"
+    );
     woke.unwrap_or_else(|_| {
         panic!(
             "the background command did not wake the agent:\n{}",
