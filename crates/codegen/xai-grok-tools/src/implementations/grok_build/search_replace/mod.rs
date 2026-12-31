@@ -48,7 +48,7 @@ Two ways to name the old text:
 2. A block of any length, by its first and last line: put ONLY its first line in `${{ params.edit.old_string }}` and ONLY its last line in `${{ params.edit.old_string_end }}`. Everything from the first line through the last line becomes `${{ params.edit.new_string }}`. Never send the lines between them. Use this for every function, section or list you replace or delete.
 
 Example, a function on lines 120-159 replaced without sending its body:
-{"${{ params.edit.old_string }}": "fn parse(input: &str) -> Ast {", "${{ params.edit.old_string_end }}": "}",${% if params.edit.start_line and params.edit.end_line %} "${{ params.edit.start_line }}": 120, "${{ params.edit.end_line }}": 159,${% endif %} "${{ params.edit.new_string }}": "fn parse(input: &str) -> Ast {\n    Parser::new(input).run()\n}"}
+{"${{ params.edit.old_string }}": "fn parse(input: &str) -> Ast {", "${{ params.edit.old_string_end }}": "}",${% if params.edit.start_line and params.edit.end_line %} "${{ params.edit.start_line }}": 120, "${{ params.edit.end_line }}": 159,${% endif %} "${{ params.edit.new_string }}": "use crate::parser::parse;"}
 
 - The last line of a block is the first later line equal to `${{ params.edit.old_string_end }}`, with the same indentation.${% if params.edit.start_line and params.edit.end_line %} Set `${{ params.edit.start_line }}` and `${{ params.edit.end_line }}` from the read: they pick the right last line when several are equal, and a block that does not fit them changes nothing.${% endif %}
 ${% endif -%}
@@ -148,7 +148,7 @@ pub struct SearchReplaceInput {
     )]
     pub end_line: Option<u64>,
     #[schemars(
-        description = "The text to replace it with (must be different from the old text). An empty string deletes the old text."
+        description = "The text to replace it with (must be different from ${{ params.edit.old_string }}). An empty string deletes the old text."
     )]
     pub new_string: String,
     #[serde(
