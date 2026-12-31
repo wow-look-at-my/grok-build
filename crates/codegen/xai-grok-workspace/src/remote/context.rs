@@ -7,6 +7,8 @@ use base64::Engine as _;
 use sha2::Digest as _;
 use xai_grok_workspace_types::rpc::context::{ContextFile, ContextGit, ContextSnapshot};
 
+use crate::error::{WorkspaceError, WorkspaceResult};
+
 /// Instruction files, in lower case. Discovery accepts any case.
 const FILE_NAMES: &[&str] = &[
     "agents.md",
@@ -25,13 +27,23 @@ const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// The hub sends the snapshot in one frame, and base64 makes it larger.
 const MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
 
-pub(crate) struct Collected {
-    pub base: PathBuf,
-    pub snapshot: ContextSnapshot,
+/// The context of the workspace at `root`. Without files when `known` is still its fingerprint.
+pub(crate) async fn snapshot(
+    root: PathBuf,
+    known: Option<String>,
+) -> WorkspaceResult<ContextSnapshot> {
+    let imported = crate::discovery::discover_agents_md(&root, true)
+        .await
+        .into_iter()
+        .filter_map(|file| Some(PathBuf::from(file.get("file_path")?.as_str()?)))
+        .collect::<Vec<_>>();
+    xai_spawn::spawn_blocking(move || collect(&root, &imported, known.as_deref()))
+        .await
+        .map_err(|e| WorkspaceError::HubError(format!("context_snapshot failed: {e}")))
 }
 
 /// Read the context of the workspace at `root`. `imported` are instruction files that others import by path.
-pub(crate) fn collect(root: &Path, imported: &[PathBuf], known: Option<&str>) -> Collected {
+fn collect(root: &Path, imported: &[PathBuf], known: Option<&str>) -> ContextSnapshot {
     let repo = crate::git_repo::discover(root).ok();
     let base = repo
         .as_ref()
@@ -105,16 +117,13 @@ pub(crate) fn collect(root: &Path, imported: &[PathBuf], known: Option<&str>) ->
             })
             .collect()
     });
-    Collected {
-        snapshot: ContextSnapshot {
-            fingerprint,
-            base: base.to_string_lossy().into_owned(),
-            cwd,
-            git,
-            files,
-            skipped,
-        },
-        base,
+    ContextSnapshot {
+        fingerprint,
+        base: base.to_string_lossy().into_owned(),
+        cwd,
+        git,
+        files,
+        skipped,
     }
 }
 

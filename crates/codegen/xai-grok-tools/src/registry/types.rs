@@ -1494,6 +1494,36 @@ impl FinalizedToolset {
     /// Qualified registration id (`GrokBuild:read_file`) and managed behavior version.
     /// Lookup is by the finalized client-facing name. Unknown, custom, and dynamic
     /// registrations return `None`; callers use one opaque class instead of the alias.
+    /// The kind of a built-in tool. `None` for an MCP tool and for an unknown name.
+    pub fn builtin_kind(&self, client_name: &str) -> Option<ToolKind> {
+        let tools = self.tools.read();
+        let tool = tools.iter().find(|tool| tool.client_name == client_name)?;
+        (tool.namespace != ToolNamespace::MCP.to_string()).then(|| tool.metadata.kind())
+    }
+    /// The config that builds these built-in tools again, for a workspace server on another machine.
+    pub fn configs_of_kinds(&self, wanted: impl Fn(ToolKind) -> bool) -> Vec<ToolConfig> {
+        let tools = self.tools.read();
+        tools
+            .iter()
+            .filter(|tool| {
+                tool.namespace != ToolNamespace::MCP.to_string() && wanted(tool.metadata.kind())
+            })
+            .map(|tool| ToolConfig {
+                id: format!("{}:{}", tool.namespace, tool.id),
+                params: tool.effective_params.as_object().cloned(),
+                name_override: Some(tool.client_name.clone()),
+                params_name_overrides: Some(
+                    tool.reverse_params
+                        .iter()
+                        .map(|(client, canonical)| (canonical.clone(), client.clone()))
+                        .collect(),
+                ),
+                description_override: None,
+                behavior_version: None,
+                kind: Some(tool.metadata.kind()),
+            })
+            .collect()
+    }
     pub fn registered_identity(&self, client_name: &str) -> Option<RegisteredToolIdentity> {
         let tools = self.tools.read();
         let tool = tools.iter().find(|tool| tool.client_name == client_name)?;

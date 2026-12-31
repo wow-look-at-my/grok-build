@@ -52,6 +52,7 @@ pub mod scheduler_liveness;
 pub use restore_fetch::{EnsureCommitsOutcome, ensure_commits_reachable};
 pub use session::git::git_object_exists;
 pub(crate) mod bind_env;
+pub mod remote;
 pub mod rpc_envelope;
 pub mod sandbox;
 pub mod sandbox_mode;

@@ -18,6 +18,7 @@ use xai_grok_tools::notification::types::{ToolNotification, ToolNotificationHand
 use xai_grok_tools::registry::types::FinalizedToolset;
 use xai_grok_tools::types::output::ToolRunResult;
 use xai_grok_tools::types::resources::NotificationHandle;
+use xai_grok_tools::types::tool::ToolKind;
 use xai_grok_workspace_client::{WorkspaceClient, consume_stream_terminal};
 use xai_grok_workspace_types::rpc::WorkspaceRpc;
 use xai_grok_workspace_types::rpc::context::{ContextSnapshot, ContextSnapshotReq};
@@ -27,7 +28,7 @@ use xai_tool_runtime::{ToolCallContext, ToolError};
 
 use crate::error::{WorkspaceError, WorkspaceResult};
 pub use mirror::Mirror;
-pub(crate) use route::{Side, side_of};
+pub(crate) use route::Side;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -335,6 +336,11 @@ impl RemoteWorkspace {
             _events: events,
         });
         Ok(harness)
+    }
+
+    pub(crate) fn side_of(&self, kind: Option<ToolKind>, args: &Value) -> Side {
+        let home = xai_grok_tools::util::grok_home::grok_home();
+        route::side_of(kind, args, &home, &self.mirror.tree())
     }
 
     pub(crate) async fn call(

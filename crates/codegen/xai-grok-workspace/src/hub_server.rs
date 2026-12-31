@@ -700,6 +700,15 @@ impl WorkspaceRpcHandler {
                 let files = crate::discovery::discover_agents_md(&cwd, true).await;
                 Ok(Value::Array(files))
             }
+            <xai_grok_workspace_types::rpc::context::ContextSnapshotReq as WorkspaceRpc>::METHOD => {
+                let req: xai_grok_workspace_types::rpc::context::ContextSnapshotReq =
+                    serde_json::from_value(params).map_err(|e| {
+                        WorkspaceError::HubError(format!("invalid params for context_snapshot: {e}"))
+                    })?;
+                let snapshot =
+                    crate::remote::context::snapshot(self.workspace.root_cwd()?, req.known).await?;
+                serde_json::to_value(snapshot).map_err(|e| WorkspaceError::HubError(e.to_string()))
+            }
             <DiscoverPluginsReq as WorkspaceRpc>::METHOD => {
                 let cwd = self.workspace.root_cwd()?;
                 let plugins = crate::discovery::discover_plugins(

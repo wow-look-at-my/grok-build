@@ -511,7 +511,6 @@ impl FileStateTracker {
         *source = None;
     }
 
-
     pub async fn begin_prompt(&self, prompt_index: usize) {
         let mut current = self.current_prompt_index.lock().await;
         *current = Some(prompt_index);
