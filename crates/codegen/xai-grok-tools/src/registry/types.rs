@@ -66,10 +66,6 @@ pub struct ToolConfig {
     /// environment vs. the default host-shell description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description_override: Option<String>,
-    /// Per-tool behavior version override. Wins over `ToolServerConfig::behavior_preset`.
-    /// Only valid for version-managed tools (see `versions::MANAGED_TOOLS`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub behavior_version: Option<String>,
     /// The tool's capability category. Populated automatically by `for_tool::<T>()` / `From<&T: Tool>` and used by capability-mode enforcement to
     /// filter tools without a hardcoded ID mapping. `ToolKind` is `#[serde(other)]`, so an unknown deserialized `kind` becomes `Some(Other)`
     /// (dropped by restrictive modes) rather than an error — not a live path today since `kind` is auto-populated and `from_id` leaves it `None`.
@@ -183,10 +179,6 @@ impl<T: crate::types::tool_metadata::ToolMetadata + xai_tool_runtime::Tool> From
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ToolServerConfig {
     pub tools: Vec<ToolConfig>,
-    /// Behavior preset name (e.g. `"current"`, `"legacy-0.4.10"`).
-    /// Applied to all version-managed tools. Defaults to `"current"` when `None`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub behavior_preset: Option<String>,
 }
 #[derive(Clone)]
 pub struct SubagentSessionResources {
@@ -422,15 +414,6 @@ struct FinalizedTool {
     parse_input: Arc<
         dyn Fn(serde_json::Value) -> Result<ToolInput, xai_tool_runtime::ToolError> + Send + Sync,
     >,
-    /// Resolved behavior contract version for this tool (e.g. `"current"`,
-    /// `"legacy-0.4.10"`). `None` for unmanaged tools and dynamically
-    /// registered (MCP) tools.
-    contract_version: Option<String>,
-}
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RegisteredToolIdentity {
-    pub tool_id: String,
-    pub version: Option<String>,
 }
 /// Toolset produced by `ToolRegistryBuilder::finalize()`. The tools vector is wrapped in `parking_lot::RwLock` to allow
 /// concurrent read access (tool dispatch) with rare write access (MCP tool registration). The read guard is held only
@@ -834,20 +817,6 @@ impl ToolRegistryBuilder {
     /// Validate a client-proposed configuration. Returns errors (empty = valid).
     pub fn validate_config(&self, config: &ToolServerConfig) -> Vec<RequirementError> {
         let mut errors = vec![];
-        let preset_name = config.behavior_preset.as_deref().unwrap_or("current");
-        if crate::versions::lookup_preset(preset_name).is_none() {
-            errors.push(
-                RequirementError::new(
-                    "(global)",
-                    format!("unknown behavior_preset: \"{preset_name}\""),
-                )
-                .with_field_path("behavior_preset")
-                .with_expected("one of the registered behavior presets")
-                .with_bad_value(serde_json::Value::String(preset_name.to_owned()))
-                .with_category("behavior_preset"),
-            );
-            return errors;
-        }
         let mut resolved: Vec<(&ToolEntry, serde_json::Value)> = Vec::new();
         for tool_config in &config.tools {
             let Some(entry) = self.tools.get(tool_config.id.as_str()) else {
@@ -864,21 +833,6 @@ impl ToolRegistryBuilder {
                 );
                 continue;
             };
-            if let Err(message) = crate::versions::resolve_version(
-                preset_name,
-                &tool_config.id,
-                tool_config.behavior_version.as_deref(),
-            ) {
-                errors.push(
-                    RequirementError::new(tool_config.id.clone(), message)
-                        .with_field_path("behavior_version")
-                        .with_bad_value(serde_json::Value::String(
-                            tool_config.behavior_version.clone().unwrap_or_default(),
-                        ))
-                        .with_category("behavior_version"),
-                );
-                continue;
-            }
             if entry.metadata.kind() == ToolKind::UseTool
                 && let Some(mapping) = &tool_config.params_name_overrides
             {
@@ -1038,7 +992,6 @@ impl ToolRegistryBuilder {
         }
         let mcp_file_input_supported =
             self.mcp_file_input_preparation && ctx.fs.supports_bounded_read();
-        let preset_name = config.behavior_preset.as_deref().unwrap_or("current");
         let mut kind_to_name: HashMap<ToolKind, String> = HashMap::new();
         for tool_config in &config.tools {
             let Some(entry) = self.tools.get(&tool_config.id) else {
@@ -1053,7 +1006,7 @@ impl ToolRegistryBuilder {
                 continue;
             };
             let map = kind_params.entry(entry.kind).or_default();
-            let advertised = Self::advertised_input_schema(preset_name, entry, tool_config);
+            let advertised = Self::advertised_input_schema(entry, tool_config);
             if let Some(props) = advertised
                 .as_ref()
                 .unwrap_or(&entry.input_schema)
@@ -1215,21 +1168,6 @@ impl ToolRegistryBuilder {
         for tool_config in &config.tools {
             let entry = self.tools.remove(&tool_config.id).unwrap();
             (entry.register_in_local)(&local_registry);
-            let contract_version = crate::versions::resolve_version(
-                preset_name,
-                &tool_config.id,
-                tool_config.behavior_version.as_deref(),
-            )
-            .map_err(|e| {
-                vec![
-                    RequirementError::new(tool_config.id.clone(), e)
-                        .with_field_path("behavior_version")
-                        .with_bad_value(serde_json::Value::String(
-                            tool_config.behavior_version.clone().unwrap_or_default(),
-                        ))
-                        .with_category("behavior_version"),
-                ]
-            })?;
             let client_name = tool_config.resolve_client_name(&entry.id);
             let param_map = tool_config
                 .params_name_overrides
@@ -1248,8 +1186,7 @@ impl ToolRegistryBuilder {
                 );
             }
             let build_definition = |effective_params: &serde_json::Value| {
-                let mut definition = entry.metadata.versioned_definition(
-                    contract_version.as_deref(),
+                let mut definition = entry.metadata.tool_definition(
                     &client_name,
                     tool_config.description_override.as_deref(),
                     &renderer,
@@ -1296,7 +1233,6 @@ impl ToolRegistryBuilder {
                 input_schema: entry.input_schema,
                 reverse_params,
                 parse_input: Arc::from(entry.parse_input),
-                contract_version,
             });
         }
         let native_tool_names: std::collections::HashSet<String> = tools
@@ -1385,27 +1321,16 @@ impl ToolRegistryBuilder {
             workspace_viewer_ctx,
         })
     }
-    /// The input schema the tool advertises under its contract version and effective params, or `None` to keep the raw one.
-    /// The finalize loop reports version and params errors.
+    /// The input schema the tool advertises under its effective params, or `None` to keep the raw one.
+    /// The finalize loop reports params errors.
     fn advertised_input_schema(
-        preset_name: &str,
         entry: &ToolEntry,
         tool_config: &ToolConfig,
     ) -> Option<serde_json::Value> {
-        crate::versions::resolve_version(
-            preset_name,
-            &tool_config.id,
-            tool_config.behavior_version.as_deref(),
-        )
-        .ok()
-        .zip(compute_effective_params(entry, tool_config).ok())
-        .and_then(|(contract_version, effective_params)| {
-            entry.metadata.advertised_input_schema(
-                contract_version.as_deref(),
-                &entry.input_schema,
-                &effective_params,
-            )
-        })
+        let effective_params = compute_effective_params(entry, tool_config).ok()?;
+        entry
+            .metadata
+            .advertised_input_schema(&entry.input_schema, &effective_params)
     }
 }
 impl Drop for FinalizedToolset {
@@ -1491,19 +1416,16 @@ impl FinalizedToolset {
     pub fn tool_name_for_kind(&self, kind: ToolKind) -> Option<String> {
         self.renderer.tool_for_kind(kind).map(str::to_owned)
     }
-    /// Qualified registration id (`GrokBuild:read_file`) and managed behavior version.
+    /// Qualified registration id (`GrokBuild:read_file`).
     /// Lookup is by the finalized client-facing name. Unknown, custom, and dynamic
     /// registrations return `None`; callers use one opaque class instead of the alias.
-    pub fn registered_identity(&self, client_name: &str) -> Option<RegisteredToolIdentity> {
+    pub fn registered_tool_id(&self, client_name: &str) -> Option<String> {
         let tools = self.tools.read();
         let tool = tools.iter().find(|tool| tool.client_name == client_name)?;
         if tool.namespace == ToolNamespace::MCP.to_string() {
             return None;
         }
-        Some(RegisteredToolIdentity {
-            tool_id: format!("{}:{}", tool.namespace, tool.id),
-            version: tool.contract_version.clone(),
-        })
+        Some(format!("{}:{}", tool.namespace, tool.id))
     }
     /// Client-facing name for a canonical registry ID, honoring name overrides.
     pub fn tool_name_for_registry_id(&self, registry_id: &str) -> Option<String> {

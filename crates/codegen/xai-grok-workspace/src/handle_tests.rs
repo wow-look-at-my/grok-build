@@ -337,7 +337,6 @@ async fn build_session_routed_handlers_preserves_renamed_active_message_kind() {
             None,
             Some(ToolServerConfig {
                 tools: vec![renamed],
-                behavior_preset: None,
             }),
             CapabilityMode::All,
             None,
@@ -366,7 +365,6 @@ async fn build_session_routed_handlers_skips_invalid_client_name_without_panic()
             None,
             Some(ToolServerConfig {
                 tools: vec![renamed, tc("GrokBuild:grep", Some(ToolKind::Read))],
-                behavior_preset: None,
             }),
             CapabilityMode::All,
             None,
@@ -413,7 +411,6 @@ async fn resolver_advertises_tool_absent_from_connect_catalog() {
             None,
             Some(ToolServerConfig {
                 tools: vec![renamed],
-                behavior_preset: None,
             }),
             CapabilityMode::All,
             None,
@@ -484,7 +481,6 @@ async fn rebind_with_changed_explicit_toolset_reresolves_and_swaps() {
     renamed.name_override = Some("renamed_read".to_owned());
     let cfg = ToolServerConfig {
         tools: vec![renamed],
-        behavior_preset: None,
     };
     let fingerprint = serde_json::to_value(&cfg).ok();
     let (rebound, outcome) = handle
@@ -512,7 +508,6 @@ async fn rebind_without_explicit_toolset_reuses_existing() {
     renamed.name_override = Some("renamed_read".to_owned());
     let cfg = ToolServerConfig {
         tools: vec![renamed],
-        behavior_preset: None,
     };
     let session = handle
         .create_session_with_config(
@@ -548,7 +543,6 @@ async fn create_fingerprint_write_does_not_clobber_concurrent_rebind() {
     renamed.name_override = Some("renamed_read".to_owned());
     let cfg_b = ToolServerConfig {
         tools: vec![renamed],
-        behavior_preset: None,
     };
     let fp_b = serde_json::to_value(&cfg_b).ok();
     let (_, outcome) = handle
@@ -558,7 +552,6 @@ async fn create_fingerprint_write_does_not_clobber_concurrent_rebind() {
     assert_eq!(outcome, RebindOutcome::Reresolved);
     let fp_a = serde_json::to_value(&ToolServerConfig {
         tools: vec![tc("GrokBuild:list_dir", Some(ToolKind::ListDir))],
-        behavior_preset: None,
     })
     .ok();
     session.set_bind_tool_config_fingerprint_if_unset(fp_a);
@@ -923,7 +916,6 @@ fn explicit_cfg(name_override: &str) -> ToolServerConfig {
     renamed.name_override = Some(name_override.to_owned());
     ToolServerConfig {
         tools: vec![renamed],
-        behavior_preset: None,
     }
 }
 /// The background-capable toolset (execute, task-output, kill) that the restart-recovery and RPC-survival tests resolve.
@@ -938,7 +930,6 @@ pub(crate) fn background_capable_cfg() -> ToolServerConfig {
             ),
             tc("GrokBuild:kill_task", Some(ToolKind::KillTaskAction)),
         ],
-        behavior_preset: None,
     }
 }
 /// A minimal bash-kind [`TerminalRunRequest`] for `command`, writing output under `out_dir`.
@@ -2583,7 +2574,6 @@ async fn fork_session_inherits_parent_tool_config_when_none() {
     assert_eq!(child_ids, parent_ids);
     let new_parent_baseline = ToolServerConfig {
         tools: vec![tc("GrokBuild:read_file", Some(ToolKind::Read))],
-        behavior_preset: None,
     };
     let factory = handle.shared.session_factory.clone();
     let mcp_snapshot = handle.shared.mcp_tools_snapshot.load_full();
@@ -2623,7 +2613,6 @@ async fn fork_session_uses_explicit_tool_config_when_provided() {
             tc("GrokBuild:read_file", Some(ToolKind::Read)),
             tc("GrokBuild:list_dir", Some(ToolKind::ListDir)),
         ],
-        behavior_preset: None,
     };
     let child = handle
         .fork_session(fork_cfg_with(
@@ -2648,7 +2637,6 @@ async fn fork_session_uses_main_session_when_parent_session_id_is_none() {
     let handle = make_handle();
     let marker_config = ToolServerConfig {
         tools: vec![tc("GrokBuild:read_file", Some(ToolKind::Read))],
-        behavior_preset: None,
     };
     let main = handle.session("main").expect("main present");
     let factory = handle.shared.session_factory.clone();
@@ -2699,7 +2687,6 @@ async fn fork_session_all_child_drops_root_only_tools() {
             tc("GrokBuild:list_dir", Some(ToolKind::ActiveAgentMessage)),
             tc("GrokBuild:send_subagent_message", None),
         ],
-        behavior_preset: None,
     };
     let child = handle
         .fork_session(fork_cfg_with(
@@ -2730,7 +2717,6 @@ async fn fork_session_uses_named_parent_when_parent_session_id_is_set() {
     let handle = make_handle();
     let custom = ToolServerConfig {
         tools: vec![tc("GrokBuild:read_file", Some(ToolKind::Read))],
-        behavior_preset: None,
     };
     handle
         .fork_session(fork_cfg_with(
@@ -2919,7 +2905,6 @@ async fn fork_session_finalize_error_propagated() {
     let handle = make_handle();
     let bad = ToolServerConfig {
         tools: vec![tc("DoesNotExist:nope", Some(ToolKind::Read))],
-        behavior_preset: None,
     };
     let cfg = fork_cfg_with("bogus", CapabilityMode::ReadOnly, Some(bad), Some("main"));
     let err = handle
@@ -3010,10 +2995,7 @@ async fn fork_session_inheritance_arc_distinct() {
 #[tokio::test]
 async fn fork_session_empty_baseline_tools_succeeds() {
     let handle = make_handle();
-    let empty = ToolServerConfig {
-        tools: vec![],
-        behavior_preset: None,
-    };
+    let empty = ToolServerConfig { tools: vec![] };
     let child = handle
         .fork_session(fork_cfg_with(
             "empty",

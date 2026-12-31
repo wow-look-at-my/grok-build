@@ -1098,7 +1098,6 @@ mod tests {
                 tc("GrokBuild:kill_task", Some(ToolKind::KillTaskAction)),
                 tc("GrokBuild:monitor", Some(ToolKind::Monitor)),
             ],
-            behavior_preset: None,
         }
     }
     fn install_activity_feed(handle: &WorkspaceHandle) {

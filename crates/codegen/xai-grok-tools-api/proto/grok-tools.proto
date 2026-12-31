@@ -227,10 +227,6 @@ message FinalizeToolServerConfigRequest {
   /// TodoState, etc.
   optional string initial_tool_state_json = 4;
 
-  /// Behavior preset name (e.g. "current", "legacy-0.4.10").
-  /// Applied to all version-managed tools. Defaults to "current" when empty.
-  optional string behavior_preset = 5;
-
   /// Optional host callback address. When set, grok-tools-server dials this
   /// client-hosted gRPC endpoint during finalize and injects callback-backed
   /// resource views for notifications and subagents. The server accepts bare
@@ -246,7 +242,7 @@ message FinalizeToolServerConfigRequest {
   /// Only used when client_callback_addr is set.
   optional string client_callback_secret = 8;
 
-  reserved 9;
+  reserved 5, 9;
 }
 
 /// Per-tool configuration entry.
@@ -272,16 +268,13 @@ message ToolConfigEntry {
   /// Only include params that need overriding.
   map<string, string> params_name_overrides = 4;
 
-  /// Per-tool behavior version override (e.g. "legacy-0.4.10").
-  /// Wins over FinalizeToolServerConfigRequest.behavior_preset.
-  /// Only valid for version-managed tools.
-  optional string behavior_version = 5;
-
   /// Client-facing tool description override.
   /// When set, replaces the tool's built-in description entirely.
   /// The override string is still rendered through TemplateRenderer,
   /// so ${{ tools.by_kind.* }} variables resolve correctly.
   optional string description_override = 6;
+
+  reserved 5;
 }
 
 /// Structured validation details returned when finalize rejects a tool config.
@@ -307,20 +300,6 @@ message FinalizeConfigViolation {
   string category = 7;
 }
 
-/// Structured deprecation/lifecycle warning for a specific tool version
-/// or bundle. Informational only — does not affect control flow.
-message VersionWarning {
-  /// Fully-qualified tool ID (e.g. "GrokBuild:run_terminal_cmd").
-  /// Empty for bundle-level warnings.
-  string fq_tool_id = 1;
-  /// The deprecated version (e.g. "legacy-0.4.10").
-  string deprecated_version = 2;
-  /// Suggested replacement version (e.g. "current").
-  string replacement = 3;
-  /// Human-readable deprecation message.
-  string message = 4;
-}
-
 /// Status of the optional callback connection established during finalize.
 message CallbackStatus {
   bool connected = 1;
@@ -337,9 +316,7 @@ message FinalizeToolServerConfigResponse {
   /// Clients can use these to build tool schemas for the model.
   repeated ToolInfo tools = 3;
 
-  /// Deprecation/lifecycle warnings for resolved versions.
-  /// Empty when all versions are Active.
-  repeated VersionWarning version_warnings = 4;
+  reserved 4;
 
   /// Optional status for the finalize-time callback dial.
   optional CallbackStatus callback_status = 5;
@@ -607,9 +584,7 @@ message ExecutionMetadata {
   /// Tool version that executed
   string tool_version = 4;
 
-  /// Resolved behavior contract version for the tool that executed
-  /// (e.g. "current", "legacy-0.4.10"). Empty for unmanaged tools.
-  string contract_version = 5;
+  reserved 5;
 }
 
 /// Streaming output chunk
@@ -763,9 +738,7 @@ message ToolInfo {
   /// Generated from the tool's output types via schemars.
   string output_schema_json = 17;
 
-  /// Resolved behavior contract version for this tool (e.g. "current",
-  /// "legacy-0.4.10"). Empty for unmanaged tools.
-  string contract_version = 18;
+  reserved 18;
 
   /// Tool namespace (e.g. "GrokBuild", "OpenCode").
   /// Populated by ListTools pre-finalization from the fully-qualified

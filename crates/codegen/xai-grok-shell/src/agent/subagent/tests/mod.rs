@@ -2141,9 +2141,7 @@ fn summarize_tool_config_uses_name_override_and_strips_namespace() {
     grep.name_override = Some("alt_grep".to_string());
     let mcp = ToolConfig::from_id("MCP:custom");
     let config = ToolServerConfig {
-        tools: vec![read, read_dup, grep, mcp],
-        behavior_preset: None,
-    };
+        tools: vec![read, read_dup, grep, mcp],    };
     let summary = summarize_tool_config(&config);
     assert_eq!(
             summary.tool_names.get(&ToolKind::Read).unwrap(),

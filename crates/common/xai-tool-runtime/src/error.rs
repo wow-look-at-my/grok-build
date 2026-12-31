@@ -92,7 +92,6 @@ impl ToolErrorKind {
             Self::ServiceUnavailable => "service_unavailable",
             Self::NetworkError => "network_error",
             Self::Execution => "execution",
-            Self::BehaviorVersionUnsupported => "behavior_version_unsupported",
             Self::RenderLimited => "render_limited",
             Self::TerminalError => "terminal_error",
             Self::Custom => "custom",
@@ -388,19 +387,6 @@ impl From<ToolError> for ToolErrorWire {
                     tool_id,
                     message: err.detail,
                 }
-            }
-            ToolErrorKind::BehaviorVersionUnsupported => {
-                let tool_id = details_val
-                    .and_then(|d| d.get("tool_id"))
-                    .and_then(|v| v.as_str())
-                    .and_then(|s| ToolId::new(s).ok())
-                    .unwrap_or_else(|| ToolId::new("unknown").unwrap());
-                let requested = details_val
-                    .and_then(|d| d.get("requested"))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("unknown")
-                    .to_owned();
-                Self::BehaviorVersionUnsupported { tool_id, requested }
             }
             ToolErrorKind::RenderLimited => {
                 let tool_id = details_val
