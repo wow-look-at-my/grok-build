@@ -21,10 +21,13 @@ impl LostThinking {
         }
     }
 
+    pub(crate) fn is_due(&self) -> bool {
+        self.silent_calls >= FIRST_REPAIR_AFTER << self.repairs.min(MAX_DOUBLINGS)
+    }
+
     /// The length of the run that makes a repair due. Taking it starts a new run.
     pub(crate) fn take_due(&mut self) -> Option<u32> {
-        let wait = FIRST_REPAIR_AFTER << self.repairs.min(MAX_DOUBLINGS);
-        if self.silent_calls < wait {
+        if !self.is_due() {
             return None;
         }
         self.repairs += 1;

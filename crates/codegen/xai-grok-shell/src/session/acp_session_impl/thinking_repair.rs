@@ -19,6 +19,9 @@ impl SessionActor {
     /// Fold the history to text when the model stopped thinking, so it has no steps without
     /// thoughts to copy. Returns true when it changed the history.
     pub(super) async fn repair_lost_thinking(&self) -> bool {
+        if !self.lost_thinking.lock().is_due() || !self.history_has_signed_thoughts().await {
+            return false;
+        }
         let Some(silent_calls) = self.lost_thinking.lock().take_due() else {
             return false;
         };
@@ -36,5 +39,14 @@ impl SessionActor {
             })),
         );
         true
+    }
+
+    /// Only a signed thought can be refused. A history without one has lost nothing, and a fold
+    /// would only cost its prompt cache.
+    async fn history_has_signed_thoughts(&self) -> bool {
+        let history = self.chat_state_handle.get_conversation().await;
+        history.iter().any(|item| {
+            matches!(item, ConversationItem::Reasoning(thought) if thought.encrypted_content.is_some())
+        })
     }
 }

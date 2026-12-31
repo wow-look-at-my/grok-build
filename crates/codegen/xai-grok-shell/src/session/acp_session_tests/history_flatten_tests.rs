@@ -224,9 +224,10 @@ async fn a_gemini_history_is_folded_after_a_run_of_calls_without_thinking() {
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async {
-            for (model, repaired) in [
-                ("openrouter/google/gemini-4-neon", true),
-                ("anthropic/claude-opus-5.5", false),
+            for (model, signed, repaired) in [
+                ("openrouter/google/gemini-4-neon", true, true),
+                ("openrouter/google/gemini-4-neon", false, false),
+                ("anthropic/claude-opus-5.5", true, false),
             ] {
                 let (gateway_tx, _) = mpsc::unbounded_channel::<xai_acp_lib::AcpClientMessage>();
                 let (persistence_tx, _) = mpsc::unbounded_channel::<PersistenceMsg>();
@@ -235,9 +236,11 @@ async fn a_gemini_history_is_folded_after_a_run_of_calls_without_thinking() {
                 let mut cfg = actor.chat_state_handle.get_sampling_config().await.unwrap();
                 cfg.model = model.to_owned();
                 actor.chat_state_handle.update_sampling_config(cfg);
-                actor
-                    .chat_state_handle
-                    .replace_conversation(history_with_provider_state());
+                let mut history = history_with_provider_state();
+                if !signed {
+                    history.retain(|item| !matches!(item, ConversationItem::Reasoning(_)));
+                }
+                actor.chat_state_handle.replace_conversation(history);
 
                 for _ in 0..3 {
                     actor.record_call_thinking(Some(0)).await;
