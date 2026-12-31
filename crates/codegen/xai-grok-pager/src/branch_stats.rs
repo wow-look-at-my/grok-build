@@ -53,6 +53,10 @@ fn lock_cache() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Entry>> {
 /// Cached stats for `cwd`. Starts an off-thread refresh when none runs for `cwd`
 /// and the cooldown of the last one is over. Never blocks.
 pub fn branch_stats_lazy(cwd: &Path) -> Option<BranchStats> {
+    // The folder of a remote workspace has no commits to count here.
+    if xai_grok_workspace::remote::active().is_some() {
+        return None;
+    }
     lazy_with(cwd, |cwd| compute(cwd, LineStats::Cached))
 }
 

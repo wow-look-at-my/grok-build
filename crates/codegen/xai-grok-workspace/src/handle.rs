@@ -418,16 +418,6 @@ pub(crate) enum SwapOutcome {
 pub struct WorkspaceHandle {
     pub(crate) shared: Arc<WorkspaceShared>,
 }
-type AcknowledgedNotifyChannel = (
-    xai_grok_tools::notification::types::ToolNotificationHandle,
-    tokio::sync::mpsc::UnboundedReceiver<
-        xai_grok_tools::notification::AcknowledgedToolNotification,
-    >,
-);
-/// Builds with no forwarder. They must not open the channel, because an unread one blocks every delete.
-fn acknowledged_notify_channel(_enabled: bool) -> Option<AcknowledgedNotifyChannel> {
-    None
-}
 /// Client-fs resolution base: request paths resolve against `base`, and `canonical` is its canonicalized form used for containment checks.
 #[derive(Debug)]
 pub(crate) struct ClientFsBase {
@@ -613,6 +603,7 @@ impl WorkspaceHandle {
             default_tool_config: config.default_tool_config,
             require_explicit_toolset: config.require_explicit_toolset,
             confine_fs_to_workspace_root: config.confine_fs_to_workspace_root,
+            project_env: config.project_env,
             tool_approval: config.tool_approval,
             host_kind: config.host_kind,
             root_cwd: config.root_cwd.clone(),
@@ -848,7 +839,7 @@ impl WorkspaceHandle {
         let config = tool_config.unwrap_or_else(|| self.shared.default_tool_config.clone());
         let mcp_snapshot = self.shared.mcp_tools_snapshot.load_full();
         let hub_snapshot = self.shared.hub_tools_snapshot.load_full();
-        let system_notify_channel = acknowledged_notify_channel(system_notifications);
+        let system_notify_channel = crate::system_notify::channel(system_notifications);
         let system_notify_handle = system_notify_channel.as_ref().map(|(h, _)| h.clone());
         let (effective, toolset, terminal_backend) = {
             let _span = LocalSpan::enter_with_local_parent("tool_server.toolset_resolve")
@@ -887,6 +878,7 @@ impl WorkspaceHandle {
             system_notify_channel,
         ));
         self.insert_session_guarded(&session)?;
+        crate::system_notify::start(&self.shared, &session);
         tracing::info!(session_id = %session.session_id(), "create_session: new session created");
         record_toolset_swap(
             &self.shared.activity_tracker,
@@ -1637,13 +1629,19 @@ impl WorkspaceHandle {
             + self.upload_queue_pending()
     }
     /// Bookkeeping for a cancelled in-flight tool call: marks it as completed in the activity tracker.
-    /// Does **not** abort execution of the tool; nothing carries a `CancellationToken` to it yet.
+    /// The SDK drops the tool's future. A command outlives that, so it is killed here.
     pub fn cancel_tool_call(&self, session_id: &str, call_id: &str) {
         self.shared.activity_tracker.tool_call_completed(
             call_id,
             Some(session_id),
             xai_grok_session_events::ToolOutcome::Cancelled,
         );
+        let (workspace, session, call) = (self.clone(), session_id.to_owned(), call_id.to_owned());
+        xai_spawn::spawn(async move {
+            if let Ok(terminal) = workspace.session_terminal(&session).await {
+                terminal.kill_foreground_command(&call).await;
+            }
+        });
         tracing::info!(%session_id, %call_id, "cancel_tool_call: marked as completed");
     }
     /// Cancel all in-flight tool calls for a session.
@@ -3033,6 +3031,7 @@ impl WorkspaceHandle {
             session.set_path_virtualization(mapping.clone());
         }
         self.insert_session_guarded(&session)?;
+        crate::system_notify::start(&self.shared, &session);
         record_toolset_swap(&self.shared.activity_tracker, "fork", session.session_id());
         self.finalize_session_setup(&session).await;
         Ok(session)
@@ -3351,13 +3350,17 @@ impl WorkspaceHandle {
                         "session.bind: resolving workspace session toolset"
                     );
                     let bind_cwd_for_rebind = bind_cwd.clone();
-                    let session_env = path_virt
-                        .as_ref()
-                        .and_then(|v| crate::bind_env::bind_session_env(
-                            v.real_root(),
-                            &sid_str,
-                        ))
-                        .unwrap_or_default();
+                    let mut session_env = ws.shared.project_env.clone();
+                    session_env
+                        .extend(
+                            path_virt
+                                .as_ref()
+                                .and_then(|v| crate::bind_env::bind_session_env(
+                                    v.real_root(),
+                                    &sid_str,
+                                ))
+                                .unwrap_or_default(),
+                        );
                     let expected_jwt_file = session_env
                         .get(crate::bind_env::TERMINAL_JWT_FILE)
                         .cloned();
@@ -4463,6 +4466,8 @@ pub struct LocalWorkspaceConnectOptions {
     /// Confine `example.invalid/fs/*` resolution to the workspace root (remote
     /// sandboxes, where the root is a tenant boundary).
     pub confine_fs_to_workspace_root: bool,
+    /// See [`WorkspaceConfig::project_env`](crate::config::WorkspaceConfig::project_env).
+    pub project_env: std::collections::HashMap<String, String>,
     /// MCP servers every admitted hub session binds; hot-swappable via
     /// [`WorkspaceHandle::reload_bind_mcp`].
     pub bind_mcp: Option<crate::config::BindMcpConfig>,
@@ -4526,6 +4531,7 @@ pub(crate) async fn build_local_workspace(
         diag,
         require_explicit_toolset,
         confine_fs_to_workspace_root,
+        project_env,
         bind_mcp,
         on_handshake_refused,
         host_kind,
@@ -4575,6 +4581,7 @@ pub(crate) async fn build_local_workspace(
     ws_config.project_lsp_trusted = project_lsp_trusted;
     ws_config.require_explicit_toolset = require_explicit_toolset || host_kind.is_hub_only();
     ws_config.confine_fs_to_workspace_root = confine_fs_to_workspace_root;
+    ws_config.project_env = project_env;
     ws_config.bind_mcp = bind_mcp;
     if host_kind.is_hub_only() {
         ws_config.auth_provider = None;
@@ -5158,6 +5165,7 @@ impl WorkspaceHandle {
             project_lsp_trusted,
             require_explicit_toolset: false,
             confine_fs_to_workspace_root: false,
+            project_env: Default::default(),
             bind_mcp: None,
             tool_approval: crate::permission::ToolApprovalGate::Off,
             host_kind: Default::default(),
@@ -5204,6 +5212,7 @@ impl WorkspaceHandle {
             project_lsp_trusted: true,
             require_explicit_toolset: false,
             confine_fs_to_workspace_root: false,
+            project_env: Default::default(),
             bind_mcp: None,
             tool_approval: crate::permission::ToolApprovalGate::Off,
             host_kind: Default::default(),

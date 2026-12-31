@@ -609,7 +609,7 @@ impl MvpAgent {
         let workspace_ops = self.workspace_ops.borrow();
         let workspace = workspace_ops
             .as_ref()
-            .and_then(|ops| ops.workspace_handle());
+            .map(|ops| ops.session_host());
         let counts = self.session_registry.counts();
         RegistrySnapshot {
             sessions: self.resident_count(),

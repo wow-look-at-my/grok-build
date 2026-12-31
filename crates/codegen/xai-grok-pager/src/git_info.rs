@@ -273,6 +273,11 @@ fn lookup_worktree_record(cwd: &Path) -> (Option<String>, Option<PathBuf>) {
 }
 
 fn collapse_home(path: &Path) -> String {
+    if let Some(shown) =
+        xai_grok_workspace::remote::active().and_then(|remote| remote.shown_path(path))
+    {
+        return shown;
+    }
     collapse_home_path(path, home_dir().as_deref().map(Path::new))
 }
 

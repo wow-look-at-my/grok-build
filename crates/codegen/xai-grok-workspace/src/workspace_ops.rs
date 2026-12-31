@@ -5,7 +5,7 @@
 //! - **`Local`**: extensions dispatch through [`WorkspaceHandle`]; tool calls dispatch through the workspace session's [`FinalizedToolset`].
 //!   The toolset is installed via [`WorkspaceOps::bind_local_session`] after the agent is built.
 //!
-//! - **`Proxy`**: everything routes through hub WebSocket to a remote workspace server.
+//! - **`Proxy`**: requests and project tools go to a workspace server on another machine. The agent's own tools stay here.
 //!
 //! ## Type safety
 //!
@@ -24,11 +24,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::Write;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use xai_computer_hub_sdk::ToolHarness;
 use xai_grok_tools::types::output::ToolRunResult;
 use xai_grok_tools::types::resources::SessionFolder;
-use xai_grok_workspace_client::{WorkspaceClient, is_transport_fatal};
+use xai_grok_workspace_client::WorkspaceClient;
 pub use xai_grok_workspace_types::rpc::agents_md::DiscoverAgentsMdReq;
 pub use xai_grok_workspace_types::rpc::code_nav::{
     CodeFindDefinitionsReq, CodeFindReferencesReq, CodeGotoDefinitionReq, CodeGotoReferencesReq,
@@ -1515,8 +1513,11 @@ impl WorkspaceOp for WorktreeDbStatsReq {
 pub enum WorkspaceOps {
     /// Local in-process mode: extensions dispatch through the handle, tool calls through the workspace session's toolset.
     Local { handle: WorkspaceHandle },
-    /// Proxy mode: routes through hub RPC.
-    Proxy { client: WorkspaceClient },
+    /// Proxy mode: the project is on the remote. `local` runs the tools that hold the agent's own state.
+    Proxy {
+        remote: Arc<crate::remote::RemoteWorkspace>,
+        local: WorkspaceHandle,
+    },
 }
 impl WorkspaceOps {
     /// Extensions dispatch through the handle immediately.
@@ -1525,15 +1526,21 @@ impl WorkspaceOps {
     pub fn local(handle: WorkspaceHandle) -> Self {
         Self::Local { handle }
     }
-    pub fn proxy(harness: Arc<ToolHarness>) -> Self {
-        Self::Proxy {
-            client: WorkspaceClient::new((*harness).clone()),
+    pub fn proxy(remote: Arc<crate::remote::RemoteWorkspace>, local: WorkspaceHandle) -> Self {
+        Self::Proxy { remote, local }
+    }
+    /// The remote workspace (proxy mode only).
+    pub fn remote(&self) -> Option<&Arc<crate::remote::RemoteWorkspace>> {
+        match self {
+            Self::Proxy { remote, .. } => Some(remote),
+            Self::Local { .. } => None,
         }
     }
-    /// The same `Arc<AtomicBool>` should be wired into the harness builder's `on_reconnect` callback so reconnects reset the flag.
-    pub fn proxy_with_connected(harness: Arc<ToolHarness>, connected: Arc<AtomicBool>) -> Self {
-        Self::Proxy {
-            client: WorkspaceClient::with_connected_flag((*harness).clone(), connected),
+    /// The handle in this process that holds the sessions' own toolsets, in both modes.
+    pub fn session_host(&self) -> &WorkspaceHandle {
+        match self {
+            Self::Local { handle } => handle,
+            Self::Proxy { local, .. } => local,
         }
     }
     /// Whether this handle routes through the server (proxy mode).
@@ -1543,7 +1550,7 @@ impl WorkspaceOps {
     /// Access the underlying workspace RPC client (proxy mode only).
     pub fn client(&self) -> Option<&WorkspaceClient> {
         match self {
-            Self::Proxy { client } => Some(client),
+            Self::Proxy { remote, .. } => Some(remote.control()),
             Self::Local { .. } => None,
         }
     }
@@ -1559,7 +1566,7 @@ impl WorkspaceOps {
     /// Last writer wins, so a caller binds only once it owns the id: the shell binds from the installer after
     /// the registry accepts the install, not from the spawning actor, so overlapping installs do not race here;
     /// the actor re-binds only as the owner, on its own rebuild.
-    /// Returns whether a binding was taken: `false` in proxy mode, where there is nothing to bind.
+    /// Returns whether a binding was taken. In proxy mode the remote half binds at the session's first remote call.
     pub fn bind_local_session(
         &self,
         session_id: &str,
@@ -1568,9 +1575,10 @@ impl WorkspaceOps {
         toolset: Arc<xai_grok_tools::registry::types::FinalizedToolset>,
         viewer_ctx: Option<xai_tool_runtime::WorkspaceViewerContext>,
     ) -> WorkspaceResult<bool> {
-        let Self::Local { handle } = self else {
-            return Ok(false);
-        };
+        let handle = self.session_host();
+        if let Self::Proxy { remote, .. } = self {
+            remote.track(session_id, &cwd, Arc::clone(&toolset));
+        }
         for _ in 0..2 {
             if handle.replace_session_toolset_if_mapped(session_id, Arc::clone(&toolset)) {
                 return Ok(true);
@@ -1593,27 +1601,29 @@ impl WorkspaceOps {
         }
         Err(WorkspaceError::SessionNotFound(session_id.to_owned()))
     }
-    /// Release the workspace session. No-op in proxy mode.
+    /// Release the workspace session, and its remote half in proxy mode.
     pub fn end_local_session(&self, session_id: &str) {
-        let Self::Local { handle } = self else {
-            return;
-        };
+        let handle = self.session_host();
+        if let Self::Proxy { remote, .. } = self {
+            remote.end(session_id);
+        }
         handle.on_session_ended(session_id);
         if let Err(e) = handle.drop_session(session_id, session_id) {
             tracing::debug!(%session_id, error = %e, "end_local_session: drop_session failed (expected if never bound)");
         }
     }
     /// [`Self::end_local_session`] only while `bound` is still the session's toolset; returns whether
-    /// it released. `false` in proxy mode.
+    /// it released.
     pub fn end_local_session_if_bound(
         &self,
         session_id: &str,
         bound: &Arc<xai_grok_tools::registry::types::FinalizedToolset>,
     ) -> bool {
-        let Self::Local { handle } = self else {
-            return false;
-        };
-        handle.drop_session_if_bound(session_id, bound)
+        let released = self.session_host().drop_session_if_bound(session_id, bound);
+        if released && let Self::Proxy { remote, .. } = self {
+            remote.end(session_id);
+        }
+        released
     }
     pub async fn on_before_turn(
         &self,
@@ -1643,30 +1653,17 @@ impl WorkspaceOps {
             }
         }
     }
-    pub async fn rpc_raw(&self, method: &str, params: Value) -> WorkspaceResult<Value> {
-        let client = match self {
-            Self::Proxy { client } => client,
-            Self::Local { .. } => {
-                return Err(WorkspaceError::HubError(
-                    "rpc not available in local mode".into(),
-                ));
-            }
-        };
-        client
-            .rpc_raw(method, params)
-            .await
-            .map_err(|e| WorkspaceError::HubError(e.to_string()))
-    }
-    async fn rpc<R: WorkspaceRpc>(&self, req: &R) -> WorkspaceResult<R::Response> {
-        let params = serde_json::to_value(req)
-            .map_err(|e| WorkspaceError::HubError(format!("serialize failed: {e}")))?;
-        let terminal = self.rpc_raw(R::METHOD, params).await?;
-        let envelope: crate::rpc_envelope::RpcEnvelope<R::Response> =
-            serde_json::from_value(terminal)
-                .map_err(|e| WorkspaceError::HubError(format!("envelope parse failed: {e}")))?;
-        envelope
-            .into_result()
-            .map_err(crate::rpc_envelope::rpc_error_to_workspace)
+    async fn rpc<R: WorkspaceRpc>(
+        &self,
+        req: &R,
+        session_id: Option<&str>,
+    ) -> WorkspaceResult<R::Response> {
+        match self {
+            Self::Proxy { remote, .. } => remote.rpc(req, session_id).await,
+            Self::Local { .. } => Err(WorkspaceError::HubError(
+                "rpc not available in local mode".into(),
+            )),
+        }
     }
     /// Dispatch a typed operation in either local or proxy mode. The server handler owns session context, so `session_id` is only needed for local `execute()`.
     pub async fn dispatch<Op: WorkspaceOp>(
@@ -1681,24 +1678,24 @@ impl WorkspaceOps {
         tracing::debug!(method = Op::METHOD, mode, "WorkspaceOps::dispatch");
         match self {
             Self::Local { handle } => op.execute(handle, session_id).await,
-            Self::Proxy { .. } => self.rpc(op).await,
+            Self::Proxy { remote, .. } => remote.rpc(op, session_id).await,
         }
     }
     pub async fn workspace_info(&self) -> WorkspaceResult<Value> {
-        self.rpc(&WorkspaceInfoReq {}).await
+        self.rpc(&WorkspaceInfoReq {}, None).await
     }
     /// Server binary version without an RPC round-trip: own version in local mode, the hub bind report in proxy mode.
     /// It is `None` before the first bind or against servers predating the field.
     pub fn server_version(&self) -> Option<String> {
         match self {
             Self::Local { .. } => Some(xai_grok_version::version().to_owned()),
-            Self::Proxy { client } => client.server_binary_version(),
+            Self::Proxy { remote, .. } => remote.control().server_binary_version(),
         }
     }
     /// **DEPRECATED**: Use [`Self::git_status_ext`] with `format: GitStatusFormat::Prompt` instead.
     /// This method will be removed in a future release.
     pub async fn git_status(&self) -> WorkspaceResult<Value> {
-        self.rpc(&GitStatusReq {}).await
+        self.rpc(&GitStatusReq {}, None).await
     }
     /// `GitStatusExtReq` implements `WorkspaceOp`, so this dispatches in both modes rather than being proxy-only.
     /// `GitStatusFormat::Prompt` gives the compact JSON string output that replaces the deprecated `git_status()`.
@@ -1718,38 +1715,38 @@ impl WorkspaceOps {
         wire_to_hook_registry(&wire)
     }
     pub async fn begin_prompt(&self, session_id: &str, prompt_index: usize) -> WorkspaceResult<()> {
-        self.rpc(&BeginPromptReq {
+        let request = BeginPromptReq {
             session_id: session_id.to_owned(),
             prompt_index,
-        })
-        .await
+        };
+        self.rpc(&request, Some(session_id)).await
     }
     pub async fn end_prompt(&self, session_id: &str, prompt_index: usize) -> WorkspaceResult<()> {
-        self.rpc(&EndPromptReq {
+        let request = EndPromptReq {
             session_id: session_id.to_owned(),
             prompt_index,
-        })
-        .await
+        };
+        self.rpc(&request, Some(session_id)).await
     }
     pub async fn get_rewind_points(
         &self,
         session_id: &str,
     ) -> WorkspaceResult<Vec<crate::session::file_state::RewindPoint>> {
-        self.rpc(&GetRewindPointsReq {
+        let request = GetRewindPointsReq {
             session_id: session_id.to_owned(),
-        })
-        .await
+        };
+        self.rpc(&request, Some(session_id)).await
     }
     pub async fn rewind_to(
         &self,
         session_id: &str,
         target_prompt_index: usize,
     ) -> WorkspaceResult<crate::session::file_state::FileRewindResponse> {
-        self.rpc(&RewindToReq {
+        let request = RewindToReq {
             session_id: session_id.to_owned(),
             target_prompt_index,
-        })
-        .await
+        };
+        self.rpc(&request, Some(session_id)).await
     }
     pub async fn put_files(&self, req: PutFilesReq) -> WorkspaceResult<PutFilesRes> {
         self.dispatch(&req, None).await
@@ -1771,7 +1768,7 @@ impl WorkspaceOps {
         self.call_tool_with_context(name, args, session_id, ctx)
             .await
     }
-    /// Local dispatch keeps the caller's context. The proxy hop cannot carry a slot, so it is not serialized.
+    /// Local dispatch keeps the caller's context. The remote hop carries only the call id.
     pub async fn call_tool_with_context(
         &self,
         name: &str,
@@ -1779,8 +1776,9 @@ impl WorkspaceOps {
         session_id: Option<&str>,
         ctx: xai_tool_runtime::ToolCallContext,
     ) -> Result<ToolRunResult, xai_tool_runtime::ToolError> {
-        match self {
-            Self::Local { handle } => {
+        {
+            {
+                let handle = self.session_host();
                 let session_id = session_id.ok_or_else(|| {
                     xai_tool_runtime::ToolError::custom(
                         "missing_session",
@@ -1796,36 +1794,24 @@ impl WorkspaceOps {
                         ),
                     )
                 })?;
-                session.toolset().call_with_context(name, args, ctx).await
-            }
-            Self::Proxy { client } => {
-                if !client.is_connected() {
-                    return Err(xai_tool_runtime::ToolError::network_error(
-                        "The workspace server connection was lost. \
-                         Please restart your session to reconnect.",
-                    ));
-                }
-                let tool_id = xai_tool_protocol::ToolId::new(name).map_err(|e| {
-                    xai_tool_runtime::ToolError::custom(
-                        "hub_proxy_error",
-                        format!("invalid tool name: {e}"),
-                    )
-                })?;
-                let proxy_ctx = xai_tool_runtime::ToolCallContext::new(ctx.call_id.clone());
-                let mut stream = client.harness().call(tool_id, args, proxy_ctx).await;
-                let typed = crate::hub_channel::consume_stream_terminal(&mut stream)
-                    .await
-                    .inspect_err(|e| {
-                        if is_transport_fatal(e) {
-                            client.mark_disconnected();
+                let toolset = session.toolset();
+                let Self::Proxy { remote, .. } = self else {
+                    return toolset.call_with_context(name, args, ctx).await;
+                };
+                use crate::remote::Side;
+                match remote.side_of(toolset.builtin_kind(name), &args) {
+                    Side::Local => toolset.call_with_context(name, args, ctx).await,
+                    Side::Remote => remote.call(name, args, session_id, &ctx).await,
+                    Side::LocalThenRemote => {
+                        let call_id = ctx.call_id.clone();
+                        let here = toolset.call_with_context(name, args.clone(), ctx).await?;
+                        if !here.output.is_unknown_task() {
+                            return Ok(here);
                         }
-                    })?;
-                serde_json::from_value::<ToolRunResult>(typed.value).map_err(|e| {
-                    xai_tool_runtime::ToolError::custom(
-                        "tool_result_deserialize",
-                        format!("tool result deserialization failed: {e}"),
-                    )
-                })
+                        let ctx = xai_tool_runtime::ToolCallContext::new(call_id);
+                        remote.call(name, args, session_id, &ctx).await
+                    }
+                }
             }
         }
     }

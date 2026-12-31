@@ -11240,6 +11240,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "xai-computer-hub-server"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "futures",
+ "parking_lot 0.13.0",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid",
+ "xai-computer-hub-sdk",
+ "xai-spawn",
+ "xai-tool-protocol",
+ "xai-tool-runtime",
+ "xai-tool-types",
+]
+
+[[package]]
 name = "xai-crash-handler"
 version = "0.1.0"
 dependencies = [
@@ -12689,6 +12712,7 @@ dependencies = [
  "xai-grok-version",
  "xai-grok-voice",
  "xai-grok-workspace",
+ "xai-grok-workspace-types",
  "xai-hooks-plugins-types",
  "xai-hunk-tracker",
  "xai-interjection-core",
@@ -13101,6 +13125,7 @@ dependencies = [
  "serde_json",
  "sha1 0.10.6",
  "sha2 0.10.9",
+ "shellexpand",
  "smallvec",
  "strum 0.27.2",
  "tempfile",
@@ -13120,6 +13145,7 @@ dependencies = [
  "xai-codebase-graph",
  "xai-computer-hub-mcp-adapter",
  "xai-computer-hub-sdk",
+ "xai-computer-hub-server",
  "xai-dirs",
  "xai-fast-worktree",
  "xai-file-utils",

@@ -625,9 +625,8 @@ pub async fn run_agent_server(
     let listener = TcpListener::bind(config.bind_addr).await?;
     info!("Agent server listening on ws://{}/ws", config.bind_addr);
     info!(
-        "Clients should connect with: --remote ws://{}:{}/ws --secret <token>",
-        config.bind_addr.ip(),
-        config.bind_addr.port()
+        "Clients connect to ws://{}/ws with the secret as a bearer token",
+        config.bind_addr
     );
 
     axum::serve(

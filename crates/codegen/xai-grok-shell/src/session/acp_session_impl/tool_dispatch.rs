@@ -353,6 +353,48 @@ impl SessionActor {
         tool_call_id
     }
 
+    /// Run a `!` command on the remote machine, through the session's own execute tool.
+    async fn run_remote_bash(
+        &self,
+        tool_call_id: &acp::ToolCallId,
+        command: &str,
+    ) -> Result<TerminalRunResult, String> {
+        use xai_grok_tools::types::tool::ToolKind;
+        let toolset = self.agent.borrow().tool_bridge().toolset();
+        let name = toolset
+            .tool_name_for_kind(ToolKind::Execute)
+            .ok_or("this agent has no tool that runs commands on the remote machine")?;
+        let ctx = xai_tool_runtime::ToolCallContext::new(
+            xai_tool_protocol::ToolCallId::new(tool_call_id.0.as_ref())
+                .map_err(|e| e.to_string())?,
+        );
+        let args = serde_json::json!({
+            "command": command,
+            "description": "Run the user's command",
+        });
+        let session_id = self.session_id_string();
+        let result = self
+            .workspace_ops
+            .call_tool_with_context(&name, args, Some(&session_id), ctx)
+            .await
+            .map_err(|e| e.to_string())?;
+        match result.output {
+            ToolsToolOutput::Bash(bash) => Ok(TerminalRunResult {
+                combined_output: String::from_utf8_lossy(&bash.output).into_owned(),
+                exit_code: Some(bash.exit_code),
+                timed_out: bash.timed_out,
+                signal: bash.signal,
+                ..Default::default()
+            }),
+            // The command takes long, and the server moved it to the background.
+            _ => Ok(TerminalRunResult {
+                combined_output: result.prompt_text,
+                exit_code: Some(0),
+                ..Default::default()
+            }),
+        }
+    }
+
     /// Run a `!` command to its end and close its execute block.
     async fn run_user_bash(
         &self,
@@ -370,7 +412,15 @@ impl SessionActor {
             output_file: None, // No file logging for interactive bash mode
         };
 
-        let result = self.tool_context.terminal.run(request).await;
+        let result = match self.workspace_ops.remote() {
+            Some(_) => self.run_remote_bash(&tool_call_id, &command).await,
+            None => self
+                .tool_context
+                .terminal
+                .run(request)
+                .await
+                .map_err(|e| e.to_string()),
+        };
 
         let (output, exit_code, timed_out, signal) = match result {
             Ok(res) => (

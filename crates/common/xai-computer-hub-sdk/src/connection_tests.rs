@@ -1754,6 +1754,7 @@ fn test_connection_with(
         reconnect_tx,
         early_notif_rx: parking_lot::Mutex::new(Some(demux.subscribe_notifications())),
         health: ConnHealth::new(),
+        online: tokio::sync::watch::Sender::new(true),
         writer_error: Arc::new(parking_lot::Mutex::new(None)),
     });
     (Arc::new(HubConnection { inner }), demux, outbound_rx)

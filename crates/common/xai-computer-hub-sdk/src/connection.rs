@@ -721,6 +721,7 @@ struct HubConnectionInner {
     early_notif_rx: parking_lot::Mutex<Option<broadcast::Receiver<Value>>>,
     health: ConnHealth,
     writer_error: WriteErrorSlot,
+    online: tokio::sync::watch::Sender<bool>,
 }
 type WsStream = xai_grok_net::ws::WsStream;
 impl HubConnection {
@@ -917,6 +918,7 @@ impl HubConnection {
             early_notif_rx,
             health: ConnHealth::new(),
             writer_error: writer_error.clone(),
+            online: tokio::sync::watch::Sender::new(true),
         });
         let (writer_ctl_tx, writer_ctl_rx) =
             mpsc::channel::<WriterControl<SplitSink<WsStream, Message>>>(WRITER_CTL_CAPACITY);
@@ -1010,6 +1012,10 @@ impl HubConnection {
     /// Idempotent: redundant calls are no-ops. Equivalent to
     /// dropping the last `Arc<HubConnection>`, but lets a holder
     /// trigger shutdown without giving up its reference.
+    /// Whether the socket is up. A request that is sent while it is down waits for the reconnect.
+    pub fn online(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.inner.online.subscribe()
+    }
     pub fn request_shutdown(&self) {
         let _ = self.inner.stop_tx.try_send(());
     }
@@ -2054,6 +2060,7 @@ async fn run_reader_actor(
                     }
                     ConnectedExit::SocketClosed(cause) => (cause, false),
                 };
+                inner.online.send_replace(false);
                 let detected_at = Instant::now();
                 let prev_conn_age = detected_at.duration_since(connected_at);
                 let health = inner.health.snapshot();
@@ -2154,6 +2161,7 @@ async fn run_reader_actor(
                                 break 'actor;
                             }
                             crate::metrics::reconnect_writer_resume();
+                            inner.online.send_replace(true);
                             break;
                         }
                         Err(ClientError::HandshakeAuthFailed { status, refusal }) => {
@@ -2193,6 +2201,7 @@ async fn run_reader_actor(
             }
         }
     }
+    inner.online.send_replace(false);
     inner
         .demux
         .drain_waiters_with(|| ClientError::NetworkError("connection actor exited".to_owned()));

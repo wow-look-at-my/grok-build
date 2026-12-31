@@ -162,7 +162,80 @@ async fn confine_local(
 pub(crate) fn is_fs_method(method: &str) -> bool {
     method.starts_with("example.invalid/fs/")
 }
+/// The same methods in proxy mode, where the files are on the remote machine.
+async fn handle_remote(
+    agent: &MvpAgent,
+    args: &acp::ExtRequest,
+    remote: &std::sync::Arc<xai_grok_workspace::remote::RemoteWorkspace>,
+) -> ExtResult {
+    use xai_grok_workspace::workspace_ops::WorkspaceRpc;
+    use xai_grok_workspace_types::rpc::fs as wire;
+    async fn send<R: WorkspaceRpc>(
+        remote: &std::sync::Arc<xai_grok_workspace::remote::RemoteWorkspace>,
+        request: R,
+    ) -> anyhow::Result<R::Response> {
+        Ok(remote.rpc(&request, None).await?)
+    }
+    let locate = |path: &str, session_id: Option<&acp::SessionId>| {
+        resolve_path(agent, path, session_id).map(|path| remote.remote_path(&path))
+    };
+    match args.method.as_ref() {
+        "example.invalid/fs/list" => {
+            let req = parse_params::<FsListRequest>(args)?;
+            let request = wire::FsListReq {
+                path: locate(&req.path, req.session_id.as_ref())?,
+                cwd: None,
+                depth: req.depth,
+                limit: req.limit,
+                offset: req.offset,
+                include_hidden: req.include_hidden,
+                follow_symlinks: req.follow_symlinks,
+                respect_git_ignore: req.respect_git_ignore,
+                include_globs: req.include_globs,
+                exclude_globs: req.exclude_globs,
+            };
+            to_ext_response(send(remote, request).await)
+        }
+        "example.invalid/fs/exists" => {
+            let req = parse_params::<FsExistsRequest>(args)?;
+            let path = locate(&req.path, req.session_id.as_ref())?;
+            to_ext_response(send(remote, wire::FsExistsReq { path, cwd: None }).await)
+        }
+        "example.invalid/fs/read_file" => {
+            let req = parse_params::<FsReadFileRequest>(args)?;
+            let request = wire::FsReadFileReq {
+                path: locate(&req.path, req.session_id.as_ref())?,
+                cwd: None,
+                offset: req.offset,
+                length: req.length,
+                max_bytes: req.max_bytes as u64,
+                encoding: req.encoding,
+            };
+            to_ext_response(send(remote, request).await)
+        }
+        "example.invalid/fs/write_file" => {
+            let req = parse_params::<FsWriteFileRequest>(args)?;
+            let request = wire::FsWriteFileReq {
+                path: locate(&req.path, req.session_id.as_ref())?,
+                cwd: None,
+                content: req.content,
+                create_dirs: req.create_dirs,
+            };
+            to_ext_response(send(remote, request).await.map(|()| Empty {}))
+        }
+        "example.invalid/fs/delete_file" => {
+            let req = parse_params::<FsDeleteFileRequest>(args)?;
+            let path = locate(&req.path, req.session_id.as_ref())?;
+            let request = wire::FsDeleteFileReq { path, cwd: None };
+            to_ext_response(send(remote, request).await.map(|()| Empty {}))
+        }
+        _ => Err(acp::Error::method_not_found()),
+    }
+}
 pub async fn handle(agent: &MvpAgent, args: &acp::ExtRequest) -> ExtResult {
+    if let Some(remote) = xai_grok_workspace::remote::active() {
+        return handle_remote(agent, args, remote).await;
+    }
     match args.method.as_ref() {
         "example.invalid/fs/list" => {
             let req = parse_params::<FsListRequest>(args)?;

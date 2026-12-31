@@ -905,6 +905,8 @@ pub struct WorkspaceConfig {
     /// Confine `example.invalid/fs/*` / `workspace.fs_*` resolution to the workspace root (reject `..`, absolute-outside-root, symlink escapes).
     /// Default `false` (unconfined); set to `true` only by the workspace server on a remote sandbox, where the root is a real tenant boundary.
     pub confine_fs_to_workspace_root: bool,
+    /// Environment variables that every bound session starts with.
+    pub project_env: std::collections::HashMap<String, String>,
     /// MCP servers initialized for each admitted hub session bind.
     pub bind_mcp: Option<BindMcpConfig>,
     /// Whether hub tool calls wait for the session owner; resolved per host by
@@ -973,6 +975,7 @@ impl WorkspaceConfig {
             project_lsp_trusted: true,
             require_explicit_toolset: false,
             confine_fs_to_workspace_root: false,
+            project_env: Default::default(),
             bind_mcp: None,
             tool_approval: ToolApprovalGate::Off,
             status_config,

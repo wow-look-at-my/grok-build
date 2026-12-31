@@ -545,6 +545,10 @@ async fn fetch_remote_settings(
 }
 #[tracing::instrument(level = "debug", skip_all)]
 async fn run_workspace_mgmt(args: WorkspaceMgmtArgs) -> Result<()> {
+    // Self-hosted: no account, no leader and no remote feature flag take part.
+    if let WorkspaceMgmtCommand::Serve(serve) = args.command {
+        return xai_grok_pager::remote_workspace::serve(serve).await;
+    }
     if matches!(
         &args.command,
         WorkspaceMgmtCommand::Start(_)
@@ -583,6 +587,7 @@ async fn run_workspace_mgmt(args: WorkspaceMgmtArgs) -> Result<()> {
         }
     }
     match args.command {
+        WorkspaceMgmtCommand::Serve(_) => unreachable!("served above"),
         WorkspaceMgmtCommand::Start(a) => {
             let settings = match remote_settings {
                 Some(settings) => Some(settings),
@@ -1905,6 +1910,7 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
     if let Some(Command::Wrap(ref wrap_args)) = args.command {
         return xai_grok_pager::wrap_cmd::run(wrap_args);
     }
+    xai_grok_pager::remote_workspace::enter(&mut args).await?;
     let is_interactive = args.command.is_none()
         && args.single.is_none()
         && args.prompt_json.is_none()

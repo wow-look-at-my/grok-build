@@ -574,6 +574,14 @@ pub enum ToolOutput {
     ImageEdit(MediaGenOutput),
 }
 impl ToolOutput {
+    /// Whether a task tool found no task with the given id.
+    pub fn is_unknown_task(&self) -> bool {
+        matches!(
+            self,
+            ToolOutput::TaskOutput(TaskOutputOutput::TaskNotFound(_))
+                | ToolOutput::KillTask(KillTaskOutput::TaskNotFound(_))
+        )
+    }
     /// Whether this output is a logical tool failure, for `tool.execution`'s
     /// `success`/`outcome`. Conservative: only known error variants count, so we
     /// never report a *false failure*.

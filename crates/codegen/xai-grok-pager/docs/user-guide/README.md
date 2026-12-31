@@ -55,3 +55,4 @@ Automate, script, and integrate Grok Build with other systems.
 | 25 | [File Copy/Move and Git Deletion Safety](25-file-and-git-safety.md) | Relocate with cp/git mv; commit then git rm; no history-hiding amend |
 | 25 | [Status Line](25-status-line.md) | The bottom status row: built-in segments, command scripts, and the stdin JSON contract |
 | 26 | [Configuration Reference](26-config-reference.md) | Field list |
+| 28 | [Remote Workspace](28-remote-workspace.md) | Run grok here and its tools on another machine, self-hosted |
