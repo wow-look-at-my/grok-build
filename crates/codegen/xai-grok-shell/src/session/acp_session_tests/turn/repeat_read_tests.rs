@@ -11,8 +11,6 @@ use xai_grok_test_support::{MockInferenceServer, ScriptedResponse};
 use xai_grok_tools::implementations::grok_build::read_file::ReadFileTool;
 use xai_grok_tools::registry::types::ToolConfig;
 
-const NOTICE: &str = "You already read lines 30-49; they have not changed.";
-
 fn script_read(server: &MockInferenceServer, path: &str, call_id: &str, offset: usize) {
     let args = serde_json::json!({"target_file": path, "offset": offset, "limit": 20}).to_string();
     server.enqueue_response(
@@ -147,7 +145,10 @@ async fn a_repeat_read_gets_a_notice_until_the_next_turn() {
             run_turn(&actor, "turn-1").await;
             assert!(result_of(&actor, "first").await.contains("line 49"));
             assert!(result_of(&actor, "other").await.contains("line 79"));
-            assert_eq!(result_of(&actor, "repeat").await, NOTICE);
+            assert_eq!(
+                result_of(&actor, "repeat").await,
+                format!("You already read lines 30-49 of {path}; they have not changed.")
+            );
 
             run_turn(&actor, "turn-2").await;
             assert!(result_of(&actor, "next-turn").await.contains("line 49"));

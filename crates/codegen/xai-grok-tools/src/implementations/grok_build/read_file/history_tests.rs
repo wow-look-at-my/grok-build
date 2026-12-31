@@ -56,7 +56,7 @@ fn assert_notice(output: ReadFileOutput, lines: &str) {
     let prompt = output.to_prompt_format();
     assert_eq!(
         prompt,
-        format!("You already read lines {lines}; they have not changed.")
+        format!("You already read lines {lines} of a.txt; they have not changed.")
     );
 }
 

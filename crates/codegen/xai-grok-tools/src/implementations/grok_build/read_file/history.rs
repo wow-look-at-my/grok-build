@@ -36,7 +36,12 @@ impl ReadWindow<'_> {
 
 impl ReadHistory {
     /// `Some` when every line of the window was already shown with the same text. Otherwise records the window.
-    pub(super) fn repeat_notice(&mut self, path: &Path, window: ReadWindow<'_>) -> Option<String> {
+    pub(super) fn repeat_notice(
+        &mut self,
+        path: &Path,
+        name: &str,
+        window: ReadWindow<'_>,
+    ) -> Option<String> {
         let lines: Vec<(usize, u64)> = window.hashed_lines().collect();
         let (first, last) = (lines.first()?.0, lines.last()?.0);
         let seen = self.shown.entry(path.to_path_buf()).or_default();
@@ -45,7 +50,7 @@ impl ReadHistory {
             .all(|(line, hash)| seen.get(line) == Some(hash))
         {
             return Some(format!(
-                "You already read lines {first}-{last}; they have not changed."
+                "You already read lines {first}-{last} of {name}; they have not changed."
             ));
         }
         seen.extend(lines);

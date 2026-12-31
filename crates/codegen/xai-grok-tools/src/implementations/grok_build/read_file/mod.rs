@@ -728,7 +728,7 @@ pub(crate) async fn run_read_file(
     } else {
         let mut res = resources.lock().await;
         res.get_mut::<ReadHistory>()
-            .and_then(|history| history.repeat_notice(&path, shown))
+            .and_then(|history| history.repeat_notice(&path, &input.path, shown))
     };
     if let Some(notice) = repeat_notice {
         observed.finish_success(observation::line_count(&notice), notice.len());
