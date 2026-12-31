@@ -100,11 +100,7 @@ pub(crate) struct WsQueryParams {
 }
 
 /// Validate the bearer token from request headers or query parameters.
-pub(super) fn validate_auth(
-    headers: &HeaderMap,
-    query: &WsQueryParams,
-    expected_secret: &str,
-) -> bool {
+fn validate_auth(headers: &HeaderMap, query: &WsQueryParams, expected_secret: &str) -> bool {
     if let Some(token) = headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
@@ -629,7 +625,7 @@ pub async fn run_agent_server(
     let listener = TcpListener::bind(config.bind_addr).await?;
     info!("Agent server listening on ws://{}/ws", config.bind_addr);
     info!(
-        "Another machine can proxy to it with: grok agent serve --remote ws://{}/ws --remote-secret <token>",
+        "Clients connect to ws://{}/ws with the secret as a bearer token",
         config.bind_addr
     );
 

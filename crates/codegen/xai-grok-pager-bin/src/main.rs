@@ -180,23 +180,10 @@ fn resolve_agent_profile_path(path: &std::path::Path) -> std::path::PathBuf {
     }
 }
 /// Print startup information for the serve command.
-fn print_serve_startup_info(
-    bind_addr: SocketAddr,
-    secret: &str,
-    remote: Option<&xai_grok_shell::agent::RemoteAgent>,
-) {
+fn print_serve_startup_info(bind_addr: SocketAddr, secret: &str) {
     eprintln!();
-    match remote {
-        Some(remote) => {
-            eprintln!("   Grok agent proxy starting...");
-            eprintln!();
-            eprintln!("   Remote:   {}", remote.display_url());
-        }
-        None => {
-            eprintln!("   Grok agent server starting...");
-            eprintln!();
-        }
-    }
+    eprintln!("   Grok agent server starting...");
+    eprintln!();
     eprintln!("   Address:  {}:{}", bind_addr.ip(), bind_addr.port());
     eprintln!("   Secret:   {}", secret);
     eprintln!();
@@ -205,41 +192,6 @@ fn print_serve_startup_info(
         bind_addr, secret
     );
     eprintln!();
-}
-/// Run `agent serve --remote`. It loads no agent config, no login and no models: the remote agent has its own.
-async fn run_serve_proxy(
-    agent_args: &xai_grok_pager::app::AgentArgs,
-    serve: &xai_grok_pager::app::ServeArgs,
-    remote: xai_grok_shell::agent::RemoteAgent,
-    permission_mode_set: bool,
-    disable_web_search: bool,
-) -> Result<()> {
-    let mut unused = agent_args.local_agent_flags();
-    if permission_mode_set {
-        unused.push("--permission-mode");
-    }
-    if disable_web_search {
-        unused.push("--disable-web-search");
-    }
-    if !unused.is_empty() {
-        anyhow::bail!(
-            "{} cannot be used with --remote: no agent runs in this process. \
-             Set it on the remote agent instead.",
-            unused.join(", ")
-        );
-    }
-    set_identity(ProcessIdentity {
-        entrypoint: Entrypoint::Workspace,
-        leader: xai_grok_telemetry::process_info::LeaderMode::Standalone,
-        interactivity: Interactivity::Unattended,
-    });
-    let secret = serve.get_secret();
-    print_serve_startup_info(serve.bind, &secret, Some(&remote));
-    let server_config = xai_grok_shell::agent::ServerConfig {
-        bind_addr: serve.bind,
-        secret,
-    };
-    xai_grok_shell::agent::run_proxy_server(server_config, remote).await
 }
 /// Entrypoint tag for `grok -p`; keys the quiet stderr default in `init_tracing_simple`.
 const HEADLESS_ENTRYPOINT: &str = "headless";
@@ -1256,18 +1208,6 @@ async fn run_agent_command(
     init_tracing_simple("agent");
     let _otel_guard = xai_grok_telemetry::otel_layer::otel_guard();
     xai_grok_telemetry::instrumentation::install_panic_hook();
-    if let Some(AgentCmd::Serve(serve)) = &agent_args.mode
-        && let Some(remote) = serve.remote_agent()?
-    {
-        return run_serve_proxy(
-            &agent_args,
-            serve,
-            remote,
-            permission_mode_flag.is_some(),
-            disable_web_search,
-        )
-        .await;
-    }
     if trust {
         use xai_grok_workspace::folder_trust::{grant_folder_trust, report_cli_trust_grant};
         match std::env::current_dir() {
@@ -1598,15 +1538,12 @@ async fn run_agent_command(
         Some(AgentCmd::Serve(a)) => {
             let mut agent_config = agent_config.clone();
             apply_headless_args_to_config(&a.headless, &mut agent_config);
-            if a.remote_secret.is_some() {
-                eprintln!("grok: the remote secret has no effect without --remote");
-            }
             let secret = a.get_secret();
             let server_config = xai_grok_shell::agent::ServerConfig {
                 bind_addr: a.bind,
                 secret: secret.clone(),
             };
-            print_serve_startup_info(a.bind, &secret, None);
+            print_serve_startup_info(a.bind, &secret);
             xai_grok_shell::agent::run_agent_server(server_config, agent_config).await
         }
         Some(AgentCmd::Leader(a)) => {

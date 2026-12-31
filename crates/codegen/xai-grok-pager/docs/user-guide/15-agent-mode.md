@@ -81,30 +81,6 @@ Clients connect over WebSocket and authenticate with the secret token. If you om
 
 This is a server you run yourself — Grok's hosted cloud sandboxes do not run `grok agent serve`.
 
-### Proxy mode
-
-With `--remote`, `serve` runs no agent. It forwards every client to a `grok agent serve` on another machine. Use it to give local tools a local address. To keep the remote's secret away from the clients, or to reach. A `wss://` agent from a client that has no TLS or HTTPS proxy support.
-
-```bash
-# On the machine that runs the agent
-grok agent --always-approve serve --bind 0.0.0.0:2419 --secret <remote-token>
-
-# On your machine
-grok agent serve --secret <local-token> --remote ws://build-box:2419 --remote-secret <remote-token>
-```
-
-Clients then connect to `ws://127.0.0.1:2419/ws` with the local token.
-
-| Flag | Description |
-| ---- | ----------- |
-| `--remote <URL>` | The remote agent, as `ws://` or `wss://`. A URL without a path gets `/ws`. |
-| `--remote-secret <SECRET>` | The remote's secret, or set `GROK_AGENT_REMOTE_SECRET`. Without it the proxy uses the `server-key` in the URL, then your `--secret`. A generated local secret is never sent. |
-
-- **The session runs on the remote.** Its files, tools, login, models and permissions apply, and `cwd` is a path on that machine. Agent options such as `--model` or `--always-approve` are an error next to `--remote`: set them on the remote.
-- **Each client gets its own connection to the remote.** When either side closes, the proxy closes the other side with the same close code. When the remote disappears, the client gets close code `1013` and can reconnect and load its session again.
-- **A failed remote refuses the client.** The upgrade gets `502` (unreachable, or the remote rejected the secret) or `504` (no answer in time) with the reason in the body. The proxy also prints the reason. A `401` always means the client's own token is incorrect.
-- **`wss://` honors `HTTPS_PROXY` and `NO_PROXY`.** A `ws://` remote is dialed directly and sends the secret in clear text, so use it only on a network you trust.
-
 ---
 
 ## WebSocket relay
