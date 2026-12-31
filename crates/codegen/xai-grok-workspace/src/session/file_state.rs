@@ -511,10 +511,6 @@ impl FileStateTracker {
         *source = None;
     }
 
-    /// The prompt that runs now, or `None` between prompts.
-    pub async fn current_prompt_index(&self) -> Option<usize> {
-        *self.current_prompt_index.lock().await
-    }
 
     pub async fn begin_prompt(&self, prompt_index: usize) {
         let mut current = self.current_prompt_index.lock().await;
