@@ -1498,16 +1498,6 @@ impl FinalizedToolset {
             })
             .collect()
     }
-    /// Get the resolved contract version for a tool by its client-facing name. Returns `None` if
-    /// the tool is not found or is not version-managed. Returns an owned `String` because the
-    /// internal `RwLock` read guard cannot outlive this call.
-    pub fn get_contract_version(&self, tool_name: &str) -> Option<String> {
-        self.tools
-            .read()
-            .iter()
-            .find(|t| t.client_name == tool_name)
-            .and_then(|t| t.contract_version.clone())
-    }
     /// Look up a tool's metadata by its client-facing name. Returns `None` for unknown tools.
     pub fn get_tool_metadata(&self, tool_name: &str) -> Option<Arc<dyn ToolMetadata>> {
         self.tools
@@ -1848,17 +1838,11 @@ impl FinalizedToolset {
         } else {
             None
         };
-        let contract_version = self.get_contract_version(tool_name);
         ctx.extensions.insert(self.resources.clone());
         ctx.extensions.insert_arc(Arc::clone(&self.renderer));
         ctx.extensions.insert(
             crate::types::resources::InvokingToolParamNames::from_reverse_params(&reverse_params),
         );
-        ctx.extensions.remove::<xai_tool_runtime::BehaviorVersion>();
-        if let Some(version) = contract_version {
-            ctx.extensions
-                .insert(xai_tool_runtime::BehaviorVersion(version));
-        }
         ctx.extensions.insert(InnerDispatch(std::sync::Arc::new(
             InnerDispatchForToolset {
                 toolset: Arc::clone(self),
@@ -2006,7 +1990,6 @@ impl FinalizedToolset {
                     tool_input: json,
                 }))
             }),
-            contract_version: None,
         });
         Ok(())
     }
