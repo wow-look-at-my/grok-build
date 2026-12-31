@@ -17,7 +17,6 @@ pub struct ToolCallOrigin {
     turn: Option<i64>,
     requested_model: Option<String>,
     tool_id: String,
-    tool_version: Option<String>,
     source: InvocationSource,
 }
 
@@ -28,7 +27,6 @@ impl ToolCallOrigin {
         turn: Option<i64>,
         requested_model: Option<String>,
         tool_id: impl Into<String>,
-        tool_version: Option<String>,
     ) -> Self {
         Self::new(
             InvocationSource::Model,
@@ -37,7 +35,6 @@ impl ToolCallOrigin {
             turn,
             requested_model,
             tool_id,
-            tool_version,
         )
     }
 
@@ -49,7 +46,6 @@ impl ToolCallOrigin {
         turn: Option<i64>,
         requested_model: Option<String>,
         tool_id: impl Into<String>,
-        tool_version: Option<String>,
     ) -> Self {
         debug_assert!(
             !matches!(source, InvocationSource::Model),
@@ -62,7 +58,6 @@ impl ToolCallOrigin {
             turn,
             requested_model,
             tool_id,
-            tool_version,
         )
     }
 
@@ -89,7 +84,6 @@ impl ToolCallOrigin {
         turn: Option<i64>,
         requested_model: Option<String>,
         tool_id: impl Into<String>,
-        tool_version: Option<String>,
     ) -> Self {
         Self {
             invocation_id: invocation_id.into(),
@@ -97,7 +91,6 @@ impl ToolCallOrigin {
             turn,
             requested_model: requested_model.filter(|model| !model.is_empty()),
             tool_id: tool_id.into(),
-            tool_version: tool_version.filter(|version| !version.is_empty()),
             source,
         }
     }

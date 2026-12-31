@@ -18,7 +18,6 @@ mod edit_forms_tests;
 pub(crate) mod helpers;
 mod report;
 mod resolve;
-mod versions;
 use crate::notification::types::FileWritten;
 use crate::types::output::{
     SearchReplaceEditContextInformation, SearchReplaceEditDetail, SearchReplaceEditsApplied,
@@ -39,25 +38,6 @@ use report::{AppliedSpan, EditParamNames};
 use resolve::{EditSpec, Failure, Fallbacks, LineIndex, MatchKind, Resolved};
 use xai_tool_types::LenientNumberSchemaMin0;
 pub(crate) const CONTEXT_LINES: usize = 3;
-/// The parameters that only the `current` contract advertises.
-const CURRENT_ONLY_PARAMS: [&str; 4] = ["old_string_end", "start_line", "end_line", "more_edits"];
-/// Internal version discriminant for search_replace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SearchReplaceVersion {
-    Current,
-    Legacy0_4_10,
-}
-impl SearchReplaceVersion {
-    pub(crate) fn from_contract(v: Option<&str>) -> Self {
-        match v {
-            Some("legacy-0.4.10") => Self::Legacy0_4_10,
-            _ => Self::Current,
-        }
-    }
-    pub(crate) fn is_legacy(self) -> bool {
-        self == Self::Legacy0_4_10
-    }
-}
 /// Full description (for the non-concise toolset). Each `${{ params.edit.* }}` is the client-facing
 /// name of that parameter. A bullet about a parameter that the toolset hides is left out.
 pub(crate) const DESCRIPTION_FULL: &str = r#"Replace text in a file.
@@ -81,15 +61,6 @@ ${% endif -%}
 ${% if tools.by_kind.execute -%}
 - Never create or change a file through `${{ tools.by_kind.execute }}`. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Use this tool.
 ${% endif -%}
-- Do not use this tool to duplicate or relocate an existing file. Relocating code is `cp`/`git mv` (or the copy_file/move_file tools) plus a minimal edit — never rewriting the destination from the source."#;
-/// The description of the `legacy-0.4.10` contract, which has none of [`CURRENT_ONLY_PARAMS`].
-const DESCRIPTION_LEGACY: &str = r#"Replace an exact string in a file.
-
-${% if tools.by_kind.read -%}
-- `${{ tools.by_kind.read }}` prefixes each line with "LINE_NUMBER→". That prefix is not part of the file: match only what comes after the →, with its exact indentation.
-${% endif -%}
-- `${{ params.edit.old_string }}` must match exactly one place in the file. If it appears more than once, add surrounding lines to make it unique, or set `${{ params.edit.replace_all }}` to change every occurrence (handy for renaming an identifier).
-- To create a new file, set `${{ params.edit.old_string }}` to an empty string. An empty `${{ params.edit.old_string }}` cannot overwrite an existing non-empty file.
 - Do not use this tool to duplicate or relocate an existing file. Relocating code is `cp`/`git mv` (or the copy_file/move_file tools) plus a minimal edit — never rewriting the destination from the source."#;
 /// One more edit of a call. Each field has the meaning of the top-level field with its name.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
@@ -195,14 +166,6 @@ impl SearchReplaceInput {
         });
         std::iter::once(first).chain(more).collect()
     }
-    /// Drops what the `legacy-0.4.10` contract does not know.
-    fn into_legacy(mut self) -> Self {
-        self.old_string_end = None;
-        self.start_line = None;
-        self.end_line = None;
-        self.more_edits.clear();
-        self
-    }
 }
 fn default_true() -> bool {
     true
@@ -259,17 +222,7 @@ pub(crate) async fn run_search_replace(
         .extensions
         .get::<xai_tool_runtime::Cwd>()
         .map(|c| c.0.clone());
-    let contract_version = ctx
-        .extensions
-        .get::<xai_tool_runtime::BehaviorVersion>()
-        .map(|v| v.0.clone());
     let tool_call_id = ctx.call_id.as_str().to_owned();
-    let is_legacy = SearchReplaceVersion::from_contract(contract_version.as_deref()).is_legacy();
-    let input = if is_legacy {
-        input.into_legacy()
-    } else {
-        input
-    };
     let (cwd, display_cwd, fs, notification_handle, hints_enabled);
     {
         let res = resources.lock().await;
@@ -302,7 +255,7 @@ pub(crate) async fn run_search_replace(
             "File path is a directory".to_owned(),
         ));
     }
-    if !is_legacy {
+    {
         let res = resources.lock().await;
         let respect_gitignore = res.get::<RespectGitignore>().is_none_or(|r| r.0);
         if respect_gitignore
@@ -364,7 +317,6 @@ pub(crate) async fn run_search_replace(
             &cwd,
             display_cwd.as_deref(),
             hints_enabled,
-            is_legacy,
             include_user_edit_hint,
         )
         .await?
@@ -639,7 +591,6 @@ async fn handle_replacement(
     cwd: &std::path::Path,
     display_cwd: Option<&std::path::Path>,
     hints_enabled: bool,
-    is_legacy: bool,
     include_user_edit_hint: bool,
 ) -> Result<SearchReplaceOutput, xai_tool_runtime::ToolError> {
     let bytes = match fs.read_file(path).await {
@@ -691,7 +642,7 @@ async fn handle_replacement(
     let fallbacks = {
         let res = resources.lock().await;
         Fallbacks {
-            line_end_spaces: !is_legacy,
+            line_end_spaces: true,
             typography: res
                 .get::<Params<SearchReplaceParams>>()
                 .is_some_and(|p| p.0.unicode_normalized_fallback),
@@ -725,23 +676,15 @@ async fn handle_replacement(
                 .map_err(|e| xai_tool_runtime::ToolError::invalid_arguments(e.to_string()))?;
             (read_name, old_string_param)
         };
-        let hint = if is_legacy {
-            String::new()
-        } else {
-            build_nearest_match_hint(&match_text, spec.old_string)
-        };
-        let confusable_hint = if is_legacy {
-            String::new()
-        } else {
-            build_confusable_hint(
-                &match_text,
-                spec.old_string,
-                &read_name,
-                &old_string_param,
-                names.old_string_end.as_deref(),
-            )
-            .unwrap_or_default()
-        };
+        let hint = build_nearest_match_hint(&match_text, spec.old_string);
+        let confusable_hint = build_confusable_hint(
+            &match_text,
+            spec.old_string,
+            &read_name,
+            &old_string_param,
+            names.old_string_end.as_deref(),
+        )
+        .unwrap_or_default();
         let user_edit_hint = if include_user_edit_hint {
             " The user may have changed the file since you last read it."
         } else {
@@ -831,13 +774,8 @@ async fn handle_replacement(
         }
     }
     let every_occurrence = specs.len() == 1 && spans.len() > 1;
-    let (tool_output_for_prompt, tool_output_for_prompt_concise) = if is_legacy {
-        legacy_applied_text(&input.file_path, every_occurrence)
-    } else {
-        let note = report::waste_note(&wastes, &names);
-        let text = applied_text(&spans, every_occurrence, &failures, note.as_deref());
-        (text.clone(), text)
-    };
+    let note = report::waste_note(&wastes, &names);
+    let tool_output_for_prompt = applied_text(&spans, every_occurrence, &failures, note.as_deref());
     let (old_string, new_string) = if every_occurrence {
         (input.old_string.clone(), input.new_string.clone())
     } else {
@@ -852,8 +790,8 @@ async fn handle_replacement(
         SearchReplaceEditsApplied {
             old_string,
             new_string,
+            tool_output_for_prompt_concise: Some(tool_output_for_prompt.clone()),
             tool_output_for_prompt,
-            tool_output_for_prompt_concise: Some(tool_output_for_prompt_concise),
             absolute_path: path.to_path_buf(),
             edits: SearchReplaceEditContextInformation { details },
             patch: None,
@@ -1096,66 +1034,6 @@ fn applied_text(
     }
     text
 }
-/// The texts of the `legacy-0.4.10` contract: the full one, then the concise one.
-fn legacy_applied_text(file_path: &str, every_occurrence: bool) -> (String, String) {
-    if every_occurrence {
-        (
-            format!(
-                "The file {file_path} has been updated. All occurrences were successfully replaced."
-            ),
-            format!("The file {file_path} has been updated. All occurrences were replaced."),
-        )
-    } else {
-        (
-            format!("The file {file_path} has been updated successfully."),
-            format!("The file {file_path} has been updated."),
-        )
-    }
-}
-/// The input schema of the `legacy-0.4.10` contract.
-fn legacy_input_schema(input_schema: &serde_json::Value) -> serde_json::Value {
-    let mut schema = input_schema.clone();
-    if let Some(properties) = schema
-        .get_mut("properties")
-        .and_then(|properties| properties.as_object_mut())
-    {
-        for param in CURRENT_ONLY_PARAMS {
-            properties.remove(param);
-        }
-    }
-    schema
-}
-/// The definition under `contract_version`. The contract has its own template
-/// and schema.
-fn versioned_definition(
-    contract_version: Option<&str>,
-    client_name: &str,
-    description_override: Option<&str>,
-    renderer: &TemplateRenderer,
-    param_map: &std::collections::HashMap<String, String>,
-    input_schema: &serde_json::Value,
-) -> crate::types::definition::ToolDefinition {
-    let is_legacy = SearchReplaceVersion::from_contract(contract_version).is_legacy();
-    let template = match description_override {
-        Some(description) => description,
-        None if is_legacy => DESCRIPTION_LEGACY,
-        None => DESCRIPTION_FULL,
-    };
-    let description = renderer.render(template).unwrap_or_else(|e| {
-        crate::types::template_renderer::strip_markers_on_render_failure(template, &e)
-    });
-    let schema = if is_legacy {
-        legacy_input_schema(input_schema)
-    } else {
-        input_schema.clone()
-    };
-    let schema = if param_map.is_empty() {
-        schema
-    } else {
-        crate::util::remap::remap_schema_properties(&schema, param_map)
-    };
-    crate::types::definition::ToolDefinition::function(client_name, Some(&description), schema)
-}
 impl crate::types::tool_metadata::ToolMetadata for SearchReplaceTool {
     fn kind(&self) -> ToolKind {
         ToolKind::Edit
@@ -1174,35 +1052,6 @@ impl crate::types::tool_metadata::ToolMetadata for SearchReplaceTool {
     }
     fn description_template(&self) -> &str {
         DESCRIPTION_FULL
-    }
-    fn advertised_input_schema(
-        &self,
-        contract_version: Option<&str>,
-        input_schema: &serde_json::Value,
-        _effective_params: &serde_json::Value,
-    ) -> Option<serde_json::Value> {
-        SearchReplaceVersion::from_contract(contract_version)
-            .is_legacy()
-            .then(|| legacy_input_schema(input_schema))
-    }
-    fn versioned_definition(
-        &self,
-        contract_version: Option<&str>,
-        client_name: &str,
-        description_override: Option<&str>,
-        renderer: &TemplateRenderer,
-        param_map: &std::collections::HashMap<String, String>,
-        input_schema: &serde_json::Value,
-        _effective_params: &serde_json::Value,
-    ) -> crate::types::definition::ToolDefinition {
-        versioned_definition(
-            contract_version,
-            client_name,
-            description_override,
-            renderer,
-            param_map,
-            input_schema,
-        )
     }
     fn emitted_notifications(&self) -> &'static [&'static str] {
         &["FileWritten"]
@@ -1261,16 +1110,7 @@ impl xai_tool_runtime::Tool for SearchReplaceTool {
     ) -> Result<SearchReplaceOutput, xai_tool_runtime::ToolError> {
         use crate::types::tool_metadata::shared_resources;
         let resources = shared_resources(&ctx)?;
-        let bv = crate::types::tool_metadata::behavior_version(&ctx);
-        let is_legacy = SearchReplaceVersion::from_contract(bv.as_deref()).is_legacy();
-        let file_path = input.file_path.clone();
-        let result = run_search_replace(input, &ctx, resources.clone()).await?;
-        if is_legacy {
-            versions::legacy_0_4_10::downgrade_structured_errors(result, &resources, &file_path)
-                .await
-        } else {
-            Ok(result)
-        }
+        run_search_replace(input, &ctx, resources).await
     }
 }
 #[cfg(test)]
@@ -1473,34 +1313,6 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn legacy_file_not_found_returns_exact_historical_invalid_input() {
-        let tmp = TempDir::new().unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            skip_read_before_edit: true,
-            empty_old_string_does_not_override: false,
-            ..Default::default()
-        }));
-        let input = make_input("nonexistent.txt", "hello", "goodbye");
-        let mut ctx = test_ctx(resources.into_shared());
-        ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
-            "legacy-0.4.10".to_string(),
-        ));
-        let result = xai_tool_runtime::Tool::run(&tool, ctx, input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::InvalidInput(msg) => {
-                assert_eq!(
-                    msg,
-                    "File not found: nonexistent.txt. Please check the path and try again."
-                );
-            }
-            other => panic!("Expected InvalidInput, got {:?}", other),
-        }
-    }
-    #[tokio::test]
     async fn rejects_directory() {
         let tmp = TempDir::new().unwrap();
         std::fs::create_dir(tmp.path().join("subdir")).unwrap();
@@ -1633,35 +1445,6 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn legacy_multiple_matches_returns_exact_historical_invalid_input() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("test.txt"), "aaa bbb aaa\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            skip_read_before_edit: true,
-            empty_old_string_does_not_override: false,
-            ..Default::default()
-        }));
-        let input = make_input("test.txt", "aaa", "ccc");
-        let mut ctx = test_ctx(resources.into_shared());
-        ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
-            "legacy-0.4.10".to_string(),
-        ));
-        let result = xai_tool_runtime::Tool::run(&tool, ctx, input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::InvalidInput(msg) => {
-                assert_eq!(
-                    msg,
-                    "The string to replace was found multiple times in the file. Use replace_all to replace all occurrences, or include more context to only edit one occurrence."
-                );
-            }
-            other => panic!("Expected InvalidInput, got {:?}", other),
-        }
-    }
-    #[tokio::test]
     async fn no_match_found() {
         let tmp = TempDir::new().unwrap();
         std::fs::write(tmp.path().join("test.txt"), "hello world\n").unwrap();
@@ -1686,35 +1469,6 @@ mod tests {
                 );
             }
             other => panic!("Expected NoMatchesFound, got {:?}", other),
-        }
-    }
-    #[tokio::test]
-    async fn legacy_no_match_returns_exact_historical_invalid_input() {
-        let tmp = TempDir::new().unwrap();
-        std::fs::write(tmp.path().join("test.txt"), "hello world\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            skip_read_before_edit: true,
-            empty_old_string_does_not_override: false,
-            ..Default::default()
-        }));
-        let input = make_input("test.txt", "xyz", "abc");
-        let mut ctx = test_ctx(resources.into_shared());
-        ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
-            "legacy-0.4.10".to_string(),
-        ));
-        let result = xai_tool_runtime::Tool::run(&tool, ctx, input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::InvalidInput(msg) => {
-                assert_eq!(
-                    msg,
-                    "The string to replace was not found in the file, use the read_file tool to see the correct string."
-                );
-            }
-            other => panic!("Expected InvalidInput, got {:?}", other),
         }
     }
     #[tokio::test]
@@ -2027,42 +1781,6 @@ mod tests {
                 );
             }
             other => panic!("Expected InvalidInput for gitignored file, got {:?}", other),
-        }
-    }
-    #[tokio::test]
-    async fn legacy_edit_allowed_for_gitignored_file() {
-        let tmp = TempDir::new().unwrap();
-        let canonical_root = dunce::canonicalize(tmp.path()).unwrap();
-        let build_dir = canonical_root.join("build");
-        std::fs::create_dir(&build_dir).unwrap();
-        let file_path = build_dir.join("output.js");
-        std::fs::write(&file_path, "var x = 1;\n").unwrap();
-        let tool = SearchReplaceTool;
-        let mut resources = test_resources_with_gitignore(tmp.path());
-        resources.insert(Params(SearchReplaceParams {
-            skip_read_before_edit: true,
-            empty_old_string_does_not_override: false,
-            ..Default::default()
-        }));
-        let input = make_input("build/output.js", "var x = 1;", "var x = 2;");
-        let mut ctx = test_ctx(resources.into_shared());
-        ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
-            "legacy-0.4.10".to_string(),
-        ));
-        let result = xai_tool_runtime::Tool::run(&tool, ctx, input)
-            .await
-            .unwrap();
-        match result {
-            SearchReplaceOutput::EditsApplied(_) => {
-                let content = std::fs::read_to_string(&file_path).unwrap();
-                assert!(content.contains("var x = 2;"));
-            }
-            other => {
-                panic!(
-                    "Expected EditsApplied for legacy gitignored file, got {:?}",
-                    other
-                )
-            }
         }
     }
     #[tokio::test]

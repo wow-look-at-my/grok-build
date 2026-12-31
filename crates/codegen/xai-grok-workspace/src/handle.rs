@@ -3272,7 +3272,6 @@ impl WorkspaceHandle {
                     };
                     let empty_toolset = || xai_grok_tools::registry::types::ToolServerConfig {
                         tools: vec![],
-                        behavior_preset: None,
                     };
                     let mut resolve_zero_reason: Option<&'static str> = None;
                     let mut resolve_error: Option<String> = None;
@@ -5150,7 +5149,6 @@ impl WorkspaceHandle {
             root_cwd: cwd,
             default_tool_config: xai_grok_tools::registry::types::ToolServerConfig {
                 tools: vec![],
-                behavior_preset: None,
             },
             respect_gitignore: false,
             memory_config: None,

@@ -98,21 +98,18 @@ impl crate::types::tool_metadata::ToolMetadata for BashConciseTool {
 
     fn advertised_input_schema(
         &self,
-        contract_version: Option<&str>,
         input_schema: &serde_json::Value,
         effective_params: &serde_json::Value,
     ) -> Option<serde_json::Value> {
         crate::types::tool_metadata::ToolMetadata::advertised_input_schema(
             &BashTool,
-            contract_version,
             input_schema,
             effective_params,
         )
     }
 
-    fn versioned_definition(
+    fn tool_definition(
         &self,
-        contract_version: Option<&str>,
         client_name: &str,
         description_override: Option<&str>,
         renderer: &crate::types::template_renderer::TemplateRenderer,
@@ -120,9 +117,8 @@ impl crate::types::tool_metadata::ToolMetadata for BashConciseTool {
         input_schema: &serde_json::Value,
         effective_params: &serde_json::Value,
     ) -> crate::types::ToolDefinition {
-        crate::types::tool_metadata::ToolMetadata::versioned_definition(
+        crate::types::tool_metadata::ToolMetadata::tool_definition(
             &BashTool,
-            contract_version,
             client_name,
             description_override,
             renderer,

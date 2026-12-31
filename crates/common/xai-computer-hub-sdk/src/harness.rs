@@ -48,8 +48,8 @@ use xai_tool_protocol::{
     WorkspaceGonePhase, WorkspaceGoneReason, workspace_unavailable_wire,
 };
 use xai_tool_runtime::{
-    BehaviorVersion, Cwd, ListToolsContext, Tool, ToolCallContext, ToolError, ToolStream,
-    ToolStreamItem, TypedToolOutput, terminal_only,
+    Cwd, ListToolsContext, Tool, ToolCallContext, ToolError, ToolStream, ToolStreamItem,
+    TypedToolOutput, terminal_only,
 };
 use xai_tool_types::ToolDescription;
 
@@ -2233,7 +2233,6 @@ async fn dispatch_remote(
         .extensions
         .get::<Cwd>()
         .map(|c| c.0.to_string_lossy().into_owned());
-    let behavior_version = ctx.extensions.get::<BehaviorVersion>().map(|v| v.0.clone());
     // Clone the cancel-on-drop identifiers ONLY when opted in — the
     // default path pays no extra clone. `tool_id` itself moves into the
     // request params below.
@@ -2263,7 +2262,6 @@ async fn dispatch_remote(
         tool_id,
         arguments: args,
         deadline_ms: None,
-        behavior_version,
         cwd,
         trace_context,
     };

@@ -57,26 +57,6 @@ impl CanonicalToolId {
     }
 }
 
-/// Managed behavior version. Anything else is omitted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(transparent)]
-pub struct ToolContractVersion(&'static str);
-
-impl ToolContractVersion {
-    pub const ALLOWED: &'static [&'static str] = &["current", "legacy-0.4.10"];
-
-    pub fn from_registered(version: &str) -> Option<Self> {
-        Self::ALLOWED
-            .iter()
-            .find(|known| **known == version)
-            .map(|known| Self(known))
-    }
-
-    pub fn as_str(self) -> &'static str {
-        self.0
-    }
-}
-
 /// Requested model that product events already treat as a grok model id. Custom names stay absent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
@@ -311,7 +291,6 @@ pub fn completed_for_test(tool_name: &str, model: &str) -> ToolCallCompleted {
         invocation_id: InvocationId::from_host("018f6b6c-7b3a-7c3a-8c3a-000000000001")
             .expect("fixed invocation id"),
         tool_id: CanonicalToolId::opaque(),
-        tool_version: None,
         source_status: ToolSourceStatus::Unknown,
         source_reason: Some(ToolSourceReason::NotInstrumented),
         path_scope: None,
@@ -341,8 +320,6 @@ pub struct ToolCallCompleted {
     pub model_id: Option<ProductModelId>,
     pub invocation_id: InvocationId,
     pub tool_id: CanonicalToolId,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tool_version: Option<ToolContractVersion>,
     pub source_status: ToolSourceStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_reason: Option<ToolSourceReason>,

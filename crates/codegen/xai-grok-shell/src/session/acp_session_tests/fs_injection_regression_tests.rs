@@ -23,7 +23,6 @@ async fn tool_bridge_routes_writes_through_injected_fs() {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: None,
-                behavior_version: None,
                 kind: None,
             },
             ToolConfig {
@@ -37,11 +36,9 @@ async fn tool_bridge_routes_writes_through_injected_fs() {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: None,
-                behavior_version: None,
                 kind: None,
             },
         ],
-        behavior_preset: None,
     };
     let ctx = SessionContext {
         backend: terminal,

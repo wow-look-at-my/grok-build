@@ -77,10 +77,8 @@ async fn web_search_uses_model_override_from_config_end_to_end() {
             name_override: None,
             params_name_overrides: None,
             description_override: None,
-            behavior_version: None,
             kind: None,
         }],
-        behavior_preset: None,
     };
     let fs: std::sync::Arc<dyn AsyncFileSystem> = std::sync::Arc::new(LocalFs);
     let terminal: std::sync::Arc<dyn TerminalBackend> =
@@ -159,10 +157,8 @@ async fn web_search_errors_when_configured_model_cannot_be_resolved() {
             name_override: None,
             params_name_overrides: None,
             description_override: None,
-            behavior_version: None,
             kind: None,
         }],
-        behavior_preset: None,
     };
     let fs: std::sync::Arc<dyn AsyncFileSystem> = std::sync::Arc::new(LocalFs);
     let terminal: std::sync::Arc<dyn TerminalBackend> =

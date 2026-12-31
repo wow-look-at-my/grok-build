@@ -66,10 +66,6 @@ pub struct ToolConfig {
     /// environment vs. the default host-shell description.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description_override: Option<String>,
-    /// Per-tool behavior version override. Wins over `ToolServerConfig::behavior_preset`.
-    /// Only valid for version-managed tools (see `versions::MANAGED_TOOLS`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub behavior_version: Option<String>,
     /// The tool's capability category. Populated automatically by `for_tool::<T>()` / `From<&T: Tool>` and used by capability-mode enforcement to
     /// filter tools without a hardcoded ID mapping. `ToolKind` is `#[serde(other)]`, so an unknown deserialized `kind` becomes `Some(Other)`
     /// (dropped by restrictive modes) rather than an error — not a live path today since `kind` is auto-populated and `from_id` leaves it `None`.
@@ -117,7 +113,6 @@ impl ToolConfig {
             name_override: None,
             params_name_overrides: None,
             description_override: None,
-            behavior_version: None,
             kind: None,
         }
     }
@@ -172,7 +167,6 @@ impl<T: crate::types::tool_metadata::ToolMetadata + xai_tool_runtime::Tool> From
             name_override: None,
             params_name_overrides: None,
             description_override: None,
-            behavior_version: None,
             kind: Some(tool.kind()),
         }
     }
@@ -183,10 +177,6 @@ impl<T: crate::types::tool_metadata::ToolMetadata + xai_tool_runtime::Tool> From
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ToolServerConfig {
     pub tools: Vec<ToolConfig>,
-    /// Behavior preset name (e.g. `"current"`, `"legacy-0.4.10"`).
-    /// Applied to all version-managed tools. Defaults to `"current"` when `None`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub behavior_preset: Option<String>,
 }
 #[derive(Clone)]
 pub struct SubagentSessionResources {
@@ -422,15 +412,6 @@ struct FinalizedTool {
     parse_input: Arc<
         dyn Fn(serde_json::Value) -> Result<ToolInput, xai_tool_runtime::ToolError> + Send + Sync,
     >,
-    /// Resolved behavior contract version for this tool (e.g. `"current"`,
-    /// `"legacy-0.4.10"`). `None` for unmanaged tools and dynamically
-    /// registered (MCP) tools.
-    contract_version: Option<String>,
-}
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RegisteredToolIdentity {
-    pub tool_id: String,
-    pub version: Option<String>,
 }
 /// Toolset produced by `ToolRegistryBuilder::finalize()`. The tools vector is wrapped in `parking_lot::RwLock` to allow
 /// concurrent read access (tool dispatch) with rare write access (MCP tool registration). The read guard is held only
@@ -834,20 +815,6 @@ impl ToolRegistryBuilder {
     /// Validate a client-proposed configuration. Returns errors (empty = valid).
     pub fn validate_config(&self, config: &ToolServerConfig) -> Vec<RequirementError> {
         let mut errors = vec![];
-        let preset_name = config.behavior_preset.as_deref().unwrap_or("current");
-        if crate::versions::lookup_preset(preset_name).is_none() {
-            errors.push(
-                RequirementError::new(
-                    "(global)",
-                    format!("unknown behavior_preset: \"{preset_name}\""),
-                )
-                .with_field_path("behavior_preset")
-                .with_expected("one of the registered behavior presets")
-                .with_bad_value(serde_json::Value::String(preset_name.to_owned()))
-                .with_category("behavior_preset"),
-            );
-            return errors;
-        }
         let mut resolved: Vec<(&ToolEntry, serde_json::Value)> = Vec::new();
         for tool_config in &config.tools {
             let Some(entry) = self.tools.get(tool_config.id.as_str()) else {
@@ -864,21 +831,6 @@ impl ToolRegistryBuilder {
                 );
                 continue;
             };
-            if let Err(message) = crate::versions::resolve_version(
-                preset_name,
-                &tool_config.id,
-                tool_config.behavior_version.as_deref(),
-            ) {
-                errors.push(
-                    RequirementError::new(tool_config.id.clone(), message)
-                        .with_field_path("behavior_version")
-                        .with_bad_value(serde_json::Value::String(
-                            tool_config.behavior_version.clone().unwrap_or_default(),
-                        ))
-                        .with_category("behavior_version"),
-                );
-                continue;
-            }
             if entry.metadata.kind() == ToolKind::UseTool
                 && let Some(mapping) = &tool_config.params_name_overrides
             {
@@ -1038,7 +990,6 @@ impl ToolRegistryBuilder {
         }
         let mcp_file_input_supported =
             self.mcp_file_input_preparation && ctx.fs.supports_bounded_read();
-        let preset_name = config.behavior_preset.as_deref().unwrap_or("current");
         let mut kind_to_name: HashMap<ToolKind, String> = HashMap::new();
         for tool_config in &config.tools {
             let Some(entry) = self.tools.get(&tool_config.id) else {
@@ -1053,7 +1004,7 @@ impl ToolRegistryBuilder {
                 continue;
             };
             let map = kind_params.entry(entry.kind).or_default();
-            let advertised = Self::advertised_input_schema(preset_name, entry, tool_config);
+            let advertised = Self::advertised_input_schema(entry, tool_config);
             if let Some(props) = advertised
                 .as_ref()
                 .unwrap_or(&entry.input_schema)
@@ -1215,21 +1166,6 @@ impl ToolRegistryBuilder {
         for tool_config in &config.tools {
             let entry = self.tools.remove(&tool_config.id).unwrap();
             (entry.register_in_local)(&local_registry);
-            let contract_version = crate::versions::resolve_version(
-                preset_name,
-                &tool_config.id,
-                tool_config.behavior_version.as_deref(),
-            )
-            .map_err(|e| {
-                vec![
-                    RequirementError::new(tool_config.id.clone(), e)
-                        .with_field_path("behavior_version")
-                        .with_bad_value(serde_json::Value::String(
-                            tool_config.behavior_version.clone().unwrap_or_default(),
-                        ))
-                        .with_category("behavior_version"),
-                ]
-            })?;
             let client_name = tool_config.resolve_client_name(&entry.id);
             let param_map = tool_config
                 .params_name_overrides
@@ -1248,8 +1184,7 @@ impl ToolRegistryBuilder {
                 );
             }
             let build_definition = |effective_params: &serde_json::Value| {
-                let mut definition = entry.metadata.versioned_definition(
-                    contract_version.as_deref(),
+                let mut definition = entry.metadata.tool_definition(
                     &client_name,
                     tool_config.description_override.as_deref(),
                     &renderer,
@@ -1296,7 +1231,6 @@ impl ToolRegistryBuilder {
                 input_schema: entry.input_schema,
                 reverse_params,
                 parse_input: Arc::from(entry.parse_input),
-                contract_version,
             });
         }
         let native_tool_names: std::collections::HashSet<String> = tools
@@ -1385,27 +1319,16 @@ impl ToolRegistryBuilder {
             workspace_viewer_ctx,
         })
     }
-    /// The input schema the tool advertises under its contract version and effective params, or `None` to keep the raw one.
-    /// The finalize loop reports version and params errors.
+    /// The input schema the tool advertises under its effective params, or `None` to keep the raw one.
+    /// The finalize loop reports params errors.
     fn advertised_input_schema(
-        preset_name: &str,
         entry: &ToolEntry,
         tool_config: &ToolConfig,
     ) -> Option<serde_json::Value> {
-        crate::versions::resolve_version(
-            preset_name,
-            &tool_config.id,
-            tool_config.behavior_version.as_deref(),
-        )
-        .ok()
-        .zip(compute_effective_params(entry, tool_config).ok())
-        .and_then(|(contract_version, effective_params)| {
-            entry.metadata.advertised_input_schema(
-                contract_version.as_deref(),
-                &entry.input_schema,
-                &effective_params,
-            )
-        })
+        let effective_params = compute_effective_params(entry, tool_config).ok()?;
+        entry
+            .metadata
+            .advertised_input_schema(&entry.input_schema, &effective_params)
     }
 }
 impl Drop for FinalizedToolset {
@@ -1491,9 +1414,6 @@ impl FinalizedToolset {
     pub fn tool_name_for_kind(&self, kind: ToolKind) -> Option<String> {
         self.renderer.tool_for_kind(kind).map(str::to_owned)
     }
-    /// Qualified registration id (`GrokBuild:read_file`) and managed behavior version.
-    /// Lookup is by the finalized client-facing name. Unknown, custom, and dynamic
-    /// registrations return `None`; callers use one opaque class instead of the alias.
     /// The kind of a built-in tool. `None` for an MCP tool and for an unknown name.
     pub fn builtin_kind(&self, client_name: &str) -> Option<ToolKind> {
         let tools = self.tools.read();
@@ -1519,21 +1439,20 @@ impl FinalizedToolset {
                         .collect(),
                 ),
                 description_override: None,
-                behavior_version: None,
                 kind: Some(tool.metadata.kind()),
             })
             .collect()
     }
-    pub fn registered_identity(&self, client_name: &str) -> Option<RegisteredToolIdentity> {
+    /// Qualified registration id (`GrokBuild:read_file`).
+    /// Lookup is by the finalized client-facing name. Unknown, custom, and dynamic
+    /// registrations return `None`; callers use one opaque class instead of the alias.
+    pub fn registered_tool_id(&self, client_name: &str) -> Option<String> {
         let tools = self.tools.read();
         let tool = tools.iter().find(|tool| tool.client_name == client_name)?;
         if tool.namespace == ToolNamespace::MCP.to_string() {
             return None;
         }
-        Some(RegisteredToolIdentity {
-            tool_id: format!("{}:{}", tool.namespace, tool.id),
-            version: tool.contract_version.clone(),
-        })
+        Some(format!("{}:{}", tool.namespace, tool.id))
     }
     /// Client-facing name for a canonical registry ID, honoring name overrides.
     pub fn tool_name_for_registry_id(&self, registry_id: &str) -> Option<String> {
@@ -1605,16 +1524,6 @@ impl FinalizedToolset {
                     .unwrap_or_else(|| t.definition.clone())
             })
             .collect()
-    }
-    /// Get the resolved contract version for a tool by its client-facing name. Returns `None` if
-    /// the tool is not found or is not version-managed. Returns an owned `String` because the
-    /// internal `RwLock` read guard cannot outlive this call.
-    pub fn get_contract_version(&self, tool_name: &str) -> Option<String> {
-        self.tools
-            .read()
-            .iter()
-            .find(|t| t.client_name == tool_name)
-            .and_then(|t| t.contract_version.clone())
     }
     /// Look up a tool's metadata by its client-facing name. Returns `None` for unknown tools.
     pub fn get_tool_metadata(&self, tool_name: &str) -> Option<Arc<dyn ToolMetadata>> {
@@ -1956,17 +1865,11 @@ impl FinalizedToolset {
         } else {
             None
         };
-        let contract_version = self.get_contract_version(tool_name);
         ctx.extensions.insert(self.resources.clone());
         ctx.extensions.insert_arc(Arc::clone(&self.renderer));
         ctx.extensions.insert(
             crate::types::resources::InvokingToolParamNames::from_reverse_params(&reverse_params),
         );
-        ctx.extensions.remove::<xai_tool_runtime::BehaviorVersion>();
-        if let Some(version) = contract_version {
-            ctx.extensions
-                .insert(xai_tool_runtime::BehaviorVersion(version));
-        }
         ctx.extensions.insert(InnerDispatch(std::sync::Arc::new(
             InnerDispatchForToolset {
                 toolset: Arc::clone(self),
@@ -2114,7 +2017,6 @@ impl FinalizedToolset {
                     tool_input: json,
                 }))
             }),
-            contract_version: None,
         });
         Ok(())
     }
@@ -2577,7 +2479,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -2591,11 +2492,9 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
             ],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         let toolset = Arc::new(
@@ -2638,7 +2537,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -2647,11 +2545,9 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
             ],
-            behavior_preset: None,
         };
         let tmp = TempDir::new().unwrap();
         let ctx = test_session_context(&tmp);
@@ -2719,7 +2615,6 @@ mod tests {
             .chain(std::iter::empty::<ToolConfig>())
             .chain(std::iter::empty::<ToolConfig>())
             .collect(),
-            behavior_preset: None,
         };
         let tmp = TempDir::new().unwrap();
         let ctx = test_session_context(&tmp);
@@ -2826,7 +2721,6 @@ mod tests {
                         ToolConfig::from_id("GrokBuild:get_task_output".to_string()),
                         ToolConfig::from_id("GrokBuild:kill_task".to_string()),
                     ],
-                    behavior_preset: None,
                 },
                 test_session_context(&tmp),
             )
@@ -2850,7 +2744,6 @@ mod tests {
                 ToolConfig::from_id("GrokBuild:get_task_output".to_string()),
                 ToolConfig::from_id("GrokBuild:kill_task".to_string()),
             ],
-            behavior_preset: None,
         };
         let tmp = TempDir::new().unwrap();
         let toolset = ToolRegistryBuilder::new()
@@ -2937,7 +2830,6 @@ mod tests {
                 ToolConfig::from_id("GrokBuild:get_task_output".to_string()),
                 ToolConfig::from_id("GrokBuild:kill_task".to_string()),
             ],
-            behavior_preset: None,
         };
         let tmp = TempDir::new().unwrap();
         let toolset = ToolRegistryBuilder::new()
@@ -2980,7 +2872,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -2992,11 +2883,9 @@ mod tests {
                         "find".to_string(),
                     )])),
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
             ],
-            behavior_preset: None,
         };
         let tmp = TempDir::new().unwrap();
         let ctx = test_session_context(&tmp);
@@ -3038,98 +2927,55 @@ mod tests {
             "replace_all description should reference the renamed param: {replace_all_desc}"
         );
     }
-    /// Bash descriptions under `pre-block-until-ms` and `current` change with the client's system-reminders setting.
-    /// With reminders disabled they name the get-output tool when one is served.
+    /// The bash description changes with the client's system-reminders setting.
+    /// With reminders disabled it names the get-output tool when one is served.
     #[tokio::test]
     async fn bash_descriptions_track_system_reminders_setting() {
-        let config_with = |ids: &[&str]| ToolServerConfig {
-            tools: ids
-                .iter()
-                .map(|id| {
-                    let mut tc = ToolConfig::from_id((*id).to_string());
-                    if *id == "GrokBuild:run_terminal_cmd" {
-                        tc.behavior_version = Some("pre-block-until-ms".to_string());
-                    }
-                    tc
-                })
-                .collect(),
-            behavior_preset: None,
+        let config = ToolServerConfig {
+            tools: vec![
+                ToolConfig::from_id("GrokBuild:run_terminal_cmd"),
+                ToolConfig::from_id("GrokBuild:get_task_output"),
+                ToolConfig::from_id("GrokBuild:kill_task"),
+            ],
         };
-        let bash_texts = |toolset: &FinalizedToolset| {
-            let defs = toolset.tool_definitions();
-            let bash = defs
-                .iter()
+        let bash_definition = |toolset: &FinalizedToolset| {
+            toolset
+                .tool_definitions()
+                .into_iter()
                 .find(|d| d.function.name == "run_terminal_cmd")
                 .expect("run_terminal_cmd definition not found")
-                .clone();
-            let desc = bash.function.description.clone().unwrap_or_default();
-            let field_desc = bash
-                .function
-                .parameters
-                .pointer("/properties/is_background/description")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string();
-            (desc, field_desc)
         };
-        let ids = [
-            "GrokBuild:run_terminal_cmd",
-            "GrokBuild:get_task_output",
-            "GrokBuild:kill_task",
-        ];
         let tmp = TempDir::new().unwrap();
         let toolset = ToolRegistryBuilder::new()
-            .finalize(config_with(&ids), test_session_context(&tmp))
+            .finalize(config.clone(), test_session_context(&tmp))
             .expect("finalize");
-        let (desc_on, field_on) = bash_texts(&toolset);
+        let on = bash_definition(&toolset);
         let tmp = TempDir::new().unwrap();
         let mut builder = ToolRegistryBuilder::new();
         builder.set_system_reminders_enabled(false);
         let toolset = builder
-            .finalize(config_with(&ids), test_session_context(&tmp))
+            .finalize(config, test_session_context(&tmp))
             .expect("finalize");
-        let (desc_off, field_off) = bash_texts(&toolset);
+        let off = bash_definition(&toolset);
+        let desc_on = on.function.description.unwrap_or_default();
+        let desc_off = off.function.description.unwrap_or_default();
         assert_ne!(desc_on, desc_off);
-        assert_ne!(field_on, field_off);
-        assert!(
-            desc_off.contains("get_task_output"),
-            "reminders off: description should name get_task_output: {desc_off}"
-        );
-        assert!(
-            field_off.contains("get_task_output"),
-            "reminders off: is_background description should name get_task_output: {field_off}"
-        );
-        let current_config = ToolServerConfig {
-            tools: ids
-                .iter()
-                .map(|id| ToolConfig::from_id((*id).to_string()))
-                .collect(),
-            behavior_preset: None,
-        };
-        let tmp = TempDir::new().unwrap();
-        let toolset = ToolRegistryBuilder::new()
-            .finalize(current_config.clone(), test_session_context(&tmp))
-            .expect("finalize");
-        let (current_on, field_on) = bash_texts(&toolset);
-        let tmp = TempDir::new().unwrap();
-        let mut builder = ToolRegistryBuilder::new();
-        builder.set_system_reminders_enabled(false);
-        let toolset = builder
-            .finalize(current_config, test_session_context(&tmp))
-            .expect("finalize");
-        let (current_off, field_off) = bash_texts(&toolset);
-        assert_ne!(current_on, current_off);
-        for text in [&current_on, &current_off] {
+        for text in [&desc_on, &desc_off] {
             assert!(
                 text.contains("block_until_ms") && !text.contains("is_background"),
                 "{text}"
             );
         }
         assert!(
-            current_off.contains("Use get_task_output to monitor it or wait for it to finish"),
-            "{current_off}"
+            desc_off.contains("Use get_task_output to monitor it or wait for it to finish"),
+            "{desc_off}"
         );
-        assert!(field_on.is_empty() && field_off.is_empty());
+        for parameters in [&on.function.parameters, &off.function.parameters] {
+            assert!(
+                parameters.pointer("/properties/is_background").is_none(),
+                "{parameters}"
+            );
+        }
     }
     /// Each assertion pattern-matches on the exact `ToolOutput::SearchReplace`
     /// variant so the test fails if the renderer silently returns empty strings
@@ -3149,7 +2995,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -3158,11 +3003,9 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
             ],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         let toolset = Arc::new(
@@ -3237,62 +3080,38 @@ mod tests {
     #[tokio::test]
     async fn search_replace_block_edit_and_more_edits_through_the_registry() {
         use crate::types::output::{SearchReplaceOutput, ToolOutput};
-        let tool = |id: &str, behavior_version: Option<&str>| ToolConfig {
-            id: id.to_string(),
-            params: None,
-            name_override: None,
-            params_name_overrides: None,
-            description_override: None,
-            behavior_version: behavior_version.map(str::to_string),
-            kind: None,
-        };
-        let finalize = |tmp: &TempDir, behavior_version: Option<&str>| {
-            let config = ToolServerConfig {
-                tools: vec![
-                    tool("GrokBuild:read_file", None),
-                    tool("GrokBuild:search_replace", behavior_version),
-                ],
-                behavior_preset: None,
-            };
-            Arc::new(
-                ToolRegistryBuilder::new()
-                    .finalize(config, test_session_context(tmp))
-                    .expect("finalize should succeed with read_file + search_replace"),
-            )
-        };
-        let definition = |toolset: &FinalizedToolset| {
-            let definition = toolset
-                .tool_definitions()
-                .into_iter()
-                .find(|d| d.function.name == "search_replace")
-                .expect("search_replace tool definition not found");
-            let properties: Vec<String> = definition
-                .function
-                .parameters
-                .get("properties")
-                .and_then(|p| p.as_object())
-                .map(|p| p.keys().cloned().collect())
-                .unwrap_or_default();
-            (
-                definition.function.description.unwrap_or_default(),
-                properties,
-                definition.function.parameters.to_string(),
-            )
-        };
-        let newer = ["old_string_end", "start_line", "end_line", "more_edits"];
-
         let tmp = TempDir::new().unwrap();
         std::fs::write(
             tmp.path().join("a.rs"),
             "fn a() {\n    one();\n    two();\n}\n\nfn b() {\n    three();\n}\n",
         )
         .unwrap();
-        let toolset = finalize(&tmp, None);
-        let (description, properties, schema_text) = definition(&toolset);
-        for param in newer {
+        let config = ToolServerConfig {
+            tools: vec![
+                ToolConfig::from_id("GrokBuild:read_file"),
+                ToolConfig::from_id("GrokBuild:search_replace"),
+            ],
+        };
+        let toolset = Arc::new(
+            ToolRegistryBuilder::new()
+                .finalize(config, test_session_context(&tmp))
+                .expect("finalize should succeed with read_file + search_replace"),
+        );
+        let definition = toolset
+            .tool_definitions()
+            .into_iter()
+            .find(|d| d.function.name == "search_replace")
+            .expect("search_replace tool definition not found");
+        let description = definition.function.description.unwrap_or_default();
+        let schema_text = definition.function.parameters.to_string();
+        for param in ["old_string_end", "start_line", "end_line", "more_edits"] {
             assert!(
-                properties.iter().any(|name| name == param),
-                "{param} must be advertised: {properties:?}"
+                definition
+                    .function
+                    .parameters
+                    .get("properties")
+                    .is_some_and(|properties| properties.get(param).is_some()),
+                "{param} must be advertised: {schema_text}"
             );
             assert!(
                 description.contains(&format!("`{param}`")),
@@ -3335,16 +3154,6 @@ mod tests {
             std::fs::read_to_string(tmp.path().join("a.rs")).unwrap(),
             "fn a() {}\n\nfn b() {\n    tres();\n}\n"
         );
-
-        let legacy_tmp = TempDir::new().unwrap();
-        let legacy = finalize(&legacy_tmp, Some("legacy-0.4.10"));
-        let (description, properties, _) = definition(&legacy);
-        for param in newer {
-            assert!(
-                !properties.iter().any(|name| name == param) && !description.contains(param),
-                "the legacy contract must not know {param}: {properties:?}\n{description}"
-            );
-        }
     }
     /// Verify GrokBuildConcise tools can be finalized and produce concise output.
     #[tokio::test]
@@ -3361,7 +3170,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -3370,7 +3178,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -3384,7 +3191,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig::for_tool::<grok_build::GrepTool>(),
@@ -3396,11 +3202,9 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
             ],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         let toolset = Arc::new(
@@ -3497,7 +3301,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -3506,11 +3309,9 @@ mod tests {
                     name_override: None, // both resolve to "read_file"
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
             ],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert!(!errors.is_empty(), "Should reject duplicate client_name");
@@ -3536,10 +3337,8 @@ mod tests {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: None,
-                behavior_version: None,
                 kind: None,
             }],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert_eq!(errors.len(), 1);
@@ -3569,10 +3368,8 @@ mod tests {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: None,
-                behavior_version: None,
                 kind: None,
             }],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert_eq!(errors.len(), 1);
@@ -3597,7 +3394,6 @@ mod tests {
                     name_override: None, // client_name = "read_file"
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -3606,11 +3402,9 @@ mod tests {
                     name_override: Some("concise_read_file".to_string()), // disambiguated
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
             ],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert!(
@@ -3636,7 +3430,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -3645,11 +3438,9 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
             ],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         let result = builder.finalize(config, ctx);
@@ -3682,10 +3473,7 @@ mod tests {
                         .map(|(canonical, client)| (canonical.to_owned(), client.to_owned()))
                         .collect(),
                 );
-                let config = ToolServerConfig {
-                    tools: vec![tool],
-                    behavior_preset: None,
-                };
+                let config = ToolServerConfig { tools: vec![tool] };
                 let validated = builder.validate_config(&config);
                 assert_eq!(1, validated.len());
                 assert_eq!(
@@ -3739,7 +3527,7 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn registered_identity_uses_the_qualified_id_not_the_alias() {
+    async fn registered_tool_id_is_the_qualified_id_not_the_alias() {
         let tmp = TempDir::new().unwrap();
         let toolset = ToolRegistryBuilder::new()
             .finalize(
@@ -3749,20 +3537,16 @@ mod tests {
                         )
                         .with_name("search_code"),
                     ],
-                    behavior_preset: None,
                 },
                 test_session_context(&tmp),
             )
             .expect("grep should finalize");
         assert_eq!(
-            toolset.registered_identity("search_code"),
-            Some(RegisteredToolIdentity {
-                tool_id: "GrokBuild:grep".into(),
-                version: Some("current".into()),
-            })
+            toolset.registered_tool_id("search_code").as_deref(),
+            Some("GrokBuild:grep")
         );
-        assert_eq!(toolset.registered_identity("grep"), None);
-        assert_eq!(toolset.registered_identity("not_a_tool"), None);
+        assert_eq!(toolset.registered_tool_id("grep"), None);
+        assert_eq!(toolset.registered_tool_id("not_a_tool"), None);
         toolset
             .register_tool(
                 "docs__search".into(),
@@ -3772,7 +3556,7 @@ mod tests {
                 None,
             )
             .expect("dynamic tool should register");
-        assert_eq!(toolset.registered_identity("docs__search"), None);
+        assert_eq!(toolset.registered_tool_id("docs__search"), None);
     }
     #[tokio::test]
     async fn call_sets_effective_tool_name_for_use_tool_dispatch() {
@@ -3782,7 +3566,6 @@ mod tests {
             tools: vec![ToolConfig::for_tool::<
                 crate::implementations::use_tool::UseTool,
             >()],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         let toolset = Arc::new(builder.finalize(config, ctx).unwrap());
@@ -3908,7 +3691,6 @@ mod tests {
         let builder = ToolRegistryBuilder::new();
         let config = ToolServerConfig {
             tools: vec![ToolConfig::for_tool::<grok_build::ReadFileTool>()],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         let toolset = Arc::new(builder.finalize(config, ctx).unwrap());
@@ -3940,7 +3722,6 @@ mod tests {
         let builder = ToolRegistryBuilder::new();
         let config = ToolServerConfig {
             tools: vec![ToolConfig::for_tool::<grok_build::ReadFileTool>()],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         let toolset = Arc::new(builder.finalize(config, ctx).unwrap());
@@ -4036,7 +3817,6 @@ mod tests {
         let builder = ToolRegistryBuilder::new();
         let config = ToolServerConfig {
             tools: vec![ToolConfig::for_tool::<grok_build::ReadFileTool>()],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         let toolset = Arc::new(builder.finalize(config, ctx).unwrap());
@@ -4067,7 +3847,6 @@ mod tests {
                         ToolConfig::for_tool::<grok_build::TodoWriteTool>(),
                         ToolConfig::for_tool::<opencode::OpenCodeWriteTool>(),
                     ],
-                    behavior_preset: None,
                 },
                 test_session_context(&tmp),
             )
@@ -4202,7 +3981,6 @@ mod tests {
                 ToolConfig::for_tool::<grok_build::ReadFileTool>(),
                 ToolConfig::for_tool::<grok_build::GrepTool>(),
             ],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         let toolset = builder.finalize(config, ctx).unwrap();
@@ -4238,10 +4016,8 @@ mod tests {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: None,
-                behavior_version: None,
                 kind: None,
             }],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert!(
@@ -4268,7 +4044,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -4277,11 +4052,9 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
             ],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert!(
@@ -4304,7 +4077,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -4313,11 +4085,9 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
             ],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert!(
@@ -4342,7 +4112,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -4351,7 +4120,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -4360,11 +4128,9 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
             ],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert!(
@@ -4385,7 +4151,6 @@ mod tests {
                 .iter()
                 .map(|id| ToolConfig::from_id((*id).to_string()))
                 .collect(),
-            behavior_preset: None,
         })
     }
     #[test]
@@ -4449,10 +4214,8 @@ mod tests {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: None,
-                behavior_version: None,
                 kind: None,
             }],
-            behavior_preset: None,
         };
         let tmp = TempDir::new().unwrap();
         let ctx = test_session_context(&tmp);
@@ -4500,7 +4263,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -4509,7 +4271,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -4518,11 +4279,9 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
             ],
-            behavior_preset: None,
         };
         let tmp = TempDir::new().unwrap();
         let ctx = test_session_context(&tmp);
@@ -4570,7 +4329,6 @@ mod tests {
             name_override: None,
             params_name_overrides: None,
             description_override: None,
-            behavior_version: None,
             kind: None,
         };
         let config = ToolServerConfig {
@@ -4580,7 +4338,6 @@ mod tests {
                 tool("GrokBuild:get_task_output"),
                 tool("GrokBuild:kill_task"),
             ],
-            behavior_preset: None,
         };
         let tmp = TempDir::new().unwrap();
         let ctx = test_session_context(&tmp);
@@ -4644,75 +4401,6 @@ mod tests {
             .collect();
         assert!(wait.is_empty(), "a wait tool is registered: {wait:?}");
     }
-    /// With bash at `pre-block-until-ms`, the task tools still say `is_background=true`.
-    #[tokio::test]
-    async fn task_tools_name_is_background_under_pre_block_until_ms_bash() {
-        let mut bash = ToolConfig::from_id("GrokBuild:run_terminal_cmd");
-        bash.behavior_version = Some("pre-block-until-ms".to_string());
-        let config = ToolServerConfig {
-            tools: vec![
-                bash,
-                ToolConfig::from_id("GrokBuild:get_task_output"),
-                ToolConfig::from_id("GrokBuild:kill_task"),
-            ],
-            behavior_preset: None,
-        };
-        let tmp = TempDir::new().unwrap();
-        let toolset = ToolRegistryBuilder::new()
-            .finalize(config, test_session_context(&tmp))
-            .expect("finalize should succeed");
-        let defs = toolset.tool_definitions();
-        for name in ["get_task_output"] {
-            let desc = defs
-                .iter()
-                .find(|d| d.function.name == name)
-                .and_then(|d| d.function.description.clone())
-                .unwrap_or_default();
-            assert!(
-                desc.contains("is_background=true commands"),
-                "`{name}` under the pinned bash must name is_background: {desc}"
-            );
-            assert!(!desc.contains("block_until_ms"), "{name}: {desc}");
-        }
-    }
-    #[test]
-    fn validate_config_rejects_auto_bg_without_background_enabled() {
-        let builder = ToolRegistryBuilder::new();
-        let config = ToolServerConfig {
-            tools: vec![ToolConfig {
-                id: "GrokBuild:run_terminal_cmd".to_string(),
-                params: Some(
-                    serde_json::json!({ "enabled_background": false, "auto_background_on_timeout": true })
-                        .as_object()
-                        .unwrap()
-                        .clone(),
-                ),
-                name_override: None,
-                params_name_overrides: None,
-                description_override: None,
-                behavior_version: None,
-                kind: None,
-            }],
-            behavior_preset: None,
-        };
-        let errors = builder.validate_config(&config);
-        assert_eq!(errors.len(), 1, "expected exactly one validation error");
-        let Some(error) = errors.first() else {
-            panic!("expected one validation error");
-        };
-        assert_eq!(
-            error.field_path.as_deref(),
-            Some("params.auto_background_on_timeout")
-        );
-        assert_eq!(error.category.as_deref(), Some("params_constraint"));
-        assert!(
-            error
-                .message
-                .contains("auto_background_on_timeout requires enabled_background"),
-            "error message should explain the invariant, got: {}",
-            error.message
-        );
-    }
     #[tokio::test]
     async fn bash_definition_preserves_override_and_hides_is_background_when_disabled() {
         let builder = ToolRegistryBuilder::new();
@@ -4720,7 +4408,7 @@ mod tests {
             tools: vec![ToolConfig {
                 id: "GrokBuild:run_terminal_cmd".to_string(),
                 params: Some(
-                    serde_json::json!({ "enabled_background": false, "auto_background_on_timeout": false })
+                    serde_json::json!({ "enabled_background": false })
                         .as_object()
                         .unwrap()
                         .clone(),
@@ -4728,10 +4416,8 @@ mod tests {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: Some("custom bash description".to_string()),
-                behavior_version: None,
                 kind: None,
             }],
-            behavior_preset: None,
         };
         let tmp = TempDir::new().unwrap();
         let ctx = test_session_context(&tmp);
@@ -4765,7 +4451,7 @@ mod tests {
             tools: vec![ToolConfig {
                 id: "GrokBuild:run_terminal_cmd".to_string(),
                 params: Some(
-                    serde_json::json!({ "enabled_background": false, "auto_background_on_timeout": false })
+                    serde_json::json!({ "enabled_background": false })
                         .as_object()
                         .unwrap()
                         .clone(),
@@ -4773,10 +4459,8 @@ mod tests {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: None,
-                behavior_version: None,
                 kind: None,
             }],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert!(
@@ -4794,10 +4478,8 @@ mod tests {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: None,
-                behavior_version: None,
                 kind: None,
             }],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert_eq!(
@@ -4835,10 +4517,8 @@ mod tests {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: None,
-                behavior_version: None,
                 kind: None,
             }],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert_eq!(
@@ -4864,10 +4544,8 @@ mod tests {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: None,
-                behavior_version: None,
                 kind: None,
             }],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert_eq!(
@@ -4893,10 +4571,8 @@ mod tests {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: None,
-                behavior_version: None,
                 kind: None,
             }],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert!(
@@ -4925,10 +4601,8 @@ mod tests {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: None,
-                behavior_version: None,
                 kind: None,
             }],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert!(
@@ -4947,7 +4621,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -4956,7 +4629,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -4965,7 +4637,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -4974,7 +4645,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -4983,7 +4653,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -4992,7 +4661,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -5001,7 +4669,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -5010,7 +4677,6 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig {
@@ -5019,11 +4685,9 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
             ],
-            behavior_preset: None,
         };
         let tmp = TempDir::new().unwrap();
         let ctx = test_session_context(&tmp);
@@ -5053,7 +4717,6 @@ mod tests {
             name_override: None,
             params_name_overrides: None,
             description_override: None,
-            behavior_version: None,
             kind: None,
         }
     }
@@ -5089,7 +4752,6 @@ mod tests {
                 hashline_tool_config("GrokBuildHashline:hashline_edit"),
                 hashline_tool_config("GrokBuildHashline:hashline_grep"),
             ],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         let toolset = builder
@@ -5114,7 +4776,6 @@ mod tests {
                 hashline_tool_config("GrokBuild:search_replace"),
                 hashline_tool_config("GrokBuild:grep"),
             ],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         builder
@@ -5127,7 +4788,6 @@ mod tests {
                 hashline_tool_config("GrokBuildHashline:hashline_edit"),
                 hashline_tool_config("GrokBuildHashline:hashline_grep"),
             ],
-            behavior_preset: None,
         };
         let ctx2 = test_session_context(&tmp);
         builder2
@@ -5144,7 +4804,6 @@ mod tests {
                 hashline_tool_config("GrokBuildHashline:hashline_edit"),
                 hashline_tool_config("GrokBuildHashline:hashline_grep"),
             ],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         let toolset = builder.finalize(config, ctx).unwrap();
@@ -5166,7 +4825,6 @@ mod tests {
                 hashline_tool_config("GrokBuildHashline:hashline_edit"),
                 hashline_tool_config("GrokBuild:grep"),
             ],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert!(
@@ -5184,7 +4842,6 @@ mod tests {
                 ToolConfig::for_tool::<grok_build::EnterPlanModeTool>(),
                 ToolConfig::for_tool::<grok_build::ExitPlanModeTool>(),
             ],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         let toolset = builder
@@ -5229,14 +4886,12 @@ mod tests {
                     name_override: None,
                     params_name_overrides: None,
                     description_override: None,
-                    behavior_version: None,
                     kind: None,
                 },
                 ToolConfig::for_tool::<grok_build_hashline::HashlineEditTool>(),
                 ToolConfig::for_tool::<grok_build_hashline::HashlineGrepTool>(),
                 ToolConfig::for_tool::<grok_build::ListDirTool>(),
             ],
-            behavior_preset: None,
         };
         let errors = builder.validate_config(&config);
         assert!(
@@ -5268,7 +4923,6 @@ mod tests {
             name_override: None,
             params_name_overrides: None,
             description_override: None,
-            behavior_version: None,
             kind: None,
         }
     }
@@ -5285,7 +4939,6 @@ mod tests {
                 ToolConfig::for_tool::<grok_build::GrepTool>(),
                 ToolConfig::for_tool::<grok_build::TodoWriteTool>(),
             ],
-            behavior_preset: None,
         };
         crate::bridge::ToolBridge::finalize_builder(builder, config, test_session_context(tmp))
             .await
@@ -5334,7 +4987,6 @@ mod tests {
         let builder = ToolRegistryBuilder::new();
         let config = ToolServerConfig {
             tools: vec![ToolConfig::for_tool::<grok_build::ListDirTool>()],
-            behavior_preset: None,
         };
         let legacy_toolset = Arc::new(
             builder
@@ -5431,7 +5083,6 @@ mod tests {
         let builder = ToolRegistryBuilder::new();
         let config = ToolServerConfig {
             tools: vec![ToolConfig::for_tool::<grok_build::ListDirTool>()],
-            behavior_preset: None,
         };
         let toolset = builder
             .finalize(config, test_session_context(&tmp))
@@ -5464,7 +5115,6 @@ mod tests {
                 ToolConfig::for_tool::<grok_build::ListDirTool>(),
                 ToolConfig::for_tool::<grok_build::ReadFileTool>(),
             ],
-            behavior_preset: None,
         };
         let mut ctx = test_session_context(&tmp);
         ctx.skills = vec![boot_skill.clone()];
@@ -5573,10 +5223,8 @@ mod tests {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: None,
-                behavior_version: None,
                 kind: None,
             }],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         let toolset = builder
@@ -5709,10 +5357,8 @@ mod tests {
                 name_override: None,
                 params_name_overrides: None,
                 description_override: None,
-                behavior_version: None,
                 kind: None,
             }],
-            behavior_preset: None,
         };
         let ctx = test_session_context(&tmp);
         let toolset = Arc::new(

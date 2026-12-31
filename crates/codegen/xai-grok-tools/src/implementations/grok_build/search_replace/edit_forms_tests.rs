@@ -56,23 +56,11 @@ impl Fixture {
         std::fs::read_to_string(self.dir.path().join("a.rs")).unwrap()
     }
 
-    async fn run_with(
-        &self,
-        input: SearchReplaceInput,
-        version: Option<&str>,
-    ) -> SearchReplaceOutput {
-        let mut ctx = test_ctx(resources(self.dir.path()).into_shared());
-        if let Some(version) = version {
-            ctx.extensions
-                .insert(xai_tool_runtime::BehaviorVersion(version.to_string()));
-        }
+    async fn run(&self, input: SearchReplaceInput) -> SearchReplaceOutput {
+        let ctx = test_ctx(resources(self.dir.path()).into_shared());
         xai_tool_runtime::Tool::run(&SearchReplaceTool, ctx, input)
             .await
             .unwrap()
-    }
-
-    async fn run(&self, input: SearchReplaceInput) -> SearchReplaceOutput {
-        self.run_with(input, None).await
     }
 }
 
@@ -412,26 +400,6 @@ async fn a_block_edit_keeps_the_line_ends_of_a_crlf_file() {
     assert_eq!(fixture.content(), "a {\r\n  d\r\n  e\r\n}\r\nc\r\n");
 }
 
-#[tokio::test]
-async fn the_legacy_contract_ignores_the_new_parameters_and_keeps_its_text() {
-    let fixture = Fixture::new(SOURCE);
-    let input = SearchReplaceInput {
-        old_string_end: Some("}".to_string()),
-        start_line: Some(5),
-        more_edits: vec![more("four();", "cuatro();")],
-        ..edit("fn beta() {", "fn delta() {")
-    };
-    let applied = applied(fixture.run_with(input, Some("legacy-0.4.10")).await);
-    assert_eq!(
-        applied.tool_output_for_prompt,
-        "The file a.rs has been updated successfully."
-    );
-    assert_eq!(
-        fixture.content(),
-        SOURCE.replace("fn beta() {", "fn delta() {")
-    );
-}
-
 #[test]
 fn the_input_reads_numbers_as_strings_and_reads_more_edits() {
     let input: SearchReplaceInput = serde_json::from_value(serde_json::json!({
@@ -472,9 +440,9 @@ fn property_names(schema: &serde_json::Value) -> Vec<String> {
 }
 
 #[test]
-fn only_the_current_contract_advertises_the_new_parameters() {
+fn the_schema_holds_every_edit_parameter_and_requires_only_the_strings() {
     let schema = input_schema();
-    for param in CURRENT_ONLY_PARAMS {
+    for param in EVERY_PARAM {
         assert!(
             property_names(&schema).iter().any(|name| name == param),
             "the schema must hold {param}: {schema}"
@@ -483,25 +451,12 @@ fn only_the_current_contract_advertises_the_new_parameters() {
     let required = schema.get("required").cloned().unwrap_or_default();
     assert_eq!(
         required,
-        serde_json::json!(["file_path", "old_string", "new_string"]),
-        "the new parameters are optional"
-    );
-    let tool = SearchReplaceTool;
-    assert!(
-        tool.advertised_input_schema(None, &schema, &serde_json::json!({}))
-            .is_none()
-    );
-    let legacy = tool
-        .advertised_input_schema(Some("legacy-0.4.10"), &schema, &serde_json::json!({}))
-        .expect("the legacy contract has its own schema");
-    assert_eq!(
-        property_names(&legacy),
-        ["file_path", "new_string", "old_string", "replace_all"]
+        serde_json::json!(["file_path", "old_string", "new_string"])
     );
 }
 
 #[test]
-fn the_new_parameters_have_plain_types_that_every_provider_takes() {
+fn the_block_and_line_parameters_have_plain_types_that_every_provider_takes() {
     let schema = input_schema();
     let property = |name: &str| {
         schema
@@ -546,9 +501,8 @@ fn the_new_parameters_have_plain_types_that_every_provider_takes() {
     );
 }
 
-fn definition(version: Option<&str>, renderer: &TemplateRenderer) -> (String, serde_json::Value) {
-    let definition = SearchReplaceTool.versioned_definition(
-        version,
+fn definition(renderer: &TemplateRenderer) -> (String, serde_json::Value) {
+    let definition = SearchReplaceTool.tool_definition(
         "search_replace",
         None,
         renderer,
@@ -563,8 +517,8 @@ fn definition(version: Option<&str>, renderer: &TemplateRenderer) -> (String, se
 }
 
 #[test]
-fn the_current_description_names_each_form_and_forbids_writes_through_the_shell() {
-    let (description, parameters) = definition(None, &renderer(&EVERY_PARAM, true));
+fn the_description_names_each_form_and_forbids_writes_through_the_shell() {
+    let (description, parameters) = definition(&renderer(&EVERY_PARAM, true));
     for needed in [
         "`old_string_end`",
         "`start_line`",
@@ -590,7 +544,7 @@ fn the_current_description_names_each_form_and_forbids_writes_through_the_shell(
 #[test]
 fn the_description_leaves_out_what_the_toolset_hides() {
     let hidden = renderer(&["old_string", "new_string", "replace_all"], false);
-    let (description, _) = definition(None, &hidden);
+    let (description, _) = definition(&hidden);
     for absent in [
         "old_string_end",
         "start_line",
@@ -604,24 +558,6 @@ fn the_description_leaves_out_what_the_toolset_hides() {
     assert!(
         description.contains("add surrounding lines"),
         "{description}"
-    );
-}
-
-#[test]
-fn the_legacy_contract_keeps_its_description_and_its_schema() {
-    let (description, parameters) =
-        definition(Some("legacy-0.4.10"), &renderer(&EVERY_PARAM, true));
-    assert!(
-        description.starts_with("Replace an exact string in a file."),
-        "{description}"
-    );
-    assert!(
-        !description.contains("old_string_end") && !description.contains("more_edits"),
-        "{description}"
-    );
-    assert_eq!(
-        property_names(&parameters),
-        ["file_path", "new_string", "old_string", "replace_all"]
     );
 }
 

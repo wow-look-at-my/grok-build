@@ -268,7 +268,6 @@ async fn list_background_tasks_rpc_stays_truthful_across_rebinds() {
             "GrokBuild:read_file",
             Some(xai_grok_tools::types::tool::ToolKind::Read),
         )],
-        behavior_preset: None,
     };
     let (_, outcome) = handle
         .rebind_existing_hub_session(

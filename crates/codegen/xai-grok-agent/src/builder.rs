@@ -1196,7 +1196,6 @@ impl AgentBuilder {
                 if short_tool_name(&tc.id) == "run_terminal_cmd" {
                     let params = tc.params.get_or_insert_with(Default::default);
                     params.insert("enabled_background".into(), false.into());
-                    params.insert("auto_background_on_timeout".into(), false.into());
                 }
             }
         } else if hide_task {
@@ -2799,12 +2798,6 @@ mod tests {
         );
         let mut toggle = std::collections::HashMap::new();
         toggle.insert("general-purpose".into(), false);
-        let bash_params = serde_json::json!({
-            "auto_background_on_timeout": true,
-        })
-        .as_object()
-        .unwrap()
-        .clone();
         let disabled = AgentBuilder::new(
             std::env::temp_dir(),
             Arc::new(xai_grok_tools::computer::local::LocalTerminalBackend::new()),
@@ -2813,7 +2806,6 @@ mod tests {
         .from_definition(crate::config::AgentDefinition::default_grok_build())
         .with_subagents_enabled(true)
         .with_subagent_toggle(toggle)
-        .with_bash_params(bash_params)
         .build()
         .await
         .expect("gp-disabled agent should build");
@@ -2839,7 +2831,6 @@ mod tests {
             .await
             .expect("bash params");
         assert!(bash.0.enabled_background);
-        assert!(bash.0.auto_background_on_timeout);
     }
     #[tokio::test]
     async fn hiding_task_drops_lifecycle_tools_when_background_shell_is_off() {
@@ -3057,7 +3048,6 @@ mod tests {
         definition.tools = vec!["run_terminal_cmd".into()];
         let bash_params = serde_json::json!({
             "max_timeout_secs": 36_000.0,
-            "auto_background_on_timeout": true,
             "allow_background_operator": false,
         })
         .as_object()
@@ -3080,7 +3070,6 @@ mod tests {
             .await
             .expect("bash params should be registered");
         assert!(!applied.0.enabled_background);
-        assert!(!applied.0.auto_background_on_timeout);
         assert_eq!(applied.0.max_timeout_secs, Some(36_000.0));
         assert!(!applied.0.allow_background_operator);
     }

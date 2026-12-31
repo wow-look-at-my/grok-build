@@ -28,9 +28,8 @@ use xai_tool_protocol::{
     ToolCapabilities, ToolErrorWire, ToolId, ToolOutputWire, UserId, WORKSPACE_UNAVAILABLE_SUBCODE,
 };
 use xai_tool_runtime::{
-    BehaviorVersion, ContentBlock, Cwd, ListToolsContext, ToolCallContext,
-    ToolChatCompletionResponse, ToolError, ToolErrorKind, ToolProgress, ToolStream, ToolStreamItem,
-    TypedToolOutput, terminal_only,
+    ContentBlock, Cwd, ListToolsContext, ToolCallContext, ToolChatCompletionResponse, ToolError,
+    ToolErrorKind, ToolProgress, ToolStream, ToolStreamItem, TypedToolOutput, terminal_only,
 };
 use xai_tool_types::ToolDescription;
 
@@ -220,7 +219,6 @@ async fn dispatch_via_connection(
         .extensions
         .get::<Cwd>()
         .map(|c| c.0.to_string_lossy().into_owned());
-    let behavior_version = ctx.extensions.get::<BehaviorVersion>().map(|v| v.0.clone());
     let call_id = ctx.call_id;
 
     // Subscribe BEFORE sending. The single remaining `call_id.clone()`
@@ -233,7 +231,6 @@ async fn dispatch_via_connection(
         tool_id,
         arguments,
         deadline_ms: None,
-        behavior_version,
         cwd,
         // The ctx `TraceContext` extension is receive-side state.
         trace_context: None,
@@ -486,11 +483,6 @@ pub fn tool_error_from_wire(wire: ToolErrorWire) -> ToolError {
         .with_details(serde_json::json!({"tool_id": tool_id.as_str(), "elapsed_ms": elapsed_ms})),
         ToolErrorWire::Cancelled { tool_id } => ToolError::cancelled(tool_id, "cancelled"),
         ToolErrorWire::Execution { tool_id, message } => ToolError::execution(tool_id, message),
-        ToolErrorWire::BehaviorVersionUnsupported { tool_id, requested } => ToolError::new(
-            ToolErrorKind::BehaviorVersionUnsupported,
-            format!("behavior version {requested} not supported"),
-        )
-        .with_details(serde_json::json!({"tool_id": tool_id.as_str(), "requested": requested})),
         ToolErrorWire::RenderLimited {
             tool_id,
             card_id,

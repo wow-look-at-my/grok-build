@@ -489,8 +489,6 @@ const SESSION_SETTING_PATHS: &[&str] = &[
     "toolset.bash.max_timeout_secs",
     "toolset.bash.output_byte_limit",
     "toolset.bash.cmd_prefix",
-    "toolset.bash.auto_background_on_timeout",
-    "toolset.bash.foreground_block_budget_ms",
     "toolset.bash.default_block_until_ms",
     "toolset.bash.allow_background_operator",
     "toolset.bash.login_shell_capture",

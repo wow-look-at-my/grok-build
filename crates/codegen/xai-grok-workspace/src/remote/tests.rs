@@ -69,7 +69,6 @@ async fn rig() -> Rig {
         ]
         .map(ToolConfig::from_id)
         .to_vec(),
-        behavior_preset: None,
     };
     let session = local
         .create_session_with_config(
