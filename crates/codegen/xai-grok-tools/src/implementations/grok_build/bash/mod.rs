@@ -1304,7 +1304,7 @@ impl BashTool {
         r#"Run a ${%- if is_windows %} shell command${%- else %} bash command${%- endif %} and return its output.
 
 Usage notes:
-  - You can specify an optional ${{ params.execute.block_until_ms }} in milliseconds (up to ${{ max_block_until_ms | default(36000000) }}ms). A foreground command still running at ${{ params.execute.block_until_ms }} is moved to the background instead of killed; once backgrounded it runs until it exits (background cap ${{ background_cap_hours }}h). You will receive a task id; wait for it with ${{ tools.by_kind.background_task_action }}. `${{ params.execute.block_until_ms }}: 0` runs the command in the background immediately.
+  - You can specify an optional ${{ params.execute.block_until_ms }} in milliseconds (up to ${{ max_block_until_ms | default(36000000) }}ms). A foreground command still running at ${{ params.execute.block_until_ms }} is moved to the background instead of killed; once backgrounded it runs until it exits (background cap ${{ background_cap_hours }}h). You will receive a task id${%- if system_reminders_enabled %}; a completion message is delivered when it exits; to wait for it, end your turn${%- endif %}. `${{ params.execute.block_until_ms }}: 0` runs the command in the background immediately.
   - Background commands run until they exit${%- if tools.by_kind.kill_task_action %}, until you stop them with ${{ tools.by_kind.kill_task_action }},${%- endif %} or until the ${{ background_cap_hours }}h background cap.${%- if tools.by_kind.kill_task_action %} ${{ tools.by_kind.kill_task_action }}${%- else %} Stopping a command${%- endif %}${%- if is_windows %} terminates the child's Job Object, killing every descendant process immediately.${%- else %} sends SIGTERM to the process group, then SIGKILL after ~1s; processes that did not detach via `setsid` / `nohup` are killed with it.${%- endif %}
   - If the output exceeds {max_output_bytes} characters, the middle is truncated (you keep the beginning and end) and the result includes the path to a log file with the full output, which you can read or search.
   - Set `${{ params.execute.block_until_ms }}` to 0 to run the command in the background (e.g., dev servers, long builds): it returns a task id immediately and keeps running in the background.${%- if system_reminders_enabled %} You are notified when it completes, so you can keep working; only poll it with ${{ tools.by_kind.background_task_action }} when it needs close monitoring (long-running jobs that can hang or degrade before finishing), and poll later if you end up blocked on the result.${%- elif tools.by_kind.background_task_action %} Use ${{ tools.by_kind.background_task_action }} to monitor it or wait for it to finish.${%- endif %}${%- if has_unix_utilities %} You do not need to use '&' at the end of the command when using this parameter.${%- endif %}
@@ -1314,6 +1314,8 @@ ${%- endif %}
 ${%- if not has_unix_utilities %}
   - The Unix utilities `grep`, `head`, `tail`, `sed`, `awk`, and `find` are NOT available in this shell. Use the dedicated tools instead.
 ${%- endif %}
+  - Never `rm` a non-ignored file in a git repo (tracked or untracked). Commit first, then `git rm`. Do not hide a deletion with `git commit --amend` after `git rm`, `git reset --hard`, `git filter-branch`, or a force-push of rewritten history.
+  - Relocating an existing file is `git mv`/`cp` (or copy_file/move_file), never rewriting it with a write/edit tool.
 ${%- if tools.by_kind.edit or tools.by_kind.write %}
   - Never create or change a file with this tool. No heredoc, no `echo`, `printf` or `tee` into a file, no `sed -i`, no script that writes a file. Write file content with${%- if tools.by_kind.edit %} ${{ tools.by_kind.edit }}${%- endif %}${%- if tools.by_kind.edit and tools.by_kind.write %} or${%- endif %}${%- if tools.by_kind.write %} ${{ tools.by_kind.write }}${%- endif %}. A command may still send its own output to a log file.
 ${%- endif %}"#
@@ -4736,7 +4738,7 @@ mod tests {
         }
 
         #[cfg(unix)]
-        const DESCRIPTION: &str = "Run a bash command and return its output.\n\nUsage notes:\n  - You can specify an optional block_until_ms in milliseconds (up to 36000000ms). A foreground command still running at block_until_ms is moved to the background instead of killed; once backgrounded it runs until it exits (background cap 10h). You will receive a task id; wait for it with get_task_output. `block_until_ms: 0` runs the command in the background immediately.\n  - Background commands run until they exit, until you stop them with kill_task, or until the 10h background cap. kill_task sends SIGTERM to the process group, then SIGKILL after ~1s; processes that did not detach via `setsid` / `nohup` are killed with it.\n  - If the output exceeds {max_output_bytes} characters, the middle is truncated (you keep the beginning and end) and the result includes the path to a log file with the full output, which you can read or search.\n  - Set `block_until_ms` to 0 to run the command in the background (e.g., dev servers, long builds): it returns a task id immediately and keeps running in the background. You are notified when it completes, so you can keep working; only poll it with get_task_output when it needs close monitoring (long-running jobs that can hang or degrade before finishing), and poll later if you end up blocked on the result. You do not need to use '&' at the end of the command when using this parameter.";
+        const DESCRIPTION: &str = "Run a bash command and return its output.\n\nUsage notes:\n  - You can specify an optional block_until_ms in milliseconds (up to 36000000ms). A foreground command still running at block_until_ms is moved to the background instead of killed; once backgrounded it runs until it exits (background cap 10h). You will receive a task id; a completion message is delivered when it exits; to wait for it, end your turn. `block_until_ms: 0` runs the command in the background immediately.\n  - Background commands run until they exit, until you stop them with kill_task, or until the 10h background cap. kill_task sends SIGTERM to the process group, then SIGKILL after ~1s; processes that did not detach via `setsid` / `nohup` are killed with it.\n  - If the output exceeds {max_output_bytes} characters, the middle is truncated (you keep the beginning and end) and the result includes the path to a log file with the full output, which you can read or search.\n  - Set `block_until_ms` to 0 to run the command in the background (e.g., dev servers, long builds): it returns a task id immediately and keeps running in the background. You are notified when it completes, so you can keep working; only poll it with get_task_output when it needs close monitoring (long-running jobs that can hang or degrade before finishing), and poll later if you end up blocked on the result. You do not need to use '&' at the end of the command when using this parameter.\n  - Never `rm` a non-ignored file in a git repo (tracked or untracked). Commit first, then `git rm`. Do not hide a deletion with `git commit --amend` after `git rm`, `git reset --hard`, `git filter-branch`, or a force-push of rewritten history.\n  - Relocating an existing file is `git mv`/`cp` (or copy_file/move_file), never rewriting it with a write/edit tool.";
 
         #[cfg(unix)]
         #[test]
@@ -4744,11 +4746,14 @@ mod tests {
             let out = desc(&BashParams::default(), true);
             assert_eq!(out, DESCRIPTION);
 
-            // With system reminders off only the notification sentence differs
+            // With system reminders off only the notification sentences differ
             let off = desc(&BashParams::default(), false);
             assert_eq!(
                 off,
                 DESCRIPTION.replace(
+                    "; a completion message is delivered when it exits; to wait for it, end your turn",
+                    "",
+                ).replace(
                     " You are notified when it completes, so you can keep working; only poll it with get_task_output when it needs close monitoring (long-running jobs that can hang or degrade before finishing), and poll later if you end up blocked on the result.",
                     " Use get_task_output to monitor it or wait for it to finish."
                 )
@@ -4797,7 +4802,7 @@ mod tests {
                 "{out}"
             );
             assert!(
-                out.contains("wait for it with get_command_or_subagent_output")
+                out.contains("poll it with get_command_or_subagent_output")
                     && out.contains("stop them with kill_command_or_subagent")
                     && out.contains("kill_command_or_subagent sends SIGTERM"),
                 "{out}"
