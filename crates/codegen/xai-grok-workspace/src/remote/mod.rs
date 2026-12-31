@@ -316,7 +316,8 @@ impl RemoteWorkspace {
 
     /// The files under the workspace root, for completion. Blocks, so call it on a thread without a runtime.
     pub fn list_tree_blocking(&self, hidden: bool) -> anyhow::Result<ListTreeData> {
-        let list = self.control_rpc(&ListTreeReq { hidden });
+        let request = ListTreeReq { hidden };
+        let list = self.control_rpc(&request);
         self.runtime.block_on(async {
             tokio::time::timeout(LISTING_TIMEOUT, list)
                 .await
