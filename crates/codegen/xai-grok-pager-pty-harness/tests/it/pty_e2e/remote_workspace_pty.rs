@@ -143,8 +143,8 @@ async fn remote_workspace_pty() {
     let where_there = std::fs::read_to_string(root.join("where.txt")).unwrap_or_default();
     let last = bodies();
     let answer = last.rfind("call_3").map(|at| {
-        let to = last.floor_char_boundary(at + 1500);
-        last[at..to].to_owned()
+        let from = last.floor_char_boundary(at.saturating_sub(1500));
+        last[from..at].to_owned()
     });
     assert_eq!(
         where_there.trim(),
