@@ -523,6 +523,7 @@ async fn run(
             bind_mcp: None,
             host_kind,
             sandbox: None,
+            project_env: Default::default(),
         },
     )
     .await
