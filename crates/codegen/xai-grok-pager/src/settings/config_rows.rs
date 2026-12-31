@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use super::defs::VOICE_STT_LANGUAGE_CHOICES;
+use super::layout::section_of;
 use super::registry::{
-    EnumChoice, SettingCategory, SettingKey, SettingKind, SettingMeta, SettingOwner, SettingValue,
-    StringValidator,
+    EnumChoice, SettingKey, SettingKind, SettingMeta, SettingOwner, SettingValue, StringValidator,
 };
 
 /// One value's shape in `config.json`.
@@ -52,7 +52,6 @@ pub struct ConfigRowDef {
     pub key: SettingKey,
     /// The JSON path in `config.json`.
     pub json_path: &'static str,
-    pub category: SettingCategory,
     pub owner: SettingOwner,
     pub label: &'static str,
     pub description: &'static str,
@@ -163,16 +162,11 @@ pub fn is_generic_row(key: &str) -> bool {
     row_def(key).is_some()
 }
 
-/// Whether `key` is a row the generic config table adds, value or group.
-pub fn is_generic_key(key: &str) -> bool {
-    is_generic_row(key) || group_rows().iter().any(|group| group.key == key)
-}
-
 /// The registry entry for `def`.
 pub fn meta_for(def: &ConfigRowDef) -> SettingMeta {
     SettingMeta {
         key: def.key,
-        category: def.category,
+        category: section_of(def.key),
         owner: def.owner,
         label: def.label,
         description: def.description,
@@ -217,11 +211,9 @@ fn nullable_bool_canonical(value: Option<bool>) -> &'static str {
     }
 }
 
-/// Every SettingMeta of the generic table, plus the group rows that hold families of them.
+/// Every SettingMeta of the generic table.
 pub fn generic_config_rows() -> Vec<SettingMeta> {
-    let mut rows: Vec<SettingMeta> = CONFIG_ROWS.iter().map(meta_for).collect();
-    rows.extend(group_rows());
-    rows
+    CONFIG_ROWS.iter().map(meta_for).collect()
 }
 
 /// The documented default of a generic row's value.
@@ -729,77 +721,10 @@ fn set_status_line_value(
     true
 }
 
-const STATUS_LINE_CHILDREN: &[SettingKey] = &[
-    "status_line.type",
-    "status_line.command",
-    "status_line.padding",
-    "status_line.refresh_interval",
-];
-
-const VOICE_DETAILS_CHILDREN: &[SettingKey] = &[
-    "voice.language",
-    "voice.sample_rate",
-    "voice.stt_endpointing_ms",
-    "voice.stt_interim_results",
-];
-
-const DASHBOARD_SETTINGS_CHILDREN: &[SettingKey] = &["dashboard.enabled", "dashboard.grouping"];
-
-fn group(
-    key: SettingKey,
-    category: SettingCategory,
-    label: &'static str,
-    description: &'static str,
-    keywords: &'static [&'static str],
-    children: &'static [SettingKey],
-) -> SettingMeta {
-    SettingMeta {
-        key,
-        category,
-        owner: SettingOwner::Shell,
-        label,
-        description,
-        keywords,
-        kind: SettingKind::Group { children },
-    }
-}
-
-/// The sub-sheet rows that hold families of generic rows.
-pub fn group_rows() -> Vec<SettingMeta> {
-    vec![
-        group(
-            "status_line",
-            SettingCategory::Appearance,
-            "Status line",
-            "The optional status-line row above the shortcuts bar: mode, command script, padding and refresh interval.",
-            &["status", "line", "bar", "command", "padding"],
-            STATUS_LINE_CHILDREN,
-        ),
-        group(
-            "voice_details",
-            SettingCategory::Editor,
-            "Voice capture details",
-            "Speech capture language, rate, endpoint silence and interim results.",
-            &["voice", "stt", "capture", "sample", "language"],
-            VOICE_DETAILS_CHILDREN,
-        ),
-        group(
-            "dashboard_settings",
-            SettingCategory::Appearance,
-            "Dashboard settings",
-            "Show the agent dashboard and choose how its rows group.",
-            &["dashboard", "grouping", "agents"],
-            DASHBOARD_SETTINGS_CHILDREN,
-        ),
-    ]
-}
-
 fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
-    use SettingCategory as C;
     rows.push(row(
         "cursor_blink",
         "ui.cursor_blink",
-        C::Appearance,
         "Cursor blink",
         "Force a blinking or steady block cursor while a screen is open. Inherit leaves the terminal's own cursor shape and blink.",
         &["cursor", "blink", "caret", "steady", "shape"],
@@ -811,7 +736,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "max_parallel_requests",
         "ui.max_parallel_requests",
-        C::Agent,
         "Max parallel model requests",
         "The most model requests this app sends at once: 0 removes the cap. Raising or lowering applies at once; a request already sent is never cut off.",
         &["parallel", "requests", "concurrency", "cap", "limit"],
@@ -824,7 +748,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "mouse_reporting_toggle",
         "ui.mouse_reporting_toggle",
-        C::Mouse,
         "Mouse reporting toggle",
         "Ctrl+R in the scrollback toggles terminal mouse capture, so you can select text with the terminal's own drag selection.",
         &["mouse", "reporting", "capture", "selection", "ctrl+r", "toggle"],
@@ -833,7 +756,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "cancel_subagents_on_turn_cancel",
         "ui.cancel_subagents_on_turn_cancel",
-        C::Agent,
         "Cancel subagents with a turn",
         "What happens to running subagents when you cancel their parent turn: ask each time, always stop them, or always leave them running.",
         &["subagent", "cancel", "stop", "turn", "continue"],
@@ -846,7 +768,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "display_refresh.probe_enabled",
         "ui.display_refresh.probe_enabled",
-        C::Appearance,
         "Probe the display refresh rate",
         "Read the primary display's refresh rate once at startup. Off is a kill switch for the probe and the cadence that reads it.",
         &["display", "refresh", "probe", "hz", "monitor"],
@@ -857,7 +778,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "display_refresh.floor_ms",
         "ui.display_refresh.floor_ms",
-        C::Appearance,
         "Fastest frame cadence (ms)",
         "The shortest paint and scroll interval auto-cadence may choose, in milliseconds (1-100).",
         &["display", "refresh", "floor", "cadence", "ms", "frame"],
@@ -870,7 +790,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "display_refresh.ceiling_ms",
         "ui.display_refresh.ceiling_ms",
-        C::Appearance,
         "Slowest frame cadence (ms)",
         "The longest paint and scroll interval auto-cadence may choose, in milliseconds (1-100).",
         &["display", "refresh", "ceiling", "cadence", "ms", "frame"],
@@ -883,7 +802,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "display_refresh.min_hz",
         "ui.display_refresh.min_hz",
-        C::Appearance,
         "Minimum probe rate (Hz)",
         "A display that reports less than this is not trusted for auto-cadence.",
         &["display", "refresh", "hz", "minimum", "probe"],
@@ -896,7 +814,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "display_refresh.max_hz",
         "ui.display_refresh.max_hz",
-        C::Appearance,
         "Maximum probe rate (Hz)",
         "A display that reports more than this is not trusted for auto-cadence.",
         &["display", "refresh", "hz", "maximum", "probe"],
@@ -909,7 +826,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "status_line.type",
         "ui.status_line.type",
-        C::Appearance,
         "Status line mode",
         "The optional row above the shortcuts bar: disabled, the built-in segments, or the output of a command script.",
         &["status", "line", "bar", "mode", "builtin", "command"],
@@ -922,7 +838,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "status_line.command",
         "ui.status_line.command",
-        C::Appearance,
         "Status line command",
         "The script a command status line runs. The session state arrives as JSON on stdin and its stdout becomes the row.",
         &["status", "line", "command", "script", "bar"],
@@ -934,7 +849,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "status_line.padding",
         "ui.status_line.padding",
-        C::Appearance,
         "Status line padding",
         "Horizontal spacing on each side of the status-line row, in characters (0-16).",
         &["status", "line", "padding", "spacing", "bar"],
@@ -947,7 +861,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "status_line.refresh_interval",
         "ui.status_line.refresh_interval",
-        C::Appearance,
         "Status line refresh interval",
         "Seconds between timer runs of a command status line (0 keeps it event-driven). The script is re-run this often while idle.",
         &["status", "line", "refresh", "interval", "timer", "command"],
@@ -960,7 +873,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "dashboard.enabled",
         "ui.dashboard.enabled",
-        C::Appearance,
         "Agent dashboard",
         "Show the agent dashboard and its header button. Off hides the dashboard from every entry point.",
         &["dashboard", "agents", "overview", "panel"],
@@ -969,7 +881,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "dashboard.grouping",
         "ui.dashboard.grouping",
-        C::Appearance,
         "Dashboard grouping",
         "How dashboard rows group: by session state or by working directory.",
         &["dashboard", "grouping", "group", "state", "directory"],
@@ -980,22 +891,8 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
         },
     ));
     rows.push(row(
-        "voice.language",
-        "ui.voice.language",
-        C::Editor,
-        "Voice language (config)",
-        "Preferred speech-to-text language for the voice config, a Grok STT catalog code or System.",
-        &["voice", "language", "stt", "dictation"],
-        RowKindDef::Enum {
-            default: "en",
-            choices: VOICE_STT_LANGUAGE_CHOICES,
-            aliases: &[],
-        },
-    ));
-    rows.push(row(
         "voice.sample_rate",
         "ui.voice.sample_rate",
-        C::Editor,
         "Voice sample rate",
         "Speech capture rate in Hz.",
         &["voice", "sample", "rate", "audio", "stt"],
@@ -1008,7 +905,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "voice.stt_endpointing_ms",
         "ui.voice.stt_endpointing_ms",
-        C::Editor,
         "Voice endpoint silence (ms)",
         "How much silence after speech ends a voice utterance, in milliseconds.",
         &["voice", "endpointing", "silence", "stt", "ms"],
@@ -1021,7 +917,6 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "voice.stt_interim_results",
         "ui.voice.stt_interim_results",
-        C::Editor,
         "Voice interim results",
         "Show speech text while you are still speaking.",
         &["voice", "interim", "results", "stt", "dictation"],
@@ -1030,11 +925,9 @@ fn ui_rows(rows: &mut Vec<ConfigRowDef>) {
 }
 
 fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
-    use SettingCategory as C;
     rows.push(row(
         "features.non_git_warning",
         "features.non_git_warning",
-        C::Agent,
         "Non-git folder warning",
         "Show a blocking warning when Grok starts outside a Git repository.",
         &["git", "warning", "repo"],
@@ -1043,7 +936,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.managed_config",
         "features.managed_config",
-        C::Agent,
         "Fetch managed config",
         "Fetch managed_config.toml and requirements.toml from the deployment.",
         &["managed", "config", "fleet"],
@@ -1052,7 +944,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.title_refresh",
         "features.title_refresh",
-        C::Agent,
         "Title refresh",
         "Refresh the early session title automatically after the first turn.",
         &["title", "refresh", "session"],
@@ -1061,7 +952,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.image_gen",
         "features.image_gen",
-        C::Agent,
         "Image generation",
         "Enable image_gen and /imagine.",
         &["image", "generate", "imagine"],
@@ -1070,7 +960,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.video_gen",
         "features.video_gen",
-        C::Agent,
         "Video generation",
         "Enable video tools and /imagine-video.",
         &["video", "generate", "imagine"],
@@ -1079,7 +968,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.image_gen_model_override",
         "features.image_gen_model_override",
-        C::Agent,
         "Image generation model",
         "Model id for image_gen. Empty uses the configured default.",
         &["image", "model", "imagine"],
@@ -1091,7 +979,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.image_edit_model_override",
         "features.image_edit_model_override",
-        C::Agent,
         "Image edit model",
         "Model id for image_edit. Empty uses the configured default.",
         &["image", "edit", "model"],
@@ -1117,7 +1004,7 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
             description: "Summary plus per-segment markdown files.",
         },
     ];
-    rows.push(row("features.compaction_mode", "features.compaction_mode", C::Agent, "Compaction mode", "How compaction exposes the history it replaced: summary only, a pointer to the transcript, or segment files.", &["compaction", "mode", "segments", "transcript"], RowKindDef::Enum { default: "segments", choices: FEATURES_COMPACTION_MODE_CHOICES, aliases: &[] }));
+    rows.push(row("features.compaction_mode", "features.compaction_mode", "Compaction mode", "How compaction exposes the history it replaced: summary only, a pointer to the transcript, or segment files.", &["compaction", "mode", "segments", "transcript"], RowKindDef::Enum { default: "segments", choices: FEATURES_COMPACTION_MODE_CHOICES, aliases: &[] }));
     const FEATURES_COMPACTION_DETAIL_CHOICES: &[EnumChoice] = &[
         EnumChoice {
             canonical: "none",
@@ -1143,7 +1030,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.compaction_detail",
         "features.compaction_detail",
-        C::Agent,
         "Compaction detail",
         "How much verbatim detail the segments compaction keeps.",
         &["compaction", "detail", "segments"],
@@ -1168,7 +1054,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.compaction_tool_choice",
         "features.compaction_tool_choice",
-        C::Agent,
         "Compaction tool choice",
         "Tool-choice hint for the compaction request: Auto or None.",
         &["compaction", "tool", "choice"],
@@ -1181,7 +1066,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.mcp_liveness_watchers",
         "features.mcp_liveness_watchers",
-        C::Agent,
         "MCP liveness watchers",
         "Poll MCP transports and push server_status updates. Off is a kill switch.",
         &["mcp", "liveness", "watch", "status"],
@@ -1190,7 +1074,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.mcp_auto_restart",
         "features.mcp_auto_restart",
-        C::Agent,
         "MCP auto restart",
         "Bring a stdio MCP server back after a transport failure.",
         &["mcp", "restart", "stdio"],
@@ -1199,7 +1082,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.turn_transient_retry",
         "features.turn_transient_retry",
-        C::Agent,
         "Transient turn retry",
         "Retry a turn that hit a transient model or transport error.",
         &["turn", "retry", "transient"],
@@ -1208,7 +1090,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.mcp_push_server_status",
         "features.mcp_push_server_status",
-        C::Agent,
         "MCP server status push",
         "Subscribe to MCP server_status pushes from the shell.",
         &["mcp", "status", "push"],
@@ -1217,7 +1098,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.mcp_recursive_config_watch",
         "features.mcp_recursive_config_watch",
-        C::Agent,
         "Watch project MCP config",
         "Watch the working directory for project MCP config edits.",
         &["mcp", "watch", "config"],
@@ -1226,7 +1106,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.campaigns",
         "features.campaigns",
-        C::Agent,
         "Remote campaigns",
         "Apply remote campaign config patches.",
         &["campaign", "remote", "patch"],
@@ -1235,7 +1114,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.remember_mode",
         "features.remember_mode",
-        C::Agent,
         "Remember permission mode",
         "Remember the last permission mode across sessions.",
         &["permission", "mode", "remember"],
@@ -1244,7 +1122,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.remote_fetch",
         "features.remote_fetch",
-        C::Agent,
         "Fetch remote settings",
         "Fetch the model catalog, settings and assets from the deployment.",
         &["remote", "fetch", "settings"],
@@ -1253,7 +1130,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.zdr_access_enabled",
         "features.zdr_access_enabled",
-        C::Agent,
         "ZDR tool access",
         "Advertise ZDR-incompatible tools when the team is on Zero Data Retention.",
         &["zdr", "privacy", "tools"],
@@ -1262,7 +1138,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.session_search",
         "features.session_search",
-        C::Agent,
         "Session search index",
         "Index sessions with SQLite for content search.",
         &["session", "search", "index"],
@@ -1271,7 +1146,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.lsp_tools",
         "features.lsp_tools",
-        C::Agent,
         "Language-server tools",
         "Enable language-server-backed navigation tools.",
         &["lsp", "language", "tools"],
@@ -1280,7 +1154,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.web_fetch",
         "features.web_fetch",
-        C::Agent,
         "Web fetch tool",
         "Enable the web_fetch tool.",
         &["web", "fetch", "tool"],
@@ -1289,7 +1162,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.ask_user_question",
         "features.ask_user_question",
-        C::Agent,
         "Ask user question tool",
         "Enable the ask_user_question tool.",
         &["ask", "question", "tool"],
@@ -1298,7 +1170,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.voice_mode",
         "features.voice_mode",
-        C::Agent,
         "Voice dictation",
         "Enable voice dictation (speech to text).",
         &["voice", "dictation", "speech"],
@@ -1307,7 +1178,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.write_file",
         "features.write_file",
-        C::Agent,
         "Write file tool",
         "Enable the write_file tool.",
         &["write", "file", "tool"],
@@ -1316,7 +1186,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.feedback",
         "features.feedback",
-        C::Agent,
         "Feedback",
         "Enable feedback prompts and the /feedback command.",
         &["feedback", "report"],
@@ -1325,7 +1194,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.feedback_trace_card",
         "features.feedback_trace_card",
-        C::Agent,
         "Feedback trace card",
         "Show a trace-upload consent question after /feedback.",
         &["feedback", "trace", "upload"],
@@ -1334,7 +1202,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.turn_summary",
         "features.turn_summary",
-        C::Agent,
         "Turn summaries",
         "Show a per-turn summary on the dashboard.",
         &["turn", "summary", "dashboard"],
@@ -1343,7 +1210,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.cancel_rewind",
         "features.cancel_rewind",
-        C::Agent,
         "Cancel restore prompt",
         "Ctrl+C before a turn's first activity restores the prompt.",
         &["cancel", "rewind", "prompt"],
@@ -1352,7 +1218,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.compaction_verbatim_input",
         "features.compaction_verbatim_input",
-        C::Agent,
         "Compaction verbatim input",
         "Summarize the verbatim conversation rather than a shortened copy.",
         &["compaction", "verbatim", "input"],
@@ -1361,7 +1226,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.backend_tools",
         "features.backend_tools",
-        C::Agent,
         "Server-side tools",
         "Run web_search and x_search on the server.",
         &["backend", "search", "tools"],
@@ -1370,7 +1234,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.subagent_worktree_snapshot",
         "features.subagent_worktree_snapshot",
-        C::Agent,
         "Subagent worktree snapshot",
         "Save a finished subagent's working copy as a git ref.",
         &["subagent", "worktree", "snapshot"],
@@ -1379,7 +1242,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.active_agent_messages",
         "features.active_agent_messages",
-        C::Agent,
         "Active agent messages",
         "Let the model send follow-ups to an owned active descendant.",
         &["agent", "message", "descendant"],
@@ -1388,7 +1250,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.dock",
         "features.dock",
-        C::Agent,
         "Agent dock",
         "Show the consolidated dock above the prompt (Subagents, Tasks, Watchers, Queued).",
         &["dock", "panel", "tasks"],
@@ -1397,7 +1258,6 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "features.terminal_theme",
         "features.terminal_theme",
-        C::Agent,
         "Terminal color theme",
         "Reveal the terminal-native theme during its rollout.",
         &["theme", "terminal", "color"],
@@ -1405,11 +1265,9 @@ fn feature_rows(rows: &mut Vec<ConfigRowDef>) {
     ));
 }
 fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
-    use SettingCategory as C;
     rows.push(row(
         "tools.respect_gitignore",
         "tools.respect_gitignore",
-        C::Agent,
         "Respect gitignore",
         "Search and read tools skip gitignored files.",
         &["gitignore", "search", "file"],
@@ -1418,7 +1276,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.disable_zdr_incompatible_tools",
         "tools.disable_zdr_incompatible_tools",
-        C::Agent,
         "Disable ZDR-incompatible tools",
         "Hide tools that need xAI-hosted output under Zero Data Retention.",
         &["zdr", "tools", "privacy"],
@@ -1427,7 +1284,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.media_gen.max_parallel_image_gen_calls",
         "tools.media_gen.max_parallel_image_gen_calls",
-        C::Agent,
         "Parallel image calls",
         "Cap parallel image_gen and image_edit calls in one model step.",
         &["image", "parallel", "limit"],
@@ -1440,7 +1296,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.media_gen.max_parallel_video_gen_calls",
         "tools.media_gen.max_parallel_video_gen_calls",
-        C::Agent,
         "Parallel video calls",
         "Cap parallel video_gen calls in one model step.",
         &["video", "parallel", "limit"],
@@ -1453,7 +1308,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.bash.timeout_secs",
         "tools.bash.timeout_secs",
-        C::Agent,
         "Bash timeout (seconds)",
         "Default foreground bash command timeout in seconds.",
         &["bash", "timeout", "shell"],
@@ -1462,7 +1316,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.bash.max_timeout_secs",
         "tools.bash.max_timeout_secs",
-        C::Agent,
         "Bash max timeout (seconds)",
         "Ceiling for a model-requested foreground timeout in seconds.",
         &["bash", "timeout", "maximum"],
@@ -1471,7 +1324,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.bash.output_byte_limit",
         "tools.bash.output_byte_limit",
-        C::Agent,
         "Bash output limit",
         "Maximum captured bash output in characters.",
         &["bash", "output", "limit"],
@@ -1484,7 +1336,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.bash.cmd_prefix",
         "tools.bash.cmd_prefix",
-        C::Agent,
         "Bash command prefix",
         "Prefix placed before every bash command.",
         &["bash", "prefix", "command"],
@@ -1496,18 +1347,16 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.bash.auto_background_on_timeout",
         "tools.bash.auto_background_on_timeout",
-        C::Agent,
         "Auto-background bash on timeout",
         "Move a foreground command to the background when its timeout fires.",
         &["bash", "background", "timeout"],
         RowKindDef::Bool { default: true },
     ));
-    rows.push(row("tools.bash.foreground_block_budget_ms", "tools.bash.foreground_block_budget_ms", C::Agent, "Bash foreground budget (ms)", "How long a command may block the foreground before auto-backgrounding, in milliseconds; 0 disables the short budget.", &["bash", "foreground", "budget"], RowKindDef::Int { default: 15000, min: 0, max: 86400000 }));
-    rows.push(row("tools.bash.default_block_until_ms", "tools.bash.default_block_until_ms", C::Agent, "Bash block-until default (ms)", "How long a command may block the foreground when the model omits block_until_ms, in milliseconds.", &["bash", "block", "default"], RowKindDef::Int { default: 30000, min: 0, max: 86400000 }));
+    rows.push(row("tools.bash.foreground_block_budget_ms", "tools.bash.foreground_block_budget_ms", "Bash foreground budget (ms)", "How long a command may block the foreground before auto-backgrounding, in milliseconds; 0 disables the short budget.", &["bash", "foreground", "budget"], RowKindDef::Int { default: 15000, min: 0, max: 86400000 }));
+    rows.push(row("tools.bash.default_block_until_ms", "tools.bash.default_block_until_ms", "Bash block-until default (ms)", "How long a command may block the foreground when the model omits block_until_ms, in milliseconds.", &["bash", "block", "default"], RowKindDef::Int { default: 30000, min: 0, max: 86400000 }));
     rows.push(row(
         "tools.bash.allow_background_operator",
         "tools.bash.allow_background_operator",
-        C::Agent,
         "Bash background operator",
         "Allow the background & operator in foreground commands.",
         &["bash", "background", "operator"],
@@ -1516,7 +1365,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.bash.login_shell_capture",
         "tools.bash.login_shell_capture",
-        C::Agent,
         "Capture login shell environment",
         "Capture the user's login shell environment for bash.",
         &["bash", "login", "shell", "env"],
@@ -1525,7 +1373,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.web_fetch.allow_local",
         "tools.web_fetch.allow_local",
-        C::Agent,
         "web_fetch local hosts",
         "Allow web_fetch to reach explicit loopback hosts only.",
         &["web", "fetch", "local"],
@@ -1534,7 +1381,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.ask_user_question.timeout_secs",
         "tools.ask_user_question.timeout_secs",
-        C::Agent,
         "Ask-Question timeout (seconds)",
         "How long the ask_user_question tool waits when its timeout is enabled.",
         &["ask", "question", "timeout"],
@@ -1559,7 +1405,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.file_toolset",
         "tools.file_toolset",
-        C::Agent,
         "File toolset",
         "Which file-operation toolset to use.",
         &["file", "toolset", "edit"],
@@ -1584,7 +1429,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.hashline.scheme",
         "tools.hashline.scheme",
-        C::Agent,
         "Hashline scheme",
         "Active hashline scheme.",
         &["hashline", "scheme", "edit"],
@@ -1597,7 +1441,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.hashline.hash_len",
         "tools.hashline.hash_len",
-        C::Agent,
         "Hashline hash length",
         "Anchor hash length in characters (1-4).",
         &["hashline", "hash", "length"],
@@ -1610,7 +1453,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.hashline.chunk_size",
         "tools.hashline.chunk_size",
-        C::Agent,
         "Hashline chunk size",
         "Chunk size for the chunk scheme.",
         &["hashline", "chunk", "size"],
@@ -1623,7 +1465,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.disable_web_search",
         "tools.disable_web_search",
-        C::Agent,
         "Disable web search",
         "Drop the web_search tool for this process.",
         &["web", "search", "disable"],
@@ -1632,7 +1473,6 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "tools.path_not_found_hints",
         "tools.path_not_found_hints",
-        C::Agent,
         "Path-not-found hints",
         "Enrich path-not-found errors with the current directory and similar names.",
         &["path", "not", "found", "hint"],
@@ -1640,11 +1480,9 @@ fn tool_rows(rows: &mut Vec<ConfigRowDef>) {
     ));
 }
 fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
-    use SettingCategory as C;
     rows.push(row(
         "agents.selection.name",
         "agents.selection.name",
-        C::Agent,
         "Default agent profile",
         "Built-in or discovered agent definition name used for new sessions.",
         &["agent", "profile", "name"],
@@ -1656,7 +1494,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.selection.definition",
         "agents.selection.definition",
-        C::Agent,
         "Agent definition path",
         "Path to an agent definition Markdown file.",
         &["agent", "definition", "path"],
@@ -1668,7 +1505,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.selection.system_prompt_label",
         "agents.selection.system_prompt_label",
-        C::Agent,
         "System-prompt label",
         "Global system-prompt identity label; a per-model override wins.",
         &["system", "prompt", "label"],
@@ -1680,7 +1516,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.subagents.enabled",
         "agents.subagents.enabled",
-        C::Agent,
         "Subagents",
         "Master switch for the subagent task tool.",
         &["subagent", "task", "agent"],
@@ -1689,7 +1524,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.subagents.max_depth",
         "agents.subagents.max_depth",
-        C::Agent,
         "Subagent max depth",
         "Maximum nested subagent depth (clamped to at least 1).",
         &["subagent", "depth", "nesting"],
@@ -1702,7 +1536,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.subagents.max_concurrent",
         "agents.subagents.max_concurrent",
-        C::Agent,
         "Max concurrent subagents",
         "Maximum concurrent subagents.",
         &["subagent", "concurrent", "limit"],
@@ -1715,7 +1548,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.subagents.sampling_limit",
         "agents.subagents.sampling_limit",
-        C::Agent,
         "Subagent sampling limit",
         "Concurrent subagent turn-sampling limit.",
         &["subagent", "sampling", "limit"],
@@ -1740,7 +1572,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.subagents.limit_behavior",
         "agents.subagents.limit_behavior",
-        C::Agent,
         "Subagent limit behavior",
         "What to do when the concurrent subagent cap is hit.",
         &["subagent", "limit", "queue", "fail"],
@@ -1753,7 +1584,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.subagents.workflow_max_concurrent",
         "agents.subagents.workflow_max_concurrent",
-        C::Agent,
         "Workflow agent cap",
         "Maximum concurrent workflow agents.",
         &["workflow", "concurrent", "agent"],
@@ -1798,7 +1628,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.subagents.usage_frequency",
         "agents.subagents.usage_frequency",
-        C::Agent,
         "Subagent usage frequency",
         "How strongly the prompt nudges the model toward spawning subagents.",
         &["subagent", "usage", "frequency"],
@@ -1811,7 +1640,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.goal.enabled",
         "agents.goal.enabled",
-        C::Agent,
         "Goal mode",
         "Enable /goal.",
         &["goal", "mode", "plan"],
@@ -1820,7 +1648,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.goal.classifier_enabled",
         "agents.goal.classifier_enabled",
-        C::Agent,
         "Goal classifier",
         "Run the goal completion classifier.",
         &["goal", "classifier", "check"],
@@ -1829,7 +1656,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.goal.planner_enabled",
         "agents.goal.planner_enabled",
-        C::Agent,
         "Goal planner",
         "Run the goal planner to split an objective into steps.",
         &["goal", "planner", "steps"],
@@ -1838,7 +1664,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.goal.summary_enabled",
         "agents.goal.summary_enabled",
-        C::Agent,
         "Goal summary",
         "Write a closing summary when a goal completes.",
         &["goal", "summary", "close"],
@@ -1847,7 +1672,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.goal.use_current_model_only",
         "agents.goal.use_current_model_only",
-        C::Agent,
         "Goal uses the current model",
         "Every /goal role inherits the current model regardless of configured pins.",
         &["goal", "model", "current"],
@@ -1856,7 +1680,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.goal.follow_remote_role_models",
         "agents.goal.follow_remote_role_models",
-        C::Agent,
         "Goal follows remote role models",
         "Allow remote-pushed role model pins for goal roles.",
         &["goal", "remote", "model"],
@@ -1865,7 +1688,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.goal.verifier_count",
         "agents.goal.verifier_count",
-        C::Agent,
         "Goal skeptic count",
         "Adversarial skeptics per verification attempt (1-5).",
         &["goal", "skeptic", "verifier"],
@@ -1878,7 +1700,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.goal.classifier_max_runs",
         "agents.goal.classifier_max_runs",
-        C::Agent,
         "Goal classifier limit",
         "Per-goal classifier run cap (at least 1).",
         &["goal", "classifier", "runs"],
@@ -1891,7 +1712,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.goal.strategist_every",
         "agents.goal.strategist_every",
-        C::Agent,
         "Goal strategist cadence",
         "Run the strategist every N consecutive classifier failures (at least 1).",
         &["goal", "strategist", "cadence"],
@@ -1904,7 +1724,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.goal.reverify_after",
         "agents.goal.reverify_after",
-        C::Agent,
         "Goal reverify cadence",
         "Re-verify escalation threshold (at least 1).",
         &["goal", "reverify", "check"],
@@ -1917,7 +1736,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.auto_mode.enabled",
         "agents.auto_mode.enabled",
-        C::Agent,
         "Auto permission mode",
         "Enable Auto permission mode (the LLM classifier).",
         &["auto", "mode", "permission", "classifier"],
@@ -1948,7 +1766,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.auto_mode.prompt_type",
         "agents.auto_mode.prompt_type",
-        C::Agent,
         "Auto-mode prompt type",
         "How much context the permission classifier prompt includes.",
         &["auto", "mode", "prompt"],
@@ -1961,7 +1778,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.auto_mode.classifier_model",
         "agents.auto_mode.classifier_model",
-        C::Agent,
         "Auto-mode classifier model",
         "Dedicated classifier model; empty inherits the session model.",
         &["auto", "mode", "classifier", "model"],
@@ -1973,7 +1789,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.auto_mode.classify_timeout_ms",
         "agents.auto_mode.classify_timeout_ms",
-        C::Agent,
         "Auto-mode classify timeout (ms)",
         "Classifier side-query duration in milliseconds (1000-120000).",
         &["auto", "mode", "timeout"],
@@ -2028,7 +1843,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.auto_mode.reasoning_effort",
         "agents.auto_mode.reasoning_effort",
-        C::Agent,
         "Auto-mode classifier effort",
         "Reasoning effort for the classifier; Default inherits the built-in low effort.",
         &["auto", "mode", "effort"],
@@ -2041,7 +1855,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.default_auto_mode",
         "agents.default_auto_mode",
-        C::Agent,
         "Start in Auto mode",
         "Start sessions in Auto permission mode when no per-session override is set.",
         &["auto", "mode", "default"],
@@ -2050,25 +1863,14 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.workflows.enabled",
         "agents.workflows.enabled",
-        C::Agent,
         "Workflows",
         "Enable workflows and the workflow tool.",
         &["workflow", "rhai", "automation"],
         RowKindDef::Bool { default: true },
     ));
     rows.push(row(
-        "agents.prompt_suggestions.enabled",
-        "agents.prompt_suggestions.enabled",
-        C::Editor,
-        "Prompt suggestions",
-        "Offer next-prompt suggestions.",
-        &["prompt", "suggestion", "ghost"],
-        RowKindDef::Bool { default: true },
-    ));
-    rows.push(row(
         "agents.prompt_suggestions.max_output_tokens",
         "agents.prompt_suggestions.max_output_tokens",
-        C::Editor,
         "Suggestion output tokens",
         "Visible-output tokens for the suggestion call (16-256).",
         &["prompt", "suggestion", "tokens"],
@@ -2081,7 +1883,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.prompt_suggestions.temperature",
         "agents.prompt_suggestions.temperature",
-        C::Editor,
         "Suggestion temperature",
         "Sampling temperature for the suggestion call.",
         &["prompt", "suggestion", "temperature"],
@@ -2132,7 +1933,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.prompt_suggestions.reasoning_effort",
         "agents.prompt_suggestions.reasoning_effort",
-        C::Editor,
         "Suggestion reasoning effort",
         "Reasoning effort for the suggestion call; Default disables reasoning.",
         &["prompt", "suggestion", "effort"],
@@ -2145,7 +1945,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.doom_loop_recovery.enabled",
         "agents.doom_loop_recovery.enabled",
-        C::Agent,
         "Doom-loop recovery",
         "Resample confident tool-call loops.",
         &["doom", "loop", "repeat", "recovery"],
@@ -2154,7 +1953,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.doom_loop_recovery.max_threshold",
         "agents.doom_loop_recovery.max_threshold",
-        C::Agent,
         "Doom-loop threshold",
         "Highest tail-repetition threshold counted as confident.",
         &["doom", "loop", "threshold"],
@@ -2167,7 +1965,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.doom_loop_recovery.max_retries",
         "agents.doom_loop_recovery.max_retries",
-        C::Agent,
         "Doom-loop resamples",
         "Resample budget per turn; -1 never runs out.",
         &["doom", "loop", "retries"],
@@ -2180,7 +1977,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.doom_loop_recovery.window_tokens",
         "agents.doom_loop_recovery.window_tokens",
-        C::Agent,
         "Doom-loop window",
         "Detector window in tokens.",
         &["doom", "loop", "window"],
@@ -2193,7 +1989,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.long_reasoning_reminder.enabled",
         "agents.long_reasoning_reminder.enabled",
-        C::Agent,
         "Long-reasoning reminder",
         "Inject a fixed short-reasoning reminder after a long reasoning call.",
         &["reasoning", "reminder", "long"],
@@ -2202,7 +1997,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.long_reasoning_reminder.tokens",
         "agents.long_reasoning_reminder.tokens",
-        C::Agent,
         "Long reasoning tokens",
         "Reasoning tokens in one call that count as long.",
         &["reasoning", "tokens", "threshold"],
@@ -2215,7 +2009,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.long_reasoning_reminder.delay",
         "agents.long_reasoning_reminder.delay",
-        C::Agent,
         "Long-reasoning delay",
         "Model calls to wait after the long call before the reminder.",
         &["reasoning", "delay", "reminder"],
@@ -2226,35 +2019,8 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
         },
     ));
     rows.push(row(
-        "agents.output_rate_floor.window_secs",
-        "agents.output_rate_floor.window_secs",
-        C::Agent,
-        "Rate-floor window",
-        "Trailing window the output rate is averaged over, in seconds.",
-        &["rate", "window", "slow"],
-        RowKindDef::Int {
-            default: 10,
-            min: 0,
-            max: 9000000000000000,
-        },
-    ));
-    rows.push(row(
-        "agents.output_rate_floor.max_retries",
-        "agents.output_rate_floor.max_retries",
-        C::Agent,
-        "Rate-floor retries",
-        "Reissue budget per model call; -1 never runs out.",
-        &["rate", "retries", "slow"],
-        RowKindDef::Int {
-            default: 2,
-            min: -1,
-            max: 4294967294,
-        },
-    ));
-    rows.push(row(
         "agents.cursor_worker.auto_start",
         "agents.cursor_worker.auto_start",
-        C::Agent,
         "Cursor worker auto start",
         "Register the Cursor worker when the leader starts.",
         &["cursor", "worker", "start"],
@@ -2263,7 +2029,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.cursor_worker.name",
         "agents.cursor_worker.name",
-        C::Agent,
         "Cursor worker name",
         "Display name for the Cursor worker.",
         &["cursor", "worker", "name"],
@@ -2275,7 +2040,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.cursor_worker.max_agents",
         "agents.cursor_worker.max_agents",
-        C::Agent,
         "Cursor worker agent cap",
         "Cap on concurrently claimed agents; empty is uncapped.",
         &["cursor", "worker", "limit"],
@@ -2287,7 +2051,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.cursor_worker.any_repo",
         "agents.cursor_worker.any_repo",
-        C::Agent,
         "Cursor worker any repo",
         "Register the any-repo door that clones whatever repository an agent brings.",
         &["cursor", "worker", "repo"],
@@ -2296,7 +2059,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "agents.cursor_worker.rewrite_shell_output",
         "agents.cursor_worker.rewrite_shell_output",
-        C::Agent,
         "Rewrite worker shell paths",
         "Rewrite worktree and snapshot paths in shell output back to the registered directory.",
         &["cursor", "worker", "shell", "path"],
@@ -2304,7 +2066,6 @@ fn agent_rows(rows: &mut Vec<ConfigRowDef>) {
     ));
 }
 fn model_rows(rows: &mut Vec<ConfigRowDef>) {
-    use SettingCategory as C;
     const MODELS_DEFAULT_REASONING_EFFORT_CHOICES: &[EnumChoice] = &[
         EnumChoice {
             canonical: "",
@@ -2350,7 +2111,6 @@ fn model_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "models.default_reasoning_effort",
         "models.default_reasoning_effort",
-        C::Models,
         "Default reasoning effort",
         "Reasoning effort for the default model; Default lets the model decide.",
         &["model", "effort", "reasoning"],
@@ -2363,7 +2123,6 @@ fn model_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "models.agent_type",
         "models.agent_type",
-        C::Models,
         "Fallback agent type",
         "Agent type for models without a per-model override.",
         &["model", "agent", "type"],
@@ -2376,7 +2135,6 @@ fn model_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "models.pricing.lookup_enabled",
         "models.pricing.lookup_enabled",
-        C::Models,
         "Pricing catalog lookup",
         "Look up a model's cost in the pricing catalog when its endpoint reports none.",
         &["model", "pricing", "cost"],
@@ -2384,11 +2142,9 @@ fn model_rows(rows: &mut Vec<ConfigRowDef>) {
     ));
 }
 fn session_rows(rows: &mut Vec<ConfigRowDef>) {
-    use SettingCategory as C;
     rows.push(row(
         "session.auto_compact_threshold_percent",
         "session.auto_compact_threshold_percent",
-        C::Session,
         "Auto-compact threshold (%)",
         "Auto-compact when context usage reaches this percent (0-100).",
         &["compact", "context", "threshold"],
@@ -2402,7 +2158,6 @@ fn session_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "session.storage.cleanup_ttl_days",
         "session.storage.cleanup_ttl_days",
-        C::Session,
         "Session cleanup TTL (days)",
         "Days a session may stay idle before its folder is deleted; 0 disables cleanup.",
         &["session", "cleanup", "ttl"],
@@ -2415,7 +2170,6 @@ fn session_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "session.harness.wait_for_uploads",
         "session.harness.wait_for_uploads",
-        C::Session,
         "Wait for turn-end uploads",
         "Wait for turn-end trace uploads before returning the prompt response.",
         &["upload", "trace", "harness"],
@@ -2424,7 +2178,6 @@ fn session_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "session.harness.upload_flush_timeout_secs",
         "session.harness.upload_flush_timeout_secs",
-        C::Session,
         "Upload flush timeout (s)",
         "Budget for the turn-end upload flush, in seconds.",
         &["upload", "flush", "timeout"],
@@ -2436,7 +2189,6 @@ fn session_rows(rows: &mut Vec<ConfigRowDef>) {
     ));
 }
 fn cli_rows(rows: &mut Vec<ConfigRowDef>) {
-    use SettingCategory as C;
     const CLI_WORKTREE_TYPE_CHOICES: &[EnumChoice] = &[
         EnumChoice {
             canonical: "linked",
@@ -2457,7 +2209,6 @@ fn cli_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "cli.worktree_type",
         "cli.worktree_type",
-        C::Advanced,
         "Worktree type",
         "How a new worktree is created.",
         &["worktree", "type", "git"],
@@ -2470,7 +2221,6 @@ fn cli_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "cli.session_picker_grouped",
         "cli.session_picker_grouped",
-        C::Advanced,
         "Group sessions by repo",
         "Group sessions by repo in the picker and listings.",
         &["session", "picker", "group"],
@@ -2511,7 +2261,6 @@ fn cli_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "cli.grove",
         "cli.grove",
-        C::Advanced,
         "Grove (clone and worktree)",
         "Turn both grok clone and session Grove on when the specific knobs are unset.",
         &["grove", "clone", "worktree"],
@@ -2551,7 +2300,6 @@ fn cli_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "cli.grove_worktree",
         "cli.grove_worktree",
-        C::Advanced,
         "Grove worktree mode",
         "Session / worktree Grove vs copy.",
         &["grove", "worktree", "copy"],
@@ -2563,11 +2311,9 @@ fn cli_rows(rows: &mut Vec<ConfigRowDef>) {
     ));
 }
 fn mcp_rows(rows: &mut Vec<ConfigRowDef>) {
-    use SettingCategory as C;
     rows.push(row(
         "mcp.max_output_bytes",
         "mcp.max_output_bytes",
-        C::Advanced,
         "MCP output limit",
         "Cap MCP tool output size in bytes.",
         &["mcp", "output", "limit"],
@@ -2580,7 +2326,6 @@ fn mcp_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "mcp.startup_timeout_sec",
         "mcp.startup_timeout_sec",
-        C::Advanced,
         "MCP startup timeout (s)",
         "Global MCP startup-handshake timeout in seconds.",
         &["mcp", "startup", "timeout"],
@@ -2593,7 +2338,6 @@ fn mcp_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "mcp.managed.enabled",
         "mcp.managed.enabled",
-        C::Advanced,
         "Fetch managed MCP configs",
         "Fetch managed MCP configs at startup.",
         &["mcp", "managed", "config"],
@@ -2602,7 +2346,6 @@ fn mcp_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "mcp.managed.gateway_tools_enabled",
         "mcp.managed.gateway_tools_enabled",
-        C::Advanced,
         "Managed MCP gateway tools",
         "Expose managed MCP gateway tools.",
         &["mcp", "gateway", "tools"],
@@ -2610,11 +2353,9 @@ fn mcp_rows(rows: &mut Vec<ConfigRowDef>) {
     ));
 }
 fn sandbox_rows(rows: &mut Vec<ConfigRowDef>) {
-    use SettingCategory as C;
     rows.push(row(
         "sandbox.profile",
         "sandbox.profile",
-        C::Advanced,
         "Sandbox profile",
         "Filesystem sandbox profile: off, workspace, read-only, strict, or a custom name.",
         &["sandbox", "profile", "filesystem"],
@@ -2626,7 +2367,6 @@ fn sandbox_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "sandbox.auto_allow_bash",
         "sandbox.auto_allow_bash",
-        C::Advanced,
         "Auto-allow bash in sandbox",
         "Skip bash permission prompts when a sandbox profile is active.",
         &["sandbox", "bash", "permission"],
@@ -2634,11 +2374,9 @@ fn sandbox_rows(rows: &mut Vec<ConfigRowDef>) {
     ));
 }
 fn worktree_rows(rows: &mut Vec<ConfigRowDef>) {
-    use SettingCategory as C;
     rows.push(row(
         "worktrees.auto_gc.enabled",
         "worktrees.auto_gc.enabled",
-        C::Advanced,
         "Worktree auto-GC",
         "Delete worktrees older than the age limit automatically.",
         &["worktree", "gc", "cleanup"],
@@ -2647,7 +2385,6 @@ fn worktree_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "worktrees.auto_gc.max_age_secs",
         "worktrees.auto_gc.max_age_secs",
-        C::Advanced,
         "Worktree max age (s)",
         "Age cutoff in seconds for automatic worktree deletion (3600-7776000).",
         &["worktree", "gc", "age"],
@@ -2660,7 +2397,6 @@ fn worktree_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "worktrees.auto_gc.min_interval_secs",
         "worktrees.auto_gc.min_interval_secs",
-        C::Advanced,
         "Worktree GC interval (s)",
         "Minimum seconds between successful auto-GC runs (60-604800).",
         &["worktree", "gc", "interval"],
@@ -2673,7 +2409,6 @@ fn worktree_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "worktrees.auto_gc.dry_run",
         "worktrees.auto_gc.dry_run",
-        C::Advanced,
         "Worktree GC dry run",
         "Count worktrees old enough to delete without deleting them.",
         &["worktree", "gc", "dry", "run"],
@@ -2682,7 +2417,6 @@ fn worktree_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "worktrees.auto_gc.include_orphan_snapshots",
         "worktrees.auto_gc.include_orphan_snapshots",
-        C::Advanced,
         "Prune orphan snapshots",
         "Also prune orphaned snapshots during auto-GC (Linux only).",
         &["worktree", "gc", "snapshot"],
@@ -2691,7 +2425,6 @@ fn worktree_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "worktrees.auto_gc.include_rebuild",
         "worktrees.auto_gc.include_rebuild",
-        C::Advanced,
         "Rebuild worktree index",
         "Also rebuild discovery and scrub stale worktree entries during auto-GC.",
         &["worktree", "gc", "rebuild"],
@@ -2700,7 +2433,6 @@ fn worktree_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "worktrees.auto_gc.rebuild_min_interval_secs",
         "worktrees.auto_gc.rebuild_min_interval_secs",
-        C::Advanced,
         "Worktree rebuild interval (s)",
         "Minimum seconds between auto-GC rebuilds.",
         &["worktree", "gc", "rebuild", "interval"],
@@ -2712,11 +2444,9 @@ fn worktree_rows(rows: &mut Vec<ConfigRowDef>) {
     ));
 }
 fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
-    use SettingCategory as C;
     rows.push(row(
         "compat.cursor.skills",
         "extensions.compat.cursor.skills",
-        C::Advanced,
         "Cursor compatibility: skills",
         "Scan Cursor skills sources.",
         &["cursor", "compat", "skills"],
@@ -2725,7 +2455,6 @@ fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "compat.cursor.rules",
         "extensions.compat.cursor.rules",
-        C::Advanced,
         "Cursor compatibility: rules",
         "Scan Cursor rules sources.",
         &["cursor", "compat", "rules"],
@@ -2734,7 +2463,6 @@ fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "compat.cursor.agents",
         "extensions.compat.cursor.agents",
-        C::Advanced,
         "Cursor compatibility: agents",
         "Scan Cursor agents sources.",
         &["cursor", "compat", "agents"],
@@ -2743,7 +2471,6 @@ fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "compat.cursor.mcps",
         "extensions.compat.cursor.mcps",
-        C::Advanced,
         "Cursor compatibility: mcps",
         "Scan Cursor mcps sources.",
         &["cursor", "compat", "mcps"],
@@ -2752,7 +2479,6 @@ fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "compat.cursor.hooks",
         "extensions.compat.cursor.hooks",
-        C::Advanced,
         "Cursor compatibility: hooks",
         "Scan Cursor hooks sources.",
         &["cursor", "compat", "hooks"],
@@ -2761,7 +2487,6 @@ fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "compat.cursor.sessions",
         "extensions.compat.cursor.sessions",
-        C::Advanced,
         "Cursor compatibility: sessions",
         "Scan Cursor sessions sources.",
         &["cursor", "compat", "sessions"],
@@ -2770,7 +2495,6 @@ fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "compat.claude.skills",
         "extensions.compat.claude.skills",
-        C::Advanced,
         "Claude compatibility: skills",
         "Scan Claude skills sources.",
         &["claude", "compat", "skills"],
@@ -2779,7 +2503,6 @@ fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "compat.claude.rules",
         "extensions.compat.claude.rules",
-        C::Advanced,
         "Claude compatibility: rules",
         "Scan Claude rules sources.",
         &["claude", "compat", "rules"],
@@ -2788,7 +2511,6 @@ fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "compat.claude.agents",
         "extensions.compat.claude.agents",
-        C::Advanced,
         "Claude compatibility: agents",
         "Scan Claude agents sources.",
         &["claude", "compat", "agents"],
@@ -2797,7 +2519,6 @@ fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "compat.claude.mcps",
         "extensions.compat.claude.mcps",
-        C::Advanced,
         "Claude compatibility: mcps",
         "Scan Claude mcps sources.",
         &["claude", "compat", "mcps"],
@@ -2806,7 +2527,6 @@ fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "compat.claude.hooks",
         "extensions.compat.claude.hooks",
-        C::Advanced,
         "Claude compatibility: hooks",
         "Scan Claude hooks sources.",
         &["claude", "compat", "hooks"],
@@ -2815,7 +2535,6 @@ fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
     rows.push(row(
         "compat.claude.sessions",
         "extensions.compat.claude.sessions",
-        C::Advanced,
         "Claude compatibility: sessions",
         "Scan Claude sessions sources.",
         &["claude", "compat", "sessions"],
@@ -2826,7 +2545,6 @@ fn compat_rows(rows: &mut Vec<ConfigRowDef>) {
 fn row(
     key: SettingKey,
     json_path: &'static str,
-    category: SettingCategory,
     label: &'static str,
     description: &'static str,
     keywords: &'static [&'static str],
@@ -2835,7 +2553,6 @@ fn row(
     ConfigRowDef {
         key,
         json_path,
-        category,
         owner: SettingOwner::Shell,
         label,
         description,

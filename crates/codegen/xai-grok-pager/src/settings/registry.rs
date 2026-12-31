@@ -30,28 +30,45 @@ pub enum SettingOwner {
     Shared,
 }
 
-/// Categorization mirroring `shortcuts_help::CATEGORY_ORDER`.
-/// The settings modal renders one section per category in `ALL` order.
+/// A section of the Settings sheet. `settings/layout.rs` puts each row in one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingCategory {
     Appearance,
-    Mouse,
-    Editor,
-    Agent,
+    Conversation,
     Models,
+    Permissions,
+    Editor,
+    Mouse,
+    Voice,
+    Agent,
+    Subagents,
+    Tools,
+    Integrations,
+    Context,
     Session,
+    Git,
+    Reliability,
     Advanced,
 }
 
 impl SettingCategory {
-    /// Render order: Appearance first (most-touched), then Mouse, then the rest.
+    /// Render order: how grok looks, then what it runs and may do, then how you type, then the rest.
     pub const ALL: &'static [Self] = &[
         Self::Appearance,
-        Self::Mouse,
-        Self::Editor,
-        Self::Agent,
+        Self::Conversation,
         Self::Models,
+        Self::Permissions,
+        Self::Editor,
+        Self::Mouse,
+        Self::Voice,
+        Self::Agent,
+        Self::Subagents,
+        Self::Tools,
+        Self::Integrations,
+        Self::Context,
         Self::Session,
+        Self::Git,
+        Self::Reliability,
         Self::Advanced,
     ];
 
@@ -59,11 +76,20 @@ impl SettingCategory {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Appearance => "Appearance",
-            Self::Mouse => "Mouse",
-            Self::Editor => "Editor & Input",
-            Self::Agent => "Agent & Approval",
+            Self::Conversation => "Conversation View",
             Self::Models => "Models",
-            Self::Session => "Session",
+            Self::Permissions => "Permissions & Safety",
+            Self::Editor => "Prompt & Input",
+            Self::Mouse => "Mouse, Scrolling & Copy",
+            Self::Voice => "Voice",
+            Self::Agent => "Agent Behavior",
+            Self::Subagents => "Subagents",
+            Self::Tools => "Tools",
+            Self::Integrations => "MCP & Integrations",
+            Self::Context => "Context & Memory",
+            Self::Session => "Sessions & Dashboard",
+            Self::Git => "Git & Worktrees",
+            Self::Reliability => "Speed & Reliability",
             Self::Advanced => "Advanced",
         }
     }

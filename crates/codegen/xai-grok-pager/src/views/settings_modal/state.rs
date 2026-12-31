@@ -303,9 +303,26 @@ impl SettingsModalState {
         }
     }
 
-    /// Focus a setting by registry key (Browse mode). Returns whether the key was found.
+    /// The sub-sheet that holds `key`, with the position of its row among the listed rows.
+    fn sheet_holding(&self, key: &str) -> Option<(SettingKey, usize)> {
+        self.registry.all().iter().find_map(|meta| {
+            matches!(meta.kind, SettingKind::Group { .. }).then_some(())?;
+            let position = group_children(self, meta.key)
+                .iter()
+                .position(|child| *child == key)?;
+            Some((meta.key, position))
+        })
+    }
+
+    /// Focus a setting by registry key. A row of a sub-sheet opens that sheet.
+    /// Returns whether the key was found.
     #[cfg(test)]
     pub fn focus_key(&mut self, key: &str) -> bool {
+        if let Some((group, position)) = self.sheet_holding(key) {
+            let found = self.focus_key(group);
+            self.transition_to_picking_group(group, position);
+            return found;
+        }
         if let Some(idx) = self
             .rows
             .iter()
@@ -339,10 +356,11 @@ impl SettingsModalState {
         self.invalidate_filter();
 
         if let Some(key) = subpane_key {
+            let listed = self.sheet_holding(key).map_or(key, |(group, _)| group);
             let still_visible = self
                 .rows
                 .iter()
-                .any(|r| matches!(r, RowEntry::Setting { key: k, .. } if *k == key));
+                .any(|r| matches!(r, RowEntry::Setting { key: k, .. } if *k == listed));
             if !still_visible {
                 self.transition_to_browse();
             }

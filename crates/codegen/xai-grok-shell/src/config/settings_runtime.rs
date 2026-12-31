@@ -290,7 +290,6 @@ const CONFIG_ROWS: &[(&str, StaticRuntime)] = &[
     ("status_line.refresh_interval", Pager),
     ("dashboard.enabled", Pager),
     ("dashboard.grouping", Pager),
-    ("voice.language", Pager),
     ("voice.sample_rate", Pager),
     ("voice.stt_endpointing_ms", Pager),
     ("voice.stt_interim_results", Pager),
@@ -636,10 +635,6 @@ const CONFIG_ROWS: &[(&str, StaticRuntime)] = &[
         Watched(SESSION, "[workflows]\nenabled = false"),
     ),
     (
-        "agents.prompt_suggestions.enabled",
-        Watched(SESSION, "[prompt_suggestions]\nenabled = false"),
-    ),
-    (
         "agents.prompt_suggestions.max_output_tokens",
         Watched(SESSION, "[prompt_suggestions]\nmax_output_tokens = 65"),
     ),
@@ -678,14 +673,6 @@ const CONFIG_ROWS: &[(&str, StaticRuntime)] = &[
     (
         "agents.long_reasoning_reminder.delay",
         Watched(SESSION, "[long_reasoning_reminder]\ndelay = 2"),
-    ),
-    (
-        "agents.output_rate_floor.window_secs",
-        Watched(SESSION, "[output_rate_floor]\nwindow_secs = 11"),
-    ),
-    (
-        "agents.output_rate_floor.max_retries",
-        Watched(SESSION, "[output_rate_floor]\nmax_retries = 3"),
     ),
     (
         "agents.cursor_worker.auto_start",
