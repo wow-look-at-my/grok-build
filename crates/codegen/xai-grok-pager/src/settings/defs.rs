@@ -3,9 +3,9 @@
 //! Defaults come from `UiConfig::default()` for SHELL/SHARED settings.
 //! The `defaults_match_ui_config_default` test enforces this.
 
+use super::layout::{arrange, section_of};
 use super::registry::{
-    DynamicEnumSource, EnumChoice, SettingCategory, SettingKind, SettingMeta, SettingOwner,
-    StringValidator,
+    DynamicEnumSource, EnumChoice, SettingKind, SettingMeta, SettingOwner, StringValidator,
 };
 use crate::appearance::ScrollMode;
 use crate::appearance::TextSelection;
@@ -44,19 +44,6 @@ pub(crate) const THINKING_SUMMARY_HISTORY_WINDOW_SECS_MIN: i64 = 0;
 pub(crate) const THINKING_SUMMARY_HISTORY_WINDOW_SECS_MAX: i64 = U32_FIELD_MAX;
 pub(crate) const THINKING_SUMMARY_HISTORY_MIN_COUNT_MIN: i64 = 0;
 pub(crate) const THINKING_SUMMARY_HISTORY_MIN_COUNT_MAX: i64 = U32_FIELD_MAX;
-
-/// The rows of the "Slow output" sub-screen: how slow output is detected and
-/// what is done about it.
-pub(crate) const OUTPUT_RATE_FLOOR_CHILDREN: &[&str] = &[
-    "min_output_tokens_per_sec",
-    "output_rate_sustained_secs",
-    "output_rate_window_secs",
-    "output_rate_max_retries",
-    "ttft_timeout_secs",
-];
-
-/// The rows of the "Memory" sub-screen: recall and its embedding model.
-pub(crate) const MEMORY_CHILDREN: &[&str] = &["memory.embedding.model"];
 
 // ---------------------------------------------------------------------------
 // Theme choice catalogs.
@@ -536,19 +523,6 @@ const CONCRETE_THEME_CHOICES: &[EnumChoice] = &[
     },
 ];
 
-/// Child settings shown inside the "Show contextual hints" group sub-sheet. Keys match the `[ui.contextual_hints]`
-/// serde fields. The namespace keeps them globally unique.
-const CONTEXTUAL_HINTS_CHILDREN: &[&str] = &[
-    "contextual_hints.undo",
-    "contextual_hints.plan_mode",
-    "contextual_hints.image_input",
-    "contextual_hints.send_now",
-    "contextual_hints.small_screen",
-    "contextual_hints.word_select",
-    "contextual_hints.export_copy",
-    "contextual_hints.ssh_wrap",
-];
-
 /// Build the catalog; called once at process start via `SettingsRegistry::defaults()`.
 pub fn default_settings() -> Vec<SettingMeta> {
     default_settings_with_subagent_rows(crate::settings::subagent_models::rows())
@@ -563,10 +537,10 @@ pub(crate) fn default_settings_with_subagent_rows(
     // The shell schema defaults are the registry's source of truth
     let ui_default = UiConfig::default();
 
-    vec![
+    let rows = vec![
         SettingMeta {
             key: "compact_mode",
-            category: SettingCategory::Appearance,
+            category: section_of("compact_mode"),
             owner: SettingOwner::Shared,
             label: "Compact mode",
             description: "Reduce padding around messages for more content density. \
@@ -580,7 +554,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "show_timestamps",
-            category: SettingCategory::Appearance,
+            category: section_of("show_timestamps"),
             owner: SettingOwner::Shared,
             label: "Show timestamps",
             description: "Show clock time next to user messages and agent responses.",
@@ -592,7 +566,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "show_timeline",
-            category: SettingCategory::Appearance,
+            category: section_of("show_timeline"),
             owner: SettingOwner::Shared,
             label: "Timeline sidebar",
             description: "Per-turn tick rail in place of the scrollbar: hover previews a turn, click jumps to it.",
@@ -604,7 +578,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "dashboard_preview",
-            category: SettingCategory::Appearance,
+            category: section_of("dashboard_preview"),
             owner: SettingOwner::Shared,
             label: "Dashboard preview",
             description: "Show the selected session's preview and reply panel in the dashboard. \
@@ -617,7 +591,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "page_flip_on_send",
-            category: SettingCategory::Appearance,
+            category: section_of("page_flip_on_send"),
             owner: SettingOwner::Shared,
             label: "Snap prompt to top on send",
             description: "When you send a prompt, scroll it to the top of the screen so the \
@@ -632,7 +606,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "combine_queued_prompts",
-            category: SettingCategory::Editor,
+            category: section_of("combine_queued_prompts"),
             owner: SettingOwner::Shared,
             label: "Combine queued prompts",
             description: "Merge consecutive plain follow-ups into one model turn \
@@ -646,7 +620,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "follow_up_behavior",
-            category: SettingCategory::Editor,
+            category: section_of("follow_up_behavior"),
             owner: SettingOwner::Shared,
             label: "Follow-up behavior",
             description: "What to do with messages you send while a turn is \
@@ -671,7 +645,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "confirm_before_rewind",
-            category: SettingCategory::Editor,
+            category: section_of("confirm_before_rewind"),
             owner: SettingOwner::Shared,
             label: "Confirm before rewind",
             description: "Ask before rewinding conversation history. Turn off to rewind \
@@ -684,7 +658,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // PAGER-owned: applied live to the sleep inhibitor, persisted to `[ui.notifications].keep_awake`
         SettingMeta {
             key: "keep_awake",
-            category: SettingCategory::Agent,
+            category: section_of("keep_awake"),
             owner: SettingOwner::Pager,
             label: "Keep system awake",
             description: "Stop the system from idle-sleeping: never, while work runs \
@@ -709,7 +683,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "stop_gate_unfinished_todos",
-            category: SettingCategory::Agent,
+            category: section_of("stop_gate_unfinished_todos"),
             owner: SettingOwner::Shared,
             label: "Stop gate for unfinished todos",
             description: "The model cannot end its turn while the todo list still has \
@@ -734,7 +708,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "stop_gate_ci_failing",
-            category: SettingCategory::Agent,
+            category: section_of("stop_gate_ci_failing"),
             owner: SettingOwner::Shared,
             label: "Stop gate for failing CI",
             description: "The model cannot end its turn while the branch it pushed has a \
@@ -759,7 +733,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "required_answer",
-            category: SettingCategory::Agent,
+            category: section_of("required_answer"),
             owner: SettingOwner::Shared,
             label: "Required answer",
             description: "When you ask a question while the model works, every tool call \
@@ -784,7 +758,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "todo_structure",
-            category: SettingCategory::Agent,
+            category: section_of("todo_structure"),
             owner: SettingOwner::Shared,
             label: "Structured todos",
             description: "The model needs a todo item in progress before any call that \
@@ -816,7 +790,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "peer_messaging",
-            category: SettingCategory::Agent,
+            category: section_of("peer_messaging"),
             owner: SettingOwner::Shared,
             label: "Peer messaging",
             description: "Sessions on this machine can write to each other, in any folder. \
@@ -844,7 +818,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "split_and_tee_commands",
-            category: SettingCategory::Agent,
+            category: section_of("split_and_tee_commands"),
             owner: SettingOwner::Shared,
             label: "Split and tee commands (experimental)",
             description: "A bash call that chains commands with ; or && runs as one tool \
@@ -871,7 +845,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHARED. `[ui].min_output_tokens_per_sec`, `Option<u32>` widened to `i64`.
         SettingMeta {
             key: "min_output_tokens_per_sec",
-            category: SettingCategory::Agent,
+            category: section_of("min_output_tokens_per_sec"),
             owner: SettingOwner::Shared,
             label: "Minimum output tokens/sec",
             description: "Reissue a model call whose output rate stays under this many tokens \
@@ -901,7 +875,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHARED. `[ui].output_rate_sustained_secs`, `Option<u32>` widened to `i64`.
         SettingMeta {
             key: "output_rate_sustained_secs",
-            category: SettingCategory::Agent,
+            category: section_of("output_rate_sustained_secs"),
             owner: SettingOwner::Shared,
             label: "Slow-output grace period",
             description: "How long the output rate must stay under the floor above before a \
@@ -926,7 +900,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHARED. `[ui].output_rate_window_secs`, `Option<u32>` widened to `i64`.
         SettingMeta {
             key: "output_rate_window_secs",
-            category: SettingCategory::Agent,
+            category: section_of("output_rate_window_secs"),
             owner: SettingOwner::Shared,
             label: "Output-rate window",
             description: "How many seconds of output the tokens/sec rate is averaged over. \
@@ -945,7 +919,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHARED. `[ui].output_rate_max_retries`, `Option<u32>` widened to `i64`.
         SettingMeta {
             key: "output_rate_max_retries",
-            category: SettingCategory::Agent,
+            category: section_of("output_rate_max_retries"),
             owner: SettingOwner::Shared,
             label: "Slow-output max retries",
             description: "How many backups one model call can start because its output \
@@ -969,7 +943,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHARED. `[ui].ttft_timeout_secs`, `Option<u32>` widened to `i64`.
         SettingMeta {
             key: "ttft_timeout_secs",
-            category: SettingCategory::Agent,
+            category: section_of("ttft_timeout_secs"),
             owner: SettingOwner::Shared,
             label: "First-token timeout",
             description: "Reissue a model call that has produced no output this many seconds \
@@ -987,36 +961,10 @@ pub(crate) fn default_settings_with_subagent_rows(
                 max: TTFT_TIMEOUT_SECS_MAX,
             },
         },
-        // The sub-screen that holds every slow-output row above.
-        SettingMeta {
-            key: "output_rate_floor",
-            category: SettingCategory::Agent,
-            owner: SettingOwner::Shared,
-            label: "Slow output",
-            description: "Detect a response whose tokens/sec collapses, and race a backup of it.",
-            keywords: &[
-                "tokens",
-                "rate",
-                "speed",
-                "slow",
-                "stall",
-                "retry",
-                "retries",
-                "reissue",
-                "throughput",
-                "tok/s",
-                "floor",
-                "window",
-                "grace",
-            ],
-            kind: SettingKind::Group {
-                children: OUTPUT_RATE_FLOOR_CHILDREN,
-            },
-        },
         // SHARED. `[ui].request_priority` and `[ui].background_request_priority`.
         SettingMeta {
             key: "request_priority",
-            category: SettingCategory::Agent,
+            category: section_of("request_priority"),
             owner: SettingOwner::Shared,
             label: "Request priority: main session",
             description: "The service tier your session asks the provider for. A provider \
@@ -1043,7 +991,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "background_request_priority",
-            category: SettingCategory::Agent,
+            category: section_of("background_request_priority"),
             owner: SettingOwner::Shared,
             label: "Request priority: background",
             description: "The service tier for subagents, and for helper calls that no turn \
@@ -1069,7 +1017,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "theme",
-            category: SettingCategory::Appearance,
+            category: section_of("theme"),
             owner: SettingOwner::Shared,
             label: "Theme",
             description: "Color theme for the pager UI.",
@@ -1091,7 +1039,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "auto_dark_theme",
-            category: SettingCategory::Appearance,
+            category: section_of("auto_dark_theme"),
             owner: SettingOwner::Shared,
             label: "Auto dark theme",
             description: "Theme to use when the system is in dark mode (only with theme=auto).",
@@ -1105,7 +1053,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "auto_light_theme",
-            category: SettingCategory::Appearance,
+            category: section_of("auto_light_theme"),
             owner: SettingOwner::Shared,
             label: "Auto light theme",
             description: "Theme to use when the system is in light mode (only with theme=auto).",
@@ -1121,7 +1069,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // The default is pinned to "auto" by `defaults_match_ui_config_default`
         SettingMeta {
             key: "render_mermaid",
-            category: SettingCategory::Appearance,
+            category: section_of("render_mermaid"),
             owner: SettingOwner::Shell,
             label: "Render Mermaid diagrams",
             description: "How ```mermaid code blocks are shown: auto/on add a clickable row to \
@@ -1144,7 +1092,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // Security-relevant: "always-approve" bypasses all permission prompts.
         SettingMeta {
             key: "permission_mode",
-            category: SettingCategory::Agent,
+            category: section_of("permission_mode"),
             owner: SettingOwner::Shell,
             label: "Default permission mode",
             description: "The mode a new session starts in. \
@@ -1176,7 +1124,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHELL-owned `[ui].remember_tool_approvals`. It gates the per-tool "Always allow …" prompt options.
         SettingMeta {
             key: "remember_tool_approvals",
-            category: SettingCategory::Agent,
+            category: section_of("remember_tool_approvals"),
             owner: SettingOwner::Shell,
             label: "Remember tool approvals",
             description: "Show \"Always allow\" options in permission prompts so you can stop \
@@ -1204,7 +1152,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // PAGER-owned; default pinned by `defaults_match_pager_state`.
         SettingMeta {
             key: "multiline_mode",
-            category: SettingCategory::Editor,
+            category: section_of("multiline_mode"),
             owner: SettingOwner::Pager,
             label: "Multiline",
             description: "When on, Enter inserts a newline and Shift+Enter sends. Resets each session.",
@@ -1215,7 +1163,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // The empty-string default means "no opinion": the shell's resolution applies
         SettingMeta {
             key: "default_model",
-            category: SettingCategory::Models,
+            category: section_of("default_model"),
             owner: SettingOwner::Shell,
             label: "Default model",
             description: "Model used for new sessions. Changing this also switches the active session. Pick `(no override)` to clear.",
@@ -1229,7 +1177,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHELL-owned `[model."<id>"] context_window`, one value per model.
         SettingMeta {
             key: crate::settings::context_limits::CONTEXT_WINDOW_LIMIT_KEY,
-            category: SettingCategory::Models,
+            category: section_of(crate::settings::context_limits::CONTEXT_WINDOW_LIMIT_KEY),
             owner: SettingOwner::Shell,
             label: "Context window limit",
             description: "Cap the context window of a model, for example 350k on a 1M model. \
@@ -1255,7 +1203,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // Each `\n` starts a new line in the expanded detail (a Bool row never reaches the single-line sub-pane header)
         SettingMeta {
             key: "subagent_model_inheritance",
-            category: SettingCategory::Models,
+            category: section_of("subagent_model_inheritance"),
             owner: SettingOwner::Shell,
             label: "Stop Grok picking subagent models",
             description: "On: Grok cannot name a model when it starts a subagent. The subagent \
@@ -1290,7 +1238,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // Width changes apply on the next render frame.
         SettingMeta {
             key: MAX_THOUGHTS_WIDTH_KEY,
-            category: SettingCategory::Appearance,
+            category: section_of(MAX_THOUGHTS_WIDTH_KEY),
             owner: SettingOwner::Shared,
             label: "Max thoughts width",
             description: "Column width budget for the agent's thoughts panel (40-500, default 120).",
@@ -1312,7 +1260,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHELL-owned: `[ui].show_thinking_blocks` with a process-wide cache. Default ON.
         SettingMeta {
             key: "show_thinking_blocks",
-            category: SettingCategory::Appearance,
+            category: section_of("show_thinking_blocks"),
             owner: SettingOwner::Shell,
             label: "Show thinking blocks",
             description: "Show agent thinking/reasoning blocks in the scrollback while streaming.",
@@ -1332,7 +1280,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // The `GROK_PROMPT_SUGGESTIONS` env var overrides at runtime.
         SettingMeta {
             key: "prompt_suggestions",
-            category: SettingCategory::Editor,
+            category: section_of("prompt_suggestions"),
             owner: SettingOwner::Shell,
             label: "Prompt suggestions",
             description: "After each turn, predict your likely next prompt and show it as \
@@ -1357,7 +1305,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // The flag is read at use time, so no restart
         SettingMeta {
             key: "respect_manual_folds",
-            category: SettingCategory::Appearance,
+            category: section_of("respect_manual_folds"),
             owner: SettingOwner::Pager,
             label: "Respect manual folds",
             description: "Keep manually folded blocks as-is while streaming and stop \
@@ -1372,7 +1320,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHELL-owned: `[ui].group_tool_verbs` with a process-wide cache. Default ON.
         SettingMeta {
             key: "group_tool_verbs",
-            category: SettingCategory::Appearance,
+            category: section_of("group_tool_verbs"),
             owner: SettingOwner::Shell,
             label: "Group tool calls",
             description: "Fold consecutive read/search/list tool calls and subagent rows into \
@@ -1389,7 +1337,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // Default OFF (rollout flag; remote settings / managed config can enable).
         SettingMeta {
             key: "collapsed_edit_blocks",
-            category: SettingCategory::Appearance,
+            category: section_of("collapsed_edit_blocks"),
             owner: SettingOwner::Shell,
             label: "Collapsed edit blocks",
             description: "Show edits as one-line +N/-M diffstat summaries and merge \
@@ -1415,7 +1363,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHARED: `[ui].thinking_summaries`.
         SettingMeta {
             key: "thinking_summaries",
-            category: SettingCategory::Appearance,
+            category: section_of("thinking_summaries"),
             owner: SettingOwner::Shared,
             label: "Summarize thinking",
             description: "Under a collapsed thinking block, show a one-or-two-sentence \
@@ -1436,7 +1384,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHARED: `[ui].thinking_summary_history_window_secs`.
         SettingMeta {
             key: "thinking_summary_history_window_secs",
-            category: SettingCategory::Appearance,
+            category: section_of("thinking_summary_history_window_secs"),
             owner: SettingOwner::Shared,
             label: "Thinking-summary lookback",
             description: "How far back, in seconds, a thinking block's summary may look \
@@ -1464,7 +1412,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHARED: `[ui].thinking_summary_history_min_count`.
         SettingMeta {
             key: "thinking_summary_history_min_count",
-            category: SettingCategory::Appearance,
+            category: section_of("thinking_summary_history_min_count"),
             owner: SettingOwner::Shared,
             label: "Thinking-summary minimum",
             description: "Always include this many of the most recent thinking \
@@ -1490,7 +1438,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHELL-owned: persisted to `[ui].model_input_display`, with a pager-side cache mirror like `render_mermaid`.
         SettingMeta {
             key: "model_input_display",
-            category: SettingCategory::Appearance,
+            category: section_of("model_input_display"),
             owner: SettingOwner::Shell,
             label: "Sent to the model",
             description: "How messages that grok sends to the model on its own show: \
@@ -1516,7 +1464,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHELL-owned: `[ui.display_refresh].auto_cadence_enabled`. The setter resolves the draw and scroll clocks again.
         SettingMeta {
             key: "display_refresh_auto_cadence",
-            category: SettingCategory::Appearance,
+            category: section_of("display_refresh_auto_cadence"),
             owner: SettingOwner::Shell,
             label: "Match display refresh rate",
             description: "On high-refresh displays, the TUI will stream/scroll faster \
@@ -1536,7 +1484,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHELL-owned, persisted to `ui.scroll_speed` in config.json.
         SettingMeta {
             key: "scroll_speed",
-            category: SettingCategory::Mouse,
+            category: section_of("scroll_speed"),
             owner: SettingOwner::Shell,
             label: "Scroll speed",
             description: "Mouse-wheel and trackpad scroll speed multiplier (1-100). Higher = faster.",
@@ -1552,7 +1500,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHELL-owned `auto` | `wheel` | `trackpad` on `[ui].scroll_mode`.
         SettingMeta {
             key: "scroll_mode",
-            category: SettingCategory::Mouse,
+            category: section_of("scroll_mode"),
             owner: SettingOwner::Shell,
             label: "Scroll input",
             description: "Force wheel or trackpad scroll behavior when auto-detection \
@@ -1576,7 +1524,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // Until the user first commits a value, the per-terminal profile stays in charge (an unset cache means no override)
         SettingMeta {
             key: "scroll_lines",
-            category: SettingCategory::Mouse,
+            category: section_of("scroll_lines"),
             owner: SettingOwner::Shell,
             label: "Scroll lines",
             description: "Lines per scroll tick for both wheel and trackpad (1-10). \
@@ -1593,7 +1541,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHELL-owned: `[ui].invert_scroll` with a process-wide cache. Default OFF.
         SettingMeta {
             key: "invert_scroll",
-            category: SettingCategory::Mouse,
+            category: section_of("invert_scroll"),
             owner: SettingOwner::Shell,
             label: "Invert scroll",
             description: "Reverse vertical scroll direction (natural scrolling).",
@@ -1615,7 +1563,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // That staged rollout applies at startup and is not reflected in this static default
         SettingMeta {
             key: "keep_text_selection",
-            category: SettingCategory::Mouse,
+            category: section_of("keep_text_selection"),
             owner: SettingOwner::Shell,
             label: "Text selection",
             description: "How long in-app selection stays on screen and what double-click does (fold vs. select & copy a word). For your terminal or multiplexer's own selection, hold Shift while dragging (native copy).",
@@ -1643,7 +1591,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHELL-owned: persisted to `[ui].copy_format`, with a pager-side cache mirror.
         SettingMeta {
             key: "copy_format",
-            category: SettingCategory::Mouse,
+            category: section_of("copy_format"),
             owner: SettingOwner::Shell,
             label: "Copy format",
             description: "What a mouse selection copies from a rendered response: the Markdown source (tables, bold, code, links) or the plain text as drawn.",
@@ -1667,7 +1615,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // row.
         SettingMeta {
             key: "default_selected_permission",
-            category: SettingCategory::Agent,
+            category: section_of("default_selected_permission"),
             owner: SettingOwner::Shell,
             label: "Default selected permission",
             description: "Which row the cursor preselects on permission prompts.",
@@ -1694,7 +1642,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHELL-owned `[toolset.ask_user_question].timeout_enabled`.
         SettingMeta {
             key: "toolset.ask_user_question.timeout_enabled",
-            category: SettingCategory::Agent,
+            category: section_of("toolset.ask_user_question.timeout_enabled"),
             owner: SettingOwner::Shell,
             label: "Ask-Question timeout",
             description: "When on, the ask_user_question tool will time out after a set period \
@@ -1717,7 +1665,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHELL-owned `[features].two_pass_compaction`, a registry feature row like `subagent_model_inheritance`.
         SettingMeta {
             key: "two_pass_compaction",
-            category: SettingCategory::Agent,
+            category: section_of("two_pass_compaction"),
             owner: SettingOwner::Shell,
             label: "Two-pass compaction",
             description: "Summarizes the older part of the conversation in the background before the context fills, so compaction takes less time when it fires. Turn off to always compact the whole conversation in one request.",
@@ -1736,7 +1684,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHELL-owned `[features].compact_on_model_switch`. The config watcher reloads it into every running session.
         SettingMeta {
             key: "compact_on_model_switch",
-            category: SettingCategory::Agent,
+            category: section_of("compact_on_model_switch"),
             owner: SettingOwner::Shell,
             label: "Compact on model switch",
             description: "Compacts before the first request to a new model in two cases. One: the history holds signed (encrypted) thinking from another model. Two: the new model signs its thinking and the history holds any thinking from another model. A switch between models that sign no thinking keeps the full history. Off keeps the full history across every switch.",
@@ -1755,7 +1703,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // SHELL-owned `[features].session_recap`. The shell re-reads it on each recap request, so it applies live.
         SettingMeta {
             key: "session_recap",
-            category: SettingCategory::Agent,
+            category: section_of("session_recap"),
             owner: SettingOwner::Shell,
             label: "Session recaps",
             description: "Writes a short \"where was I\" recap when you come back to the terminal, and enables `/recap`. Turn off to stop every recap.",
@@ -1767,9 +1715,9 @@ pub(crate) fn default_settings_with_subagent_rows(
         // The memory row. Memory has no switch: this picks a model, and Automatic works.
         SettingMeta {
             key: "memory.embedding.model",
-            category: SettingCategory::Agent,
+            category: section_of("memory.embedding.model"),
             owner: SettingOwner::Shell,
-            label: "Embedding model",
+            label: "Memory embedding model",
             description: "Embedding model for meaning-based recall, picked from the models your providers list. Its provider gives the endpoint and the key, and the vector size is the model's own. Automatic takes a local runtime's model first.",
             keywords: &[
                 "memory",
@@ -1790,29 +1738,10 @@ pub(crate) fn default_settings_with_subagent_rows(
             },
             // A running session reads the choice at its next recall.
         },
-        // The sub-screen that holds every memory row above.
-        SettingMeta {
-            key: "memory",
-            category: SettingCategory::Agent,
-            owner: SettingOwner::Shell,
-            label: "Memory",
-            description: "The embedding model that recall matches meaning with.",
-            keywords: &[
-                "memory",
-                "recall",
-                "embedding",
-                "ollama",
-                "endpoint",
-                "vector",
-            ],
-            kind: SettingKind::Group {
-                children: MEMORY_CHILDREN,
-            },
-        },
         // SHELL-owned. The setter resolves the tip list again in the running pager.
         SettingMeta {
             key: "show_tips",
-            category: SettingCategory::Advanced,
+            category: section_of("show_tips"),
             owner: SettingOwner::Shell,
             label: "Show tips",
             description: "Show the tip-of-the-day banner.",
@@ -1821,55 +1750,10 @@ pub(crate) fn default_settings_with_subagent_rows(
             ],
             kind: SettingKind::Bool { default: true },
         },
-        // Contextual hints: one Advanced row that opens a sub-sheet of per-tip toggles
-        // The group carries no value and its children are hidden from the top-level list
-        SettingMeta {
-            key: "contextual_hints",
-            category: SettingCategory::Advanced,
-            owner: SettingOwner::Shell,
-            label: "Show contextual hints",
-            description: "Show brief, in-context keyboard hints as you work; \
-                          toggle each one individually.",
-            keywords: &[
-                "contextual",
-                "hints",
-                "tips",
-                "undo",
-                "plan",
-                "nudge",
-                "image",
-                "clipboard",
-                "ephemeral",
-                "send",
-                "interject",
-                "queue",
-                // Child-specific terms: the per-tip children are hidden from the top-level list, so their search words are mirrored here
-                // A query like "ctrl+z" or "shift+tab" would otherwise dead-end
-                "ctrl+z",
-                "draft",
-                "wipe",
-                "mode",
-                "shift+tab",
-                "paste",
-                "input",
-                "enter",
-                "follow-up",
-                "small",
-                "screen",
-                "compact",
-                "ssh",
-                "wrap",
-                "remote",
-                // copy/export/transcript stay on the export_copy child so a "copy" query does not match the group.
-            ],
-            kind: SettingKind::Group {
-                children: CONTEXTUAL_HINTS_CHILDREN,
-            },
-        },
         // SHELL-owned, persisted to `[ui].hunk_tracker_mode`. The pager also sends the mode to the agent, which sets it on every running session.
         SettingMeta {
             key: "hunk_tracker_mode",
-            category: SettingCategory::Advanced,
+            category: section_of("hunk_tracker_mode"),
             owner: SettingOwner::Shell,
             label: "Hunk tracker",
             description: "Which file changes the agent tracks as hunks. \
@@ -1887,7 +1771,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // Off disables only the Ctrl+Space / F8 chord; `/voice` (and Esc / the recording-row `[stop]`) keep working
         SettingMeta {
             key: "voice_keybind_enabled",
-            category: SettingCategory::Editor,
+            category: section_of("voice_keybind_enabled"),
             owner: SettingOwner::Shell,
             label: "Voice shortcut",
             description: "Enable the Ctrl+Space / F8 shortcut for voice dictation. \
@@ -1915,7 +1799,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // It falls back to `toggle` at runtime
         SettingMeta {
             key: "voice_capture_mode",
-            category: SettingCategory::Editor,
+            category: section_of("voice_capture_mode"),
             owner: SettingOwner::Shell,
             label: "Voice capture",
             description: "How the voice chord (Ctrl+Space / F8) behaves: Toggle \
@@ -1946,7 +1830,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // The catalog is the official STT languages (see xai_grok_voice::STT_LANGUAGES)
         SettingMeta {
             key: "voice_stt_language",
-            category: SettingCategory::Editor,
+            category: section_of("voice_stt_language"),
             owner: SettingOwner::Shell,
             label: "Voice language",
             description: "Speech-to-text language for voice dictation (Grok STT). \
@@ -1963,7 +1847,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         // Default ON: `None` (inherit) reads as `true`
         SettingMeta {
             key: "contextual_hints.undo",
-            category: SettingCategory::Advanced,
+            category: section_of("contextual_hints.undo"),
             owner: SettingOwner::Shell,
             label: "Undo",
             description: "Remind you that Ctrl+Z restores the prompt after you clear it.",
@@ -1974,7 +1858,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "contextual_hints.plan_mode",
-            category: SettingCategory::Advanced,
+            category: section_of("contextual_hints.plan_mode"),
             owner: SettingOwner::Shell,
             label: "Plan mode",
             description: "Suggest plan mode (Shift+Tab) when your prompt looks like a \
@@ -1986,7 +1870,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "contextual_hints.image_input",
-            category: SettingCategory::Advanced,
+            category: section_of("contextual_hints.image_input"),
             owner: SettingOwner::Shell,
             label: "Image input",
             description: "Offer to paste an image when one is on the clipboard and the \
@@ -1998,7 +1882,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "contextual_hints.send_now",
-            category: SettingCategory::Advanced,
+            category: section_of("contextual_hints.send_now"),
             owner: SettingOwner::Shell,
             label: "Send now",
             description: "After you queue a follow-up mid-turn, remind you that Enter \
@@ -2019,7 +1903,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "contextual_hints.small_screen",
-            category: SettingCategory::Advanced,
+            category: section_of("contextual_hints.small_screen"),
             owner: SettingOwner::Shell,
             label: "Small screen",
             description: "Suggest /compact-mode once per run when the terminal \
@@ -2031,7 +1915,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "contextual_hints.word_select",
-            category: SettingCategory::Advanced,
+            category: section_of("contextual_hints.word_select"),
             owner: SettingOwner::Shell,
             label: "Word select",
             description: "After double-clicking conversation text while Text selection \
@@ -2053,7 +1937,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "contextual_hints.export_copy",
-            category: SettingCategory::Advanced,
+            category: section_of("contextual_hints.export_copy"),
             owner: SettingOwner::Shell,
             label: "Copy and export",
             description: "After three nearby drag-copies of conversation text, \
@@ -2065,7 +1949,7 @@ pub(crate) fn default_settings_with_subagent_rows(
         },
         SettingMeta {
             key: "contextual_hints.ssh_wrap",
-            category: SettingCategory::Advanced,
+            category: section_of("contextual_hints.ssh_wrap"),
             owner: SettingOwner::Shell,
             label: "SSH wrap",
             description: "Show a `/doctor` tip when an SSH session is not using `grok wrap`.",
@@ -2087,7 +1971,8 @@ pub(crate) fn default_settings_with_subagent_rows(
     .chain(harness_model_settings())
     .chain(subagent_model_settings(subagent_rows))
     .chain(crate::settings::config_rows::generic_config_rows())
-    .collect()
+    .collect();
+    arrange(rows)
 }
 
 /// One picker per spawnable subagent type. Each row writes
@@ -2098,7 +1983,7 @@ fn subagent_model_settings(
     rows.iter()
         .map(|row| SettingMeta {
             key: row.setting_key,
-            category: SettingCategory::Models,
+            category: section_of(row.setting_key),
             owner: SettingOwner::Shell,
             label: row.label,
             description: row.description,
@@ -2123,7 +2008,7 @@ fn subagent_model_settings(
 fn harness_model_settings() -> Vec<SettingMeta> {
     let row = |key, label, description, keywords| SettingMeta {
         key,
-        category: SettingCategory::Models,
+        category: section_of(key),
         owner: SettingOwner::Shell,
         label,
         description,

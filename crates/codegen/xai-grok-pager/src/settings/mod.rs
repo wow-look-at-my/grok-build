@@ -1,7 +1,7 @@
 //! Settings registry and modal: the canonical place for user preferences.
 //!
 //! The settings system is a pure-metadata registry of every user-tunable preference in the pager.
-//! See `registry.rs` for the data model and `defs.rs` for the catalog of registered settings.
+//! See `registry.rs` for the data model `defs.rs` for the catalog of registered settings, and `layout.rs` for where each row sits in the sheet.
 //!
 //! ## Architecture
 //!
@@ -21,6 +21,7 @@ mod config_coverage_tests;
 pub mod config_rows;
 pub mod context_limits;
 pub mod defs;
+pub mod layout;
 pub mod model_groups;
 pub mod registry;
 pub mod subagent_models;
