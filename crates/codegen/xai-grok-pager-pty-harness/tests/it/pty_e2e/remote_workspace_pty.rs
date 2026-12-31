@@ -124,7 +124,7 @@ async fn remote_workspace_pty() {
     let requests = bodies();
     assert!(requests.contains("RULE_FROM_THE_REMOTE"));
     assert!(requests.contains(root.to_str().unwrap()));
-    // The session folder has the encoded path in its name. That file is really here.
+    // The session folder has the encoded path in its name. That file is here.
     let leaks: Vec<String> = requests
         .match_indices("remote-workspaces/")
         .map(|(at, _)| {
