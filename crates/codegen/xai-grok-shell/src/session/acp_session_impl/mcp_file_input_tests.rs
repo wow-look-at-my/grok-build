@@ -339,7 +339,6 @@ async fn file_advertisement_requires_host_preparation_and_bounded_filesystem() {
                 definition.agents_md = false;
                 definition.tool_config = ToolServerConfig {
                     tools: vec![config],
-                    behavior_preset: None,
                 };
                 let agent = if matches!(case, "default" | "forged") {
                     AgentBuilder::new(
@@ -440,7 +439,6 @@ async fn messages_backend_advertises_inline_only_use_tool() {
             definition.agents_md = false;
             definition.tool_config = ToolServerConfig {
                 tools: vec![ToolConfig::for_tool::<UseTool>()],
-                behavior_preset: None,
             };
             *actor.agent.borrow_mut() = spec
                 .build_agent(definition, xai_grok_agent::DEFAULT_SYSTEM_PROMPT_LABEL)

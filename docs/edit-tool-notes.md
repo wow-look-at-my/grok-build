@@ -36,10 +36,9 @@
 - The tool-call card of a plain edit shows `old_string` and `new_string`.
 - A block edit and a several-edit call change more than those strings show. `SearchReplaceInput::preview` resolves the edits against the file, and the card shows every line the call replaces. The permission prompt draws that card.
 
-## Contract versions
+## Description
 
-- `legacy-0.4.10` keeps its description, its parameters and its result text. A legacy call that sends a newer parameter has it ignored.
-- `current` advertises the newer parameters. The description leaves out a bullet when the toolset hides the parameter it needs.
+- The description leaves out a bullet when the toolset hides the parameter it needs.
 
 ## File writes through the shell
 

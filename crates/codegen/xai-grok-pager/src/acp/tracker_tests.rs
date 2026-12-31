@@ -4061,14 +4061,14 @@ fn bg_tool_follows_bash_block_precedence() {
             "tc-timeout",
             serde_json::json!({"command": "sleep 9999", "timeout": 0})
         ),
-        "a legacy timeout: 0 backgrounds under the single-knob contract"
+        "timeout: 0 backgrounds"
     );
     assert!(
         !bg_deferred_for_input(
             "tc-timeout-pos",
             serde_json::json!({"command": "sleep 9999", "timeout": 5000})
         ),
-        "a positive legacy timeout is a foreground call"
+        "a positive timeout is a foreground call"
     );
 }
 /// Regression: is_bg_tool() detected on first InProgress defers the tool before any scrollback entry is created.

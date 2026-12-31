@@ -100,7 +100,6 @@ fn tool_capabilities_default_round_trips_and_omits_optionals() {
     assert!(!obj.contains_key("streaming"));
     assert!(!obj.contains_key("max_concurrency"));
     assert!(!obj.contains_key("hooks"));
-    assert!(!obj.contains_key("behavior_version"));
     assert!(!obj.contains_key("max_frame_bytes"));
     assert!(!obj.contains_key("timeout_ms"));
     assert!(!obj.contains_key("tool_scope"));
@@ -117,7 +116,6 @@ fn tool_capabilities_with_all_fields_round_trips() {
         max_concurrency: Some(8),
         is_read_only: true,
         hooks: vec![HookKind::OnToolCallStart, HookKind::OnCancel],
-        behavior_version: Some("v1".to_owned()),
         max_frame_bytes: Some(1_048_576),
         timeout_ms: Some(30_000),
         tool_scope: Some(ToolScope::Write),
@@ -577,13 +575,6 @@ fn tool_error_wire_round_trips_every_variant_with_section_15_code() {
             "frame_too_large",
         ),
         (
-            ToolErrorWire::BehaviorVersionUnsupported {
-                tool_id: tool(),
-                requested: "v999".to_owned(),
-            },
-            "behavior_version_unsupported",
-        ),
-        (
             ToolErrorWire::Internal {
                 request_id: Some(RequestId::new("req-1").unwrap()),
                 detail: Some("upstream publish failed".to_owned()),
@@ -754,14 +745,12 @@ fn tool_call_params_round_trips_and_omits_optionals_when_none() {
         tool_id: tool(),
         arguments: json!({"path": "/tmp"}),
         deadline_ms: None,
-        behavior_version: None,
         cwd: None,
         trace_context: None,
     };
     let v = roundtrip(&p);
     let obj = v.as_object().unwrap();
     assert!(!obj.contains_key("deadline_ms"));
-    assert!(!obj.contains_key("behavior_version"));
     assert!(!obj.contains_key("cwd"));
     assert!(!obj.contains_key("trace_context"));
 
@@ -770,13 +759,11 @@ fn tool_call_params_round_trips_and_omits_optionals_when_none() {
         tool_id: tool(),
         arguments: json!({}),
         deadline_ms: Some(60_000),
-        behavior_version: Some("v1".to_owned()),
         cwd: Some("/work".to_owned()),
         trace_context: Some("00-trace-span-01".to_owned()),
     };
     let v = roundtrip(&full);
     assert_eq!(v["deadline_ms"], json!(60_000));
-    assert_eq!(v["behavior_version"], json!("v1"));
     assert_eq!(v["cwd"], json!("/work"));
     assert_eq!(v["trace_context"], json!("00-trace-span-01"));
 }
@@ -1402,13 +1389,6 @@ fn from_tool_error_wire_maps_each_variant_to_its_numeric() {
         -32018
     );
     assert_eq!(
-        fe(&ToolErrorWire::BehaviorVersionUnsupported {
-            tool_id: tool(),
-            requested: String::new()
-        }),
-        -32020
-    );
-    assert_eq!(
         fe(&ToolErrorWire::UnsupportedProtocolVersion { supported: vec![] }),
         -32605
     );
@@ -1563,10 +1543,6 @@ fn one_of_each_tool_error_wire_variant() -> Vec<ToolErrorWire> {
         ToolErrorWire::PayloadTooLarge {
             bytes: 9_000_000,
             limit: 8_388_608,
-        },
-        ToolErrorWire::BehaviorVersionUnsupported {
-            tool_id: tool(),
-            requested: "v999".to_owned(),
         },
         ToolErrorWire::RenderLimited {
             tool_id: tool(),

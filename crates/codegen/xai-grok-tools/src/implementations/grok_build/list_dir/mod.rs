@@ -15,10 +15,6 @@
 //! was exhausted inside an earlier sibling). The agent-visible notice copy is
 //! intentionally left identical to `main`; this behavior is documented in the
 //! CHANGELOG rather than via new model-facing wording.
-//!
-//! Under `legacy-0.4.10`, the old depth-threshold algorithm is used instead
-//! (see `versions::legacy_0_4_10` module).
-mod versions;
 use crate::types::output::{ListDirContent, ListDirOutput};
 #[allow(unused_imports)]
 use crate::types::resources::{
@@ -46,29 +42,6 @@ pub struct ListDirParams {
     pub max_output_chars: Option<usize>,
 }
 crate::register_resource!("grok_build", "ListDir", ListDirParams);
-/// Exact historical invalid-directory message for `list_dir` in legacy-0.4.10. Historical fixture
-/// captured from an earlier (0.4.10) revision of this tool. Historical 0.4.10 collapsed nonexistent
-/// paths, file paths, and other invalid-directory failures into the same generic message.
-fn render_legacy_list_dir_error(path: &Path) -> String {
-    format!("Error: {} is not a valid directory", path.display())
-}
-/// Internal version discriminant for list_dir.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ListDirVersion {
-    Current,
-    Legacy0_4_10,
-}
-impl ListDirVersion {
-    pub(crate) fn from_contract(v: Option<&str>) -> Self {
-        match v {
-            Some("legacy-0.4.10") => Self::Legacy0_4_10,
-            _ => Self::Current,
-        }
-    }
-    pub(crate) fn is_legacy(self) -> bool {
-        self == Self::Legacy0_4_10
-    }
-}
 /// Compute the path shown in the list_dir tool result header.
 /// Special-cases `list_dir(".")`, `list_dir("")`, and `list_dir("./foo")` so the
 /// output does not contain ugly "/./" components (e.g. `/workspace/./`).
@@ -449,18 +422,6 @@ fn render_truncated_root(root: &DirNode, max_chars: usize, top_k: usize, notice:
     out.push_str(notice);
     out
 }
-/// Walk inputs captured before `spawn_blocking`. The Resources mutex is
-/// async and cannot be locked on the blocking thread.
-enum ListDirWalk {
-    Legacy {
-        max_output_bytes: usize,
-    },
-    Current {
-        max_output_chars: usize,
-        respect_gitignore: bool,
-        truncation_notice: String,
-    },
-}
 fn map_list_dir_join_error(
     err: tokio::task::JoinError,
     display_path: &Path,
@@ -529,11 +490,9 @@ impl xai_tool_runtime::Tool for ListDirTool {
         ctx: xai_tool_runtime::ToolCallContext,
         input: ListDirInput,
     ) -> Result<ListDirOutput, xai_tool_runtime::ToolError> {
-        use crate::types::tool_metadata::{behavior_version, resolve_cwd, shared_resources};
+        use crate::types::tool_metadata::{resolve_cwd, shared_resources};
         let resources = shared_resources(&ctx)?;
         let cwd = resolve_cwd(&ctx, &resources).await?;
-        let is_legacy =
-            ListDirVersion::from_contract(behavior_version(&ctx).as_deref()).is_legacy();
         let (display_cwd, hints_enabled) = {
             let res = resources.lock().await;
             (
@@ -552,11 +511,6 @@ impl xai_tool_runtime::Tool for ListDirTool {
         let meta = tokio::fs::metadata(&path).await;
         let is_dir = meta.as_ref().is_ok_and(|m| m.is_dir());
         if !is_dir {
-            if is_legacy {
-                return Ok(ListDirOutput::Error(render_legacy_list_dir_error(
-                    &display_path,
-                )));
-            }
             return Ok(match &meta {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     let msg = crate::util::format_not_found_error(
@@ -585,57 +539,30 @@ impl xai_tool_runtime::Tool for ListDirTool {
                 )),
             });
         }
-        let walk = if is_legacy {
-            let max_output_bytes = resources
-                .lock()
-                .await
-                .get::<Params<ListDirParams>>()
-                .and_then(|p| p.0.max_output_chars)
-                .unwrap_or(crate::DEFAULT_TOOL_OUTPUT_BYTES);
-            ListDirWalk::Legacy { max_output_bytes }
-        } else {
+        // The Resources mutex is async and cannot be locked on the blocking thread.
+        let (max_output_chars, respect_gitignore, truncation_notice) = {
             let res = resources.lock().await;
-            let max_output_chars = res
-                .get::<Params<ListDirParams>>()
-                .and_then(|p| p.0.max_output_chars)
-                .unwrap_or(DEFAULT_MAX_OUTPUT_CHARS);
-            let respect_gitignore = res.get::<RespectGitignore>().is_none_or(|r| r.0);
-            let truncation_notice = root_truncation_notice(res.get::<TemplateRenderer>());
-            ListDirWalk::Current {
-                max_output_chars,
-                respect_gitignore,
-                truncation_notice,
-            }
+            (
+                res.get::<Params<ListDirParams>>()
+                    .and_then(|p| p.0.max_output_chars)
+                    .unwrap_or(DEFAULT_MAX_OUTPUT_CHARS),
+                res.get::<RespectGitignore>().is_none_or(|r| r.0),
+                root_truncation_notice(res.get::<TemplateRenderer>()),
+            )
         };
         let (body, path) = spawn_list_dir_walk(&display_path, move || {
-            let body = match walk {
-                ListDirWalk::Legacy { max_output_bytes } => {
-                    versions::legacy_0_4_10::render_legacy(&path, max_output_bytes)
-                }
-                ListDirWalk::Current {
-                    max_output_chars,
-                    respect_gitignore,
-                    truncation_notice,
-                } => {
-                    let (mut tree, truncated) = build_tree(&path, respect_gitignore);
-                    budget_expand(
-                        &mut tree,
-                        max_output_chars,
-                        TOP_K_EXTENSIONS,
-                        truncated,
-                        &truncation_notice,
-                    )
-                }
-            };
+            let (mut tree, truncated) = build_tree(&path, respect_gitignore);
+            let body = budget_expand(
+                &mut tree,
+                max_output_chars,
+                TOP_K_EXTENSIONS,
+                truncated,
+                &truncation_notice,
+            );
             (body, path)
         })
         .await?;
-        let trimmed_body = body.trim_end();
-        let output = if trimmed_body.is_empty() && is_legacy {
-            format!("- {}/\n  no children found", display_path.display())
-        } else {
-            format!("- {}/\n{}", display_path.display(), trimmed_body)
-        };
+        let output = format!("- {}/\n{}", display_path.display(), body.trim_end());
         Ok(ListDirOutput::Content(ListDirContent {
             content: output,
             absolute_root_path: path,
@@ -1210,68 +1137,7 @@ mod tests {
         }
     }
     #[tokio::test]
-    async fn legacy_nonexistent_dir_returns_exact_historical_message() {
-        let tmp = TempDir::new().unwrap();
-        let mut resources = Resources::new();
-        resources.insert(Cwd(tmp.path().to_path_buf()));
-        let tool = ListDirTool;
-        let mut ctx = test_ctx(resources.into_shared());
-        ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
-            "legacy-0.4.10".to_string(),
-        ));
-        let output = xai_tool_runtime::Tool::run(
-            &tool,
-            ctx,
-            ListDirInput {
-                target_directory: "nonexistent".to_string(),
-            },
-        )
-        .await
-        .unwrap();
-        let expected = format!(
-            "Error: {} is not a valid directory",
-            tmp.path().join("nonexistent").display()
-        );
-        match output {
-            ListDirOutput::Error(msg) => {
-                assert_eq!(msg, expected);
-            }
-            other => panic!("expected legacy Error for nonexistent dir, got: {other:?}"),
-        }
-    }
-    #[tokio::test]
-    async fn legacy_file_path_returns_exact_historical_message() {
-        let tmp = TempDir::new().unwrap();
-        fs::write(tmp.path().join("a_file.txt"), "content\n").unwrap();
-        let mut resources = Resources::new();
-        resources.insert(Cwd(tmp.path().to_path_buf()));
-        let tool = ListDirTool;
-        let mut ctx = test_ctx(resources.into_shared());
-        ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
-            "legacy-0.4.10".to_string(),
-        ));
-        let output = xai_tool_runtime::Tool::run(
-            &tool,
-            ctx,
-            ListDirInput {
-                target_directory: "a_file.txt".to_string(),
-            },
-        )
-        .await
-        .unwrap();
-        let expected = format!(
-            "Error: {} is not a valid directory",
-            tmp.path().join("a_file.txt").display()
-        );
-        match output {
-            ListDirOutput::Error(msg) => {
-                assert_eq!(msg, expected);
-            }
-            other => panic!("expected legacy Error for file path, got: {other:?}"),
-        }
-    }
-    #[tokio::test]
-    async fn current_nonexistent_dir_returns_structured_not_found() {
+    async fn nonexistent_dir_returns_structured_not_found() {
         let tmp = TempDir::new().unwrap();
         let mut resources = Resources::new();
         resources.insert(Cwd(tmp.path().to_path_buf()));
@@ -1473,120 +1339,6 @@ mod tests {
                     c.content
                 );
             }
-            other => panic!("expected Content, got: {other:?}"),
-        }
-    }
-    #[tokio::test(flavor = "current_thread")]
-    async fn legacy_run_matches_direct_render_legacy() {
-        let tmp = TempDir::new().unwrap();
-        let listed = tmp.path().join("proj");
-        let src = listed.join("src");
-        fs::create_dir_all(src.join("util")).unwrap();
-        File::create(src.join("main.rs")).unwrap();
-        File::create(src.join("lib.rs")).unwrap();
-        File::create(src.join("util").join("helpers.rs")).unwrap();
-        let tests_dir = listed.join("tests");
-        fs::create_dir(&tests_dir).unwrap();
-        File::create(tests_dir.join("test_main.rs")).unwrap();
-        File::create(listed.join("README.md")).unwrap();
-        File::create(listed.join("Cargo.toml")).unwrap();
-        let direct =
-            versions::legacy_0_4_10::render_legacy(&listed, crate::DEFAULT_TOOL_OUTPUT_BYTES);
-        let expected = format!("- {}/\n{}", listed.display(), direct.trim_end());
-        let mut resources = Resources::new();
-        resources.insert(Cwd(tmp.path().to_path_buf()));
-        let mut ctx = test_ctx(resources.into_shared());
-        ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
-            "legacy-0.4.10".to_string(),
-        ));
-        let output = xai_tool_runtime::Tool::run(
-            &ListDirTool,
-            ctx,
-            ListDirInput {
-                target_directory: "proj".to_string(),
-            },
-        )
-        .await
-        .unwrap();
-        match output {
-            ListDirOutput::Content(c) => {
-                assert_eq!(c.content, expected);
-                assert_eq!(c.absolute_root_path, listed);
-            }
-            other => panic!("expected Content, got: {other:?}"),
-        }
-    }
-    #[tokio::test(flavor = "current_thread")]
-    async fn legacy_run_matches_direct_render_legacy_with_byte_budget() {
-        const BUDGET: usize = 80;
-        let tmp = TempDir::new().unwrap();
-        let listed = tmp.path().join("proj");
-        fs::create_dir(&listed).unwrap();
-        File::create(listed.join("README.md")).unwrap();
-        for name in ["aaa", "bbb", "ccc"] {
-            let dir = listed.join(name);
-            fs::create_dir(&dir).unwrap();
-            for i in 0..10 {
-                File::create(dir.join(format!("f{i}.rs"))).unwrap();
-            }
-        }
-        let direct = versions::legacy_0_4_10::render_legacy(&listed, BUDGET);
-        assert!(
-            direct.contains("listing exceeds size limit"),
-            "fixture must trip legacy byte fallback: {direct}"
-        );
-        let expected = format!("- {}/\n{}", listed.display(), direct.trim_end());
-        let mut resources = Resources::new();
-        resources.insert(Cwd(tmp.path().to_path_buf()));
-        resources.insert(Params(ListDirParams {
-            max_output_chars: Some(BUDGET),
-        }));
-        let mut ctx = test_ctx(resources.into_shared());
-        ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
-            "legacy-0.4.10".to_string(),
-        ));
-        let output = xai_tool_runtime::Tool::run(
-            &ListDirTool,
-            ctx,
-            ListDirInput {
-                target_directory: "proj".to_string(),
-            },
-        )
-        .await
-        .unwrap();
-        match output {
-            ListDirOutput::Content(c) => {
-                assert_eq!(c.content, expected);
-                assert!(
-                    c.content.contains("listing exceeds size limit"),
-                    "Params.max_output_chars must reach render_legacy: {}",
-                    c.content
-                );
-            }
-            other => panic!("expected Content, got: {other:?}"),
-        }
-    }
-    #[tokio::test(flavor = "current_thread")]
-    async fn legacy_run_empty_dir_adds_no_children_found() {
-        let tmp = TempDir::new().unwrap();
-        let mut resources = Resources::new();
-        resources.insert(Cwd(tmp.path().to_path_buf()));
-        let mut ctx = test_ctx(resources.into_shared());
-        ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
-            "legacy-0.4.10".to_string(),
-        ));
-        let output = xai_tool_runtime::Tool::run(
-            &ListDirTool,
-            ctx,
-            ListDirInput {
-                target_directory: ".".to_string(),
-            },
-        )
-        .await
-        .unwrap();
-        let expected = format!("- {}/\n  no children found", tmp.path().display());
-        match output {
-            ListDirOutput::Content(c) => assert_eq!(c.content, expected),
             other => panic!("expected Content, got: {other:?}"),
         }
     }

@@ -24,7 +24,6 @@ pub(crate) fn model_origin(
     turn: Option<i64>,
     requested_model: Option<&str>,
     tool_id: &str,
-    tool_version: Option<&str>,
 ) -> ToolCallOrigin {
     ToolCallOrigin::model_call(
         invocation_id,
@@ -32,7 +31,6 @@ pub(crate) fn model_origin(
         turn,
         requested_model.map(str::to_owned),
         tool_id,
-        tool_version.map(str::to_owned),
     )
 }
 
@@ -44,7 +42,6 @@ pub(crate) fn direct_origin(
     turn: Option<i64>,
     requested_model: Option<&str>,
     tool_id: &str,
-    tool_version: Option<&str>,
 ) -> ToolCallOrigin {
     ToolCallOrigin::direct(
         source,
@@ -53,7 +50,6 @@ pub(crate) fn direct_origin(
         turn,
         requested_model.map(str::to_owned),
         tool_id,
-        tool_version.map(str::to_owned),
     )
 }
 

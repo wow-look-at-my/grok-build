@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use xai_tool_protocol::ToolCallId;
-use xai_tool_runtime::{BehaviorVersion, Cwd, ToolCallContext, TraceContext};
+use xai_tool_runtime::{Cwd, ToolCallContext, TraceContext};
 
 #[derive(Debug, PartialEq)]
 struct Config {
@@ -180,7 +180,6 @@ fn clone_extension_map_is_independent_after_remove() {
 fn each_well_known_extension_round_trips_independently() {
     let mut ctx = ToolCallContext::default();
     ctx.extensions.insert(Cwd(std::path::PathBuf::from("/tmp")));
-    ctx.extensions.insert(BehaviorVersion("v1.0".into()));
     ctx.extensions
         .insert(TraceContext("traceparent: 00-...-00".into()));
 
@@ -188,7 +187,6 @@ fn each_well_known_extension_round_trips_independently() {
         ctx.extensions.get::<Cwd>().unwrap().0,
         std::path::PathBuf::from("/tmp")
     );
-    assert_eq!(ctx.extensions.get::<BehaviorVersion>().unwrap().0, "v1.0");
     assert!(
         ctx.extensions
             .get::<TraceContext>()
@@ -196,7 +194,7 @@ fn each_well_known_extension_round_trips_independently() {
             .0
             .contains("traceparent")
     );
-    assert_eq!(ctx.extensions.len(), 3);
+    assert_eq!(ctx.extensions.len(), 2);
 }
 
 #[test]
@@ -207,14 +205,11 @@ fn dispatcher_can_install_only_what_it_has() {
         .insert(Cwd(std::path::PathBuf::from("/work")));
 
     assert!(ctx.extensions.contains::<Cwd>());
-    assert!(!ctx.extensions.contains::<BehaviorVersion>());
     assert!(!ctx.extensions.contains::<TraceContext>());
     assert_eq!(ctx.extensions.len(), 1);
 
-    // Adding `TraceContext` later does not implicitly conjure a `BehaviorVersion` — extensions are independent.
     ctx.extensions.insert(TraceContext("tp".into()));
     assert!(ctx.extensions.contains::<TraceContext>());
-    assert!(!ctx.extensions.contains::<BehaviorVersion>());
     assert_eq!(ctx.extensions.len(), 2);
 }
 
@@ -223,9 +218,7 @@ fn absence_signals_backend_or_other_mode() {
     // A backend dispatcher installs none of the client-side extensions.
     let ctx = ToolCallContext::default();
     assert!(ctx.extensions.get::<Cwd>().is_none());
-    assert!(ctx.extensions.get::<BehaviorVersion>().is_none());
     assert!(ctx.extensions.get::<TraceContext>().is_none());
     assert!(!ctx.extensions.contains::<Cwd>());
-    assert!(!ctx.extensions.contains::<BehaviorVersion>());
     assert!(!ctx.extensions.contains::<TraceContext>());
 }

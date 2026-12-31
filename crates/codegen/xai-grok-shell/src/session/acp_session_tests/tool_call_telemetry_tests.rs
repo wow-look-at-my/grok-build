@@ -49,13 +49,10 @@ async fn renamed_grep_keeps_its_output_after_a_later_model_request() {
             ])
             .await;
             let toolset = actor.agent.borrow().tool_bridge().toolset();
-            let (id, version) = crate::session::telemetry::tool_identity(&toolset, "search_code");
+            let id = crate::session::telemetry::canonical_tool_id(&toolset, "search_code");
             assert_eq!(id, "GrokBuild:grep");
-            assert_eq!(version.as_deref(), Some("current"));
-            let (unknown, unknown_version) =
-                crate::session::telemetry::tool_identity(&toolset, "not_a_tool");
+            let unknown = crate::session::telemetry::canonical_tool_id(&toolset, "not_a_tool");
             assert_eq!(unknown, "opaque");
-            assert_eq!(unknown_version, None);
             actor
                 .workspace_ops
                 .bind_local_session(

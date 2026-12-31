@@ -147,15 +147,9 @@ impl TaskOutputTool {
     async fn run_single_task(
         &self,
         task_id: &str,
-        ctx: &xai_tool_runtime::ToolCallContext,
         resources: SharedResources,
         output_byte_limit: Option<usize>,
     ) -> Result<TaskOutputOutput, xai_tool_runtime::ToolError> {
-        let contract_version = ctx
-            .extensions
-            .get::<xai_tool_runtime::BehaviorVersion>()
-            .map(|v| v.0.clone());
-        let is_legacy = crate::versions::is_legacy_contract(contract_version.as_deref());
         let (terminal, my_owner) = {
             let res = resources.lock().await;
             (
@@ -204,33 +198,23 @@ impl TaskOutputTool {
             return Ok(format_subagent_snapshot(&snapshot));
         }
 
-        // Neither found
-        {
-            let msg = if is_legacy {
-                render_legacy_task_output_not_found(task_id)
-            } else {
-                // The terminal backend is shared with the root session.
-                let mut known = terminal.list_tasks().await;
-                known.retain(|task| {
-                    crate::reminders::task_completion::task_owned_by_session(
-                        task,
-                        my_owner.as_deref(),
-                    )
-                });
-                if known.is_empty() {
-                    format!(
-                        "Task {task_id} not found. No background tasks or subagents exist in this session.",
-                    )
-                } else {
-                    let ids: Vec<&str> = known.iter().map(|t| t.task_id.as_str()).collect();
-                    format!(
-                        "Task {task_id} not found. Known task IDs: [{}]",
-                        ids.join(", ")
-                    )
-                }
-            };
-            Ok(TaskOutputOutput::TaskNotFound(msg))
-        }
+        // Neither found. The terminal backend is shared with the root session.
+        let mut known = terminal.list_tasks().await;
+        known.retain(|task| {
+            crate::reminders::task_completion::task_owned_by_session(task, my_owner.as_deref())
+        });
+        let msg = if known.is_empty() {
+            format!(
+                "Task {task_id} not found. No background tasks or subagents exist in this session.",
+            )
+        } else {
+            let ids: Vec<&str> = known.iter().map(|t| t.task_id.as_str()).collect();
+            format!(
+                "Task {task_id} not found. Known task IDs: [{}]",
+                ids.join(", ")
+            )
+        };
+        Ok(TaskOutputOutput::TaskNotFound(msg))
     }
 
     /// Read part of one task's saved log: a stage, a head, a tail or a grep.
@@ -464,15 +448,6 @@ pub(crate) async fn resolve_tasks(
     results
 }
 
-// Historical fixture captured from the 0.4.10 implementation. In 0.4.10, get_task_output returned:
-// Err(ToolError::ProcessManagerError(format!("Task {} not found", input.task_id))) The meaningful customer-facing
-// message content is the inner string. Subagent wording is out of scope — subagents didn't exist in 0.4.10.
-
-/// Exact historical not-found message for `get_task_output` in legacy-0.4.10.
-fn render_legacy_task_output_not_found(task_id: &str) -> String {
-    format!("Task {} not found", task_id)
-}
-
 pub(crate) fn format_subagent_snapshot(snap: &SubagentSnapshot) -> TaskOutputOutput {
     match &snap.status {
         SubagentSnapshotStatus::Initializing => {
@@ -632,7 +607,7 @@ impl crate::types::tool_metadata::ToolMetadata for TaskOutputTool {
     }
 
     fn description_template(&self) -> &str {
-        // Canonical wording lives in the shared builder; `versioned_definition`
+        // Canonical wording lives in the shared builder; `tool_definition`
         // renders it context-aware from the finalized toolset. This static
         // fallback mirrors the default grok-build toolset.
         static DESC: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -650,9 +625,8 @@ impl crate::types::tool_metadata::ToolMetadata for TaskOutputTool {
         &DESC
     }
 
-    fn versioned_definition(
+    fn tool_definition(
         &self,
-        _contract_version: Option<&str>,
         client_name: &str,
         description_override: Option<&str>,
         renderer: &TemplateRenderer,
@@ -785,9 +759,7 @@ impl TaskOutputTool {
             if input.wants_view() {
                 return self.run_view(id, &input, resources).await;
             }
-            return self
-                .run_single_task(id, &ctx, resources, output_byte_limit)
-                .await;
+            return self.run_single_task(id, resources, output_byte_limit).await;
         }
 
         if input.wants_view() {
@@ -1054,7 +1026,7 @@ mod tests {
         );
     }
 
-    /// The context-aware `versioned_definition` path only mentions a tool when
+    /// The context-aware `tool_definition` path only mentions a tool when
     /// it's actually in the finalized toolset. Renders every relevant subset
     /// through the shared builder via `task_output_description`.
     #[test]
@@ -1758,44 +1730,8 @@ mod tests {
         }
     }
 
-    // Legacy message parity fixture tests These tests verify exact historical wording for legacy-0.4.10. Fixture source: the historical 0.4.10
-    // task_output implementation. Historical 0.4.10 message (inner string from ToolError::ProcessManagerError): "Task {task_id} not found"
-    // Subagent wording is out of scope — subagents didn't exist in 0.4.10.
-
     #[tokio::test]
-    async fn legacy_get_task_not_found_exact_historical_message() {
-        let resources = resources_with_terminal(None);
-        let tool = TaskOutputTool;
-
-        let mut ctx = test_ctx(resources.into_shared());
-        ctx.extensions.insert(xai_tool_runtime::BehaviorVersion(
-            "legacy-0.4.10".to_string(),
-        ));
-
-        let result = xai_tool_runtime::Tool::run(
-            &tool,
-            ctx,
-            TaskOutputToolInput {
-                task_ids: vec!["task-xyz".into()],
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-
-        match result {
-            TaskOutputOutput::TaskNotFound(msg) => {
-                // Exact historical fixture — no trailing period.
-                assert_eq!(msg, "Task task-xyz not found");
-            }
-            other => panic!("Expected TaskNotFound, got {:?}", other),
-        }
-    }
-
-    #[tokio::test]
-    async fn current_get_task_not_found_includes_discoverability() {
-        // Current (non-legacy) path must still include known task IDs
-        // or "No background tasks" text for discoverability.
+    async fn get_task_not_found_includes_discoverability() {
         let resources = resources_with_terminal(None);
         let tool = TaskOutputTool;
 

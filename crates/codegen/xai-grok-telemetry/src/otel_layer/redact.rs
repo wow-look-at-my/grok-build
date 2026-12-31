@@ -125,7 +125,6 @@ pub(crate) static ALLOWED_STRING_KEYS: &[&str] = &[
     "tool_use_id",
     "invocation_id",
     "tool_id",
-    "tool_version",
     "source_status",
     "source_reason",
     "grep_reason",
@@ -317,7 +316,6 @@ fn enforce_enum_values(attrs: &mut Vec<KeyValue>) {
         "read_lines_disposition" | "read_bytes_disposition" | "read_tokens_disposition" => {
             string_in(&kv.value, CAP_DISPOSITION)
         }
-        "tool_version" => string_in(&kv.value, crate::events::ToolContractVersion::ALLOWED),
         "tool_id" => tool_id_allowed(&kv.value),
         "invocation_id" => invocation_id_allowed(&kv.value),
         _ => true,
@@ -575,7 +573,6 @@ mod tests {
             "tool_use_id",
             "invocation_id",
             "tool_id",
-            "tool_version",
             "source_status",
             "source_reason",
             "grep_reason",
@@ -622,7 +619,6 @@ mod tests {
             KeyValue::new("source_status", "CANARY_STATUS /tmp/nope"),
             KeyValue::new("grep_reason", "timeout"),
             KeyValue::new("invocation_id", "not-a-uuid"),
-            KeyValue::new("tool_version", "current"),
             KeyValue::new("model_id", "sk-CANARYabcdefghij1234567890"),
         ];
         scrub_attributes(&mut attrs);
@@ -633,7 +629,6 @@ mod tests {
                 "source_reason",
                 "read_tokens_disposition",
                 "grep_reason",
-                "tool_version",
                 "model_id",
             ]
         );

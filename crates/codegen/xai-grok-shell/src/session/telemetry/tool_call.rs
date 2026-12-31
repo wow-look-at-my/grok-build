@@ -5,14 +5,14 @@ use std::sync::OnceLock;
 
 use xai_grok_telemetry::events::{
     CanonicalToolId, InvocationId, InvocationSource, PathScope, ProductModelId, ReadProfile,
-    ToolCallCompleted, ToolContractVersion, ToolOutputLimit, ToolSourceReason, ToolSourceStatus,
+    ToolCallCompleted, ToolOutputLimit, ToolSourceReason, ToolSourceStatus,
 };
 use xai_grok_tools::implementations::grok_build::{ReadFileTool, SearchReplaceTool};
 use xai_grok_tools::implementations::grok_build_concise::{
     ReadFileConciseTool, SearchReplaceConciseTool,
 };
 use xai_grok_tools::implementations::opencode::OpenCodeWriteTool;
-use xai_grok_tools::registry::types::{FinalizedToolset, RegisteredToolIdentity};
+use xai_grok_tools::registry::types::FinalizedToolset;
 use xai_grok_tools::types::output::{GrepSearchOutput, ToolOutput};
 use xai_grok_tools::types::resources::resolve_model_path;
 use xai_grok_tools::types::source_summary::ToolSourceSummary;
@@ -80,7 +80,6 @@ pub(crate) struct PreparedToolFacts<'a> {
     pub requested_model: Option<&'a str>,
     pub invocation_id: &'a str,
     pub tool_id: &'a str,
-    pub tool_version: Option<&'a str>,
     pub args: &'a serde_json::Value,
 }
 
@@ -102,7 +101,6 @@ pub(crate) struct ToolCallProjection {
     pub model_id: Option<ProductModelId>,
     pub invocation_id: InvocationId,
     pub tool_id: CanonicalToolId,
-    pub tool_version: Option<ToolContractVersion>,
     pub source: SourceProjection,
     pub path_scope: Option<PathScope>,
     pub invocation_source: Option<InvocationSource>,
@@ -130,7 +128,6 @@ fn declare_tool_execution_span(
         model_id = tracing::field::Empty,
         invocation_id = tracing::field::Empty,
         tool_id = tracing::field::Empty,
-        tool_version = tracing::field::Empty,
         source_status = tracing::field::Empty,
         source_reason = tracing::field::Empty,
         invocation_source = tracing::field::Empty,
@@ -239,9 +236,6 @@ pub(crate) fn record_tool_execution(
     }
     span.record("invocation_id", projection.invocation_id.as_str());
     span.record("tool_id", projection.tool_id.as_str());
-    if let Some(version) = projection.tool_version {
-        span.record("tool_version", version.as_str());
-    }
     span.record("source_status", projection.source.status.as_ref());
     if let Some(reason) = projection.source.reason {
         span.record("source_reason", reason.as_ref());
@@ -275,9 +269,6 @@ fn project_tool_call(
         invocation_id: InvocationId::from_host(prepared.invocation_id)
             .unwrap_or_else(InvocationId::generate),
         tool_id,
-        tool_version: prepared
-            .tool_version
-            .and_then(ToolContractVersion::from_registered),
         source: read_source.unwrap_or_else(|| source_projection(output)),
         path_scope,
         invocation_source: super::read_profile::invocation_source(origin),
@@ -286,22 +277,14 @@ fn project_tool_call(
     }
 }
 
-pub(crate) fn tool_identity(
-    toolset: &FinalizedToolset,
-    client_name: &str,
-) -> (String, Option<String>) {
-    match toolset.registered_identity(client_name) {
-        Some(RegisteredToolIdentity { tool_id, version }) => {
-            let id =
-                CanonicalToolId::from_qualified(&tool_id).unwrap_or_else(CanonicalToolId::opaque);
-            let version = version
-                .as_deref()
-                .and_then(ToolContractVersion::from_registered)
-                .map(|version| version.as_str().to_owned());
-            (id.as_str().to_owned(), version)
-        }
-        None => (CanonicalToolId::OPAQUE.to_owned(), None),
-    }
+/// The qualified registry id of the tool a client calls `client_name`, or the opaque class.
+pub(crate) fn canonical_tool_id(toolset: &FinalizedToolset, client_name: &str) -> String {
+    toolset
+        .registered_tool_id(client_name)
+        .and_then(|tool_id| CanonicalToolId::from_qualified(&tool_id))
+        .unwrap_or_else(CanonicalToolId::opaque)
+        .as_str()
+        .to_owned()
 }
 
 pub(crate) struct CompletedTool<'a> {
@@ -328,7 +311,6 @@ pub(crate) fn completed_event(facts: CompletedTool<'_>) -> ToolCallCompleted {
         model_id: facts.projection.model_id.clone(),
         invocation_id: facts.projection.invocation_id.clone(),
         tool_id: facts.projection.tool_id.clone(),
-        tool_version: facts.projection.tool_version,
         source_status: facts.projection.source.status,
         source_reason: facts.projection.source.reason,
         path_scope: facts.projection.path_scope,
@@ -372,7 +354,6 @@ pub fn complete_projected_call(
                 requested_model: Some("grok-4.6"),
                 invocation_id,
                 tool_id: "GrokBuild:grep",
-                tool_version: Some("current"),
                 args: &args,
             },
             output: Some(output),
@@ -536,7 +517,6 @@ mod tests {
     fn projected(
         requested_model: Option<&str>,
         tool_id: &str,
-        tool_version: Option<&str>,
         args: &serde_json::Value,
         output: Option<&ToolOutput>,
         cwd: &Path,
@@ -549,7 +529,6 @@ mod tests {
                     requested_model,
                     invocation_id: "018f6b6c-7b3a-7c3a-8c3a-000000000001",
                     tool_id,
-                    tool_version,
                     args,
                 },
                 output,
@@ -645,7 +624,6 @@ mod tests {
         let (failed_projection, failed_success) = projected(
             Some("grok-4.6"),
             "GrokBuild:grep",
-            Some("current"),
             &serde_json::json!({}),
             Some(&grep_result(-1)),
             cwd,
@@ -677,7 +655,6 @@ mod tests {
         let (empty_projection, empty_success) = projected(
             Some("grok-4.6"),
             "GrokBuild:grep",
-            Some("current"),
             &serde_json::json!({}),
             Some(&grep_result(1)),
             cwd,
@@ -783,15 +760,7 @@ mod tests {
         );
         let read_id = read_file.as_str();
         let args = serde_json::json!({"target_file": "src/a.rs"});
-        let (projection, _) = projected(
-            Some("grok-4.6"),
-            read_id,
-            Some("current"),
-            &args,
-            None,
-            cwd,
-            true,
-        );
+        let (projection, _) = projected(Some("grok-4.6"), read_id, &args, None, cwd, true);
         assert_eq!(projection.path_scope, Some(PathScope::Workspace));
         let event = completed_event(CompletedTool {
             tool_name: "read_file",
@@ -832,7 +801,6 @@ mod tests {
         let (renamed, _) = projected(
             Some("grok-4.6"),
             read_id,
-            Some("current"),
             &serde_json::json!({"target_file": "/tmp/pr.md"}),
             None,
             cwd,
@@ -843,7 +811,6 @@ mod tests {
         let (opaque_projection, _) = projected(
             Some("grok-4.6"),
             "opaque",
-            None,
             &serde_json::json!({"target_file": "/tmp/pr.md"}),
             None,
             cwd,
@@ -854,7 +821,6 @@ mod tests {
         let (custom_projection, _) = projected(
             Some("/tmp/secret-project"),
             "search_code",
-            Some("nope"),
             &serde_json::json!({}),
             None,
             cwd,
@@ -875,7 +841,6 @@ mod tests {
         });
         assert_eq!(custom.model_id, None);
         assert_eq!(custom.tool_id.as_str(), CanonicalToolId::OPAQUE);
-        assert_eq!(custom.tool_version, None);
         assert_eq!(custom.external_model_id, "/tmp/secret-project");
         assert!(
             !serde_json::to_string(&custom)

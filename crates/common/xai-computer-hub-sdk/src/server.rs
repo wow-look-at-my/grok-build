@@ -36,8 +36,8 @@ use xai_tool_protocol::{
     ToolOutputWire, ToolServerEvictParams, error_codes,
 };
 use xai_tool_runtime::{
-    BehaviorVersion, Cancellation, Cwd, ToolCallContext, ToolError, ToolProgress, ToolStream,
-    ToolStreamItem, TraceContext, TypedToolOutput,
+    Cancellation, Cwd, ToolCallContext, ToolError, ToolProgress, ToolStream, ToolStreamItem,
+    TraceContext, TypedToolOutput,
 };
 use xai_tool_types::ToolDescription;
 
@@ -2291,9 +2291,6 @@ async fn execute_call(
     ));
     if let Some(cwd) = params.cwd {
         ctx.extensions.insert(Cwd(std::path::PathBuf::from(cwd)));
-    }
-    if let Some(version) = params.behavior_version {
-        ctx.extensions.insert(BehaviorVersion(version));
     }
     if let Some(trace) = params.trace_context {
         ctx.extensions.insert(TraceContext(trace));

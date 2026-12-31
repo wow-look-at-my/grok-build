@@ -19,12 +19,6 @@ pub struct BashToolConfig {
     pub max_timeout_secs: Option<f64>,
     pub output_byte_limit: Option<usize>,
     pub cmd_prefix: Option<String>,
-    /// Whether to auto-background a command when it times out (default: `true`).
-    pub auto_background_on_timeout: Option<bool>,
-    /// How long a command may block the foreground before auto-backgrounding, in milliseconds, when `auto_background_on_timeout` is on.
-    /// `None` uses the server default of 15s.
-    /// `Some(0)` disables the short budget, so auto-backgrounding happens only at the model/default timeout.
-    pub foreground_block_budget_ms: Option<u64>,
     /// How long a command may block the foreground, in milliseconds, when the model omits `block_until_ms`.
     /// `None` uses the server default of 30s.
     pub default_block_until_ms: Option<u64>,
@@ -40,17 +34,13 @@ impl BashToolConfig {
         &self,
         remote: Option<&crate::util::config::RemoteSettings>,
     ) -> serde_json::Map<String, serde_json::Value> {
-        self.to_bash_params_json(
-            remote.and_then(|r| r.auto_background_on_timeout),
-            remote.and_then(|r| r.allow_background_operator),
-        )
+        self.to_bash_params_json(remote.and_then(|r| r.allow_background_operator))
     }
 
-    /// `remote_auto_bg` is the remote settings fallback for `auto_background_on_timeout`.
+    /// `remote_allow_background_operator` is the remote settings fallback for `allow_background_operator`.
     /// Resolution: local config.json > remote fallback > `true`.
     pub(crate) fn to_bash_params_json(
         &self,
-        remote_auto_bg: Option<bool>,
         remote_allow_background_operator: Option<bool>,
     ) -> serde_json::Map<String, serde_json::Value> {
         let mut map = serde_json::Map::new();
@@ -65,14 +55,6 @@ impl BashToolConfig {
         }
         if let Some(ref p) = self.cmd_prefix {
             map.insert("cmd_prefix".into(), p.clone().into());
-        }
-        let auto_bg = self
-            .auto_background_on_timeout
-            .or(remote_auto_bg)
-            .unwrap_or(true);
-        map.insert("auto_background_on_timeout".into(), auto_bg.into());
-        if let Some(ms) = self.foreground_block_budget_ms {
-            map.insert("foreground_block_budget_ms".into(), ms.into());
         }
         if let Some(ms) = self.default_block_until_ms {
             map.insert("default_block_until_ms".into(), ms.into());
@@ -367,7 +349,6 @@ impl FileToolset {
                         name_override: None,
                         params_name_overrides: None,
                         description_override: None,
-                        behavior_version: None,
                         kind: None,
                     },
                     ToolConfig {
@@ -376,7 +357,6 @@ impl FileToolset {
                         name_override: None,
                         params_name_overrides: None,
                         description_override: None,
-                        behavior_version: None,
                         kind: None,
                     },
                     ToolConfig {
@@ -385,7 +365,6 @@ impl FileToolset {
                         name_override: None,
                         params_name_overrides: None,
                         description_override: None,
-                        behavior_version: None,
                         kind: None,
                     },
                 ])
@@ -628,7 +607,7 @@ mod tests {
             ..BashToolConfig::default()
         };
         assert_eq!(
-            allow_bg_op(&local.to_bash_params_json(None, Some(true))),
+            allow_bg_op(&local.to_bash_params_json(Some(true))),
             Some(false)
         );
     }
@@ -637,7 +616,7 @@ mod tests {
     fn allow_background_operator_remote_used_when_local_absent() {
         let local = BashToolConfig::default();
         assert_eq!(
-            allow_bg_op(&local.to_bash_params_json(None, Some(false))),
+            allow_bg_op(&local.to_bash_params_json(Some(false))),
             Some(false)
         );
     }
@@ -645,10 +624,7 @@ mod tests {
     #[test]
     fn allow_background_operator_defaults_true_when_unset() {
         let local = BashToolConfig::default();
-        assert_eq!(
-            allow_bg_op(&local.to_bash_params_json(None, None)),
-            Some(true)
-        );
+        assert_eq!(allow_bg_op(&local.to_bash_params_json(None)), Some(true));
     }
 
     // -- max_timeout_secs: production sets the 10h foreground ceiling explicitly (also the binary default); overridable via config.toml --
@@ -661,7 +637,7 @@ mod tests {
     fn max_timeout_secs_defaults_to_production_10h() {
         let local = BashToolConfig::default();
         assert_eq!(
-            max_timeout(&local.to_bash_params_json(None, None)),
+            max_timeout(&local.to_bash_params_json(None)),
             Some(PRODUCTION_MAX_TIMEOUT_SECS),
             "production grok-build must set the 10h foreground ceiling"
         );
@@ -673,43 +649,7 @@ mod tests {
             max_timeout_secs: Some(300.0),
             ..BashToolConfig::default()
         };
-        assert_eq!(
-            max_timeout(&local.to_bash_params_json(None, None)),
-            Some(300.0),
-        );
-    }
-
-    // -- foreground_block_budget_ms: only emitted when set (server defaults to 15s) --
-
-    fn fg_budget(map: &serde_json::Map<String, serde_json::Value>) -> Option<u64> {
-        map.get("foreground_block_budget_ms")
-            .and_then(|v| v.as_u64())
-    }
-
-    #[test]
-    fn foreground_block_budget_ms_omitted_by_default() {
-        let local = BashToolConfig::default();
-        assert!(
-            fg_budget(&local.to_bash_params_json(None, None)).is_none(),
-            "unset budget must not be sent (server keeps 15s default)"
-        );
-    }
-
-    #[test]
-    fn foreground_block_budget_ms_local_override_emitted() {
-        let local = BashToolConfig {
-            foreground_block_budget_ms: Some(0),
-            ..BashToolConfig::default()
-        };
-        assert_eq!(fg_budget(&local.to_bash_params_json(None, None)), Some(0),);
-        let local = BashToolConfig {
-            foreground_block_budget_ms: Some(30_000),
-            ..BashToolConfig::default()
-        };
-        assert_eq!(
-            fg_budget(&local.to_bash_params_json(None, None)),
-            Some(30_000),
-        );
+        assert_eq!(max_timeout(&local.to_bash_params_json(None)), Some(300.0),);
     }
 
     // -- default_block_until_ms: only emitted when set (server defaults to 30s) --
@@ -721,8 +661,7 @@ mod tests {
     #[test]
     fn default_block_until_ms_emitted_only_when_set() {
         assert!(
-            default_block_until(&BashToolConfig::default().to_bash_params_json(None, None))
-                .is_none()
+            default_block_until(&BashToolConfig::default().to_bash_params_json(None)).is_none()
         );
 
         let local = BashToolConfig {
@@ -730,7 +669,7 @@ mod tests {
             ..BashToolConfig::default()
         };
         assert_eq!(
-            default_block_until(&local.to_bash_params_json(None, None)),
+            default_block_until(&local.to_bash_params_json(None)),
             Some(15_000)
         );
     }

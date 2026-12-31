@@ -2142,7 +2142,6 @@ fn summarize_tool_config_uses_name_override_and_strips_namespace() {
     let mcp = ToolConfig::from_id("MCP:custom");
     let config = ToolServerConfig {
         tools: vec![read, read_dup, grep, mcp],
-        behavior_preset: None,
     };
     let summary = summarize_tool_config(&config);
     assert_eq!(

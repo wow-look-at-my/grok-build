@@ -1290,7 +1290,6 @@ mod tests {
                 tc("GrokBuild:kill_task", ToolKind::KillTaskAction),
                 tc("GrokBuild:get_task_output", ToolKind::BackgroundTaskAction),
             ],
-            behavior_preset: None,
         };
 
         SubagentCapabilityMode::ReadOnly.filter_tool_config(&mut config);
@@ -1318,7 +1317,6 @@ mod tests {
                 tc("GrokBuild:get_task_output", ToolKind::BackgroundTaskAction),
                 tc("GrokBuild:task", ToolKind::Task),
             ],
-            behavior_preset: None,
         };
 
         SubagentCapabilityMode::ReadOnly.filter_tool_config(&mut config);
@@ -1363,10 +1361,7 @@ mod tests {
                 .unwrap()
                 .clone(),
         );
-        let mut config = ToolServerConfig {
-            tools: vec![bash],
-            behavior_preset: None,
-        };
+        let mut config = ToolServerConfig { tools: vec![bash] };
 
         SubagentCapabilityMode::ReadWrite.filter_tool_config(&mut config);
 

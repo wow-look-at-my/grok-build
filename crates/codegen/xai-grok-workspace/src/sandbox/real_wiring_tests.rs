@@ -214,7 +214,6 @@ impl Fixture {
                         tc("GrokBuild:search_replace", Some(ToolKind::Edit)),
                         tc("OpenCode:write", Some(ToolKind::Write)),
                     ],
-                    behavior_preset: None,
                 }),
                 CapabilityMode::All,
                 None,

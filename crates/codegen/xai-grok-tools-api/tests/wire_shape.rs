@@ -16,7 +16,6 @@ fn full_entry() -> ToolConfigEntry {
             "pattern".to_owned(),
             "query".to_owned(),
         )]),
-        behavior_version: Some("legacy-0.4.10".to_owned()),
         description_override: Some("Search the codebase".to_owned()),
     }
 }
@@ -27,7 +26,6 @@ fn finalize_request_minimal() -> xai_grok_tools_api::FinalizeToolServerConfigReq
         truncation: None,
         system_reminders_enabled: false,
         initial_tool_state_json: None,
-        behavior_preset: None,
         client_callback_addr: None,
         session_id: None,
         client_callback_secret: None,
@@ -44,7 +42,6 @@ fn tool_config_entry_serializes_to_pinned_json_shape() {
             "params_json": "{\"max_results\":50}",
             "name_override": "search",
             "params_name_overrides": {"pattern": "query"},
-            "behavior_version": "legacy-0.4.10",
             "description_override": "Search the codebase",
         })
     );
@@ -68,7 +65,6 @@ fn minimal_entry_deserializes_from_id_only() {
     assert_eq!(back.params_json, None);
     assert_eq!(back.name_override, None);
     assert!(back.params_name_overrides.is_empty());
-    assert_eq!(back.behavior_version, None);
     assert_eq!(back.description_override, None);
 }
 
@@ -89,13 +85,11 @@ fn explicit_null_optional_fields_deserialize_as_none() {
         "id": "GrokBuild:read_file",
         "params_json": null,
         "name_override": null,
-        "behavior_version": null,
         "description_override": null,
     }))
     .expect("deserialize explicit nulls");
     assert_eq!(back.params_json, None);
     assert_eq!(back.name_override, None);
-    assert_eq!(back.behavior_version, None);
     assert_eq!(back.description_override, None);
 }
 
