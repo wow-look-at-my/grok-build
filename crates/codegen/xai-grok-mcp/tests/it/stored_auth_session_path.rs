@@ -197,36 +197,32 @@ fn stored_credential_json(server_name: &str, url: &url::Url) -> String {
     }
 }
 
-/// Replays the network probe's steps against freshly seeded credentials. The
-/// rmcp error behind a failed spawn is visible in the test output instead of
-/// only in a tracing line the harness does not capture. Runs once with a token
-/// that never expires and once with the expired-but-refreshable one, because
-/// "hydration refuses this token" and "hydration is broken for every token"
-/// need different fixes.
-async fn replay_network_probe(url: &str, server_name: &str, expired: bool) -> String {
+/// Replays the network probe's hydration step against freshly seeded
+/// credentials. The rmcp verdict behind a failed spawn is visible in the test
+/// output instead of only in a tracing line the harness does not capture.
+async fn replay_variant(url: &str, tag: &str, with_metadata: bool) -> String {
     let Ok(parsed) = url::Url::parse(url) else {
         return "unparsable url".to_string();
     };
-    if expired {
-        seed_expired_token(server_name, &parsed, Some("rt-2"));
-    } else {
-        seed_stored_token(server_name, &parsed);
-    }
+    let name = format!("replay-{tag}");
+    seed_expired_token(&name, &parsed, Some("rt-2"));
+    let before = stored_credential_json(&name, &parsed);
     let built = xai_grok_mcp::net_http_client::new_authorization_manager(url).await;
     let mut manager = match built {
         Ok(manager) => manager,
-        Err(e) => return format!("manager: {e}"),
+        Err(e) => return format!("{tag}: manager: {e}"),
     };
     let adapter = xai_grok_mcp::credentials::McpCredentialStoreAdapter::new(
-        server_name.to_string(),
+        name.clone(),
         parsed.clone(),
     );
     manager.set_credential_store(adapter);
-    let metadata = match manager.resolve_metadata().await {
-        Ok(resolution) => resolution.metadata,
-        Err(e) => return format!("resolve_metadata: {e}"),
-    };
-    manager.set_metadata(metadata);
+    if with_metadata {
+        match manager.resolve_metadata().await {
+            Ok(resolution) => manager.set_metadata(resolution.metadata),
+            Err(e) => return format!("{tag}: resolve_metadata: {e}"),
+        }
+    }
     let hydrated = match manager.initialize_from_store().await {
         Ok(hydrated) => hydrated.to_string(),
         Err(e) => format!("Err({e})"),
@@ -236,191 +232,9 @@ async fn replay_network_probe(url: &str, server_name: &str, expired: bool) -> St
         Err(e) => format!("Err({e})"),
     };
     format!(
-        "hydrated={hydrated} get_access_token={token} stored-after={}",
-        stored_credential_json(server_name, &parsed)
+        "{tag}: before={before} hydrated={hydrated} token={token} after={}",
+        stored_credential_json(&name, &parsed)
     )
-}
-
-fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_rs_files(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            out.push(path);
-        }
-    }
-}
-
-fn list_dir_brief(dir: &std::path::Path) -> String {
-    match std::fs::read_dir(dir) {
-        Ok(entries) => {
-            let names: Vec<String> = entries
-                .flatten()
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .take(12)
-                .collect();
-            names.join(", ")
-        }
-        Err(e) => format!("unreadable ({e})"),
-    }
-}
-
-/// The deps directories this test binary could have been built into. Its own
-/// path is the surest one: `<target>/debug/deps/it-<hash>`.
-fn candidate_deps_dirs() -> Vec<std::path::PathBuf> {
-    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(deps) = exe.parent() {
-            dirs.push(deps.to_path_buf());
-        }
-    }
-    if let Ok(target_dir) = std::env::var("CARGO_TARGET_DIR") {
-        dirs.push(std::path::PathBuf::from(target_dir).join("debug/deps"));
-    }
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut root = manifest.to_path_buf();
-    while root.pop() {
-        dirs.push(root.join("target/debug/deps"));
-    }
-    dirs
-}
-
-fn rmcp_source_dir_from_depfile(dirs: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
-    for deps in dirs {
-        let Ok(entries) = std::fs::read_dir(deps) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if !name.starts_with("rmcp-") || !name.ends_with(".d") {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(entry.path()) else {
-                continue;
-            };
-            for token in text.split_whitespace() {
-                if token.contains("/rmcp-3.17.1/") && token.ends_with("/lib.rs") {
-                    if let Some(dir) = std::path::Path::new(token).parent() {
-                        return Some(dir.to_path_buf());
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-/// What the dep files under one deps directory are called, and the first line
-/// of the rmcp one. A failed lookup still says where the sources live.
-fn dep_dirs_brief(dirs: &[std::path::PathBuf]) -> String {
-    let mut out = String::new();
-    for deps in dirs {
-        out.push_str(&format!("\n{}", deps.display()));
-        let Ok(entries) = std::fs::read_dir(deps) else {
-            out.push_str(": unreadable");
-            continue;
-        };
-        let mut names: Vec<String> = Vec::new();
-        let mut head = String::new();
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !name.starts_with("rmcp") {
-                continue;
-            }
-            if head.is_empty() && name.ends_with(".d") {
-                let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
-                head = text.lines().next().unwrap_or_default().to_string();
-            }
-            names.push(name);
-        }
-        out.push_str(&format!(": {names:?}"));
-        if !head.is_empty() {
-            out.push_str(&format!("\n  first dep line: {head}"));
-        }
-    }
-    out
-}
-
-/// Quotes the rmcp functions this test has to reason about from the sources
-/// cargo unpacked for this build. The failure carries the real behaviour
-/// instead of a guess about it.
-fn rmcp_source_excerpts() -> String {
-    let deps_dirs = candidate_deps_dirs();
-    let mut homes: Vec<std::path::PathBuf> = Vec::new();
-    if let Ok(cargo_home) = std::env::var("CARGO_HOME") {
-        homes.push(std::path::PathBuf::from(cargo_home));
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        homes.push(std::path::Path::new(&home).join(".cargo"));
-    }
-    for fixed in ["/usr/local/cargo", "/opt/cargo", "/root/.cargo"] {
-        homes.push(std::path::PathBuf::from(fixed));
-    }
-    let mut roots: Vec<std::path::PathBuf> = Vec::new();
-    if let Some(dir) = rmcp_source_dir_from_depfile(&deps_dirs) {
-        roots.push(dir);
-    }
-    for home in &homes {
-        let registry = home.join("registry/src");
-        let Ok(entries) = std::fs::read_dir(&registry) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let candidate = entry.path().join("rmcp-3.17.1/src");
-            if candidate.is_dir() {
-                roots.push(candidate);
-            }
-        }
-    }
-    if roots.is_empty() {
-        let mut seen = String::new();
-        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        seen.push_str(&format!("\nmanifest: {}", manifest.display()));
-        seen.push_str(&format!("\ndeps dirs:{}", dep_dirs_brief(&deps_dirs)));
-        for home in &homes {
-            seen.push_str(&format!("\n{}: {}", home.display(), list_dir_brief(home)));
-        }
-        return format!("no rmcp 3.17.1 source found:{seen}");
-    }
-    let mut files = Vec::new();
-    for root in roots {
-        collect_rs_files(&root, &mut files);
-    }
-    let wanted = [
-        "fn initialize_from_store",
-        "fn get_access_token",
-        "fn refresh_token",
-        "fn clear",
-        "pub struct StoredCredentials",
-        "trait CredentialStore",
-    ];
-    let mut out = String::new();
-    for needle in wanted {
-        for file in &files {
-            let Ok(text) = std::fs::read_to_string(file) else {
-                continue;
-            };
-            let Some(at) = text.find(needle) else {
-                continue;
-            };
-            out.push_str(&format!("== {} :: {needle}\n", file.display()));
-            for line in text[at..].lines().take(45) {
-                out.push_str(line);
-                out.push('\n');
-            }
-            break;
-        }
-    }
-    if out.is_empty() {
-        "the rmcp sources have none of the wanted functions".to_string()
-    } else {
-        out
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -486,16 +300,13 @@ async fn stored_token_lifecycle_across_spawns() {
     let refreshed_client = match refreshed {
         Ok(client) => client,
         Err(err) => {
-            let valid_replay = replay_network_probe(&url, "valid-replay", false).await;
-            let expired_replay = replay_network_probe(&url, "expired-replay", true).await;
-            let source = rmcp_source_excerpts();
+            let with_metadata = replay_variant(&url, "with-metadata", true).await;
+            let without_metadata = replay_variant(&url, "without-metadata", false).await;
             panic!(
                 "an expired-but-refreshable token must classify to a client: {err}\n  \
                  refresh grants spent: {}\n  requests made: {}\n  request log: {:?}\n  \
                  stored entry after the failed spawn: {}\n  \
-                 replay with a token that never expires: {valid_replay}\n  \
-                 replay with the expired refreshable token: {expired_replay}\n  \
-                 rmcp sources:\n{source}",
+                 replay {with_metadata}\n  replay {without_metadata}",
                 token_grants.load(Ordering::SeqCst) - grants_before,
                 requests.load(Ordering::SeqCst) - requests_before,
                 request_log.lock().expect("request log lock"),
