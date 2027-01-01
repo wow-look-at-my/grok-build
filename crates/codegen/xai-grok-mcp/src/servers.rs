@@ -33,7 +33,7 @@ use rmcp::{
 };
 
 pub use crate::auth_status::McpOauthDiscovery;
-use crate::auth_status::{HttpAuthDecision, decide_http_auth_from_disk};
+use crate::auth_status::{HttpAuthDecision, decide_http_auth_from_disk, stored_token_is_unexpired};
 use crate::bearer_token_file::BearerTokenFile;
 use crate::call_result::mcp_output_from_call_result;
 pub use crate::generation::{Generation, Replacement, Superseded};
@@ -2227,20 +2227,16 @@ async fn stored_token_disk_gate(
             HttpAuthDecision::ManagerReady { manager, observed },
         )),
         OauthInteractivity::NonInteractive => {
-            let usable = manager.lock().await.get_access_token().await;
-            match usable {
-                Ok(_) => Some(OauthProbeOutcome::Resolved(
+            if stored_token_is_unexpired(server_name, server_url).await {
+                return Some(OauthProbeOutcome::Resolved(
                     HttpAuthDecision::ManagerReady { manager, observed },
-                )),
-                Err(e) => {
-                    tracing::info!(
-                        server = server_name,
-                        error = %e,
-                        "Stored token not usable without hydration; continuing to the network probe"
-                    );
-                    None
-                }
+                ));
             }
+            tracing::info!(
+                server = server_name,
+                "Stored token is not usable without hydration; continuing to the network probe"
+            );
+            None
         }
     }
 }
