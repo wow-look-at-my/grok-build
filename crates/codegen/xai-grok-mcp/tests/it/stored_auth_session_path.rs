@@ -340,7 +340,11 @@ fn rmcp_source_excerpts() -> String {
             seen.push_str(&format!("\n{}: {}", home.display(), list_dir_brief(home)));
         }
         for registry in &registries {
-            seen.push_str(&format!("\n{}: {}", registry.display(), list_dir_brief(registry)));
+            seen.push_str(&format!(
+                "\n{}: {}",
+                registry.display(),
+                list_dir_brief(registry)
+            ));
         }
         return format!("no rmcp 3.17.1 source in the cargo homes tried:{seen}");
     }
