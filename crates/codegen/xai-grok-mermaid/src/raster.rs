@@ -130,7 +130,7 @@ impl usvg::FontResolver for PinnedFontResolver {
 /// supported.
 fn font_resolvers(font: &FontSet) -> usvg::Resolvers<'_> {
     let mut image_href = usvg::ImageHrefResolver::default();
-    image_href.resolve_string = Box::new(|_href, _opt| None);
+    image_href.resolve_string = Box::new(|_href, _opt, _ctx| None);
     usvg::Resolvers {
         font: &font.resolver,
         image_href,
