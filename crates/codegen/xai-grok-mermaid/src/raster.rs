@@ -1,7 +1,7 @@
 //! SVG to PNG rasterization via `resvg`/`usvg`/`tiny-skia`.
 //!
 //! Configured for untrusted input.
-//! Shaping is pinned to the bundled font face; system fonts serve only as glyph fallback for non-ASCII text.
+//! Shaping is pinned to the bundled font face, and the fallback offers that same face; a diagram's own font-family list never selects another one.
 //! No external image resolvers: a crafted SVG cannot read `file://`, `http://`, or local paths.
 //! The PNG is produced by tiny-skia's own encoder; the `image` crate's codecs are not used on the render path.
 
@@ -60,7 +60,6 @@ fn build_font_set(with_system_fonts: bool) -> FontSet {
     let db = Arc::new(db);
     FontSet {
         resolver: PinnedFontResolver {
-            key: usvg::FontKey::new(0),
             db: Arc::clone(&db),
             bundled_id,
         },
@@ -89,59 +88,54 @@ fn font_set_for(svg: &str) -> &'static FontSet {
     }
 }
 
+/// Key the parser hands back to [`PinnedFontResolver::load`], which ignores it and answers the bundled face.
+const BUNDLED_FONT_KEY: usvg::FontKey = usvg::FontKey(0);
+
 /// Pins every shaping request to the bundled face, so a diagram that names a
 /// system family cannot swap the glyphs the renderer draws.
 struct PinnedFontResolver {
-    key: usvg::FontKey,
     db: Arc<fontdb::Database>,
     bundled_id: fontdb::ID,
 }
 
 impl usvg::FontResolver for PinnedFontResolver {
     fn select_font(&self, _font: &usvg::Font) -> Option<usvg::FontKey> {
-        Some(self.key)
+        Some(BUNDLED_FONT_KEY)
     }
 
     fn select_fallback(
         &self,
         _ch: char,
         _font: &usvg::Font,
-        _keys: &[usvg::FontKey],
+        keys: &[usvg::FontKey],
     ) -> Option<usvg::FontKey> {
-        Some(self.key)
+        // The bundled face is the only one this resolver loads, so offering it
+        // again only replaces a glyph the shaper already tried.
+        if keys.contains(&BUNDLED_FONT_KEY) {
+            return None;
+        }
+        Some(BUNDLED_FONT_KEY)
     }
 
     fn load(&self, _key: usvg::FontKey) -> Option<usvg::FontData> {
         self.db
             .with_face_data(self.bundled_id, |data, index| {
-                usvg::FontData::new(Arc::new(data.to_vec()), index)
+                usvg::FontData::new(data.to_vec(), index)
             })
-            .flatten()
     }
 }
 
-/// Resolvers handed to the parser: the bundled database with its face pinned
-/// for shaping.
+/// Resolvers handed to the parser: the resolver above pins shaping to the
+/// bundled face. The href resolver refuses every string so a crafted SVG
+/// cannot read a local file or reach the network. In-memory data URLs stay
+/// supported.
 fn font_resolvers(font: &FontSet) -> usvg::Resolvers<'_> {
-    let mut resolvers = usvg::Resolvers::default();
-    resolvers.font = Some(&font.resolver);
-    resolvers
-}
-
-/// Deleted once the call sites settle.
-#[allow(dead_code)]
-fn probe_051(font: &FontSet, key: usvg::FontKey, data: usvg::FontData, request: &usvg::Font) {
-    let mut resolvers = usvg::Resolvers::default();
-    let _: () = resolvers.font;
-    let _: () = resolvers.image_href;
-    let _: () = key.0;
-    let _: () = usvg::FontKey::new(0u32);
-    let _: () = usvg::FontKey::default();
-    let _: () = data.data;
-    let _: () = data.index;
-    let _: () = usvg::FontData::new(Arc::new(Vec::new()), 0u32);
-    let _: () = usvg::ImageHrefResolver::default();
-    let _ = (request, font);
+    let mut image_href = usvg::ImageHrefResolver::default();
+    image_href.resolve_string = Box::new(|_href, _opt| None);
+    usvg::Resolvers {
+        font: &font.resolver,
+        image_href,
+    }
 }
 
 fn rgba_to_color(c: Rgba) -> tiny_skia::Color {
