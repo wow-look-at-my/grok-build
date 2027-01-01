@@ -122,7 +122,12 @@ async fn spawn_counting_gated_server() -> (
     xai_spawn::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    (format!("http://{addr}/mcp"), requests, token_grants, request_log)
+    (
+        format!("http://{addr}/mcp"),
+        requests,
+        token_grants,
+        request_log,
+    )
 }
 
 fn make_http_server(name: &str, url: &str) -> acp::McpServer {
