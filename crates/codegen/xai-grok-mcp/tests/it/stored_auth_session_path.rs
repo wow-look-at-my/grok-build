@@ -269,30 +269,42 @@ fn list_dir_brief(dir: &std::path::Path) -> String {
     }
 }
 
-fn find_registry_srcs(
-    dir: &std::path::Path,
-    depth: usize,
-    budget: &mut usize,
-    out: &mut Vec<std::path::PathBuf>,
-) {
-    if depth == 0 || *budget == 0 || out.len() >= 4 {
-        return;
+/// Reads the dep files the build wrote for rmcp, which name the crate's
+/// source files by absolute path. That is the pointer the test process can
+/// follow without knowing the runner's cargo home.
+fn rmcp_source_dir_from_depfile() -> Option<std::path::PathBuf> {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut targets: Vec<std::path::PathBuf> = Vec::new();
+    let mut root = manifest.to_path_buf();
+    while root.pop() {
+        targets.push(root.join("target"));
     }
-    *budget = budget.saturating_sub(1);
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_symlink() || !path.is_dir() {
-            continue;
-        }
-        if path.ends_with("registry/src") {
-            out.push(path);
-            continue;
-        }
-        find_registry_srcs(&path, depth - 1, budget, out);
+    if let Ok(target_dir) = std::env::var("CARGO_TARGET_DIR") {
+        targets.push(std::path::PathBuf::from(target_dir));
     }
+    for target in targets {
+        let deps = target.join("debug/deps");
+        let Ok(entries) = std::fs::read_dir(&deps) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.starts_with("rmcp-") || !name.ends_with(".d") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            for token in text.split_whitespace() {
+                if token.contains("/rmcp-3.17.1/") && token.ends_with("/lib.rs") {
+                    let dir = std::path::Path::new(token).parent()?;
+                    return Some(dir.to_path_buf());
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Quotes the rmcp functions this test has to reason about from the sources
@@ -309,22 +321,13 @@ fn rmcp_source_excerpts() -> String {
     for fixed in ["/usr/local/cargo", "/opt/cargo", "/root/.cargo"] {
         homes.push(std::path::PathBuf::from(fixed));
     }
-    let mut registries: Vec<std::path::PathBuf> = Vec::new();
+    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(dir) = rmcp_source_dir_from_depfile() {
+        roots.push(dir);
+    }
     for home in &homes {
         let registry = home.join("registry/src");
-        if registry.is_dir() {
-            registries.push(registry);
-        }
-    }
-    if registries.is_empty() {
-        let mut budget = 4000;
-        for root in ["/usr/local", "/home", "/opt", "/root"] {
-            find_registry_srcs(std::path::Path::new(root), 5, &mut budget, &mut registries);
-        }
-    }
-    let mut roots = Vec::new();
-    for registry in &registries {
-        let Ok(entries) = std::fs::read_dir(registry) else {
+        let Ok(entries) = std::fs::read_dir(&registry) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -336,17 +339,12 @@ fn rmcp_source_excerpts() -> String {
     }
     if roots.is_empty() {
         let mut seen = String::new();
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        seen.push_str(&format!("\nmanifest: {}", manifest.display()));
         for home in &homes {
             seen.push_str(&format!("\n{}: {}", home.display(), list_dir_brief(home)));
         }
-        for registry in &registries {
-            seen.push_str(&format!(
-                "\n{}: {}",
-                registry.display(),
-                list_dir_brief(registry)
-            ));
-        }
-        return format!("no rmcp 3.17.1 source in the cargo homes tried:{seen}");
+        return format!("no rmcp 3.17.1 source found:{seen}");
     }
     let mut files = Vec::new();
     for root in roots {
