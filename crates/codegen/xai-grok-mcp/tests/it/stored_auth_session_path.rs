@@ -204,7 +204,7 @@ async fn replay_network_probe(url: &str) -> String {
     let Ok(parsed) = url::Url::parse(url) else {
         return "unparsable url".to_string();
     };
-    seed_expired_token("expired-replay", &parsed);
+    seed_expired_token("expired-replay", &parsed, Some("rt-2"));
     let built = xai_grok_mcp::net_http_client::new_authorization_manager(url).await;
     let mut manager = match built {
         Ok(manager) => manager,
@@ -225,7 +225,7 @@ async fn replay_network_probe(url: &str) -> String {
         Err(e) => format!("Err({e})"),
     };
     let token = match manager.get_access_token().await {
-        Ok(token) => format!("Ok({})", token.secret()),
+        Ok(token) => format!("Ok({token})"),
         Err(e) => format!("Err({e})"),
     };
     format!("hydrated={hydrated} get_access_token={token}")
