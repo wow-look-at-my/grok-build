@@ -197,22 +197,29 @@ fn stored_credential_json(server_name: &str, url: &url::Url) -> String {
     }
 }
 
-/// Replays the network probe's steps against a fresh copy of the same stored
-/// credentials. The rmcp error behind a failed spawn is visible in the test
-/// output instead of only in a tracing line the harness does not capture.
-async fn replay_network_probe(url: &str) -> String {
+/// Replays the network probe's steps against freshly seeded credentials. The
+/// rmcp error behind a failed spawn is visible in the test output instead of
+/// only in a tracing line the harness does not capture. Runs once with a token
+/// that never expires and once with the expired-but-refreshable one, because
+/// "hydration refuses this token" and "hydration is broken for every token"
+/// need different fixes.
+async fn replay_network_probe(url: &str, server_name: &str, expired: bool) -> String {
     let Ok(parsed) = url::Url::parse(url) else {
         return "unparsable url".to_string();
     };
-    seed_expired_token("expired-replay", &parsed, Some("rt-2"));
+    if expired {
+        seed_expired_token(server_name, &parsed, Some("rt-2"));
+    } else {
+        seed_stored_token(server_name, &parsed);
+    }
     let built = xai_grok_mcp::net_http_client::new_authorization_manager(url).await;
     let mut manager = match built {
         Ok(manager) => manager,
         Err(e) => return format!("manager: {e}"),
     };
     let adapter = xai_grok_mcp::credentials::McpCredentialStoreAdapter::new(
-        "expired-replay".to_string(),
-        parsed,
+        server_name.to_string(),
+        parsed.clone(),
     );
     manager.set_credential_store(adapter);
     let metadata = match manager.resolve_metadata().await {
@@ -228,7 +235,10 @@ async fn replay_network_probe(url: &str) -> String {
         Ok(token) => format!("Ok({token})"),
         Err(e) => format!("Err({e})"),
     };
-    format!("hydrated={hydrated} get_access_token={token}")
+    format!(
+        "hydrated={hydrated} get_access_token={token} stored-after={}",
+        stored_credential_json(server_name, &parsed)
+    )
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -294,11 +304,14 @@ async fn stored_token_lifecycle_across_spawns() {
     let refreshed_client = match refreshed {
         Ok(client) => client,
         Err(err) => {
-            let replay = replay_network_probe(&url).await;
+            let valid_replay = replay_network_probe(&url, "valid-replay", false).await;
+            let expired_replay = replay_network_probe(&url, "expired-replay", true).await;
             panic!(
                 "an expired-but-refreshable token must classify to a client: {err}\n  \
                  refresh grants spent: {}\n  requests made: {}\n  request log: {:?}\n  \
-                 stored entry after the failed spawn: {}\n  network probe replay: {replay}",
+                 stored entry after the failed spawn: {}\n  \
+                 replay with a token that never expires: {valid_replay}\n  \
+                 replay with the expired refreshable token: {expired_replay}",
                 token_grants.load(Ordering::SeqCst) - grants_before,
                 requests.load(Ordering::SeqCst) - requests_before,
                 request_log.lock().expect("request log lock"),
