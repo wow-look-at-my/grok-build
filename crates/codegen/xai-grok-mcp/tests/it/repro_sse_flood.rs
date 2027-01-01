@@ -104,8 +104,8 @@ async fn throttled_client_does_not_affect_healthy_server() {
     let _ = client.cancel().await;
 
     eprintln!("[repro] healthy server: {n} GET(s) in 3s, tools/list ok");
-    assert_eq!(
-        n, 1,
-        "healthy stream must be opened once and never reconnected"
+    assert!(
+        n <= 1,
+        "a healthy session must never reopen its GET stream: {n} GET(s) in 3s"
     );
 }

@@ -99,6 +99,44 @@ pub(crate) async fn decide_http_auth_from_disk(server_name: &str, url: &str) -> 
     }
 }
 
+/// Whether the stored access token can be sent without hydrating a manager first.
+///
+/// Reads the credential store and nothing else. An expired token is the
+/// probe's business, not this pre-check's.
+pub(crate) async fn stored_token_is_unexpired(server_name: &str, server_url: &str) -> bool {
+    let Ok(parsed_url) = Url::parse(server_url) else {
+        return false;
+    };
+    let name = server_name.to_string();
+    xai_spawn::spawn_blocking(move || {
+        use oauth2::TokenResponse as _;
+        let loaded = McpCredentialStore::load_default();
+        let stored = loaded
+            .ok()
+            .and_then(|store| store.get(&name, &parsed_url).cloned());
+        let Some(creds) = stored else {
+            return false;
+        };
+        let Some(token) = creds.token_response.as_ref() else {
+            return false;
+        };
+        let expires_in = match token.expires_in() {
+            Some(expires_in) => expires_in,
+            None => return true,
+        };
+        let Some(received_at) = creds.token_received_at else {
+            return true;
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|age| age.as_secs())
+            .unwrap_or(0);
+        now < received_at.saturating_add(expires_in.as_secs())
+    })
+    .await
+    .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
