@@ -57,9 +57,14 @@ fn build_font_set(with_system_fonts: bool) -> FontSet {
     db.set_monospace_family(&family);
     db.set_cursive_family(&family);
     db.set_fantasy_family(&family);
+    let db = Arc::new(db);
     FontSet {
-        db: Arc::new(db),
-        resolver: PinnedFontResolver { bundled_id },
+        resolver: PinnedFontResolver {
+            key: usvg::FontKey::new(0),
+            db: Arc::clone(&db),
+            bundled_id,
+        },
+        db,
         family,
         bundled_id,
     }
@@ -87,35 +92,56 @@ fn font_set_for(svg: &str) -> &'static FontSet {
 /// Pins every shaping request to the bundled face, so a diagram that names a
 /// system family cannot swap the glyphs the renderer draws.
 struct PinnedFontResolver {
+    key: usvg::FontKey,
+    db: Arc<fontdb::Database>,
     bundled_id: fontdb::ID,
 }
 
-impl usvg::FontResolver<'static> for PinnedFontResolver {
-    fn select_font(&self, _font: &fontdb::Font, _db: &fontdb::Database) -> Option<fontdb::ID> {
-        Some(self.bundled_id)
+impl usvg::FontResolver for PinnedFontResolver {
+    fn select_font(&self, _font: &usvg::Font) -> Option<usvg::FontKey> {
+        Some(self.key)
     }
 
     fn select_fallback(
         &self,
-        _db: &fontdb::Database,
-        _id: &fontdb::ID,
         _ch: char,
-    ) -> Option<fontdb::ID> {
-        Some(self.bundled_id)
+        _font: &usvg::Font,
+        _keys: &[usvg::FontKey],
+    ) -> Option<usvg::FontKey> {
+        Some(self.key)
+    }
+
+    fn load(&self, _key: usvg::FontKey) -> Option<usvg::FontData> {
+        self.db
+            .with_face_data(self.bundled_id, |data, index| {
+                usvg::FontData::new(Arc::new(data.to_vec()), index)
+            })
+            .flatten()
     }
 }
 
-/// Resolvers handed to the parser: the bundled database with its face pinned for
-/// shaping. A string resolver that refuses every href so a crafted SVG cannot
-/// read a local file or reach the network.
+/// Resolvers handed to the parser: the bundled database with its face pinned
+/// for shaping.
 fn font_resolvers(font: &FontSet) -> usvg::Resolvers<'_> {
-    let mut resolvers = usvg::Resolvers {
-        fontdb: Arc::clone(&font.db),
-        font_resolver: &font.resolver,
-        ..Default::default()
-    };
-    resolvers.image_href_resolver.resolve_string = Box::new(|_href, _opt| None);
+    let mut resolvers = usvg::Resolvers::default();
+    resolvers.font = Some(&font.resolver);
     resolvers
+}
+
+/// Deleted once the call sites settle.
+#[allow(dead_code)]
+fn probe_051(font: &FontSet, key: usvg::FontKey, data: usvg::FontData, request: &usvg::Font) {
+    let mut resolvers = usvg::Resolvers::default();
+    let _: () = resolvers.font;
+    let _: () = resolvers.image_href;
+    let _: () = key.0;
+    let _: () = usvg::FontKey::new(0u32);
+    let _: () = usvg::FontKey::default();
+    let _: () = data.data;
+    let _: () = data.index;
+    let _: () = usvg::FontData::new(Arc::new(Vec::new()), 0u32);
+    let _: () = usvg::ImageHrefResolver::default();
+    let _ = (request, font);
 }
 
 fn rgba_to_color(c: Rgba) -> tiny_skia::Color {
