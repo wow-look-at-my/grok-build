@@ -269,22 +269,29 @@ fn list_dir_brief(dir: &std::path::Path) -> String {
     }
 }
 
-/// Reads the dep files the build wrote for rmcp, which name the crate's
-/// source files by absolute path. That is the pointer the test process can
-/// follow without knowing the runner's cargo home.
-fn rmcp_source_dir_from_depfile() -> Option<std::path::PathBuf> {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut targets: Vec<std::path::PathBuf> = Vec::new();
-    let mut root = manifest.to_path_buf();
-    while root.pop() {
-        targets.push(root.join("target"));
+/// The deps directories this test binary could have been built into. Its own
+/// path is the surest one: `<target>/debug/deps/it-<hash>`.
+fn candidate_deps_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(deps) = exe.parent() {
+            dirs.push(deps.to_path_buf());
+        }
     }
     if let Ok(target_dir) = std::env::var("CARGO_TARGET_DIR") {
-        targets.push(std::path::PathBuf::from(target_dir));
+        dirs.push(std::path::PathBuf::from(target_dir).join("debug/deps"));
     }
-    for target in targets {
-        let deps = target.join("debug/deps");
-        let Ok(entries) = std::fs::read_dir(&deps) else {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut root = manifest.to_path_buf();
+    while root.pop() {
+        dirs.push(root.join("target/debug/deps"));
+    }
+    dirs
+}
+
+fn rmcp_source_dir_from_depfile(dirs: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
+    for deps in dirs {
+        let Ok(entries) = std::fs::read_dir(deps) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -298,8 +305,9 @@ fn rmcp_source_dir_from_depfile() -> Option<std::path::PathBuf> {
             };
             for token in text.split_whitespace() {
                 if token.contains("/rmcp-3.17.1/") && token.ends_with("/lib.rs") {
-                    let dir = std::path::Path::new(token).parent()?;
-                    return Some(dir.to_path_buf());
+                    if let Some(dir) = std::path::Path::new(token).parent() {
+                        return Some(dir.to_path_buf());
+                    }
                 }
             }
         }
@@ -307,10 +315,42 @@ fn rmcp_source_dir_from_depfile() -> Option<std::path::PathBuf> {
     None
 }
 
+/// What the dep files under one deps directory are called, and the first line
+/// of the rmcp one. A failed lookup still says where the sources live.
+fn dep_dirs_brief(dirs: &[std::path::PathBuf]) -> String {
+    let mut out = String::new();
+    for deps in dirs {
+        out.push_str(&format!("\n{}", deps.display()));
+        let Ok(entries) = std::fs::read_dir(deps) else {
+            out.push_str(": unreadable");
+            continue;
+        };
+        let mut names: Vec<String> = Vec::new();
+        let mut head = String::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("rmcp") {
+                continue;
+            }
+            if head.is_empty() && name.ends_with(".d") {
+                let text = std::fs::read_to_string(entry.path()).unwrap_or_default();
+                head = text.lines().next().unwrap_or_default().to_string();
+            }
+            names.push(name);
+        }
+        out.push_str(&format!(": {names:?}"));
+        if !head.is_empty() {
+            out.push_str(&format!("\n  first dep line: {head}"));
+        }
+    }
+    out
+}
+
 /// Quotes the rmcp functions this test has to reason about from the sources
 /// cargo unpacked for this build. The failure carries the real behaviour
 /// instead of a guess about it.
 fn rmcp_source_excerpts() -> String {
+    let deps_dirs = candidate_deps_dirs();
     let mut homes: Vec<std::path::PathBuf> = Vec::new();
     if let Ok(cargo_home) = std::env::var("CARGO_HOME") {
         homes.push(std::path::PathBuf::from(cargo_home));
@@ -322,7 +362,7 @@ fn rmcp_source_excerpts() -> String {
         homes.push(std::path::PathBuf::from(fixed));
     }
     let mut roots: Vec<std::path::PathBuf> = Vec::new();
-    if let Some(dir) = rmcp_source_dir_from_depfile() {
+    if let Some(dir) = rmcp_source_dir_from_depfile(&deps_dirs) {
         roots.push(dir);
     }
     for home in &homes {
@@ -341,6 +381,7 @@ fn rmcp_source_excerpts() -> String {
         let mut seen = String::new();
         let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         seen.push_str(&format!("\nmanifest: {}", manifest.display()));
+        seen.push_str(&format!("\ndeps dirs:{}", dep_dirs_brief(&deps_dirs)));
         for home in &homes {
             seen.push_str(&format!("\n{}: {}", home.display(), list_dir_brief(home)));
         }
