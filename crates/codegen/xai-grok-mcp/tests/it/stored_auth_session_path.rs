@@ -259,9 +259,11 @@ fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 /// cargo unpacked for this build. The failure carries the real behaviour
 /// instead of a guess about it.
 fn rmcp_source_excerpts() -> String {
-    let home = std::env::var("CARGO_HOME")
-        .ok()
-        .or_else(|| std::env::var("HOME").ok().map(|home| format!("{home}/.cargo")));
+    let home = std::env::var("CARGO_HOME").ok().or_else(|| {
+        std::env::var("HOME")
+            .ok()
+            .map(|home| format!("{home}/.cargo"))
+    });
     let Some(home) = home else {
         return "no CARGO_HOME or HOME".to_string();
     };
