@@ -6189,8 +6189,6 @@ dependencies = [
  "portable-atomic",
  "rand 0.9.5",
  "thiserror 2.0.27",
- "tokio",
- "tokio-stream",
 ]
 
 [[package]]
@@ -6207,6 +6205,8 @@ dependencies = [
  "portable-atomic",
  "rand 0.9.5",
  "thiserror 2.0.27",
+ "tokio",
+ "tokio-stream",
 ]
 
 [[package]]
@@ -11347,7 +11347,7 @@ dependencies = [
  "indexmap",
  "opentelemetry 0.32.0",
  "opentelemetry-proto 0.32.0",
- "opentelemetry_sdk 0.32.1",
+ "opentelemetry_sdk 0.33.1",
  "parking_lot 0.13.0",
  "prometheus",
  "prometheus-parse",
@@ -12200,7 +12200,7 @@ dependencies = [
  "opentelemetry 0.32.0",
  "opentelemetry-http",
  "opentelemetry-otlp",
- "opentelemetry_sdk 0.32.1",
+ "opentelemetry_sdk 0.33.1",
  "parking_lot 0.13.0",
  "rcgen",
  "rustls",
@@ -13002,7 +13002,7 @@ dependencies = [
  "opentelemetry 0.32.0",
  "opentelemetry-otlp",
  "opentelemetry-proto 0.33.1",
- "opentelemetry_sdk 0.32.1",
+ "opentelemetry_sdk 0.33.1",
  "parking_lot 0.13.0",
  "prost",
  "rcgen",
@@ -13601,7 +13601,7 @@ dependencies = [
  "opentelemetry 0.32.0",
  "opentelemetry-http",
  "opentelemetry-otlp",
- "opentelemetry_sdk 0.32.1",
+ "opentelemetry_sdk 0.33.1",
  "serde",
  "tokio",
  "tonic",
