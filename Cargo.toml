@@ -259,7 +259,7 @@ regex = "1"
 # The HTTP client. Every crate names it `request`; crates.io publishes it as `reqwest`.
 request = { package = "reqwest", version = "0.12", features = ["rustls-tls", "stream", "json", "multipart", "http2", "blocking", "socks", "gzip", "brotli", "deflate", "zstd"], default-features = false }
 reqwest-middleware = { version = "0.4.1", features = ["json", "multipart"] }
-resvg = { version = "0.47", default-features = false, features = ["text"] }
+resvg = { version = "0.51", default-features = false, features = ["text"] }
 rhai = { version = "1.25", features = ["serde"] }
 ring = "0.17"
 rsa = "0.9"
