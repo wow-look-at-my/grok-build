@@ -52,7 +52,7 @@ xai-grok-config-types = { workspace = true }
 toml = { workspace = true, features = ["preserve_order"] }
 toml_edit = { workspace = true }
 dashmap = { workspace = true }
-agent-client-protocol = { workspace = true }
+agent-client-protocol = { package = "xai-acp", path = "../../common/xai-acp" }
 xai-acp-lib = { workspace = true }
 xai-codebase-graph = { path = "../xai-codebase-graph" }
 xai-grok-paths = { path = "../xai-grok-paths" }

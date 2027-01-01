@@ -4,7 +4,7 @@ name = "xai-grok-shared"
 edition.workspace = true
 
 [dependencies]
-agent-client-protocol = { workspace = true }
+agent-client-protocol = { package = "xai-acp", path = "../../common/xai-acp" }
 anyhow = { workspace = true }
 base64 = { workspace = true }
 xai-dirs = { workspace = true }

@@ -104,6 +104,7 @@ members = [
     "crates/codegen/xai-tracing-macros",
     "crates/codegen/xai-tty-utils",
     "crates/codegen/xai-workflow",
+    "crates/common/xai-acp",
     "crates/common/xai-bench",
     "crates/common/xai-circuit-breaker",
     "crates/common/xai-computer-hub-core",
@@ -131,7 +132,7 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-agent-client-protocol = { version = "0.10.4", features = ["unstable"] }
+agent-client-protocol = { version = "5.10.0", features = ["unstable"] }
 alacritty_terminal = "0.26.0"
 ansi-to-tui = "7.0.0"
 ansi-width = "0.1"
@@ -334,6 +335,7 @@ wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wl-clipboard-rs = "0.9"
 x11rb = "0.13"
+xai-acp = { path = "crates/common/xai-acp" }
 xai-acp-lib = { path = "crates/codegen/xai-acp-lib" }
 xai-agent-lifecycle = { path = "crates/codegen/xai-agent-lifecycle" }
 xai-circuit-breaker = { path = "crates/common/xai-circuit-breaker" }
