@@ -6,7 +6,9 @@ edition.workspace = true
 description = "Render Mermaid diagram source to a rasterized PNG behind a swappable engine trait"
 
 [dependencies]
-# SVG -> PNG rasterization. `resvg` re-exports the matching `usvg` and `fontdb`, and the code takes both from there so the types it hands `resvg::render` line up. `tiny-skia` is the workspace dep, at the version `resvg` links.
+# SVG -> PNG rasterization. `resvg` re-exports the matching `usvg`, and the code
+# takes the tree types from there so they line up with what `resvg::render`
+# draws. `tiny-skia` is the workspace dep, at the version `resvg` links.
 resvg = { workspace = true }
 tiny-skia = { workspace = true }
 thiserror = { workspace = true }
@@ -24,7 +26,7 @@ mermaid-to-svg = { workspace = true }
 # `load_system_fonts`. The system-font fallback in raster.rs needs this edge to
 # turn the font-loading features back on without `fontconfig`, which the
 # renderer never consults. It resolves families through the generic mapping
-# below. The types still come from `resvg::usvg::fontdb`, this same crate.
+# below.
 fontdb = { version = "0.23", default-features = false, features = ["fs", "memmap"] }
 
 # Subprocess process-group reaping (killpg) for the sync subprocess path, since
