@@ -1,6 +1,7 @@
 // stored_auth_session_path.rs holds the stored auth session path code.
 
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use agent_client_protocol as acp;
@@ -15,11 +16,18 @@ use xai_grok_mcp::servers::{McpOauthDiscovery, McpSpawnCtx, OauthInteractivity, 
 
 const TOKEN: &str = "at-123";
 
-async fn spawn_counting_gated_server() -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+async fn spawn_counting_gated_server() -> (
+    String,
+    Arc<AtomicUsize>,
+    Arc<AtomicUsize>,
+    Arc<Mutex<Vec<String>>>,
+) {
     let requests = Arc::new(AtomicUsize::new(0));
     let token_grants = Arc::new(AtomicUsize::new(0));
+    let request_log = Arc::new(Mutex::new(Vec::new()));
     let handler_requests = Arc::clone(&requests);
     let handler_token_grants = Arc::clone(&token_grants);
+    let handler_request_log = Arc::clone(&request_log);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind fake server");
@@ -29,10 +37,15 @@ async fn spawn_counting_gated_server() -> (String, Arc<AtomicUsize>, Arc<AtomicU
     let app = axum::Router::new().fallback(move |req: axum::extract::Request| {
         let requests = Arc::clone(&handler_requests);
         let token_grants = Arc::clone(&handler_token_grants);
+        let request_log = Arc::clone(&handler_request_log);
         let issuer = issuer.clone();
         async move {
             requests.fetch_add(1, Ordering::SeqCst);
             let path = req.uri().path().to_string();
+            request_log
+                .lock()
+                .expect("request log lock")
+                .push(format!("{} {path}", req.method()));
             if path.contains("oauth-authorization-server") {
                 return axum::Json(json!({
                     "issuer": issuer,
@@ -109,7 +122,7 @@ async fn spawn_counting_gated_server() -> (String, Arc<AtomicUsize>, Arc<AtomicU
     xai_spawn::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    (format!("http://{addr}/mcp"), requests, token_grants)
+    (format!("http://{addr}/mcp"), requests, token_grants, request_log)
 }
 
 fn make_http_server(name: &str, url: &str) -> acp::McpServer {
@@ -170,10 +183,19 @@ fn seed_expired_token(server_name: &str, url: &url::Url, refresh_token: Option<&
         .expect("seed credential store");
 }
 
+fn stored_credential_json(server_name: &str, url: &url::Url) -> String {
+    let store = McpCredentialStore::load_default().unwrap_or_default();
+    match store.get(server_name, url) {
+        Some(creds) => serde_json::to_string(creds)
+            .unwrap_or_else(|e| format!("unserializable stored entry: {e}")),
+        None => "no stored entry".to_string(),
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[serial]
 async fn stored_token_lifecycle_across_spawns() {
-    let (url, requests, token_grants) = spawn_counting_gated_server().await;
+    let (url, requests, token_grants, request_log) = spawn_counting_gated_server().await;
     seed_stored_token("seeded", &url::Url::parse(&url).unwrap());
 
     let event_writer = xai_grok_session_events::EventWriter::noop();
@@ -220,15 +242,30 @@ async fn stored_token_lifecycle_across_spawns() {
 
     seed_expired_token("expired", &url::Url::parse(&url).unwrap(), Some("rt-2"));
     let grants_before = token_grants.load(Ordering::SeqCst);
-    let refreshed_client = start_mcp_server(
+    let requests_before = requests.load(Ordering::SeqCst);
+    request_log.lock().expect("request log lock").clear();
+    let refreshed = start_mcp_server(
         make_http_server("expired", &url),
         None,
         None,
         None,
         &session_ctx(&event_writer).with_oauth_discovery(McpOauthDiscovery::Network),
     )
-    .await
-    .expect("an expired-but-refreshable token must classify to a client");
+    .await;
+    let refreshed_client = match refreshed {
+        Ok(client) => client,
+        Err(err) => {
+            panic!(
+                "an expired-but-refreshable token must classify to a client: {err}\n  \
+                 refresh grants spent: {}\n  requests made: {}\n  request log: {:?}\n  \
+                 stored entry after the failed spawn: {}",
+                token_grants.load(Ordering::SeqCst) - grants_before,
+                requests.load(Ordering::SeqCst) - requests_before,
+                request_log.lock().expect("request log lock"),
+                stored_credential_json("expired", &url::Url::parse(&url).unwrap()),
+            );
+        }
+    };
     assert!(
         refreshed_client.has_auth(),
         "the probe must refresh, not fail closed as NeedsInteractiveLogin"
@@ -266,7 +303,7 @@ async fn stored_token_lifecycle_across_spawns() {
 #[tokio::test(flavor = "multi_thread")]
 #[serial]
 async fn entry_without_token_fail_fasts_until_out_of_band_login() {
-    let (url, requests, _token_grants) = spawn_counting_gated_server().await;
+    let (url, requests, _token_grants, _request_log) = spawn_counting_gated_server().await;
     let parsed_url = url::Url::parse(&url).unwrap();
     let event_writer = xai_grok_session_events::EventWriter::noop();
 
