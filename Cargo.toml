@@ -298,7 +298,7 @@ tokio-retry = "0.3"
 tokio-stream = { version = "0.1", features = ["net"] }
 tokio-tungstenite = "0.28"
 tokio-util = { version = "0.7", features = ["rt"] }
-toml = "0.9"
+toml = "1.0"
 toml_edit = "0.23"
 tonic = { version = "0.14", features = ["tls-ring", "gzip", "deflate", "zstd"] }
 tonic-prost = "0.14"
