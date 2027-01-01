@@ -241,6 +241,77 @@ async fn replay_network_probe(url: &str, server_name: &str, expired: bool) -> St
     )
 }
 
+fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rs_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// Quotes the rmcp functions this test has to reason about from the sources
+/// cargo unpacked for this build. The failure carries the real behaviour
+/// instead of a guess about it.
+fn rmcp_source_excerpts() -> String {
+    let home = std::env::var("CARGO_HOME")
+        .ok()
+        .or_else(|| std::env::var("HOME").ok().map(|home| format!("{home}/.cargo")));
+    let Some(home) = home else {
+        return "no CARGO_HOME or HOME".to_string();
+    };
+    let registry = std::path::Path::new(&home).join("registry/src");
+    let mut roots = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&registry) {
+        for entry in entries.flatten() {
+            let candidate = entry.path().join("rmcp-3.17.1/src");
+            if candidate.is_dir() {
+                roots.push(candidate);
+            }
+        }
+    }
+    if roots.is_empty() {
+        return format!("no rmcp source under {}", registry.display());
+    }
+    let mut files = Vec::new();
+    for root in roots {
+        collect_rs_files(&root, &mut files);
+    }
+    let wanted = [
+        "fn initialize_from_store",
+        "fn get_access_token",
+        "fn refresh_token",
+        "fn clear",
+    ];
+    let mut out = String::new();
+    for needle in wanted {
+        for file in &files {
+            let Ok(text) = std::fs::read_to_string(file) else {
+                continue;
+            };
+            let Some(at) = text.find(needle) else {
+                continue;
+            };
+            out.push_str(&format!("== {} :: {needle}\n", file.display()));
+            for line in text[at..].lines().take(45) {
+                out.push_str(line);
+                out.push('\n');
+            }
+            break;
+        }
+    }
+    if out.is_empty() {
+        "the rmcp sources have none of the wanted functions".to_string()
+    } else {
+        out
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[serial]
 async fn stored_token_lifecycle_across_spawns() {
@@ -306,12 +377,14 @@ async fn stored_token_lifecycle_across_spawns() {
         Err(err) => {
             let valid_replay = replay_network_probe(&url, "valid-replay", false).await;
             let expired_replay = replay_network_probe(&url, "expired-replay", true).await;
+            let source = rmcp_source_excerpts();
             panic!(
                 "an expired-but-refreshable token must classify to a client: {err}\n  \
                  refresh grants spent: {}\n  requests made: {}\n  request log: {:?}\n  \
                  stored entry after the failed spawn: {}\n  \
                  replay with a token that never expires: {valid_replay}\n  \
-                 replay with the expired refreshable token: {expired_replay}",
+                 replay with the expired refreshable token: {expired_replay}\n  \
+                 rmcp sources:\n{source}",
                 token_grants.load(Ordering::SeqCst) - grants_before,
                 requests.load(Ordering::SeqCst) - requests_before,
                 request_log.lock().expect("request log lock"),
