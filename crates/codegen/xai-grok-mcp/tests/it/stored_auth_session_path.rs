@@ -197,6 +197,40 @@ fn stored_credential_json(server_name: &str, url: &url::Url) -> String {
     }
 }
 
+/// Replays the network probe's steps against a fresh copy of the same stored
+/// credentials. The rmcp error behind a failed spawn is visible in the test
+/// output instead of only in a tracing line the harness does not capture.
+async fn replay_network_probe(url: &str) -> String {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return "unparsable url".to_string();
+    };
+    seed_expired_token("expired-replay", &parsed);
+    let built = xai_grok_mcp::net_http_client::new_authorization_manager(url).await;
+    let mut manager = match built {
+        Ok(manager) => manager,
+        Err(e) => return format!("manager: {e}"),
+    };
+    let adapter = xai_grok_mcp::credentials::McpCredentialStoreAdapter::new(
+        "expired-replay".to_string(),
+        parsed,
+    );
+    manager.set_credential_store(adapter);
+    let metadata = match manager.resolve_metadata().await {
+        Ok(resolution) => resolution.metadata,
+        Err(e) => return format!("resolve_metadata: {e}"),
+    };
+    manager.set_metadata(metadata);
+    let hydrated = match manager.initialize_from_store().await {
+        Ok(hydrated) => hydrated.to_string(),
+        Err(e) => format!("Err({e})"),
+    };
+    let token = match manager.get_access_token().await {
+        Ok(token) => format!("Ok({})", token.secret()),
+        Err(e) => format!("Err({e})"),
+    };
+    format!("hydrated={hydrated} get_access_token={token}")
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[serial]
 async fn stored_token_lifecycle_across_spawns() {
@@ -260,10 +294,11 @@ async fn stored_token_lifecycle_across_spawns() {
     let refreshed_client = match refreshed {
         Ok(client) => client,
         Err(err) => {
+            let replay = replay_network_probe(&url).await;
             panic!(
                 "an expired-but-refreshable token must classify to a client: {err}\n  \
                  refresh grants spent: {}\n  requests made: {}\n  request log: {:?}\n  \
-                 stored entry after the failed spawn: {}",
+                 stored entry after the failed spawn: {}\n  network probe replay: {replay}",
                 token_grants.load(Ordering::SeqCst) - grants_before,
                 requests.load(Ordering::SeqCst) - requests_before,
                 request_log.lock().expect("request log lock"),
