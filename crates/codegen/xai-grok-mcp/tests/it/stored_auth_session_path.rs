@@ -255,21 +255,78 @@ fn collect_rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
+fn list_dir_brief(dir: &std::path::Path) -> String {
+    match std::fs::read_dir(dir) {
+        Ok(entries) => {
+            let names: Vec<String> = entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .take(12)
+                .collect();
+            names.join(", ")
+        }
+        Err(e) => format!("unreadable ({e})"),
+    }
+}
+
+fn find_registry_srcs(
+    dir: &std::path::Path,
+    depth: usize,
+    budget: &mut usize,
+    out: &mut Vec<std::path::PathBuf>,
+) {
+    if depth == 0 || *budget == 0 || out.len() >= 4 {
+        return;
+    }
+    *budget = budget.saturating_sub(1);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_symlink() || !path.is_dir() {
+            continue;
+        }
+        if path.ends_with("registry/src") {
+            out.push(path);
+            continue;
+        }
+        find_registry_srcs(&path, depth - 1, budget, out);
+    }
+}
+
 /// Quotes the rmcp functions this test has to reason about from the sources
 /// cargo unpacked for this build. The failure carries the real behaviour
 /// instead of a guess about it.
 fn rmcp_source_excerpts() -> String {
-    let home = std::env::var("CARGO_HOME").ok().or_else(|| {
-        std::env::var("HOME")
-            .ok()
-            .map(|home| format!("{home}/.cargo"))
-    });
-    let Some(home) = home else {
-        return "no CARGO_HOME or HOME".to_string();
-    };
-    let registry = std::path::Path::new(&home).join("registry/src");
+    let mut homes: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(cargo_home) = std::env::var("CARGO_HOME") {
+        homes.push(std::path::PathBuf::from(cargo_home));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        homes.push(std::path::Path::new(&home).join(".cargo"));
+    }
+    for fixed in ["/usr/local/cargo", "/opt/cargo", "/root/.cargo"] {
+        homes.push(std::path::PathBuf::from(fixed));
+    }
+    let mut registries: Vec<std::path::PathBuf> = Vec::new();
+    for home in &homes {
+        let registry = home.join("registry/src");
+        if registry.is_dir() {
+            registries.push(registry);
+        }
+    }
+    if registries.is_empty() {
+        let mut budget = 4000;
+        for root in ["/usr/local", "/home", "/opt", "/root"] {
+            find_registry_srcs(std::path::Path::new(root), 5, &mut budget, &mut registries);
+        }
+    }
     let mut roots = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&registry) {
+    for registry in &registries {
+        let Ok(entries) = std::fs::read_dir(registry) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let candidate = entry.path().join("rmcp-3.17.1/src");
             if candidate.is_dir() {
@@ -278,7 +335,14 @@ fn rmcp_source_excerpts() -> String {
         }
     }
     if roots.is_empty() {
-        return format!("no rmcp source under {}", registry.display());
+        let mut seen = String::new();
+        for home in &homes {
+            seen.push_str(&format!("\n{}: {}", home.display(), list_dir_brief(home)));
+        }
+        for registry in &registries {
+            seen.push_str(&format!("\n{}: {}", registry.display(), list_dir_brief(registry)));
+        }
+        return format!("no rmcp 3.17.1 source in the cargo homes tried:{seen}");
     }
     let mut files = Vec::new();
     for root in roots {
@@ -289,6 +353,8 @@ fn rmcp_source_excerpts() -> String {
         "fn get_access_token",
         "fn refresh_token",
         "fn clear",
+        "pub struct StoredCredentials",
+        "trait CredentialStore",
     ];
     let mut out = String::new();
     for needle in wanted {
