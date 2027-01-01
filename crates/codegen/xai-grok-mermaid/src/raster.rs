@@ -8,10 +8,8 @@
 use std::sync::Arc;
 use std::sync::OnceLock;
 
-// `usvg` and `fontdb` come from `resvg`'s re-exports so their versions match
-// what `resvg::render` draws.
+// `usvg` comes from `resvg`'s re-export so the parser and the renderer agree on the tree types.
 use resvg::usvg;
-use resvg::usvg::fontdb;
 
 use crate::{MermaidError, RenderParams, RenderedDiagram, Rgba};
 
@@ -28,6 +26,7 @@ const MAX_OUTPUT_DIMENSION: u32 = 16_384;
 
 struct FontSet {
     db: Arc<fontdb::Database>,
+    resolver: PinnedFontResolver,
     family: String,
     bundled_id: fontdb::ID,
 }
@@ -60,6 +59,7 @@ fn build_font_set(with_system_fonts: bool) -> FontSet {
     db.set_fantasy_family(&family);
     FontSet {
         db: Arc::new(db),
+        resolver: PinnedFontResolver { bundled_id },
         family,
         bundled_id,
     }
@@ -84,11 +84,38 @@ fn font_set_for(svg: &str) -> &'static FontSet {
     }
 }
 
-fn pinned_resolver(bundled_id: fontdb::ID) -> usvg::FontResolver<'static> {
-    usvg::FontResolver {
-        select_font: Box::new(move |_font, _db| Some(bundled_id)),
-        select_fallback: usvg::FontResolver::default_fallback_selector(),
+/// Pins every shaping request to the bundled face, so a diagram that names a
+/// system family cannot swap the glyphs the renderer draws.
+struct PinnedFontResolver {
+    bundled_id: fontdb::ID,
+}
+
+impl usvg::FontResolver<'static> for PinnedFontResolver {
+    fn select_font(&self, _font: &fontdb::Font, _db: &fontdb::Database) -> Option<fontdb::ID> {
+        Some(self.bundled_id)
     }
+
+    fn select_fallback(
+        &self,
+        _db: &fontdb::Database,
+        _id: &fontdb::ID,
+        _ch: char,
+    ) -> Option<fontdb::ID> {
+        Some(self.bundled_id)
+    }
+}
+
+/// Resolvers handed to the parser: the bundled database with its face pinned for
+/// shaping. A string resolver that refuses every href so a crafted SVG cannot
+/// read a local file or reach the network.
+fn font_resolvers(font: &FontSet) -> usvg::Resolvers<'_> {
+    let mut resolvers = usvg::Resolvers {
+        fontdb: Arc::clone(&font.db),
+        font_resolver: &font.resolver,
+        ..Default::default()
+    };
+    resolvers.image_href_resolver.resolve_string = Box::new(|_href, _opt| None);
+    resolvers
 }
 
 fn rgba_to_color(c: Rgba) -> tiny_skia::Color {
@@ -107,19 +134,14 @@ fn rasterize_with_font(
     params: &RenderParams,
     font: &FontSet,
 ) -> Result<RenderedDiagram, MermaidError> {
-    let mut opt = usvg::Options {
-        fontdb: Arc::clone(&font.db),
+    let opt = usvg::Options {
         font_family: font.family.clone(),
-        font_resolver: pinned_resolver(font.bundled_id),
         ..Default::default()
     };
-    // SECURITY: usvg's default string resolver reads image hrefs off disk (`std::fs::read`)
-    // Replace it with a no-op so a crafted SVG can never read local files or reach the network
-    // In-memory data-URLs stay supported
-    opt.image_href_resolver.resolve_string = Box::new(|_href, _opt| None);
+    let resolvers = font_resolvers(font);
 
-    let tree =
-        usvg::Tree::from_str(svg, &opt).map_err(|e| MermaidError::Rasterize(e.to_string()))?;
+    let tree = usvg::Tree::from_str(svg, &opt, &resolvers)
+        .map_err(|e| MermaidError::Rasterize(e.to_string()))?;
 
     let size = tree.size();
     let (base_w, base_h) = (size.width(), size.height());
