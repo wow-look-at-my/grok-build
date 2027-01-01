@@ -158,8 +158,9 @@ fn seed_login_without_token(server_name: &str, url: &url::Url) {
 
 fn seed_stored_token(server_name: &str, url: &url::Url) {
     xai_grok_mcp::isolate_grok_home_for_tests();
+    // The fake server advertises this same URL as its issuer.
     let creds: rmcp::transport::auth::StoredCredentials = serde_json::from_str(&format!(
-        r#"{{"client_id":"c","token_response":{{"access_token":"{TOKEN}","token_type":"bearer","refresh_token":"rt-1"}}}}"#
+        r#"{{"client_id":"c","token_response":{{"access_token":"{TOKEN}","token_type":"bearer","refresh_token":"rt-1"}},"issuer":"{url}"}}"#
     ))
     .expect("stored credentials literal");
     McpCredentialStore::load_default()
@@ -179,7 +180,7 @@ fn seed_expired_token(server_name: &str, url: &url::Url, refresh_token: Option<&
         .map(|rt| format!(r#","refresh_token":"{rt}""#))
         .unwrap_or_default();
     let creds: rmcp::transport::auth::StoredCredentials = serde_json::from_str(&format!(
-        r#"{{"client_id":"c","token_response":{{"access_token":"stale","token_type":"bearer","expires_in":60{refresh}}},"token_received_at":{received_at}}}"#
+        r#"{{"client_id":"c","token_response":{{"access_token":"stale","token_type":"bearer","expires_in":60{refresh}}},"token_received_at":{received_at},"issuer":"{url}"}}"#
     ))
     .expect("stored credentials literal");
     McpCredentialStore::load_default()
