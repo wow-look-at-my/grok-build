@@ -11157,10 +11157,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "xai-acp-lib"
+name = "xai-acp"
 version = "0.1.0"
 dependencies = [
  "agent-client-protocol",
+]
+
+[[package]]
+name = "xai-acp-lib"
+version = "0.1.0"
+dependencies = [
  "async-trait",
  "derive_more",
  "futures",
@@ -11168,6 +11174,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "xai-acp",
  "xai-spawn",
 ]
 
@@ -11542,7 +11549,6 @@ dependencies = [
 name = "xai-grok-active-sessions"
 version = "0.1.0"
 dependencies = [
- "agent-client-protocol",
  "chrono",
  "libc",
  "serde",
@@ -11550,6 +11556,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "windows 0.61.3",
+ "xai-acp",
  "xai-grok-config",
 ]
 
@@ -11683,7 +11690,6 @@ dependencies = [
 name = "xai-grok-config"
 version = "0.1.0"
 dependencies = [
- "agent-client-protocol",
  "base64 0.22.1",
  "blake3",
  "chrono",
@@ -11707,6 +11713,7 @@ dependencies = [
  "ts-rs",
  "urlencoding",
  "which",
+ "xai-acp",
  "xai-dirs",
  "xai-grok-env",
  "xai-grok-extra-ca",
@@ -12065,7 +12072,6 @@ dependencies = [
 name = "xai-grok-mcp"
 version = "0.1.0"
 dependencies = [
- "agent-client-protocol",
  "async-trait",
  "axum",
  "futures",
@@ -12087,6 +12093,7 @@ dependencies = [
  "url",
  "webbrowser",
  "which",
+ "xai-acp",
  "xai-computer-hub-sdk",
  "xai-grok-config",
  "xai-grok-net",
@@ -12222,7 +12229,6 @@ dependencies = [
 name = "xai-grok-pager"
 version = "1.0.45"
 dependencies = [
- "agent-client-protocol",
  "ansi-to-tui",
  "anyhow",
  "backon",
@@ -12277,6 +12283,7 @@ dependencies = [
  "urlencoding",
  "uuid",
  "walkdir 3.1.1",
+ "xai-acp",
  "xai-acp-lib",
  "xai-bench",
  "xai-chat-state",
@@ -12364,10 +12371,10 @@ dependencies = [
 name = "xai-grok-pager-diff"
 version = "0.1.0"
 dependencies = [
- "agent-client-protocol",
  "serde_json",
  "similar 3.3.0",
  "tracing",
+ "xai-acp",
  "xai-grok-tools",
 ]
 
@@ -12409,7 +12416,6 @@ dependencies = [
 name = "xai-grok-pager-render"
 version = "0.1.0"
 dependencies = [
- "agent-client-protocol",
  "anstyle",
  "anyhow",
  "base64 0.22.1",
@@ -12451,6 +12457,7 @@ dependencies = [
  "wayland-client",
  "windows-sys 0.101.0",
  "x11rb",
+ "xai-acp",
  "xai-dirs",
  "xai-grok-config",
  "xai-grok-env",
@@ -12495,7 +12502,6 @@ dependencies = [
 name = "xai-grok-permission-rules"
 version = "0.1.0"
 dependencies = [
- "agent-client-protocol",
  "anyhow",
  "dunce",
  "fs2",
@@ -12512,6 +12518,7 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-bash",
  "url",
+ "xai-acp",
  "xai-dirs",
  "xai-gix-status",
  "xai-grok-config",
@@ -12684,7 +12691,6 @@ dependencies = [
 name = "xai-grok-shared"
 version = "0.0.0"
 dependencies = [
- "agent-client-protocol",
  "anyhow",
  "arboard",
  "base64 0.22.1",
@@ -12708,6 +12714,7 @@ dependencies = [
  "wayland-protocols-wlr",
  "wl-clipboard-rs",
  "x11rb",
+ "xai-acp",
  "xai-dirs",
  "xai-grok-config",
  "xai-grok-config-types",
@@ -12720,7 +12727,6 @@ dependencies = [
 name = "xai-grok-shell"
 version = "1.0.45"
 dependencies = [
- "agent-client-protocol",
  "anyhow",
  "arc-swap",
  "async-openai",
@@ -12789,6 +12795,7 @@ dependencies = [
  "uuid",
  "webbrowser",
  "windows 0.61.3",
+ "xai-acp",
  "xai-acp-lib",
  "xai-agent-lifecycle",
  "xai-bench",
@@ -12920,7 +12927,6 @@ dependencies = [
 name = "xai-grok-shell-terminal"
 version = "0.1.0"
 dependencies = [
- "agent-client-protocol",
  "async-trait",
  "base64 0.22.1",
  "chrono",
@@ -12937,6 +12943,7 @@ dependencies = [
  "tracing",
  "uuid",
  "windows 0.61.3",
+ "xai-acp",
  "xai-acp-lib",
  "xai-grok-config",
  "xai-grok-paths",
@@ -13048,7 +13055,6 @@ dependencies = [
 name = "xai-grok-test-support"
 version = "0.1.0"
 dependencies = [
- "agent-client-protocol",
  "anyhow",
  "async-trait",
  "axum",
@@ -13072,6 +13078,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "url",
+ "xai-acp",
  "xai-acp-lib",
  "xai-grok-net",
  "xai-spawn",
@@ -13223,7 +13230,6 @@ dependencies = [
 name = "xai-grok-workspace"
 version = "0.1.220-alpha.4"
 dependencies = [
- "agent-client-protocol",
  "anyhow",
  "arc-swap",
  "async-stream",
@@ -13274,6 +13280,7 @@ dependencies = [
  "urlencoding",
  "uuid",
  "wait-timeout",
+ "xai-acp",
  "xai-acp-lib",
  "xai-codebase-graph",
  "xai-computer-hub-mcp-adapter",

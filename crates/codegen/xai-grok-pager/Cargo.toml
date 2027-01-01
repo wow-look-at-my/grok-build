@@ -93,7 +93,7 @@ xai-ratatui-textarea = { workspace = true }
 xai-ratatui-inline = { workspace = true }
 
 # ACP
-agent-client-protocol = { workspace = true }
+agent-client-protocol = { package = "xai-acp", path = "../../common/xai-acp" }
 xai-acp-lib = { workspace = true }
 xai-chat-state = { path = "../xai-chat-state", optional = true }
 xai-file-utils = { path = "../xai-file-utils" }

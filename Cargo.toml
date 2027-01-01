@@ -104,6 +104,7 @@ members = [
     "crates/codegen/xai-tracing-macros",
     "crates/codegen/xai-tty-utils",
     "crates/codegen/xai-workflow",
+    "crates/common/xai-acp",
     "crates/common/xai-bench",
     "crates/common/xai-circuit-breaker",
     "crates/common/xai-computer-hub-core",
@@ -334,6 +335,7 @@ wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wl-clipboard-rs = "0.9"
 x11rb = "0.13"
+xai-acp = { path = "crates/common/xai-acp" }
 xai-acp-lib = { path = "crates/codegen/xai-acp-lib" }
 xai-agent-lifecycle = { path = "crates/codegen/xai-agent-lifecycle" }
 xai-circuit-breaker = { path = "crates/common/xai-circuit-breaker" }
