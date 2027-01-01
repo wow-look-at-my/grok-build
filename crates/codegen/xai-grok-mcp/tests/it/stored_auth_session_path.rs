@@ -212,10 +212,8 @@ async fn replay_variant(url: &str, tag: &str, with_metadata: bool) -> String {
         Ok(manager) => manager,
         Err(e) => return format!("{tag}: manager: {e}"),
     };
-    let adapter = xai_grok_mcp::credentials::McpCredentialStoreAdapter::new(
-        name.clone(),
-        parsed.clone(),
-    );
+    let adapter =
+        xai_grok_mcp::credentials::McpCredentialStoreAdapter::new(name.clone(), parsed.clone());
     manager.set_credential_store(adapter);
     if with_metadata {
         match manager.resolve_metadata().await {
