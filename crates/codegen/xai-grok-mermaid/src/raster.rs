@@ -118,10 +118,9 @@ impl usvg::FontResolver for PinnedFontResolver {
     }
 
     fn load(&self, _key: usvg::FontKey) -> Option<usvg::FontData> {
-        self.db
-            .with_face_data(self.bundled_id, |data, index| {
-                usvg::FontData::new(data.to_vec(), index)
-            })
+        self.db.with_face_data(self.bundled_id, |data, index| {
+            usvg::FontData::new(data.to_vec(), index)
+        })
     }
 }
 
